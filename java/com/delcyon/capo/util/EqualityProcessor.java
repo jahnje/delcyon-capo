@@ -146,7 +146,11 @@ public abstract class EqualityProcessor {
 			{
 				if (Modifier.isStatic(field.getModifiers()) == false)
 				{
-					field.setAccessible(true);
+					if (field.trySetAccessible() == false)
+					{
+						//a JDK class's private field (Enum.name, Throwable.detailMessage) can't be opened without --add-opens on Java 9+; leave it out
+						continue;
+					}
 					
 					CloneControl fieldCloneControl = null;
 					Integer fieldID = field.hashCode();

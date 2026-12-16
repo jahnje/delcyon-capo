@@ -200,9 +200,21 @@ public class CapoWebApplication extends WApplication {
     @Override
     public void destroy()
     {  
-        getConsoleWidget().destroy();
-        CapoServer.errConsole.output().removeListener(consoleListener);
-        CapoServer.outConsole.output().removeListener(consoleListener);
+        //a web session that ends (timed out or closed) has no running application here, so only clean up what it made:
+        //getConsoleWidget() would build a new widget, which threw, and the JCR session below was then never closed
+        if (consoleWidget != null)
+        {
+            consoleWidget.destroy();
+        }
+        if (consoleListener != null)
+        {
+            CapoServer.errConsole.output().removeListener(consoleListener);
+            CapoServer.outConsole.output().removeListener(consoleListener);
+        }
+        if (jcrSession != null && jcrSession.isLive())
+        {
+            jcrSession.logout();
+        }
         super.destroy();
     }
     

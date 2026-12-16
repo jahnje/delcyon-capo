@@ -177,9 +177,9 @@ public class ResourceManager extends CapoDataManager
 	            {
 	                try
 	                {
-	                    if(Class.forName(className).getAnnotation(DirectoyProvider.class).canUseRepository() != initMinimalOnly)
+	                    if(Class.forName(className, false, CapoApplication.class.getClassLoader()).getAnnotation(DirectoyProvider.class).canUseRepository() != initMinimalOnly)
 	                    {
-	                        multiInitHashMap.put(Class.forName(className).getAnnotation(DirectoyProvider.class).preferenceName(),"");
+	                        multiInitHashMap.put(Class.forName(className, false, CapoApplication.class.getClassLoader()).getAnnotation(DirectoyProvider.class).preferenceName(),"");
 	                    }
 	                    else
 	                    {
@@ -278,7 +278,7 @@ public class ResourceManager extends CapoDataManager
 			{
 				try
 				{
-					String[] schemes = Class.forName(className).getAnnotation(ResourceTypeProvider.class).schemes();
+					String[] schemes = Class.forName(className, false, CapoApplication.class.getClassLoader()).getAnnotation(ResourceTypeProvider.class).schemes();
 					ResourceType resourceType = (ResourceType) Class.forName(className).newInstance();
 					for (String scheme : schemes)
 					{

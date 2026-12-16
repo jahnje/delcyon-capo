@@ -16,9 +16,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 package com.delcyon.capo.resourcemanager.remote;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Hashtable;
 import java.util.logging.Level;
@@ -28,6 +30,8 @@ import org.w3c.dom.Element;
 
 import com.delcyon.capo.CapoApplication;
 import com.delcyon.capo.CapoApplication.Location;
+import com.delcyon.capo.client.CapoClient;
+import com.delcyon.capo.client.ClientPolicy;
 import com.delcyon.capo.datastream.StreamUtil;
 import com.delcyon.capo.preferences.Preference;
 import com.delcyon.capo.preferences.PreferenceInfo;
@@ -40,6 +44,8 @@ import com.delcyon.capo.protocol.client.XMLServerResponseProcessorProvider;
 import com.delcyon.capo.resourcemanager.ResourceDescriptor;
 import com.delcyon.capo.resourcemanager.ResourceURI;
 import com.delcyon.capo.resourcemanager.remote.RemoteResourceDescriptorMessage.MessageType;
+import com.delcyon.capo.resourcemanager.types.FileResourceDescriptor;
+import com.delcyon.capo.resourcemanager.types.ShellResourceDescriptor;
 import com.delcyon.capo.xml.XMLStreamProcessor;
 import com.delcyon.capo.xml.XPath;
 import com.delcyon.capo.xml.cdom.VariableContainer;
@@ -199,10 +205,15 @@ public class RemoteResourceResponseProcessor implements XMLServerResponseProcess
 			
 			ThreadedInputStreamReader threadedInputSreamReader = null;
 			CapoApplication.logger.log(Level.FINER, sessionID+":"+message.getMessageType()+"==>"+message.getResourceURI().getResourceURIString());
+			if (message.getMessageType() != MessageType.SETUP)
+			{
+			    checkPolicy(message.getMessageType(), resourceDescriptor);
+			}
 			switch (message.getMessageType())
 			{
 				case SETUP:
 					resourceDescriptor = CapoApplication.getDataManager().getResourceDescriptor(null, message.getResourceURI().getResourceURIString());
+					checkPolicy(message.getMessageType(), resourceDescriptor);
 					reply.setResourceURI(resourceDescriptor.getResourceURI());
 					reply.setResourceType(resourceDescriptor.getResourceType());
 					getResourceDescriptorHashtable().put(sessionID, resourceDescriptor);
@@ -343,6 +354,64 @@ public class RemoteResourceResponseProcessor implements XMLServerResponseProcess
 
 	}
 	
+	/** messages that change something on this machine */
+	private static final EnumSet<MessageType> WRITES = EnumSet.of(MessageType.GET_OUTPUTSTREAM, MessageType.WRITE_XML, MessageType.WRITE_BLOCK, MessageType.PROCESS_INPUT, MessageType.PERFORM_ACTION);
+	/** messages that don't touch the resource's content or details */
+	private static final EnumSet<MessageType> NEUTRAL = EnumSet.of(MessageType.SETUP, MessageType.INIT, MessageType.RELEASE, MessageType.CLOSE, MessageType.RESET,
+	        MessageType.GET_RESOURCE_STATE, MessageType.GET_LIFCYCLE, MessageType.IS_SUPPORTED_ACTION, MessageType.IS_SUPPORTED_STREAM_TYPE, MessageType.IS_STREAM_SUPPORETED_FORMAT,
+	        MessageType.GET_SUPPORTED_STREAM_FORMATS, MessageType.GET_SUPPORTED_STREAM_TYPES, MessageType.GET_STREAM_STATE, MessageType.ADD_RESOURCE_PARAMETERS, MessageType.GET_VAR_VALUE);
+
+	/**
+	 * This client's policy, applied to every request the server makes of a resource here: only files (unless the policy
+	 * allows other resources or commands), never a never-read file, and writes only where the policy allows them.
+	 */
+	private void checkPolicy(MessageType messageType, ResourceDescriptor resourceDescriptor) throws Exception
+	{
+	    if (CapoApplication.getApplication() instanceof CapoClient == false || resourceDescriptor == null)
+	    {
+	        return;
+	    }
+	    ClientPolicy policy = ((CapoClient) CapoApplication.getApplication()).getPolicy();
+	    if (resourceDescriptor instanceof ShellResourceDescriptor)
+	    {
+	        if (policy.isAllowed(ClientPolicy.Permission.commands) == false)
+	        {
+	            throw refused("run a command ("+resourceDescriptor.getResourceURI().getResourceURIString()+")");
+	        }
+	        return;
+	    }
+	    if (resourceDescriptor instanceof FileResourceDescriptor == false)
+	    {
+	        if (policy.isAllowed(ClientPolicy.Permission.otherResources) == false)
+	        {
+	            throw refused("open "+resourceDescriptor.getResourceURI().getResourceURIString());
+	        }
+	        return;
+	    }
+	    if (messageType == MessageType.SETUP || messageType == MessageType.INIT || NEUTRAL.contains(messageType))
+	    {
+	        return; //a file's path is only final once it's initialized; checked on everything after
+	    }
+	    File file = policy.fileFor(java.net.URLDecoder.decode(resourceDescriptor.getResourceURI().getBaseURI(), java.nio.charset.StandardCharsets.UTF_8));
+	    if (WRITES.contains(messageType))
+	    {
+	        if (policy.canWrite(file) == false)
+	        {
+	            throw refused("write "+file);
+	        }
+	    }
+	    else if (policy.canRead(file) == false)
+	    {
+	        throw refused("read "+file);
+	    }
+	}
+
+	private SecurityException refused(String what)
+	{
+	    CapoApplication.logger.log(Level.WARNING, "Refused the server's request to "+what+" - this client's policy doesn't allow it");
+	    return new SecurityException("This client's policy doesn't allow the server to "+what);
+	}
+
 	private void waitforOutputStreamToFinish(String sessionID) throws Exception
 	{
 	    ThreadedInputStreamReader threadedInputStreamReader = getThreadedInputStreamReaderHashtable().get(sessionID); 
@@ -404,11 +473,11 @@ public class RemoteResourceResponseProcessor implements XMLServerResponseProcess
 		{
 			try
 			{
-			    CapoApplication.logger.log(Level.INFO, "Preparing bytes to remote resource descriptor");
+			    CapoApplication.logger.log(Level.FINE, "Preparing bytes to remote resource descriptor");
 			   
 			    long read = StreamUtil.readInputStreamIntoOutputStream(inputStream, outputStream);			    
 			    close();
-			    CapoApplication.logger.log(Level.INFO, "Processed "+read+" bytes with remote resource descriptor");
+			    CapoApplication.logger.log(Level.FINE, "Processed "+read+" bytes with remote resource descriptor");
 			} 
 			catch (Exception exception)
 			{	

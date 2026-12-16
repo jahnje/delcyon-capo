@@ -90,7 +90,7 @@ public class CapoClient extends CapoApplication
 		CLIENT_AS_SERVICE,
 		@PreferenceInfo(arguments={"clientID"}, defaultValue="capo.client.0", description="ID that this server will use when communicating with servers", longOption="CLIENT_ID", option="CLIENT_ID")
 		CLIENT_ID,
-		@PreferenceInfo(arguments={"keysize"}, defaultValue="1024", description="Encryption key size", longOption="KEY_SIZE", option="KEY_SIZE")
+		@PreferenceInfo(arguments={"keysize"}, defaultValue="2048", description="Encryption key size", longOption="KEY_SIZE", option="KEY_SIZE")
 		KEY_SIZE,
 		@PreferenceInfo(arguments={"months"}, defaultValue="36", description="Number of Months before key expires", longOption="KEY_MONTHS_VALID", option="KEY_MONTHS_VALID")
 		KEY_MONTHS_VALID,
@@ -137,9 +137,20 @@ public class CapoClient extends CapoApplication
 	}
 	
 	private static final String APPLICATION_DIRECTORY_NAME = "client";
+	/** the exit code that asks the launcher to start the client again */
+	public static final int RESTART_EXIT_CODE = 3;
+	/** ms between deciding to restart and exiting, so the answer to the server gets out */
+	private static final long RESTART_DELAY = 2000;
+	/** ms to wait before restarting after the client fails, so a broken setup doesn't spin */
+	private static final long CRASH_RESTART_DELAY = 30000;
+	/** ms a standby connection waits past its standby time for the server before giving up on it */
+	private static final long STANDBY_READ_MARGIN = 60000;
 	private static final long MAX_SHUTDOWN_WAIT_TIME = 10000; //10 seconds
 	
 	private HashMap<String, String> idHashMap = new HashMap<String, String>();
+	private ClientPolicy policy;
+	private ClientReleases releases;
+	private ClientIntegrity integrity;
    
 	
 	public CapoClient() throws Exception
@@ -193,6 +204,10 @@ public class CapoClient extends CapoApplication
 
 		setDataManager(CapoDataManager.loadDataManager(getConfiguration().getValue(PREFERENCE.RESOURCE_MANAGER)));
 		getDataManager().init();
+		policy = new ClientPolicy();
+		releases = new ClientReleases(policy.getReleasesDirectory());
+		integrity = new ClientIntegrity(policy.getIntegrityDirectory(), policy);
+		CapoApplication.logger.log(Level.INFO, "Running release: "+(releases.getRunningRelease().isEmpty() ? "none (not started from a release)" : releases.getRunningRelease()));
 		
 		runStartupScript(getConfiguration().getValue(PREFERENCE.STARTUP_SCRIPT));
 		setApplicationState(ApplicationState.INITIALIZED);
@@ -246,7 +261,10 @@ public class CapoClient extends CapoApplication
 
 
 			CapoConnection capoConnection = new CapoConnection();
-			runUpdateRequest(capoConnection,sessionHashMap);
+			if (policy.isAllowed(ClientPolicy.Permission.selfUpdate))
+			{
+			    runUpdateRequest(capoConnection,sessionHashMap);
+			}
 			capoConnection.close();
 			if (WrapperManager.isShuttingDown()) //bail out if we're restarting
             {
@@ -275,12 +293,17 @@ public class CapoClient extends CapoApplication
 //			capoConnection.close();
 //
 //			capoConnection = new CapoConnection();
-            runTasksUpdateRequest(capoConnection,sessionHashMap);
+            if (policy.isAllowed(ClientPolicy.Permission.tasks))
+            {
+                runTasksUpdateRequest(capoConnection,sessionHashMap);
+            }
 //            capoConnection.close();
 //            
 //			capoConnection = new CapoConnection();
 			runDefaultRequest(capoConnection,sessionHashMap);
 			capoConnection.close();
+			//a release that has got this far works: it's no longer on trial
+			releases.confirmRunningRelease();
 			
 			TaskManagerThread.startTaskManagerThread();
 			
@@ -295,7 +318,8 @@ public class CapoClient extends CapoApplication
 			else //we're on our own here, so just exit.
 			{
 				CapoApplication.logger.log(Level.SEVERE, "Exception thrown in main processing loop. Restarting.",e);				
-				WrapperManager.restart();
+				//start again in a while - through the launcher (or the wrapper), which also covers RHEL 6's init script
+				requestRestart("after an error in the main processing loop", CRASH_RESTART_DELAY);
 			}
 		}
 		setApplicationState(ApplicationState.READY);
@@ -309,6 +333,80 @@ public class CapoClient extends CapoApplication
 		controllerRequest.loadSystemVariables();
 		runRequest(capoConnection, controllerRequest,sessionHashMap);
 		
+	}
+
+	/**
+	 * Stays connected for up to standbyMillis so the server can send this client work at any time (list a directory,
+	 * read a file) - the server's standby script answers with server:onDemand. The read timeout is longer than the wait,
+	 * so a server that's gone can't leave this client stuck.
+	 */
+	public void runStandbyRequest(CapoConnection capoConnection, HashMap<String, String> sessionHashMap, long standbyMillis) throws Exception
+	{
+		ControllerRequest controllerRequest = new ControllerRequest(capoConnection.getOutputStream(),capoConnection.getInputStream());
+		controllerRequest.setType("standby");
+		controllerRequest.loadSystemVariables();
+		controllerRequest.setVariable("standbyDuration", standbyMillis+"");
+		capoConnection.setReadTimeout((int) (standbyMillis + STANDBY_READ_MARGIN));
+		try
+		{
+		    runRequest(capoConnection, controllerRequest,sessionHashMap);
+		}
+		finally
+		{
+		    capoConnection.setReadTimeout(0);
+		}
+	}
+
+	/** the releases this client keeps, and the one it's running */
+	public ClientReleases getReleases()
+	{
+		return releases;
+	}
+
+	/**
+	 * Restarts the client: under the Tanuki wrapper through it, otherwise by exiting with RESTART_EXIT_CODE for the
+	 * launcher (bin/capo-client-launcher.sh) to start it again - into whichever release is current by then. Waits a
+	 * moment first, so the answer to the server's request goes out.
+	 */
+	public void requestRestart(String reason)
+	{
+		requestRestart(reason, RESTART_DELAY);
+	}
+
+	/** restarts after delayMillis */
+	public void requestRestart(String reason, long delayMillis)
+	{
+		CapoApplication.logger.log(Level.WARNING, "Restarting: "+reason);
+		if (WrapperManager.isControlledByNativeWrapper())
+		{
+			WrapperManager.restartAndReturn();
+			return;
+		}
+		Thread restartThread = new Thread(() -> {
+			try
+			{
+				Thread.sleep(delayMillis);
+			}
+			catch (InterruptedException interruptedException)
+			{
+				//restart now then
+			}
+			System.exit(RESTART_EXIT_CODE);
+		}, "restart");
+		restartThread.setDaemon(false);
+		restartThread.start();
+	}
+
+	/** this client's integrity scans */
+	public ClientIntegrity getIntegrity()
+	{
+		return integrity;
+	}
+
+	/** what this client lets its server do */
+	public ClientPolicy getPolicy()
+	{
+		return policy;
 	}
 
 	public void runIdentityRequest(CapoConnection capoConnection, HashMap<String, String> sessionHashMap) throws Exception 
@@ -353,7 +451,7 @@ public class CapoClient extends CapoApplication
 		//send request
 		try
 		{
-		    CapoApplication.logger.log(Level.INFO, "STARTING "+initialRequestType+" request.");
+		    CapoApplication.logger.log(Level.FINE, "STARTING "+initialRequestType+" request.");
 			request.send();
 		}
 		catch (SocketException socketException)
@@ -412,7 +510,7 @@ public class CapoClient extends CapoApplication
 				            }
 				        }
 				        StreamUtil.fullyReadUntilPattern(capoConnection.getInputStream(), false, (byte)0);
-				        CapoApplication.logger.log(Level.INFO, "FINISHED "+initialRequestType+" request.");
+				        CapoApplication.logger.log(Level.FINE, "FINISHED "+initialRequestType+" request.");
 				        isFinished = true;				        
 				    }
 				    else
@@ -484,6 +582,7 @@ public class CapoClient extends CapoApplication
 		keystoreFile.addResourceParameters(null,new ResourceParameter(FileResourceType.Parameters.PARENT_PROVIDED_DIRECTORY,PREFERENCE.CONFIG_DIR));
 		if (keystoreFile.getResourceMetaData(null).exists() == false)
 		{
+			CapoApplication.logger.log(Level.INFO, "No keystore at "+keystoreFile.getResourceURI().getResourceURIString()+"; registering with the server");
 			return false;
 		}
 		
@@ -494,6 +593,7 @@ public class CapoClient extends CapoApplication
 		String clientID = getConfiguration().getValue(CapoClient.Preferences.CLIENT_ID);
 		if (keyStore.containsAlias(clientID+".private") == false)
 		{
+			CapoApplication.logger.log(Level.INFO, "The keystore has no key for client id "+clientID+" (it has "+java.util.Collections.list(keyStore.aliases())+"); registering with the server");
 			return false;
 		}
 		
@@ -523,7 +623,8 @@ public class CapoClient extends CapoApplication
 	{
 				
 		// set the ssl context to load using our newly created trustmanager which has our keys in it.
-		SSLContext sslContext = SSLContext.getInstance("SSL");
+		//TLS 1.2: a client proves who it is by signing the SSL session id, which under TLS 1.3 isn't the same on both ends
+		SSLContext sslContext = SSLContext.getInstance("TLSv1.2");
 
 		// initialize a key manager factory with our keystore
 		KeyManagerFactory keyManagerFactory = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());

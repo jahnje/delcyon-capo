@@ -50,6 +50,9 @@ import eu.webtoolkit.jwt.WProgressBar;
 import eu.webtoolkit.jwt.WPushButton;
 import eu.webtoolkit.jwt.WTabWidget;
 import eu.webtoolkit.jwt.WTableView;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import eu.webtoolkit.jwt.WVBoxLayout;
 import eu.webtoolkit.jwt.WWidget;
 import eu.webtoolkit.jwt.servlet.UploadedFile;
 
@@ -81,6 +84,33 @@ public class WCapoResourceEditor extends WTabWidget
     private WDiffWidget diffWidget;
     private String currentVersionName = "";
 	private WXMLEditor xmlEditor;
+    private WContainerWidget contentContainerWidget;
+    private WContainerWidget editContainerWidget;
+    private WVBoxLayout contentLayout;
+    private WVBoxLayout editLayout;
+    /** what the Edit tab shows for the current content, put in when the tab is shown */
+    private WWidget pendingEditWidget;
+    /** for a file with a schema: the text, beside the structure the Edit tab shows (the same editor, moved between them) */
+    private WContainerWidget rawContainerWidget;
+    private WVBoxLayout rawLayout;
+    private WSchemaEditor schemaEditor;
+    private WContainerWidget structureContainerWidget;
+    private WVBoxLayout structureLayout;
+    /** the XML element tree for the Structure tab, put in when the tab is shown */
+    private WWidget pendingStructureWidget;
+    private final WRemoteFileBrowser remoteFileBrowser = new WRemoteFileBrowser();
+    private final WClientReleasePanel clientReleasePanel = new WClientReleasePanel();
+    private final WReleasesPanel releasesPanel = new WReleasesPanel();
+    private final WIntegrityPanel integrityPanel = new WIntegrityPanel();
+    private final WClientIntegrityPanel clientIntegrityPanel = new WClientIntegrityPanel();
+    /** the releases node: repo:/releases */
+    private static final Pattern RELEASES_NODE = Pattern.compile("repo:/+releases/?$");
+    private static final Pattern INTEGRITY_NODE = Pattern.compile("repo:/+integrity/?$");
+    /** integrity base policies and modifications, edited with the integrity policy schema */
+    private static final Pattern INTEGRITY_POLICY_FILE = Pattern.compile("repo:/+integrity/+policies/+([^/]+)\\.xml$");
+    private static final Pattern INTEGRITY_MODIFICATION_FILE = Pattern.compile("repo:/+integrity/+modifications/+(tags|clients)/+([^/]+)\\.xml$");
+    /** a client's node: repo:/clients/<client> */
+    private static final Pattern CLIENT_NODE = Pattern.compile(".*/clients/([^/]+)/?$");
 
     /**
      * Actually loads the data into the editor. This is the only place tabs and what not should be added since it's the main controller method for this class
@@ -99,12 +129,18 @@ public class WCapoResourceEditor extends WTabWidget
     public void setContent(String content, String contentType, ContentFormatType contentFormatType, String mimeType, Long length)
     {
         this.content = content;
+        createTabs();
 
-        // empty out all of the existing tabs since were going to add some random number back in
-        while (this.getCount() > 0)
-        {
-            this.removeTab(this.getWidget(0));
-        }
+        // what the Content and Edit tabs hold depends on the content, so empty them and put back what fits
+        // (the tabs themselves stay, and load when first shown: JWt 4.13 left a removed tab's page elements behind, so
+        // taking every tab out and putting them back showed the details of an earlier node and piled up hidden copies)
+        emptyLayout(contentLayout);
+        emptyLayout(editLayout);
+        emptyLayout(rawLayout);
+        emptyLayout(structureLayout);
+        pendingEditWidget = null;
+        schemaEditor = null;
+        pendingStructureWidget = null;
 
         // null content is ok
         if (content != null)
@@ -115,15 +151,16 @@ public class WCapoResourceEditor extends WTabWidget
             {
                 getFormattedContentDisplay().setText(content);
                 getFormattedContentDisplay().setMode(contentType);
-                this.addTab(getFormattedContentDisplay(), "Content");
+                contentLayout.addWidget(getFormattedContentDisplay(), 1);
             }
 
+            // XML is edited as text, like everything else: the element tree can't change anything, so it's on its own tab to look at
             if(contentFormatType == ContentFormatType.XML)
             {
             	try
             	{
             		getXmlEditor().setXml(content);
-            		this.addTab(getXmlEditor(), "Edit");
+            		pendingStructureWidget = getXmlEditor();
             	}
             	catch (Exception exception)
             	{
@@ -131,47 +168,287 @@ public class WCapoResourceEditor extends WTabWidget
             	}
             }
             
+            // a file with a schema: the structure on Edit, the text on Raw
+            com.delcyon.capo.schema.SchemaModel schema = contentFormatType == ContentFormatType.XML ? schemaFor(this.model) : null;
+            if (schema != null)
+            {
+                schemaEditor = new WSchemaEditor(schema);
+                schemaEditor.setTabsHidden(true);
+                schemaEditor.onSave(this::saveWithSchema);
+                schemaEditor.setText(content);
+                pendingEditWidget = schemaEditor;
+            }
             // don't allow binary content to be edited
             else if (contentFormatType != ContentFormatType.BINARY)
             {
                 getAceEditor().setText(content);
                 getAceEditor().setMode(contentType);
-                this.addTab(getAceEditor(), "Edit");
+                pendingEditWidget = getAceEditor();
             }
         }// treat images a little differently, since we know what to do with them to showup
         else if (mimeType != null && mimeType.startsWith(MIMETYPE_IMAGE_PREFIX))
         {
             WResourceDescriptor wResourceDescriptor = new WResourceDescriptor((ResourceDescriptor) this.model);
             
-            this.addTab(new WImage(new WLink(wResourceDescriptor.generateUrl()), "Content"), "Content");
+            contentLayout.addWidget(new WImage(new WLink(wResourceDescriptor.generateUrl()), "Content"), 1);
         }
+        setTabHidden(getIndexOf(contentContainerWidget), contentLayout.getCount() == 0);
+        setTabHidden(getIndexOf(editContainerWidget), pendingEditWidget == null);
+        setTabHidden(getIndexOf(rawContainerWidget), schemaEditor == null);
+        setTabHidden(getIndexOf(structureContainerWidget), pendingStructureWidget == null);
+        showPendingWidget(getCurrentIndex());
 
         // update the download link with the new mode data
         getDownloadLink().setResource(new WResourceDescriptor((ResourceDescriptor) this.model));
 
-        // always add the details tab last
-        this.addTab(getDetailsContainerWidget(), "Details");
-
-        // add version history tab
+        // version history, shown only when the model is versioned; the diff only when a version is picked to compare
+        boolean versioned = false;
         if (this.model instanceof Versionable)
         {
-
             try
             {
-                // add these tabs, but hide them if the model isn't versioned
-                this.addTab(getHistoryContainerWidget(), "History").setHidden(((Versionable) this.model).isVersioned() == false);
-                this.addTab(getDiffWidget(), "Diff").setHidden(true);
+                versioned = ((Versionable) this.model).isVersioned();
             }
             catch (Exception e)
             {
-            	CapoWebApplication.exception(Level.SEVERE, "Error adding history tabs", e);
+            	CapoWebApplication.exception(Level.SEVERE, "Error checking version history", e);
             }
-
         }
+        setTabHidden(getIndexOf(getHistoryContainerWidget()), versioned == false);
+        setTabHidden(getIndexOf(getDiffWidget()), true);
 
+        // a client's node (clients/<client>) can browse that client's files
+        String clientID = clientIDOf(this.model);
+        setTabHidden(getIndexOf(remoteFileBrowser), clientID == null);
+        setTabHidden(getIndexOf(clientReleasePanel), clientID == null);
+        setTabHidden(getIndexOf(clientIntegrityPanel), clientID == null);
+        if (clientID != null)
+        {
+            remoteFileBrowser.setClient(clientID, (ResourceDescriptor) this.model);
+            clientReleasePanel.setClient(clientID);
+            clientIntegrityPanel.setClient(clientID);
+        }
+        setTabHidden(getIndexOf(releasesPanel), isReleasesNode(this.model) == false);
+        setTabHidden(getIndexOf(integrityPanel), isIntegrityNode(this.model) == false);
+
+        if (isTabHidden(getCurrentIndex()))
+        {
+            showFirstTab();
+        }
+        //a panel that's already the current tab gets no tab change to load it
+        else if (getCurrentIndex() == getIndexOf(releasesPanel) || getCurrentIndex() == getIndexOf(integrityPanel) || getCurrentIndex() == getIndexOf(clientIntegrityPanel) || getCurrentIndex() == getIndexOf(clientReleasePanel))
+        {
+            showPendingWidget(getCurrentIndex());
+        }
+    }
+
+    /**
+     * The editor's tabs, made once: Content, Edit, Structure, Details, History and Diff. setContent fills them and hides the ones
+     * that don't apply.
+     */
+    private void createTabs()
+    {
+        if (contentContainerWidget != null)
+        {
+            return;
+        }
+        // the editors sit in a box layout so they fill the tab, as they did when they were the tabs themselves
+        //the releases node opens on its own panel
+        this.addTab(releasesPanel, "Releases");
+        //and /integrity on its own
+        this.addTab(integrityPanel, "Integrity");
+        contentContainerWidget = new WContainerWidget();
+        contentLayout = new WVBoxLayout();
+        contentLayout.setContentsMargins(0, 0, 0, 0);
+        contentContainerWidget.setLayout(contentLayout);
+        editContainerWidget = new WContainerWidget();
+        editLayout = new WVBoxLayout();
+        editLayout.setContentsMargins(0, 0, 0, 0);
+        editContainerWidget.setLayout(editLayout);
+        rawContainerWidget = new WContainerWidget();
+        rawLayout = new WVBoxLayout();
+        rawLayout.setContentsMargins(0, 0, 0, 0);
+        rawContainerWidget.setLayout(rawLayout);
+        structureContainerWidget = new WContainerWidget();
+        structureLayout = new WVBoxLayout();
+        structureLayout.setContentsMargins(0, 0, 0, 0);
+        structureContainerWidget.setLayout(structureLayout);
+        this.addTab(contentContainerWidget, "Content");
+        this.addTab(editContainerWidget, "Edit");
+        this.addTab(rawContainerWidget, "Raw");
+        this.addTab(structureContainerWidget, "Structure");
+        this.addTab(getDetailsContainerWidget(), "Details");
+        this.addTab(getHistoryContainerWidget(), "History");
+        this.addTab(getDiffWidget(), "Diff");
+        //a client's release: tags, pin and what it runs
+        this.addTab(clientReleasePanel, "Release");
+        //a client's own file system, live; after Details, so picking a client never waits on the client
+        this.addTab(remoteFileBrowser, "Remote files");
+        //its file integrity: tracking, scans and changes
+        this.addTab(clientIntegrityPanel, "Integrity");
         // this might be able to be removed, but was put there when we we're using a background image
-        this.getWidget(0).setAttributeValue("style", "background-color: rgba(255, 255, 255, 0.55);");
+        contentContainerWidget.setAttributeValue("style", "background-color: rgba(255, 255, 255, 0.55);");
+        currentChanged().addListener(this, (Integer index) -> showPendingWidget(index));
+    }
 
+    /**
+     * Puts the current content's editor (Edit) or element tree (Structure) into its tab - only when that tab is showing.
+     * A widget put into a tab that isn't showing is measured there, so the XML element tree opened 2px wide.
+     */
+    private void showPendingWidget(int index)
+    {
+        if (schemaEditor != null && (index == getIndexOf(editContainerWidget) || index == getIndexOf(rawContainerWidget)))
+        {
+            //one editor, moved to whichever of the two is showing
+            boolean raw = index == getIndexOf(rawContainerWidget);
+            emptyLayout(raw ? editLayout : rawLayout);
+            if ((raw ? rawLayout : editLayout).getCount() == 0)
+            {
+                (raw ? rawLayout : editLayout).addWidget(schemaEditor, 1);
+            }
+            if (raw)
+            {
+                schemaEditor.showText();
+            }
+            else
+            {
+                schemaEditor.showStructure();
+            }
+        }
+        else if (index == getIndexOf(editContainerWidget) && pendingEditWidget != null && editLayout.getCount() == 0)
+        {
+            editLayout.addWidget(pendingEditWidget, 1);
+        }
+        else if (index == getIndexOf(structureContainerWidget) && pendingStructureWidget != null && structureLayout.getCount() == 0)
+        {
+            structureLayout.addWidget(pendingStructureWidget, 1);
+        }
+        else if (index == getIndexOf(remoteFileBrowser))
+        {
+            remoteFileBrowser.loadIfNeeded();
+        }
+        else if (index == getIndexOf(clientReleasePanel))
+        {
+            clientReleasePanel.load();
+        }
+        else if (index == getIndexOf(releasesPanel))
+        {
+            releasesPanel.load();
+        }
+        else if (index == getIndexOf(integrityPanel))
+        {
+            integrityPanel.load();
+        }
+        else if (index == getIndexOf(clientIntegrityPanel))
+        {
+            clientIntegrityPanel.load();
+        }
+    }
+
+    /** takes out a tab's widgets without deleting them - they're reused for the next node */
+    private void emptyLayout(WVBoxLayout layout)
+    {
+        while (layout.getCount() > 0)
+        {
+            layout.removeWidget(layout.getItemAt(0).getWidget());
+        }
+    }
+
+    /** the client id when the model is a client's own node in the repository (clients/<client>), otherwise null */
+    private String clientIDOf(Object model)
+    {
+        if (model instanceof ResourceDescriptor == false)
+        {
+            return null;
+        }
+        Matcher matcher = CLIENT_NODE.matcher(((ResourceDescriptor) model).getResourceURI().getResourceURIString());
+        return matcher.matches() ? matcher.group(1) : null;
+    }
+
+    /** the repository's /releases node */
+    /** the schema a file is edited with, by where it is; null for none */
+    private com.delcyon.capo.schema.SchemaModel schemaFor(Object model)
+    {
+        if (model instanceof ResourceDescriptor == false)
+        {
+            return null;
+        }
+        String uri = ((ResourceDescriptor) model).getResourceURI().getResourceURIString();
+        if (INTEGRITY_POLICY_FILE.matcher(uri).matches() || INTEGRITY_MODIFICATION_FILE.matcher(uri).matches())
+        {
+            try
+            {
+                return ((com.delcyon.capo.server.CapoServer) CapoApplication.getApplication()).getIntegrityPolicyService().getSchema();
+            }
+            catch (Exception exception)
+            {
+                CapoWebApplication.exception(Level.WARNING, "Couldn't load the integrity policy schema", exception);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Saves a file with a schema: an integrity policy or modification through the integrity service (which checks it
+     * against the schema and, for a modification, its base); anything else only once it fits its schema.
+     */
+    private void saveWithSchema(String text)
+    {
+        String uri = ((ResourceDescriptor) model).getResourceURI().getResourceURIString();
+        try
+        {
+            com.delcyon.capo.integrity.IntegrityPolicyService policyService = ((com.delcyon.capo.server.CapoServer) CapoApplication.getApplication()).getIntegrityPolicyService();
+            Matcher policyFile = INTEGRITY_POLICY_FILE.matcher(uri);
+            Matcher modificationFile = INTEGRITY_MODIFICATION_FILE.matcher(uri);
+            if (policyFile.matches())
+            {
+                String name = policyService.savePolicy(text);
+                schemaEditor.setStatus("Saved policy " + name + (name.equals(policyFile.group(1)) ? "." : " (a new policy: its name isn't this file's)."), false);
+            }
+            else if (modificationFile.matches())
+            {
+                policyService.saveModification(modificationFile.group(1).equals("tags") ? com.delcyon.capo.integrity.IntegrityPolicyService.Target.tag : com.delcyon.capo.integrity.IntegrityPolicyService.Target.client, modificationFile.group(2), text);
+                schemaEditor.setStatus("Saved.", false);
+            }
+            else
+            {
+                List<String> problems = schemaFor(model).validate(text);
+                if (problems.isEmpty() == false)
+                {
+                    schemaEditor.setStatus("Not saved - it doesn't fit its schema:\n" + String.join("\n", problems), true);
+                    return;
+                }
+                save(text);
+                schemaEditor.setStatus("Saved.", false);
+            }
+            this.content = text;
+        }
+        catch (Exception exception)
+        {
+            schemaEditor.setStatus("Not saved: " + exception.getMessage(), true);
+        }
+    }
+
+    private boolean isIntegrityNode(Object model)
+    {
+        return model instanceof ResourceDescriptor && INTEGRITY_NODE.matcher(((ResourceDescriptor) model).getResourceURI().getResourceURIString()).matches();
+    }
+
+    private boolean isReleasesNode(Object model)
+    {
+        return model instanceof ResourceDescriptor && RELEASES_NODE.matcher(((ResourceDescriptor) model).getResourceURI().getResourceURIString()).matches();
+    }
+
+    private void showFirstTab()
+    {
+        for (int index = 0; index < getCount(); index++)
+        {
+            if (isTabHidden(index) == false)
+            {
+                setCurrentIndex(index);
+                return;
+            }
+        }
     }
 
     /**
@@ -273,6 +550,7 @@ public class WCapoResourceEditor extends WTabWidget
      */
     public void setModel(ResourceDescriptor model)
     {
+        boolean differentNode = this.model != model;
         this.model = model;
 
         // keep all of our variable as nulls, so we don't get weird on each model reset
@@ -395,8 +673,16 @@ public class WCapoResourceEditor extends WTabWidget
         }
 
         setContent(content, contentType, contentFormatType, mimeType, length);
+        if (differentNode)
+        {
+            //a node picked in the tree opens on its first tab, not whichever tab the last node was showing
+            showFirstTab();
+        }
+        //the tab showing gets its content even when it was already the current one
+        showPendingWidget(getCurrentIndex());
         modelChanged.trigger();
     }
+
 
     /**
      * This just empty out any content from the model, then refreshes the widget

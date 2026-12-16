@@ -38,7 +38,7 @@ import com.delcyon.capo.xml.XPath;
 
 @PreferenceProvider(preferences=ControllerClientRequestProcessor.Preferences.class)
 @DirectoyProvider(preferenceName="CONTROLLER_DIR",preferences=PREFERENCE.class,location=Location.SERVER)
-@DefaultDocumentProvider(directoryPreferenceName="CONTROLLER_DIR",preferences=ControllerClientRequestProcessor.Preferences.class,name="default.xml,update.xml,identity.xml,tasks_update.xml",location=Location.SERVER)
+@DefaultDocumentProvider(directoryPreferenceName="CONTROLLER_DIR",preferences=ControllerClientRequestProcessor.Preferences.class,name="default.xml,update.xml,identity.xml,tasks_update.xml,standby.xml",location=Location.SERVER)
 @ClientRequestProcessorProvider(name="ControllerRequest")
 //@XMLProcessorProvider(documentElementNames={"ControllerRequest"},namespaceURIs={"http://www.delcyon.com/capo-client","http://www.delcyon.com/capo-server"})
 public class ControllerClientRequestProcessor  extends AbstractClientRequestProcessor 

@@ -47,6 +47,7 @@ import com.delcyon.capo.ContextThread;
 import com.delcyon.capo.annotations.DefaultDocumentProvider;
 import com.delcyon.capo.annotations.DirectoyProvider;
 import com.delcyon.capo.client.CapoClient;
+import com.delcyon.capo.client.ClientPolicy;
 import com.delcyon.capo.controller.LocalRequestProcessor;
 import com.delcyon.capo.controller.elements.GroupElement;
 import com.delcyon.capo.controller.elements.TaskElement;
@@ -74,6 +75,8 @@ import com.delcyon.capo.xml.XPath;
 @DefaultDocumentProvider(name="task-status.xml",directoryPreferenceName="TASK_DIR", preferences = TaskManagerThread.Preferences.class)
 public class TaskManagerThread extends ContextThread
 {
+	/** ms below which a client doesn't bother standing by before its next check-in */
+	private static final long MINIMUM_STANDBY = 2000;
 
 	
 	
@@ -341,34 +344,68 @@ public class TaskManagerThread extends ContextThread
 			    
 			    //===============================================BEGIN CLIENT SYNC===============================================================
 			    //check to see if we need to check in with the server
+			    boolean isClient = runAsService == true && CapoApplication.isServer() == false;
+			    long syncInterval = CapoApplication.getConfiguration().getLongValue(Preferences.DEFAULT_CLIENT_SYNC_INTERVAL);
 			    if (lastSyncTime == 0) //skip initial sync since we can't get here without it happening first
 			    {
 			    	lastSyncTime = System.currentTimeMillis();			
 			    }
-			    else if (runAsService == true && CapoApplication.isServer() == false)
+			    else if (isClient)
 			    {
 			    	//see if it's time to run the client sync
-			    	if (System.currentTimeMillis() - lastSyncTime > CapoApplication.getConfiguration().getLongValue(Preferences.DEFAULT_CLIENT_SYNC_INTERVAL))
+			    	if (System.currentTimeMillis() - lastSyncTime > syncInterval)
 			    	{
-			    		//run the standard update and identity scripts. This is not configurable, because we want to make sure that the client always checks and for the basics.
+			    		CapoClient capoClient = (CapoClient)CapoApplication.getApplication();
+			    		//run the standard update and identity scripts. Self-update and tasks only run if this client's policy allows them.
 			    		HashMap<String, String> sessionHashMap = new HashMap<String, String>();
 			    		CapoConnection capoConnection = new CapoConnection();
-			    		((CapoClient)CapoApplication.getApplication()).runUpdateRequest(capoConnection, sessionHashMap);
+			    		if (capoClient.getPolicy().isAllowed(ClientPolicy.Permission.selfUpdate))
+			    		{
+			    		    capoClient.runUpdateRequest(capoConnection, sessionHashMap);
+			    		}
 			    		//capoConnection.close();
 			    		if (WrapperManager.isShuttingDown()) //bail out of thread and client sync if we're restarting
 			    		{
 			    			break;
 			    		}
 			    		//capoConnection = new CapoConnection();
-			    		((CapoClient)CapoApplication.getApplication()).runIdentityRequest(capoConnection, sessionHashMap);
+			    		capoClient.runIdentityRequest(capoConnection, sessionHashMap);
 			    		
-			    		((CapoClient)CapoApplication.getApplication()).runTasksUpdateRequest(capoConnection, sessionHashMap);
+			    		if (capoClient.getPolicy().isAllowed(ClientPolicy.Permission.tasks))
+			    		{
+			    		    capoClient.runTasksUpdateRequest(capoConnection, sessionHashMap);
+			    		}
 			    		
-			    		((CapoClient)CapoApplication.getApplication()).runDefaultRequest(capoConnection, sessionHashMap);
+			    		capoClient.runDefaultRequest(capoConnection, sessionHashMap);
 			    		capoConnection.close();
 			    		lastSyncTime = System.currentTimeMillis();
 			    	}
-			    }					
+			    }
+			    //between check-ins, stay connected so the server can ask this client for things at any time
+			    if (isClient && ((CapoClient)CapoApplication.getApplication()).getPolicy().isAllowed(ClientPolicy.Permission.onDemand))
+			    {
+			        long standbyMillis = syncInterval - (System.currentTimeMillis() - lastSyncTime);
+			        if (standbyMillis > MINIMUM_STANDBY)
+			        {
+			            CapoConnection standbyConnection = new CapoConnection();
+			            try
+			            {
+			                ((CapoClient)CapoApplication.getApplication()).runStandbyRequest(standbyConnection, new HashMap<String, String>(), standbyMillis);
+			            }
+			            catch (Exception exception)
+			            {
+			                CapoApplication.logger.log(Level.WARNING, "Standby ended: "+exception);
+			            }
+			            finally
+			            {
+			                standbyConnection.close();
+			            }
+			        }
+			    }
+			    //tasks from the server only run if this client's policy allows them
+			    boolean runTasks = isClient == false || ((CapoClient)CapoApplication.getApplication()).getPolicy().isAllowed(ClientPolicy.Permission.tasks);
+			    if (runTasks)
+			    {
 			    //===============================================END CLIENT SYNC===============================================================
 			    
 			    //===============================================BEGIN OVERALL TASK RUN===============================================================
@@ -629,11 +666,25 @@ public class TaskManagerThread extends ContextThread
 			    
 			    //after running it's time to store all of the status information
 			    updateTasksDocument(taskStatusDocumentResourceDescriptor,taskStatusDocument);
+			    }
 				
 			} //END MAIN TRY BLOCK
 			catch (Exception exception)
 			{
-				CapoServer.logger.log(Level.WARNING, "error processing tasks",exception);
+				//a connection dropped under it (the server restarting, say) is routine: one line, not a stack trace
+				Throwable cause = exception;
+				while (cause != null && cause instanceof java.net.SocketException == false)
+				{
+					cause = cause.getCause();
+				}
+				if (cause != null)
+				{
+					CapoServer.logger.log(Level.WARNING, "error processing tasks: "+cause.getMessage());
+				}
+				else
+				{
+					CapoServer.logger.log(Level.WARNING, "error processing tasks",exception);
+				}
 			}
 			finally //make sure we always unlock things if we're bailing out
 			{

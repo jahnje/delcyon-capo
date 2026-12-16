@@ -1,0 +1,745 @@
+package com.delcyon.capo.integrity;
+
+import java.io.ByteArrayOutputStream;
+import java.security.MessageDigest;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.logging.Level;
+
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+
+import com.delcyon.capo.CapoApplication;
+import com.delcyon.capo.integrity.ScanComparison.Change;
+import com.delcyon.capo.server.OnDemandService;
+import com.delcyon.capo.server.RepositoryDocuments;
+
+/**
+ * Tracks clients' file integrity. Bringing a client in (startTracking) scans it with its effective policy and makes
+ * that scan its baseline; after that it's scanned every intervalHours, each scan compared with the baseline: changes the
+ * policy auto-approves go into the baseline, the rest wait as pending until someone approves them. Everything is kept
+ * under /integrity/clients/&lt;client&gt;: tracking.xml, baseline.zip, changes.xml and the last few scans/.
+ * <p>
+ * A scan runs on the client in the background; this asks it how it's going every few seconds and then fetches the
+ * result in pieces, all through OnDemandService, so no connection is held open while the client works.
+ */
+public class IntegrityService implements RepositoryDocuments
+{
+    public static final String CLIENTS = IntegrityPolicyService.INTEGRITY + "/clients";
+    public static final String TRACKING = "tracking.xml";
+    public static final String BASELINE = "baseline.zip";
+    public static final String CHANGES = "changes.xml";
+    public static final String SCANS = "scans";
+    public static final int DEFAULT_INTERVAL_HOURS = 24;
+    /** scans kept per client */
+    private static final int KEPT_SCANS = 5;
+    private static final int CHUNK = 2 * 1024 * 1024;
+    private static final long ASK_TIMEOUT = 120000;
+    private static final long POLL_MILLIS = 2000;
+    /** how long a scan may take before it's given up on */
+    private static final long MAXIMUM_SCAN_MILLIS = 12 * 60 * 60 * 1000L;
+    private static final long SCHEDULE_CHECK_MINUTES = 10;
+    /** how soon a tracked client with no baseline yet is tried again */
+    private static final long FIRST_SCAN_RETRY_MINUTES = 30;
+
+    /** what a client's scan is doing right now, or did last */
+    public static class Progress
+    {
+        public final String scanID;
+        public final long started = System.currentTimeMillis();
+        /** starting, scanning, fetching, comparing, done, failed */
+        public volatile String stage = "starting";
+        public volatile String message = "";
+        public volatile boolean running = true;
+        public volatile boolean failed = false;
+        public volatile long finished;
+        //while scanning, from the client
+        public volatile long entries;
+        /** how many paths the last scan had (0: no idea yet - the first scan) */
+        public volatile long expectedEntries;
+        public volatile long hashed;
+        public volatile long reused;
+        public volatile long bytesHashed;
+        public volatile int ruleIndex;
+        public volatile int ruleCount;
+        public volatile String rule = "";
+        public volatile String path = "";
+        /** the client's own time on it (ms) */
+        public volatile long clientElapsed;
+        //while fetching
+        public volatile long fetched;
+        public volatile long size;
+
+        Progress(String scanID)
+        {
+            this.scanID = scanID;
+        }
+
+        /** 0-100: scanning is most of it (by paths against the last scan, or rules for a first scan), then fetching */
+        public int getPercent()
+        {
+            switch (stage)
+            {
+                case "starting":
+                    return 0;
+                case "scanning":
+                    double scanned;
+                    if (expectedEntries > 0)
+                    {
+                        scanned = Math.min(0.99, entries / (double) expectedEntries);
+                    }
+                    else
+                    {
+                        scanned = ruleCount == 0 ? 0 : Math.max(0, ruleIndex - 1) / (double) ruleCount;
+                    }
+                    return (int) (scanned * 90);
+                case "fetching":
+                    return 90 + (int) (size == 0 ? 0 : 8 * fetched / (double) size);
+                case "comparing":
+                    return 98;
+                default:
+                    return 100;
+            }
+        }
+
+        /** roughly how long is left (ms), or -1 when there's no telling */
+        public long getRemaining()
+        {
+            int percent = getPercent();
+            long elapsed = System.currentTimeMillis() - started;
+            if (running == false || percent < 3 || elapsed < 3000 || (stage.equals("scanning") && expectedEntries == 0))
+            {
+                return -1;
+            }
+            return (long) (elapsed * (100 - percent) / (double) percent);
+        }
+
+        /** a line saying where it's got to */
+        public String describe()
+        {
+            StringBuilder description = new StringBuilder();
+            switch (stage)
+            {
+                case "scanning":
+                    description.append("Scanning ").append(rule.isEmpty() ? "" : rule + " (rule " + ruleIndex + " of " + ruleCount + ")").append(" - ");
+                    description.append(String.format("%,d", entries)).append(expectedEntries > 0 ? String.format(" of about %,d", expectedEntries) : "").append(" paths, ");
+                    description.append(String.format("%,d files hashed (%s)", hashed, bytes(bytesHashed)));
+                    description.append(String.format(", %,d unchanged", reused));
+                    break;
+                case "fetching":
+                    description.append("Fetching the scan - ").append(bytes(fetched)).append(" of ").append(bytes(size));
+                    break;
+                default:
+                    description.append(stage.substring(0, 1).toUpperCase()).append(stage.substring(1)).append(message.isEmpty() ? "" : " - " + message);
+            }
+            if (running)
+            {
+                description.append(" - ").append(seconds(System.currentTimeMillis() - started));
+                long remaining = getRemaining();
+                if (remaining >= 0)
+                {
+                    description.append(", about ").append(seconds(remaining)).append(" left");
+                }
+            }
+            return description.toString();
+        }
+
+        private String seconds(long milliseconds)
+        {
+            long seconds = milliseconds / 1000;
+            return seconds < 120 ? seconds + " s" : seconds / 60 + " min " + seconds % 60 + " s";
+        }
+
+        private String bytes(long bytes)
+        {
+            return bytes < 1024 * 1024 ? bytes / 1024 + " KB" : String.format("%.1f MB", bytes / (1024.0 * 1024));
+        }
+
+        @Override
+        public String toString()
+        {
+            return describe();
+        }
+    }
+
+    private final IntegrityPolicyService policyService;
+    private final OnDemandService onDemandService;
+    private final Map<String, Progress> progress = new ConcurrentHashMap<String, Progress>();
+    private final ExecutorService scans = Executors.newFixedThreadPool(4, runnable -> {
+        Thread thread = new Thread(runnable, "integrity scan");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final ScheduledExecutorService schedule = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "integrity schedule");
+        thread.setDaemon(true);
+        return thread;
+    });
+    /** repository writes from the scan threads, one at a time */
+    private final Object repositoryLock = new Object();
+
+    public IntegrityService(IntegrityPolicyService policyService, OnDemandService onDemandService)
+    {
+        this.policyService = policyService;
+        this.onDemandService = onDemandService;
+    }
+
+    /** starts the daily scans of tracked clients */
+    public void start()
+    {
+        schedule.scheduleWithFixedDelay(this::scanDueClients, 2, SCHEDULE_CHECK_MINUTES, TimeUnit.MINUTES);
+    }
+
+    // ===================================== tracking =====================================
+
+    /** brings a client in: tracked from now, scanned now, and that scan its baseline */
+    public void startTracking(String clientID) throws Exception
+    {
+        Document tracking = trackingDocument(clientID);
+        Element element = tracking.getDocumentElement();
+        element.setAttribute("tracked", "true");
+        element.setAttribute("since", System.currentTimeMillis() + "");
+        if (element.getAttribute("intervalHours").isEmpty())
+        {
+            element.setAttribute("intervalHours", DEFAULT_INTERVAL_HOURS + "");
+        }
+        writeTracking(clientID, tracking);
+        scan(clientID, true);
+    }
+
+    /** no more scheduled scans; the baseline and history stay */
+    public void stopTracking(String clientID) throws Exception
+    {
+        Document tracking = trackingDocument(clientID);
+        tracking.getDocumentElement().setAttribute("tracked", "false");
+        writeTracking(clientID, tracking);
+    }
+
+    /** scans a client now (its first scan becomes its baseline) */
+    public void scanNow(String clientID) throws Exception
+    {
+        scan(clientID, false);
+    }
+
+    public boolean isTracked(String clientID) throws Exception
+    {
+        return "true".equals(trackingDocument(clientID).getDocumentElement().getAttribute("tracked"));
+    }
+
+    /** a client's tracking record: tracked, since, intervalHours, baseline, baselineTime, lastScan, lastScanTime, lastResult */
+    public Element getTracking(String clientID) throws Exception
+    {
+        return trackingDocument(clientID).getDocumentElement();
+    }
+
+    /** the client's current or last scan, or null if there's been none since the server started */
+    public Progress getProgress(String clientID)
+    {
+        return progress.get(clientID);
+    }
+
+    /** the changes waiting for approval, from the last scan: &lt;change path kind attributes severity firstSeen .../&gt; */
+    public List<Element> getPendingChanges(String clientID) throws Exception
+    {
+        List<Element> changes = new ArrayList<Element>();
+        Document document = readDocument(clientURI(clientID) + "/" + CHANGES);
+        if (document != null)
+        {
+            NodeList nodes = document.getDocumentElement().getElementsByTagName("change");
+            for (int index = 0; index < nodes.getLength(); index++)
+            {
+                changes.add((Element) nodes.item(index));
+            }
+        }
+        return changes;
+    }
+
+    // ===================================== scanning =====================================
+
+    private synchronized void scan(String clientID, boolean newBaseline) throws Exception
+    {
+        Progress current = progress.get(clientID);
+        if (current != null && current.running)
+        {
+            throw new IllegalStateException(clientID + " is already being scanned (" + current + ")");
+        }
+        //checks the policy works out before anything starts
+        policyService.getEffectivePolicy(clientID);
+        String scanID = new SimpleDateFormat("yyyyMMdd-HHmmss").format(new Date());
+        Progress started = new Progress(scanID);
+        progress.put(clientID, started);
+        scans.submit(() -> runScan(clientID, started, newBaseline));
+    }
+
+    private void runScan(String clientID, Progress progress, boolean newBaseline)
+    {
+        try
+        {
+            IntegrityPolicy policy = policyService.getEffectivePolicy(clientID);
+            Document document = CapoApplication.getDocumentBuilder().newDocument();
+            Element policyElement = policy.toElement(document, false);
+            String lastEntries = getTracking(clientID).getAttribute("lastEntries");
+            progress.expectedEntries = lastEntries.isEmpty() ? 0 : Long.parseLong(lastEntries);
+            progress.stage = "asking the client to start";
+            Element answer = onDemandService.ask(clientID, session -> session.scan(progress.scanID, "start", policyElement, 0, 0), ASK_TIMEOUT);
+            check(answer);
+
+            //wait for it
+            progress.stage = "scanning";
+            long giveUp = System.currentTimeMillis() + MAXIMUM_SCAN_MILLIS;
+            while ("running".equals(answer.getAttribute("status")))
+            {
+                if (System.currentTimeMillis() > giveUp)
+                {
+                    throw new TimeoutException("the scan took longer than " + MAXIMUM_SCAN_MILLIS / 3600000 + " hours");
+                }
+                Thread.sleep(POLL_MILLIS);
+                try
+                {
+                    answer = onDemandService.ask(clientID, session -> session.scan(progress.scanID, "status", null, 0, 0), ASK_TIMEOUT);
+                    check(answer);
+                    progress.entries = number(answer, "entries");
+                    progress.hashed = number(answer, "hashed");
+                    progress.reused = number(answer, "reused");
+                    progress.bytesHashed = number(answer, "bytes");
+                    progress.ruleIndex = (int) number(answer, "ruleIndex");
+                    progress.ruleCount = (int) number(answer, "rules");
+                    progress.rule = answer.getAttribute("rule");
+                    progress.path = answer.getAttribute("path");
+                    progress.clientElapsed = number(answer, "elapsed");
+                    progress.message = "";
+                }
+                catch (TimeoutException timeoutException)
+                {
+                    progress.message = "waiting for the client: " + timeoutException.getMessage();
+                }
+            }
+            if ("done".equals(answer.getAttribute("status")) == false)
+            {
+                throw new IllegalStateException("the client's scan " + answer.getAttribute("status") + (answer.getAttribute("error").isEmpty() ? "" : ": " + answer.getAttribute("error")));
+            }
+
+            //fetch it
+            long size = Long.parseLong(answer.getAttribute("size"));
+            progress.size = size;
+            progress.entries = number(answer, "entries");
+            String sha256 = answer.getAttribute("sha256");
+            progress.stage = "fetching";
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream((int) Math.min(size, Integer.MAX_VALUE - 8));
+            while (bytes.size() < size)
+            {
+                long offset = bytes.size();
+                Element chunk = onDemandService.ask(clientID, session -> session.scan(progress.scanID, "fetch", null, offset, CHUNK), ASK_TIMEOUT);
+                check(chunk);
+                byte[] piece = Base64.getDecoder().decode(chunk.getElementsByTagName("content").item(0).getTextContent().trim());
+                if (piece.length == 0)
+                {
+                    throw new IllegalStateException("the client's scan ended at " + offset + " of " + size + " bytes");
+                }
+                bytes.write(piece);
+                progress.fetched = bytes.size();
+            }
+            byte[] zip = bytes.toByteArray();
+            if (HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(zip)).equals(sha256) == false)
+            {
+                throw new IllegalStateException("the fetched scan doesn't match the client's SHA-256");
+            }
+            onDemandService.ask(clientID, session -> session.scan(progress.scanID, "keep", null, 0, 0), ASK_TIMEOUT);
+
+            progress.stage = "comparing";
+            progress.message = "";
+            ScanArchive scan = new ScanArchive(zip);
+            String result;
+            synchronized (repositoryLock)
+            {
+                writeBytes(clientURI(clientID) + "/" + SCANS + "/" + progress.scanID + ".zip", zip);
+                pruneScans(clientID);
+                result = compare(clientID, progress.scanID, scan, zip, policy, newBaseline);
+            }
+            progress.stage = "done";
+            progress.message = result;
+            CapoApplication.logger.log(Level.INFO, "Integrity scan " + progress.scanID + " of " + clientID + ": " + result);
+        }
+        catch (Exception exception)
+        {
+            progress.failed = true;
+            progress.stage = "failed";
+            progress.message = exception.getMessage() == null ? exception.toString() : exception.getMessage();
+            CapoApplication.logger.log(Level.WARNING, "Integrity scan " + progress.scanID + " of " + clientID + " failed", exception);
+            try
+            {
+                synchronized (repositoryLock)
+                {
+                    recordScan(clientID, progress.scanID, "failed: " + progress.message);
+                }
+            }
+            catch (Exception recordException)
+            {
+                CapoApplication.logger.log(Level.WARNING, "Couldn't record the failed scan of " + clientID, recordException);
+            }
+        }
+        finally
+        {
+            progress.finished = System.currentTimeMillis();
+            progress.running = false;
+        }
+    }
+
+    /** compares a scan with the baseline (or makes it the baseline), records the changes, and returns a summary */
+    private String compare(String clientID, String scanID, ScanArchive scan, byte[] zip, IntegrityPolicy policy, boolean newBaseline) throws Exception
+    {
+        String baselineURI = clientURI(clientID) + "/" + BASELINE;
+        byte[] baselineBytes = readBytes(baselineURI);
+        String result;
+        List<Change> pending = new ArrayList<Change>();
+        if (newBaseline || baselineBytes == null || baselineBytes.length == 0)
+        {
+            writeBytes(baselineURI, zip);
+            Document tracking = trackingDocument(clientID);
+            tracking.getDocumentElement().setAttribute("baseline", scanID);
+            tracking.getDocumentElement().setAttribute("baselineTime", System.currentTimeMillis() + "");
+            writeTracking(clientID, tracking);
+            result = "baseline: " + scan.entries.size() + " paths (" + scan.info.getProperty("hashed", "0") + " hashed, " + scan.content.size() + " archived)";
+        }
+        else
+        {
+            ScanArchive baseline = new ScanArchive(baselineBytes);
+            ScanComparison comparison = new ScanComparison(baseline, scan, policy);
+            List<Change> autoApproved = comparison.getAutoApproved();
+            pending = comparison.getPending();
+            if (autoApproved.isEmpty() == false || comparison.dropped.isEmpty() == false)
+            {
+                ScanArchive promoted = comparison.promote(baseline, scan, autoApproved);
+                promoted.info.setProperty("promoted", scanID);
+                writeBytes(baselineURI, promoted.toBytes());
+            }
+            int high = 0;
+            for (Change change : pending)
+            {
+                if (change.getSeverity() >= 7000)
+                {
+                    high++;
+                }
+            }
+            result = pending.size() + " pending" + (high > 0 ? " (" + high + " at severity 7000+)" : "") + ", " + autoApproved.size() + " auto-approved" + (comparison.dropped.isEmpty() ? "" : ", " + comparison.dropped.size() + " no longer watched") + "; " + scan.entries.size()
+                    + " paths";
+        }
+        writeChanges(clientID, scanID, pending);
+        recordScan(clientID, scanID, result);
+        Document tracking = trackingDocument(clientID);
+        tracking.getDocumentElement().setAttribute("lastEntries", scan.entries.size() + "");
+        writeTracking(clientID, tracking);
+        return result;
+    }
+
+    // ===================================== approving and re-judging =====================================
+
+    /** one path in the baseline and in the last scan, with whatever text of each was archived */
+    public static class ChangeDetail
+    {
+        public final ScanEntry before;
+        public final ScanEntry after;
+        public final byte[] beforeContent;
+        public final byte[] afterContent;
+
+        ChangeDetail(ScanEntry before, ScanEntry after, byte[] beforeContent, byte[] afterContent)
+        {
+            this.before = before;
+            this.after = after;
+            this.beforeContent = beforeContent;
+            this.afterContent = afterContent;
+        }
+    }
+
+    /** the last scan, kept while it's the last (they're a few MB) */
+    private String cachedScanKey;
+    private ScanArchive cachedScan;
+
+    /** a path as the baseline has it and as the last scan found it */
+    public ChangeDetail getChangeDetail(String clientID, String path) throws Exception
+    {
+        ScanArchive baseline = baseline(clientID);
+        ScanArchive scan = lastScan(clientID);
+        return new ChangeDetail(baseline == null ? null : baseline.entries.get(path), scan == null ? null : scan.entries.get(path), baseline == null ? null : baseline.content.get(path), scan == null ? null : scan.content.get(path));
+    }
+
+    /** approves pending changes: they go into the baseline as the last scan found them */
+    public String approve(String clientID, java.util.Collection<String> paths) throws Exception
+    {
+        return judge(clientID, new java.util.HashSet<String>(paths));
+    }
+
+    /**
+     * Judges the last scan again with the client's policy as it is now - after an ignore, an auto-approve or a new
+     * criteria set for a path - so the pending changes follow the policy without waiting for the next scan.
+     */
+    public String reconsider(String clientID) throws Exception
+    {
+        return judge(clientID, java.util.Set.of());
+    }
+
+    private String judge(String clientID, java.util.Set<String> approve) throws Exception
+    {
+        synchronized (repositoryLock)
+        {
+            ScanArchive baseline = baseline(clientID);
+            ScanArchive last = lastScan(clientID);
+            if (baseline == null || last == null)
+            {
+                throw new IllegalStateException(clientID + " has no baseline and scan to compare yet");
+            }
+            IntegrityPolicy policy = policyService.getEffectivePolicy(clientID);
+            ScanArchive scan = rejudge(last, policy);
+            ScanComparison comparison = new ScanComparison(baseline, scan, policy);
+            List<Change> approved = new ArrayList<Change>(comparison.getAutoApproved());
+            List<Change> byPerson = new ArrayList<Change>();
+            List<Change> pending = new ArrayList<Change>();
+            for (Change change : comparison.getPending())
+            {
+                if (approve.contains(change.path))
+                {
+                    byPerson.add(change);
+                }
+                else
+                {
+                    pending.add(change);
+                }
+            }
+            approved.addAll(byPerson);
+            if (approved.isEmpty() == false || comparison.dropped.isEmpty() == false)
+            {
+                ScanArchive promoted = comparison.promote(baseline, scan, approved);
+                promoted.info.setProperty("promoted", last.info.getProperty("id", ""));
+                writeBytes(clientURI(clientID) + "/" + BASELINE, promoted.toBytes());
+            }
+            recordApprovals(clientID, last.info.getProperty("id", ""), byPerson);
+            writeChanges(clientID, getTracking(clientID).getAttribute("lastScan"), pending);
+            return (byPerson.isEmpty() ? "" : byPerson.size() + " approved, ") + pending.size() + " pending" + (comparison.getAutoApproved().isEmpty() ? "" : ", " + comparison.getAutoApproved().size() + " auto-approved")
+                    + (comparison.dropped.isEmpty() ? "" : ", " + comparison.dropped.size() + " no longer watched");
+        }
+    }
+
+    /** a scan judged by a policy: what it no longer watches left out, and the rest compared as it says now */
+    private ScanArchive rejudge(ScanArchive scan, IntegrityPolicy policy)
+    {
+        ScanArchive judged = new ScanArchive();
+        judged.info.putAll(scan.info);
+        for (ScanEntry entry : scan.entries.values())
+        {
+            IntegrityPolicy.Decision decision = policy.decide(entry.path, "directory".equals(entry.type));
+            if (decision.watched == false)
+            {
+                continue;
+            }
+            ScanEntry copy = new ScanEntry(entry.toLine());
+            copy.criteria = decision.criteria.name;
+            copy.attributes = new java.util.LinkedHashSet<String>(decision.criteria.attributes);
+            copy.growing = decision.criteria.growing;
+            copy.severity = decision.severity;
+            copy.autoApprove = decision.autoApprove;
+            copy.secret = entry.secret || decision.secret;
+            judged.entries.put(copy.path, copy);
+            if (scan.content.containsKey(entry.path) && copy.secret == false)
+            {
+                judged.content.put(entry.path, scan.content.get(entry.path));
+            }
+        }
+        return judged;
+    }
+
+    /** who approved what is kept: approvals.xml, newest last */
+    private void recordApprovals(String clientID, String scanID, List<Change> approved) throws Exception
+    {
+        if (approved.isEmpty())
+        {
+            return;
+        }
+        String uri = clientURI(clientID) + "/approvals.xml";
+        Document document = readDocument(uri);
+        if (document == null)
+        {
+            document = CapoApplication.getDocumentBuilder().newDocument();
+            document.appendChild(document.createElement("approvals"));
+        }
+        for (Change change : approved)
+        {
+            Element approval = document.createElement("approval");
+            approval.setAttribute("path", change.path);
+            approval.setAttribute("kind", change.kind.toString());
+            approval.setAttribute("attributes", String.join(" ", change.attributes));
+            approval.setAttribute("scan", scanID);
+            approval.setAttribute("time", System.currentTimeMillis() + "");
+            document.getDocumentElement().appendChild(approval);
+        }
+        writeDocument(uri, document);
+    }
+
+    private ScanArchive baseline(String clientID) throws Exception
+    {
+        byte[] bytes = readBytes(clientURI(clientID) + "/" + BASELINE);
+        return bytes == null || bytes.length == 0 ? null : new ScanArchive(bytes);
+    }
+
+    private synchronized ScanArchive lastScan(String clientID) throws Exception
+    {
+        String scanID = getTracking(clientID).getAttribute("lastScan");
+        if (scanID.isEmpty())
+        {
+            return null;
+        }
+        String key = clientID + "/" + scanID;
+        if (key.equals(cachedScanKey) == false)
+        {
+            byte[] bytes = readBytes(clientURI(clientID) + "/" + SCANS + "/" + scanID + ".zip");
+            cachedScan = bytes == null ? null : new ScanArchive(bytes);
+            cachedScanKey = key;
+        }
+        return cachedScan;
+    }
+
+    /** the pending changes, remembering when each was first seen */
+    private void writeChanges(String clientID, String scanID, List<Change> pending) throws Exception
+    {
+        Map<String, String> firstSeen = new HashMap<String, String>();
+        for (Element earlier : getPendingChanges(clientID))
+        {
+            firstSeen.put(earlier.getAttribute("kind") + " " + earlier.getAttribute("path"), earlier.getAttribute("firstSeen"));
+        }
+        Document document = CapoApplication.getDocumentBuilder().newDocument();
+        Element changes = document.createElement("changes");
+        changes.setAttribute("scan", scanID);
+        changes.setAttribute("time", System.currentTimeMillis() + "");
+        changes.setAttribute("pending", pending.size() + "");
+        document.appendChild(changes);
+        for (Change change : pending)
+        {
+            Element element = document.createElement("change");
+            element.setAttribute("path", change.path);
+            element.setAttribute("kind", change.kind.toString());
+            element.setAttribute("attributes", String.join(" ", change.attributes));
+            element.setAttribute("severity", change.getSeverity() + "");
+            //when it was first seen (ms; older records hold the scan's id)
+            element.setAttribute("firstSeen", firstSeen.getOrDefault(change.kind + " " + change.path, System.currentTimeMillis() + ""));
+            ScanEntry entry = change.after != null ? change.after : change.before;
+            element.setAttribute("type", entry.type);
+            element.setAttribute("criteria", entry.criteria);
+            for (String attribute : change.attributes)
+            {
+                String name = attribute.replace(" (shrank)", "");
+                element.setAttribute("before." + name, change.before.value(name));
+                element.setAttribute("after." + name, change.after.value(name));
+            }
+            changes.appendChild(element);
+        }
+        writeDocument(clientURI(clientID) + "/" + CHANGES, document);
+    }
+
+    private void recordScan(String clientID, String scanID, String result) throws Exception
+    {
+        Document tracking = trackingDocument(clientID);
+        tracking.getDocumentElement().setAttribute("lastScan", scanID);
+        tracking.getDocumentElement().setAttribute("lastScanTime", System.currentTimeMillis() + "");
+        tracking.getDocumentElement().setAttribute("lastResult", result);
+        writeTracking(clientID, tracking);
+    }
+
+    private void pruneScans(String clientID) throws Exception
+    {
+        List<String> kept = childNames(clientURI(clientID) + "/" + SCANS);
+        for (int index = 0; index < kept.size() - KEPT_SCANS; index++)
+        {
+            delete(clientURI(clientID) + "/" + SCANS + "/" + kept.get(index));
+        }
+    }
+
+    private long number(Element answer, String attribute)
+    {
+        String value = answer.getAttribute(attribute);
+        return value.isEmpty() ? 0 : Long.parseLong(value);
+    }
+
+    private void check(Element answer)
+    {
+        if (answer.getAttribute("error").isEmpty() == false && "failed".equals(answer.getAttribute("status")) == false)
+        {
+            throw new IllegalStateException("the client said: " + answer.getAttribute("error"));
+        }
+    }
+
+    /** scans every tracked client whose last scan is older than its interval */
+    private void scanDueClients()
+    {
+        try
+        {
+            for (String clientID : childNames(CLIENTS))
+            {
+                Element tracking = getTracking(clientID);
+                if ("true".equals(tracking.getAttribute("tracked")) == false)
+                {
+                    continue;
+                }
+                Progress current = progress.get(clientID);
+                if (current != null && current.running)
+                {
+                    continue;
+                }
+                long interval = Long.parseLong(tracking.getAttribute("intervalHours").isEmpty() ? DEFAULT_INTERVAL_HOURS + "" : tracking.getAttribute("intervalHours")) * 3600000L;
+                long last = tracking.getAttribute("lastScanTime").isEmpty() ? 0 : Long.parseLong(tracking.getAttribute("lastScanTime"));
+                //no baseline yet (its first scan failed - not connected, say): try again before long
+                if (tracking.getAttribute("baseline").isEmpty())
+                {
+                    interval = Math.min(interval, FIRST_SCAN_RETRY_MINUTES * 60000L);
+                }
+                if (System.currentTimeMillis() - last >= interval)
+                {
+                    CapoApplication.logger.log(Level.INFO, "Scheduled integrity scan of " + clientID);
+                    scan(clientID, false);
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.WARNING, "Couldn't check which clients are due an integrity scan", exception);
+        }
+    }
+
+    // ===================================== storage =====================================
+
+    private Document trackingDocument(String clientID) throws Exception
+    {
+        Document document = readDocument(clientURI(clientID) + "/" + TRACKING);
+        if (document == null)
+        {
+            document = CapoApplication.getDocumentBuilder().newDocument();
+            document.appendChild(document.createElement("tracking"));
+        }
+        return document;
+    }
+
+    private void writeTracking(String clientID, Document tracking) throws Exception
+    {
+        writeDocument(clientURI(clientID) + "/" + TRACKING, tracking);
+    }
+
+    private String clientURI(String clientID)
+    {
+        if (clientID == null || clientID.matches("[A-Za-z0-9._-]+") == false)
+        {
+            throw new IllegalArgumentException("Not a client id: " + clientID);
+        }
+        return CLIENTS + "/" + clientID;
+    }
+}

@@ -1,0 +1,159 @@
+package com.delcyon.capo.controller.elements;
+
+import java.util.Base64;
+import java.util.logging.Level;
+
+import org.w3c.dom.Element;
+
+import com.delcyon.capo.CapoApplication;
+import com.delcyon.capo.controller.AbstractControl;
+import com.delcyon.capo.controller.ControlElementProvider;
+import com.delcyon.capo.server.CapoServer;
+
+/**
+ * Keeps a client's standby request open and runs the work the server has queued for that client
+ * (OnDemandService), for up to duration ms. The standby script is just:
+ * <pre>&lt;server:onDemand duration="${standbyDuration}"/&gt;</pre>
+ * The work uses this element's session with the client: list sends it a client:list, read a client:read - and the
+ * client's policy applies to both.
+ */
+@ControlElementProvider(name="onDemand")
+public class OnDemandElement extends AbstractControl
+{
+    /** ms a standby lasts when the request doesn't say */
+    public static final long DEFAULT_DURATION = 25000;
+    /** the longest a standby may hold a server thread (ms) */
+    public static final long MAXIMUM_DURATION = 600000;
+
+    private enum Attributes
+    {
+        duration
+    }
+
+    private static final String[] supportedNamespaces = {CapoApplication.SERVER_NAMESPACE_URI};
+
+    @Override
+    public Attributes[] getAttributes()
+    {
+        return Attributes.values();
+    }
+
+    @Override
+    public Attributes[] getRequiredAttributes()
+    {
+        return new Attributes[]{};
+    }
+
+    @Override
+    public String[] getSupportedNamespaces()
+    {
+        return supportedNamespaces;
+    }
+
+    @Override
+    public Object processServerSideElement() throws Exception
+    {
+        String clientID = getParentGroup().getVarValue("clientID");
+        if (clientID == null || clientID.isEmpty())
+        {
+            CapoApplication.logger.log(Level.WARNING, "A standby request without a logged-in client; ignoring it");
+            return null;
+        }
+        long duration = DEFAULT_DURATION;
+        try
+        {
+            duration = Math.min(Long.parseLong(getAttributeValue(Attributes.duration)), MAXIMUM_DURATION);
+        }
+        catch (NumberFormatException numberFormatException)
+        {
+            //no duration, or not a number: the default
+        }
+        ((CapoServer) CapoApplication.getApplication()).getOnDemandService().serve(clientID, this, System.currentTimeMillis() + duration);
+        return null;
+    }
+
+    /** the client's client:list of a path: its details, and an entry per child for a directory */
+    public Element list(String path) throws Exception
+    {
+        Element listElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:list");
+        listElement.setAttribute("path", path);
+        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(listElement);
+        if (answer == null)
+        {
+            throw new Exception("The client didn't answer the listing of " + path);
+        }
+        if ("list".equals(answer.getLocalName()) == false)
+        {
+            answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "list").item(0);
+        }
+        if (answer == null)
+        {
+            throw new Exception("The client's answer to the listing of " + path + " had no listing in it");
+        }
+        return answer;
+    }
+
+    /**
+     * A file's content from the client, sent back on this session's own connection (client:read). The client refuses a
+     * never-read, missing, non-file or too-big file without reading it.
+     */
+    public byte[] read(String path, long maximumBytes) throws Exception
+    {
+        Element readElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:read");
+        readElement.setAttribute("path", path);
+        readElement.setAttribute("maximumBytes", maximumBytes + "");
+        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(readElement);
+        if (answer != null && "read".equals(answer.getLocalName()) == false)
+        {
+            answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "read").item(0);
+        }
+        if (answer == null)
+        {
+            throw new Exception("The client didn't answer the read of " + path);
+        }
+        if (answer.hasAttribute("refused"))
+        {
+            throw new SecurityException(answer.getAttribute("refused"));
+        }
+        if (answer.hasAttribute("error"))
+        {
+            throw new IllegalArgumentException(answer.getAttribute("error"));
+        }
+        Element content = (Element) answer.getElementsByTagName("content").item(0);
+        return Base64.getDecoder().decode(content == null ? "" : content.getTextContent().trim());
+    }
+
+    /**
+     * An integrity scan on the client (client:scan): action start (with the policy), status, fetch (offset, length) or
+     * keep. Returns the client's answer: status, entries, size, sha256, error, and a content child (base64) for a fetch.
+     */
+    public Element scan(String id, String action, Element policy, long offset, int length) throws Exception
+    {
+        Element scanElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:scan");
+        scanElement.setAttribute("id", id);
+        scanElement.setAttribute("action", action);
+        if (action.equals("fetch"))
+        {
+            scanElement.setAttribute("offset", offset + "");
+            scanElement.setAttribute("length", length + "");
+        }
+        if (policy != null)
+        {
+            scanElement.appendChild(scanElement.getOwnerDocument().importNode(policy, true));
+        }
+        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(scanElement);
+        if (answer != null && "scan".equals(answer.getLocalName()) == false)
+        {
+            answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "scan").item(0);
+        }
+        if (answer == null)
+        {
+            throw new Exception("The client didn't answer the scan " + action + " of " + id);
+        }
+        if (answer.hasAttribute("refused"))
+        {
+            throw new SecurityException(answer.getAttribute("refused"));
+        }
+        return answer;
+    }
+}

@@ -17,6 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 package com.delcyon.capo.server;
 
 import java.io.BufferedInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
@@ -115,13 +116,13 @@ public class CapoServer extends CapoApplication
 		THREAD_IDLE_TIME,
 		@PreferenceInfo(arguments={"ms"}, defaultValue="0", description="The number of ms to keep an socket alive", longOption="SOCKET_IDLE_TIME", option="SOCKET_IDLE_TIME")
         SOCKET_IDLE_TIME,
-		@PreferenceInfo(arguments={"int"}, defaultValue="30", description="The number of concurrent connection to allow", longOption="MAX_THREADPOOL_SIZE", option="MAX_THREADPOOL_SIZE")
+		@PreferenceInfo(arguments={"int"}, defaultValue="300", description="The number of concurrent connection to allow (each client standing by holds one)", longOption="MAX_THREADPOOL_SIZE", option="MAX_THREADPOOL_SIZE")
 		MAX_THREADPOOL_SIZE,
 		@PreferenceInfo(arguments={"int"}, defaultValue="10", description="The number of server threads to start with", longOption="START_THREADPOOL_SIZE", option="START_THREADPOOL_SIZE")
 		START_THREADPOOL_SIZE,
 		@PreferenceInfo(arguments={"string"}, defaultValue="capo.server.0", description="ID that this server will use when communicating with clients", longOption="SERVER_ID", option="SERVER_ID")
 		SERVER_ID,
-		@PreferenceInfo(arguments={"int"}, defaultValue="1024", description="Encryption key size", longOption="KEY_SIZE", option="KEY_SIZE")
+		@PreferenceInfo(arguments={"int"}, defaultValue="2048", description="Encryption key size", longOption="KEY_SIZE", option="KEY_SIZE")
 		KEY_SIZE,
 		@PreferenceInfo(arguments={"months"}, defaultValue="36", description="Number of Months before key expires", longOption="KEY_MONTHS_VALID", option="KEY_MONTHS_VALID")
 		KEY_MONTHS_VALID,
@@ -175,6 +176,11 @@ public class CapoServer extends CapoApplication
 	
 	private static final String BC = org.bouncycastle.jce.provider.BouncyCastleProvider.PROVIDER_NAME;
 	private static final String APPLICATION_DIRECTORY_NAME = "server";
+	private static final String AUTH_PREFIX = "AUTH:";
+	/** what CapoConnection sends: AUTH:CID=client id:SIG=hex signature: */
+	private static final String COMPLETE_AUTH_MESSAGE = "AUTH:CID=[^:]+:SIG=[A-F0-9]+:";
+	/** ms to wait for a client's AUTH line before giving up on the connection */
+	private static final int AUTH_READ_TIMEOUT = 10000;
 	
 	private ServerSocket serverSocket;
 	private boolean attemptSSL = true;
@@ -189,7 +195,35 @@ public class CapoServer extends CapoApplication
     //private SecureSocketListener secureSocketListener;
     //private SocketListener socketListener;
 	private CapoJettyServer capoJettyServer;
+	private final OnDemandService onDemandService = new OnDemandService();
+	private final ReleaseService releaseService = new ReleaseService();
+	private final com.delcyon.capo.integrity.IntegrityPolicyService integrityPolicyService = new com.delcyon.capo.integrity.IntegrityPolicyService(releaseService);
+	private final com.delcyon.capo.integrity.IntegrityService integrityService = new com.delcyon.capo.integrity.IntegrityService(integrityPolicyService, onDemandService);
 	private CapoJcrServer capoJcrServer;
+
+	/** file integrity policies: bases, tags' and clients' modifications, and each client's effective policy */
+	public com.delcyon.capo.integrity.IntegrityPolicyService getIntegrityPolicyService()
+	{
+		return integrityPolicyService;
+	}
+
+	/** clients' file integrity: tracking, scans, baselines and changes */
+	public com.delcyon.capo.integrity.IntegrityService getIntegrityService()
+	{
+		return integrityService;
+	}
+
+	/** client releases, tags and which client runs which */
+	public ReleaseService getReleaseService()
+	{
+		return releaseService;
+	}
+
+	/** asks clients for things now, while they stand by between check-ins */
+	public OnDemandService getOnDemandService()
+	{
+		return onDemandService;
+	}
 
 	public static final PrintStream sysout = System.out;
     public static final PrintStream syserr = System.err;
@@ -283,6 +317,12 @@ public class CapoServer extends CapoApplication
         }
 		
 		getDataManager().init(false);
+		if(getConfiguration().getBooleanValue(Preferences.DISABLE_REPO) != true)
+		{
+		    releaseService.ensureReleasesNode();
+		    integrityPolicyService.ensureIntegrityNode();
+		    integrityService.start();
+		}
 		//change over to using the repo by default once were up and running
 		//getDataManager().setDefaultResourceTypeScheme("repo");
 		
@@ -382,7 +422,7 @@ public class CapoServer extends CapoApplication
 		setApplicationState(ApplicationState.STOPPING);
 		if (serverSocket != null)
         {
-            logger.log(Level.INFO, "Closing Socket");
+            logger.log(Level.FINE, "Closing Socket");
             serverSocket.close();
         }
 		
@@ -461,7 +501,8 @@ public class CapoServer extends CapoApplication
 
 	private SSLSocketFactory getLocalSslSocketFactory() throws Exception
 	{
-	    SSLContext sslContext = SSLContext.getInstance("SSL");
+	    //TLS 1.2: a client proves who it is by signing the SSL session id, which under TLS 1.3 isn't the same on both ends
+	    SSLContext sslContext = SSLContext.getInstance("TLSv1.2");
         sslContext.init(keyManagerFactory.getKeyManagers(), trustManagerFactory.getTrustManagers(), new java.security.SecureRandom());
         return sslContext.getSocketFactory();
 	}
@@ -488,12 +529,15 @@ public class CapoServer extends CapoApplication
 	                    socket.setSoTimeout(getConfiguration().getIntValue(Preferences.SOCKET_IDLE_TIME));
 	                } catch (SocketException socketException)
 	                {
-	                    if (getApplicationState().ordinal() > ApplicationState.READY.ordinal() && serverSocket.isClosed())
+	                    if (serverSocket.isClosed())
 	                    {
 	                        logger.log(Level.INFO, "Shutting down server");
 	                        //isReady = false;
 	                        return;
 	                    }
+	                    //a failed accept isn't a connection; wait for the next one
+	                    logger.log(Level.WARNING, "Couldn't accept a connection: "+socketException);
+	                    continue;
 	                }
 	                logger.log(Level.FINE, "got connection: "+socket);
 	                socket = new BufferedSocket(socket);
@@ -544,14 +588,14 @@ public class CapoServer extends CapoApplication
 	                    SSLSocket sslSocket = (SSLSocket) socket;
 	                    sslSocket.setUseClientMode(false);
 	                    //sslSocket.setReuseAddress(false); it's too late for this here, just left as a note
-	                    sslSocket.setSendBufferSize((CapoApplication.getConfiguration().getIntValue(PREFERENCE.BUFFER_SIZE)*2)+728);
+	                    //no fixed send buffer: the old one (twice BUFFER_SIZE, about 9 KB) held a file copy to a client to ~40 KB/s
 	                    //we effectively have a brand new socket, so we have to wrap it as well, so we can reset of checking it's content
 	                    socket = new BufferedSocket(socket);
 	                    inputStream = (BufferedInputStream) socket.getInputStream();
 	                    inputStream.mark(getConfiguration().getIntValue(PREFERENCE.BUFFER_SIZE));
 	                    try
 	                    {
-	                        inputStream.read(buffer);
+	                        readFirstSslMessage(socket, inputStream, buffer);
 	                    }
 	                    catch (SSLException sslException)
 	                    {
@@ -720,6 +764,22 @@ public class CapoServer extends CapoApplication
 	                socket.close();
 	                socketTimeoutException.printStackTrace();
 	            }
+	            catch (IOException ioException)
+	            {
+	                //one client's broken connection (a dropped handshake, a reset) must not stop the server accepting everyone else's
+	                CapoApplication.logger.log(Level.WARNING, "Dropping connection from "+(socket == null ? null : socket.getRemoteSocketAddress())+": "+ioException);
+	                if (socket != null)
+	                {
+	                    try
+	                    {
+	                        socket.close();
+	                    }
+	                    catch (IOException closeException)
+	                    {
+	                        //already gone
+	                    }
+	                }
+	            }
 	        }
 	    }
 	    catch (Exception exception)
@@ -727,6 +787,45 @@ public class CapoServer extends CapoApplication
 	        CapoApplication.logger.log(Level.SEVERE, "Exiting due to uncaught exception.",exception);
 	    }
 
+	}
+
+	/**
+	 * Reads the first thing a client sends on a new SSL connection into the (cleared) buffer. A client with a key sends its
+	 * whole AUTH line and waits for an answer before sending anything else, but one read() can return only part of it
+	 * (TLS records get split), and a partial line looked like an unknown stream: the client then waited for an answer
+	 * that never came. So keep reading until the AUTH line is complete, or it's clearly not one.
+	 */
+	private void readFirstSslMessage(Socket socket, InputStream inputStream, byte[] buffer) throws IOException
+	{
+		Arrays.fill(buffer, (byte)0);
+		int initialSocketTimeout = socket.getSoTimeout();
+		socket.setSoTimeout(AUTH_READ_TIMEOUT);
+		try
+		{
+			int length = 0;
+			while (length < buffer.length)
+			{
+				int count = inputStream.read(buffer, length, buffer.length - length);
+				if (count < 0)
+				{
+					break;
+				}
+				length += count;
+				String message = new String(buffer, 0, length);
+				if (message.startsWith(AUTH_PREFIX) == false && AUTH_PREFIX.startsWith(message) == false)
+				{
+					break; //not an AUTH message
+				}
+				if (message.matches(COMPLETE_AUTH_MESSAGE))
+				{
+					break;
+				}
+			}
+		}
+		finally
+		{
+			socket.setSoTimeout(initialSocketTimeout);
+		}
 	}
 
 	private void writeOKMessage(InputStream inputStream,Socket socket, String message,byte[] buffer) throws Exception

@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.ConnectException;
+import java.net.NoRouteToHostException;
 import java.net.Socket;
 import java.security.PrivateKey;
 import java.security.Signature;
@@ -73,7 +74,7 @@ public class CapoConnection implements StreamEventListener
 	public CapoConnection() throws Exception
 	{
 	    serverAddress = CapoApplication.getConfiguration().getValue(PREFERENCE.SERVER_LIST).split(",")[0];
-        port = CapoApplication.getConfiguration().getIntValue(PREFERENCE.PORT);        
+        port = CapoApplication.getConfiguration().getIntValue(PREFERENCE.SERVER_PORT);        
 		open();					
 	}
 	
@@ -108,9 +109,8 @@ public class CapoConnection implements StreamEventListener
 					if (CapoApplication.getSslSocketFactory() != null)
 					{
 						CapoClient.logger.log(Level.FINE, "Opening Secure Socket to "+serverAddress+":"+port);
-						this.socket = CapoApplication.getSslSocketFactory().createSocket(serverAddress, port);			        
-						this.socket.setSendBufferSize(CapoApplication.getConfiguration().getIntValue(PREFERENCE.BUFFER_SIZE)+728);
-						this.socket.setReceiveBufferSize(CapoApplication.getConfiguration().getIntValue(PREFERENCE.BUFFER_SIZE)+728);
+						//the OS sizes the socket's buffers: fixed ones of BUFFER_SIZE (about 5 KB) held file copies to ~40 KB/s
+						this.socket = CapoApplication.getSslSocketFactory().createSocket(serverAddress, port);
 					}
 					else
 					{
@@ -118,7 +118,7 @@ public class CapoConnection implements StreamEventListener
 						this.socket = new Socket(serverAddress, port);    
 					}
 				} 
-				catch (ConnectException connectException)
+				catch (ConnectException | NoRouteToHostException connectException) //refused, or no way there (a firewall): try again
 				{
 					if(CapoApplication.getApplication().getApplicationState().ordinal() >= ApplicationState.STOPPING.ordinal())
 					{
@@ -185,7 +185,7 @@ public class CapoConnection implements StreamEventListener
 			}
 			break;
 		}
-		CapoApplication.logger.log(Level.INFO, "Opened Socket: "+socket);
+		CapoApplication.logger.log(Level.FINE, "Opened Socket: "+socket);
 		return socket;
 	}
 	
@@ -215,7 +215,7 @@ public class CapoConnection implements StreamEventListener
 		            exception.setStackTrace(callerStackTraceElements);
 		            exception.printStackTrace();
 		        }
-			    CapoApplication.logger.log(Level.INFO, "Closing Socket: "+socket);
+			    CapoApplication.logger.log(Level.FINE, "Closing Socket: "+socket);
 				socket.close();
 //				if (socket instanceof SSLSocket)
 //				{
@@ -263,6 +263,12 @@ public class CapoConnection implements StreamEventListener
 		return this.outputStream;
 	}
 
+
+	/** ms a read waits for the server before failing; 0 waits for good */
+	public void setReadTimeout(int milliseconds) throws java.net.SocketException
+	{
+		socket.setSoTimeout(milliseconds);
+	}
 
 	public BufferedInputStream getInputStream()
 	{

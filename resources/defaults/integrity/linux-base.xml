@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    The integrity policy every Linux client starts from (after Tripwire's sample policy and Wazuh's syscheck defaults).
+    Tags and clients change it with modifications rather than copies: add a start point, stop a churning directory,
+    make a file Dynamic or Growing, auto-approve a path. Severity: 0 to 10000.
+-->
+<policy name="linux-base" description="Linux servers: system binaries and libraries, configuration, boot, root's and services' files">
+
+    <!-- what's compared between two versions of a file -->
+    <criteria name="ReadOnly" attributes="type mode owner group size mtime inode links target sha256"/>
+    <criteria name="Content" attributes="type mode owner group size target sha256"/>
+    <criteria name="Dynamic" attributes="type mode owner group target"/>
+    <criteria name="Growing" attributes="type mode owner group size inode" growing="true"/>
+    <criteria name="Existence" attributes="type"/>
+
+    <!-- listed and compared by their other attributes, but never read or hashed -->
+    <secret path="/etc/shadow"/>
+    <secret path="/etc/shadow-"/>
+    <secret path="/etc/gshadow"/>
+    <secret path="/etc/gshadow-"/>
+    <secret path="/etc/ssh/ssh_host_*_key"/>
+    <secret path="**/*.key"/>
+    <secret path="**/*.keystore"/>
+    <secret path="**/*.jks"/>
+    <secret path="**/*.p12"/>
+    <secret path="/root/.ssh/**"/>
+    <secret path="/home/*/.ssh/**"/>
+    <secret path="/root/.pgpass"/>
+    <secret path="/home/*/.pgpass"/>
+
+    <!-- never watched anywhere: editors' and package managers' leftovers -->
+    <exclude glob="*.swp"/>
+    <exclude glob="*~"/>
+    <exclude glob="*.tmp"/>
+    <!-- Java's preferences bookkeeping: touched whenever any Java program (capo included) reads its preferences -->
+    <exclude glob=".systemRootModFile"/>
+    <exclude glob=".system.lock"/>
+    <exclude glob=".userRootModFile"/>
+    <exclude glob=".user.lock"/>
+
+    <ruleGroup name="system binaries" severity="10000">
+        <rule start="/usr/bin" criteria="ReadOnly"/>
+        <rule start="/usr/sbin" criteria="ReadOnly"/>
+        <rule start="/usr/libexec" criteria="ReadOnly"/>
+        <rule start="/usr/lib" criteria="ReadOnly">
+            <stop path="/usr/lib/locale"/>
+            <exclude glob="*.pyc"/>
+        </rule>
+        <rule start="/usr/lib64" criteria="ReadOnly">
+            <exclude glob="*.pyc"/>
+        </rule>
+        <rule start="/usr/local" criteria="ReadOnly" archive="text"/>
+    </ruleGroup>
+
+    <ruleGroup name="boot" severity="10000">
+        <rule start="/boot" criteria="ReadOnly">
+            <override path="/boot/grub2/grubenv" criteria="Dynamic"/>
+            <override path="/boot/loader/entries" criteria="Content"/>
+        </rule>
+    </ruleGroup>
+
+    <ruleGroup name="configuration" severity="8000">
+        <rule start="/etc" criteria="Content" archive="text">
+            <stop path="/etc/mtab"/>
+            <stop path="/etc/pki/ca-trust/extracted"/>
+            <exclude glob="*.rpmnew"/>
+            <exclude glob="*.rpmsave"/>
+            <exclude glob="*.dpkg-old"/>
+            <exclude glob="*.dpkg-dist"/>
+            <override path="/etc/adjtime" criteria="Dynamic" severity="100" autoApprove="true"/>
+            <override path="/etc/resolv.conf" severity="2000"/>
+            <override path="/etc/ld.so.cache" criteria="Dynamic" severity="100" autoApprove="true"/>
+            <override path="/etc/prelink.cache" criteria="Dynamic" severity="100" autoApprove="true"/>
+            <override path="/etc/aliases.db" criteria="Dynamic" severity="100" autoApprove="true"/>
+            <override path="/etc/udev/hwdb.bin" criteria="Dynamic" severity="100" autoApprove="true"/>
+            <override path="/etc/selinux/targeted/policy" criteria="Dynamic" severity="2000"/>
+            <override path="/etc/lvm/archive" criteria="Dynamic" severity="500"/>
+            <override path="/etc/lvm/backup" criteria="Dynamic" severity="500"/>
+            <override path="/etc/lvm/cache" criteria="Dynamic" severity="500"/>
+        </rule>
+    </ruleGroup>
+
+    <ruleGroup name="scheduled jobs and services" severity="8000">
+        <rule start="/var/spool/cron" criteria="Content" archive="text"/>
+        <rule start="/opt" criteria="Content" archive="text">
+            <exclude glob="*.log"/>
+            <exclude glob="*.pid"/>
+            <exclude glob="*.lck"/>
+            <exclude glob="*.lock"/>
+            <exclude glob="logs"/>
+            <exclude glob="log"/>
+            <exclude glob="tmp"/>
+            <exclude glob="cache"/>
+        </rule>
+        <rule start="/srv" criteria="Content" archive="text">
+            <exclude glob="*.log"/>
+            <exclude glob="*.pid"/>
+        </rule>
+    </ruleGroup>
+
+    <ruleGroup name="accounts" severity="6000">
+        <rule start="/root" criteria="Content" archive="text">
+            <stop path="/root/.cache"/>
+            <stop path="/root/.local/share"/>
+            <stop path="/root/.java"/>
+            <stop path="/root/.m2"/>
+            <stop path="/root/.npm"/>
+            <override path="/root/.bash_history" criteria="Growing" severity="100" autoApprove="true" archive="none"/>
+            <override path="/root/.lesshst" criteria="Dynamic" severity="0" autoApprove="true"/>
+            <override path="/root/.viminfo" criteria="Dynamic" severity="0" autoApprove="true"/>
+        </rule>
+        <!-- who has a home, and their shell setup; what's in their homes is their business -->
+        <rule start="/home" criteria="Existence" recurse="1">
+            <override path="/home" criteria="Content"/>
+        </rule>
+    </ruleGroup>
+
+    <ruleGroup name="logs" severity="300">
+        <!-- logs may grow; one that shrinks or is replaced outside rotation shows up -->
+        <rule start="/var/log" criteria="Growing" autoApprove="true">
+            <exclude glob="*.gz"/>
+            <exclude glob="*-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]"/>
+            <exclude glob="*.[0-9]"/>
+            <stop path="/var/log/journal"/>
+            <stop path="/var/log/sa"/>
+        </rule>
+    </ruleGroup>
+</policy>

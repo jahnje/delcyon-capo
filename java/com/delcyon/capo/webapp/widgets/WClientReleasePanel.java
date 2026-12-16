@@ -1,0 +1,141 @@
+package com.delcyon.capo.webapp.widgets;
+
+import java.text.SimpleDateFormat;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.List;
+import java.util.logging.Level;
+
+import org.w3c.dom.Element;
+
+import com.delcyon.capo.CapoApplication;
+import com.delcyon.capo.server.CapoServer;
+import com.delcyon.capo.server.ReleaseService;
+import com.delcyon.capo.server.ReleaseService.Resolution;
+
+import eu.webtoolkit.jwt.Side;
+import eu.webtoolkit.jwt.TextFormat;
+import eu.webtoolkit.jwt.WComboBox;
+import eu.webtoolkit.jwt.WContainerWidget;
+import eu.webtoolkit.jwt.WLineEdit;
+import eu.webtoolkit.jwt.WPushButton;
+import eu.webtoolkit.jwt.WTable;
+import eu.webtoolkit.jwt.WText;
+
+/**
+ * One client's release, on its node: its tags and pin (editable), the release it should run and why, the one it's
+ * running, and its last update.
+ */
+public class WClientReleasePanel extends WContainerWidget
+{
+    private static final String NONE = "(none)";
+
+    private String clientID;
+    private final WText message = new WText();
+    private final WTable statusTable = new WTable();
+    private final WLineEdit tags = new WLineEdit();
+    private final WComboBox pinned = new WComboBox();
+
+    public WClientReleasePanel()
+    {
+        setMargin(10);
+        message.setInline(false);
+        message.setAttributeValue("style", "font-weight: bold; margin-bottom: 10px;");
+        addWidget(message);
+        statusTable.addStyleClass("table table-condensed");
+        addWidget(statusTable);
+        WContainerWidget tagBar = new WContainerWidget();
+        tagBar.addWidget(new WText("Tags (comma separated): "));
+        tags.setWidth(new eu.webtoolkit.jwt.WLength(300));
+        tagBar.addWidget(tags);
+        addWidget(tagBar);
+        WContainerWidget pinBar = new WContainerWidget();
+        pinBar.setMargin(5, Side.Top);
+        pinBar.addWidget(new WText("Pinned to release (beats its tags and the default): "));
+        pinBar.addWidget(pinned);
+        addWidget(pinBar);
+        WPushButton save = new WPushButton("Save");
+        save.setMargin(5, Side.Top);
+        save.clicked().addListener(this, this::save);
+        addWidget(save);
+    }
+
+    public void setClient(String clientID)
+    {
+        if (clientID.equals(this.clientID) == false)
+        {
+            message.setText("");
+        }
+        this.clientID = clientID;
+    }
+
+    private ReleaseService releaseService()
+    {
+        return ((CapoServer) CapoApplication.getApplication()).getReleaseService();
+    }
+
+    public void load()
+    {
+        try
+        {
+            ReleaseService releaseService = releaseService();
+            Resolution resolution = releaseService.resolve(clientID);
+            Element update = releaseService.getLastUpdate(clientID);
+            statusTable.clear();
+            row(0, "Should run", resolution.toString());
+            row(1, "Running", update == null ? "(hasn't checked its release yet)" : update.getAttribute("running").isEmpty() ? "(none - not started from a release)" : update.getAttribute("running"));
+            row(2, "Capo build", update == null ? "" : update.getAttribute("capoVersion"));
+            row(3, "Last update", update == null ? "" : when(update.getAttribute("time")) + " - " + update.getAttribute("result"));
+            tags.setText(String.join(", ", releaseService.getTags(clientID)));
+            List<String> releases = releaseService.listReleases();
+            pinned.clear();
+            pinned.addItem(NONE);
+            for (String release : releases)
+            {
+                pinned.addItem(release);
+            }
+            String pin = releaseService.getPinnedRelease(clientID);
+            pinned.setCurrentIndex(pin.isEmpty() ? 0 : Math.max(0, releases.indexOf(pin) + 1));
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.WARNING, "Couldn't load the release of " + clientID, exception);
+            message.setText("Couldn't load: " + exception.getMessage());
+        }
+    }
+
+    private void save()
+    {
+        try
+        {
+            String pin = pinned.getCurrentText().toString();
+            releaseService().setClientRelease(clientID, Arrays.asList(tags.getText().split(",")), NONE.equals(pin) ? "" : pin);
+            message.setText("Saved. " + clientID + " picks it up at its next check-in.");
+        }
+        catch (Exception exception)
+        {
+            message.setText("Couldn't save: " + exception.getMessage());
+        }
+        load();
+    }
+
+    private void row(int row, String label, String value)
+    {
+        WText labelText = new WText(label, TextFormat.Plain);
+        labelText.setAttributeValue("style", "font-weight: bold;");
+        statusTable.getElementAt(row, 0).addWidget(labelText);
+        statusTable.getElementAt(row, 1).addWidget(new WText(value == null ? "" : value, TextFormat.Plain));
+    }
+
+    private String when(String milliseconds)
+    {
+        try
+        {
+            return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date(Long.parseLong(milliseconds)));
+        }
+        catch (NumberFormatException numberFormatException)
+        {
+            return "";
+        }
+    }
+}

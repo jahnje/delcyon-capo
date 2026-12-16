@@ -1,0 +1,405 @@
+package com.delcyon.capo.server;
+
+import java.io.File;
+import java.net.URI;
+import java.nio.file.Files;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.logging.Level;
+
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+
+import com.delcyon.capo.CapoApplication;
+import com.delcyon.capo.Configuration.PREFERENCE;
+import com.delcyon.capo.resourcemanager.ResourceDescriptor;
+import com.delcyon.capo.resourcemanager.types.ContentMetaData;
+
+/**
+ * Client releases, and which client runs which. A release is a named set of client jars with a manifest (each jar's
+ * size and MD5), kept in the repository: /releases/&lt;version&gt;/lib/*.jar and /releases/&lt;version&gt;/manifest.xml.
+ * Which release a client should run: its pin if it has one, else the release assigned to its tags, else the default
+ * (/releases/assignments.xml); tags pointing at different releases are a conflict, and the client is left as it is.
+ * A client's tags and pin are in clients/&lt;client&gt;/release.xml, its last update in clients/&lt;client&gt;/update.xml.
+ */
+public class ReleaseService implements RepositoryDocuments
+{
+    public static final String RELEASES = "repo:/releases";
+    public static final String MANIFEST = "manifest.xml";
+    public static final String ASSIGNMENTS = "assignments.xml";
+    public static final String CLIENT_RELEASE = "release.xml";
+    public static final String CLIENT_UPDATE = "update.xml";
+    private static final String NAME_PATTERN = "[A-Za-z0-9._-]+";
+
+    /** which release a client should run, and why */
+    public static class Resolution
+    {
+        /** the release, or null for none (nothing assigned, or a conflict) */
+        public final String release;
+        /** "pinned", "tag beta", "default", "nothing assigned" or a conflict's description */
+        public final String reason;
+        public final boolean conflict;
+
+        public Resolution(String release, String reason, boolean conflict)
+        {
+            this.release = release;
+            this.reason = reason;
+            this.conflict = conflict;
+        }
+
+        @Override
+        public String toString()
+        {
+            return (release == null ? "no release" : release) + " (" + reason + ")";
+        }
+    }
+
+    /** makes /releases if it isn't there, so it shows in the repository from the start */
+    public void ensureReleasesNode() throws Exception
+    {
+        node(RELEASES);
+    }
+
+    // ===================================== releases =====================================
+
+    /**
+     * Publishes this server's own build - the jars in its lib directory, capo.jar among them - as a release. A
+     * release's name can't be reused.
+     */
+    public void publish(String version) throws Exception
+    {
+        if (version == null || version.matches(NAME_PATTERN) == false)
+        {
+            throw new IllegalArgumentException("A release name is letters, digits, '.', '-' and '_': " + version);
+        }
+        if (listReleases().contains(version))
+        {
+            throw new IllegalArgumentException("There's already a release " + version);
+        }
+        File libDirectory = buildLibDirectory();
+        File[] jars = libDirectory.listFiles((directory, name) -> name.endsWith(".jar"));
+        if (jars == null || jars.length == 0)
+        {
+            throw new IllegalStateException("No jars in " + libDirectory);
+        }
+        Arrays.sort(jars);
+        ResourceDescriptor lib = node(RELEASES + "/" + version + "/lib");
+        Document manifest = CapoApplication.getDocumentBuilder().newDocument();
+        Element releaseElement = manifest.createElement("release");
+        releaseElement.setAttribute("version", version);
+        releaseElement.setAttribute("published", System.currentTimeMillis() + "");
+        releaseElement.setAttribute("capoVersion", CapoApplication.getApplication().getVersion());
+        releaseElement.setAttribute("from", libDirectory.getAbsolutePath());
+        manifest.appendChild(releaseElement);
+        for (File jar : jars)
+        {
+            byte[] content = Files.readAllBytes(jar.toPath());
+            ResourceDescriptor stored = child(lib, jar.getName());
+            stored.writeBlock(null, content);
+            Element fileElement = manifest.createElement("file");
+            fileElement.setAttribute("name", jar.getName());
+            fileElement.setAttribute("size", content.length + "");
+            fileElement.setAttribute("md5", md5(content));
+            releaseElement.appendChild(fileElement);
+        }
+        writeDocument(RELEASES + "/" + version + "/" + MANIFEST, manifest);
+        CapoApplication.logger.log(Level.INFO, "Published release " + version + ": " + jars.length + " jars from " + libDirectory);
+    }
+
+    /** the jars a release is made from: this server's lib directory, next to (or holding) its capo jar */
+    private File buildLibDirectory() throws Exception
+    {
+        List<File> candidates = new ArrayList<File>();
+        File codeSource = new File(CapoApplication.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        File directory = codeSource.isFile() ? codeSource.getParentFile() : codeSource;
+        if (directory.getName().equals("lib"))
+        {
+            candidates.add(directory);
+        }
+        candidates.add(new File(directory, "lib"));
+        candidates.add(new File(new URI(CapoApplication.getDataManager().getResourceDirectory(PREFERENCE.CAPO_DIR.toString()).getResourceURI().getBaseURI()).getPath(), "lib"));
+        for (File candidate : candidates)
+        {
+            File[] jars = candidate.listFiles((parent, name) -> name.endsWith(".jar"));
+            if (jars != null && jars.length > 0 && new File(candidate, "capo.jar").isFile())
+            {
+                return candidate;
+            }
+        }
+        throw new IllegalStateException("Couldn't find this server's lib directory with capo.jar in it; looked in " + candidates);
+    }
+
+    /** the published releases, by name */
+    public List<String> listReleases() throws Exception
+    {
+        List<String> releases = new ArrayList<String>();
+        for (ContentMetaData child : node(RELEASES).getResourceMetaData(null).getContainedResources())
+        {
+            String name = lastSegment(child.getResourceURI().getResourceURIString());
+            if (exists(RELEASES + "/" + name + "/" + MANIFEST))
+            {
+                releases.add(name);
+            }
+        }
+        Collections.sort(releases);
+        return releases;
+    }
+
+    /** a release's manifest: &lt;release version published capoVersion&gt;&lt;file name size md5/&gt;...&lt;/release&gt; */
+    public Element getManifest(String version) throws Exception
+    {
+        Document document = readDocument(RELEASES + "/" + version + "/" + MANIFEST);
+        if (document == null)
+        {
+            throw new IllegalArgumentException("There's no release " + version);
+        }
+        return document.getDocumentElement();
+    }
+
+    /** one of a release's jars, by its name in the manifest */
+    public byte[] readFile(String version, String name) throws Exception
+    {
+        if (version == null || version.matches(NAME_PATTERN) == false || name == null || name.matches(NAME_PATTERN) == false || getFiles(version).containsKey(name) == false)
+        {
+            throw new IllegalArgumentException("Release " + version + " has no file " + name);
+        }
+        ResourceDescriptor file = CapoApplication.getDataManager().getResourceDescriptor(null, RELEASES + "/" + version + "/lib/" + name);
+        byte[] content = file.readBlock(null);
+        file.close(null);
+        return content;
+    }
+
+    /** file name -> MD5, from a release's manifest */
+    public Map<String, String> getFiles(String version) throws Exception
+    {
+        Map<String, String> files = new LinkedHashMap<String, String>();
+        NodeList fileElements = getManifest(version).getElementsByTagName("file");
+        for (int index = 0; index < fileElements.getLength(); index++)
+        {
+            Element file = (Element) fileElements.item(index);
+            files.put(file.getAttribute("name"), file.getAttribute("md5"));
+        }
+        return files;
+    }
+
+    // ===================================== assignments =====================================
+
+    public String getDefaultRelease() throws Exception
+    {
+        Document assignments = readDocument(RELEASES + "/" + ASSIGNMENTS);
+        return assignments == null ? "" : assignments.getDocumentElement().getAttribute("default");
+    }
+
+    /** tag -> release */
+    public Map<String, String> getTagReleases() throws Exception
+    {
+        Map<String, String> tagReleases = new TreeMap<String, String>();
+        Document assignments = readDocument(RELEASES + "/" + ASSIGNMENTS);
+        if (assignments != null)
+        {
+            NodeList tagElements = assignments.getDocumentElement().getElementsByTagName("tag");
+            for (int index = 0; index < tagElements.getLength(); index++)
+            {
+                Element tag = (Element) tagElements.item(index);
+                tagReleases.put(tag.getAttribute("name"), tag.getAttribute("release"));
+            }
+        }
+        return tagReleases;
+    }
+
+    /** the default release ("" for none) and tag -> release; releases that don't exist are refused */
+    public void setAssignments(String defaultRelease, Map<String, String> tagReleases) throws Exception
+    {
+        List<String> releases = listReleases();
+        if (defaultRelease != null && defaultRelease.isEmpty() == false && releases.contains(defaultRelease) == false)
+        {
+            throw new IllegalArgumentException("There's no release " + defaultRelease);
+        }
+        Document document = CapoApplication.getDocumentBuilder().newDocument();
+        Element assignments = document.createElement("assignments");
+        assignments.setAttribute("default", defaultRelease == null ? "" : defaultRelease);
+        document.appendChild(assignments);
+        for (Map.Entry<String, String> tagRelease : new TreeMap<String, String>(tagReleases).entrySet())
+        {
+            if (tagRelease.getKey().matches(NAME_PATTERN) == false)
+            {
+                throw new IllegalArgumentException("A tag is letters, digits, '.', '-' and '_': " + tagRelease.getKey());
+            }
+            if (releases.contains(tagRelease.getValue()) == false)
+            {
+                throw new IllegalArgumentException("There's no release " + tagRelease.getValue());
+            }
+            Element tag = document.createElement("tag");
+            tag.setAttribute("name", tagRelease.getKey());
+            tag.setAttribute("release", tagRelease.getValue());
+            assignments.appendChild(tag);
+        }
+        writeDocument(RELEASES + "/" + ASSIGNMENTS, document);
+    }
+
+    // ===================================== clients =====================================
+
+    /** the clients the server knows, by id */
+    public List<String> listClients() throws Exception
+    {
+        List<String> clients = new ArrayList<String>();
+        for (ContentMetaData child : node("repo:/clients").getResourceMetaData(null).getContainedResources())
+        {
+            String name = lastSegment(child.getResourceURI().getResourceURIString());
+            if (name.startsWith("by-") == false)
+            {
+                clients.add(name);
+            }
+        }
+        Collections.sort(clients);
+        return clients;
+    }
+
+    public List<String> getTags(String clientID) throws Exception
+    {
+        Document settings = readDocument(clientNode(clientID) + "/" + CLIENT_RELEASE);
+        List<String> tags = new ArrayList<String>();
+        if (settings != null)
+        {
+            for (String tag : settings.getDocumentElement().getAttribute("tags").split(","))
+            {
+                if (tag.trim().isEmpty() == false)
+                {
+                    tags.add(tag.trim());
+                }
+            }
+        }
+        return tags;
+    }
+
+    /** "" when the client isn't pinned */
+    public String getPinnedRelease(String clientID) throws Exception
+    {
+        Document settings = readDocument(clientNode(clientID) + "/" + CLIENT_RELEASE);
+        return settings == null ? "" : settings.getDocumentElement().getAttribute("pinned");
+    }
+
+    /** a client's tags and pin ("" for none) */
+    public void setClientRelease(String clientID, List<String> tags, String pinnedRelease) throws Exception
+    {
+        TreeSet<String> cleanTags = new TreeSet<String>();
+        for (String tag : tags)
+        {
+            if (tag.trim().isEmpty() == false)
+            {
+                if (tag.trim().matches(NAME_PATTERN) == false)
+                {
+                    throw new IllegalArgumentException("A tag is letters, digits, '.', '-' and '_': " + tag.trim());
+                }
+                cleanTags.add(tag.trim());
+            }
+        }
+        if (pinnedRelease != null && pinnedRelease.isEmpty() == false && listReleases().contains(pinnedRelease) == false)
+        {
+            throw new IllegalArgumentException("There's no release " + pinnedRelease);
+        }
+        Document document = CapoApplication.getDocumentBuilder().newDocument();
+        Element client = document.createElement("client");
+        client.setAttribute("tags", String.join(",", cleanTags));
+        client.setAttribute("pinned", pinnedRelease == null ? "" : pinnedRelease);
+        document.appendChild(client);
+        writeDocument(clientNode(clientID) + "/" + CLIENT_RELEASE, document);
+    }
+
+    /** every tag any client has, and every tag with a release */
+    public TreeSet<String> listTags() throws Exception
+    {
+        TreeSet<String> tags = new TreeSet<String>(getTagReleases().keySet());
+        for (String clientID : listClients())
+        {
+            tags.addAll(getTags(clientID));
+        }
+        return tags;
+    }
+
+    /** which release a client should run, and why */
+    public Resolution resolve(String clientID) throws Exception
+    {
+        return resolve(getTags(clientID), getPinnedRelease(clientID), getDefaultRelease(), getTagReleases());
+    }
+
+    /** the rule: a pin, else the release its tags are assigned (all the same one), else the default */
+    public Resolution resolve(List<String> tags, String pinnedRelease, String defaultRelease, Map<String, String> tagReleases)
+    {
+        if (pinnedRelease != null && pinnedRelease.isEmpty() == false)
+        {
+            return new Resolution(pinnedRelease, "pinned", false);
+        }
+        Map<String, String> releaseByTag = new TreeMap<String, String>();
+        for (String tag : tags)
+        {
+            if (tagReleases.containsKey(tag))
+            {
+                releaseByTag.put(tag, tagReleases.get(tag));
+            }
+        }
+        if (new TreeSet<String>(releaseByTag.values()).size() > 1)
+        {
+            return new Resolution(null, "conflict: tags " + releaseByTag + " point at different releases", true);
+        }
+        if (releaseByTag.isEmpty() == false)
+        {
+            Map.Entry<String, String> first = releaseByTag.entrySet().iterator().next();
+            return new Resolution(first.getValue(), "tag " + String.join(", ", releaseByTag.keySet()), false);
+        }
+        if (defaultRelease != null && defaultRelease.isEmpty() == false)
+        {
+            return new Resolution(defaultRelease, "default", false);
+        }
+        return new Resolution(null, "nothing assigned", false);
+    }
+
+    // ===================================== update results =====================================
+
+    /** what happened the last time a client checked its release */
+    public void recordUpdate(String clientID, String running, String capoVersion, Resolution resolution, String result) throws Exception
+    {
+        Document document = CapoApplication.getDocumentBuilder().newDocument();
+        Element update = document.createElement("update");
+        update.setAttribute("time", System.currentTimeMillis() + "");
+        update.setAttribute("running", running == null ? "" : running);
+        update.setAttribute("capoVersion", capoVersion == null ? "" : capoVersion);
+        update.setAttribute("target", resolution.release == null ? "" : resolution.release);
+        update.setAttribute("reason", resolution.reason);
+        update.setAttribute("result", result);
+        document.appendChild(update);
+        writeDocument(clientNode(clientID) + "/" + CLIENT_UPDATE, document);
+    }
+
+    /** the client's last update record, or null if it hasn't had one */
+    public Element getLastUpdate(String clientID) throws Exception
+    {
+        Document document = readDocument(clientNode(clientID) + "/" + CLIENT_UPDATE);
+        return document == null ? null : document.getDocumentElement();
+    }
+
+    // ===================================== repository =====================================
+
+    private String clientNode(String clientID)
+    {
+        if (clientID == null || clientID.matches(NAME_PATTERN) == false)
+        {
+            throw new IllegalArgumentException("Not a client id: " + clientID);
+        }
+        return "repo:/clients/" + clientID;
+    }
+
+    private String md5(byte[] content) throws Exception
+    {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(content));
+    }
+}

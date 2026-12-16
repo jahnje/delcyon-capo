@@ -138,7 +138,11 @@ public class XMLSerializer
 			if (Modifier.isTransient(field.getModifiers()) == false && Modifier.isStatic(field.getModifiers()) == false)
 			{
 			
-				field.setAccessible(true);
+				if (field.trySetAccessible() == false)
+				{
+					//a JDK class's private field (Enum.name, Throwable.detailMessage) can't be opened without --add-opens on Java 9+; leave it out
+					continue;
+				}
 				Object fieldValue = field.get(rootObject);
 				String fieldName = field.getName();
 				
@@ -424,7 +428,11 @@ public class XMLSerializer
 			Class type = null;
 			if (Modifier.isTransient(field.getModifiers()) == false && Modifier.isStatic(field.getModifiers()) == false)
 			{
-				field.setAccessible(true);
+				if (field.trySetAccessible() == false)
+				{
+					//a JDK class's private field (Enum.name, Throwable.detailMessage) can't be opened without --add-opens on Java 9+; leave it out
+					continue;
+				}
 				
 				//lets get the expected name for this field
 				String fieldName = field.getName();								

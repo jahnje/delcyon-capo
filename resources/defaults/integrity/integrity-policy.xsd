@@ -1,0 +1,359 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Capo integrity policies: base policies (<policy>) and the modifications tags and clients make to them
+    (<modification>). The Integrity panel's editor checks against this and shows its documentation as help.
+-->
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:ui="http://www.delcyon.com/capo/ui"
+    xmlns:vc="http://www.w3.org/2007/XMLSchema-versioning" vc:minVersion="1.1" elementFormDefault="unqualified">
+    <!--
+        XSD 1.1: xsd:assert holds the co-occurrence rules (its documentation is what a person is told when one fails).
+        ui: hints in xsd:appinfo lay out capo's editor: ui:element label="{@attribute}" names a tree node,
+        presentation="row" shows a child as a table row in its parent; ui:attribute sets a field's widget, label,
+        group, order, placeholder and suggestions.
+    -->
+
+    <!-- ===================================== types ===================================== -->
+
+    <xsd:simpleType name="absolutePath">
+        <xsd:annotation><xsd:documentation>An absolute path, e.g. /etc/ssh. No globs.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:pattern value="/.*"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:simpleType name="secretPath">
+        <xsd:annotation><xsd:documentation>An absolute path or glob (/etc/shadow, /home/*/.ssh/**), or a glob anywhere starting with ** (**/*.key). * matches within one name, ** across directories.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:pattern value="(/|\*\*).*"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:simpleType name="glob">
+        <xsd:annotation><xsd:documentation>A glob. Without a '/' it matches a name anywhere (*.log, logs); with one it matches the whole path (/opt/*/cache/**).</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:minLength value="1"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:simpleType name="name">
+        <xsd:annotation><xsd:documentation>Letters, digits, '.', '-' and '_'.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:pattern value="[A-Za-z0-9._\-]+"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:simpleType name="severity">
+        <xsd:annotation><xsd:documentation>How serious a change is: 0 (noise) to 10000 (critical). Changes at 7000 and above are counted as high.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:int">
+            <xsd:minInclusive value="0"/>
+            <xsd:maxInclusive value="10000"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:simpleType name="archive">
+        <xsd:annotation><xsd:documentation>none: don't keep content. text: keep text files' content (up to archiveLimit bytes) so a change can be shown line by line. Only kept when the criteria compares sha256, and never for secrets.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:enumeration value="none"/>
+            <xsd:enumeration value="text"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:simpleType name="attribute">
+        <xsd:annotation><xsd:documentation>Something a scan records about a path.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:enumeration value="type"><xsd:annotation><xsd:documentation>file, directory, symlink or other</xsd:documentation></xsd:annotation></xsd:enumeration>
+            <xsd:enumeration value="mode"><xsd:annotation><xsd:documentation>the permission bits (0644)</xsd:documentation></xsd:annotation></xsd:enumeration>
+            <xsd:enumeration value="owner"><xsd:annotation><xsd:documentation>the owning user</xsd:documentation></xsd:annotation></xsd:enumeration>
+            <xsd:enumeration value="group"><xsd:annotation><xsd:documentation>the owning group</xsd:documentation></xsd:annotation></xsd:enumeration>
+            <xsd:enumeration value="size"><xsd:annotation><xsd:documentation>the size in bytes</xsd:documentation></xsd:annotation></xsd:enumeration>
+            <xsd:enumeration value="mtime"><xsd:annotation><xsd:documentation>when the content last changed</xsd:documentation></xsd:annotation></xsd:enumeration>
+            <xsd:enumeration value="ctime"><xsd:annotation><xsd:documentation>when the content or details (permissions, owner, links) last changed</xsd:documentation></xsd:annotation></xsd:enumeration>
+            <xsd:enumeration value="inode"><xsd:annotation><xsd:documentation>the inode: changes when a file is replaced rather than edited</xsd:documentation></xsd:annotation></xsd:enumeration>
+            <xsd:enumeration value="links"><xsd:annotation><xsd:documentation>the number of hard links</xsd:documentation></xsd:annotation></xsd:enumeration>
+            <xsd:enumeration value="target"><xsd:annotation><xsd:documentation>where a symlink points</xsd:documentation></xsd:annotation></xsd:enumeration>
+            <xsd:enumeration value="sha256"><xsd:annotation><xsd:documentation>the content's SHA-256 (the file is read; secrets never are)</xsd:documentation></xsd:annotation></xsd:enumeration>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:simpleType name="attributes">
+        <xsd:annotation><xsd:documentation>Space-separated attributes: type mode owner group size mtime ctime inode links target sha256.</xsd:documentation></xsd:annotation>
+        <xsd:restriction>
+            <xsd:simpleType>
+                <xsd:list itemType="attribute"/>
+            </xsd:simpleType>
+            <xsd:minLength value="1"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:simpleType name="recurse">
+        <xsd:annotation><xsd:documentation>How deep below the start point: -1 all the way down (the default), 0 the start point alone, n that many levels below it.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:int">
+            <xsd:minInclusive value="-1"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <!-- ===================================== shared pieces ===================================== -->
+
+    <xsd:complexType name="criteria">
+        <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A criteria set: a named list of attributes compared between a path's versions. Rules and overrides name one. Usual ones: ReadOnly (everything), Content (no times), Dynamic (permissions and owner only - for files that churn), Growing (may get bigger, not smaller), Existence (just that it's there).</xsd:documentation></xsd:annotation>
+        <xsd:attribute name="name" type="name" use="required">
+            <xsd:annotation><xsd:documentation>The criteria set's name, as rules and overrides refer to it. A modification's criteria with an existing name replaces it.</xsd:documentation>
+                <xsd:appinfo><ui:attribute order="1" placeholder="Content"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="attributes" type="attributes" use="required">
+            <xsd:annotation><xsd:documentation>What's compared: type mode owner group size mtime ctime inode links target sha256.</xsd:documentation>
+                <xsd:appinfo><ui:attribute widget="checkboxes" label="Compares" order="2"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="growing" type="xsd:boolean" default="false">
+            <xsd:annotation><xsd:documentation>true for logs and the like: the file may get bigger (its size, times and content then change freely) but not smaller, and a new inode shows it was replaced.</xsd:documentation>
+                <xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+        <xsd:assert test="not(string(@growing) = 'true' and tokenize(string(@attributes), '\s+') = ('sha256', 'mtime', 'ctime'))">
+            <xsd:annotation><xsd:documentation>A growing criteria set can't compare sha256, mtime or ctime: they change with every line a growing file gets.</xsd:documentation></xsd:annotation>
+        </xsd:assert>
+    </xsd:complexType>
+
+    <xsd:complexType name="secret">
+        <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>A secret: listed and compared by its other attributes, but never read, hashed or archived. Private keys, password files, credentials.</xsd:documentation></xsd:annotation>
+        <xsd:attribute name="path" type="secretPath" use="required">
+            <xsd:annotation><xsd:documentation>An absolute path or glob (/etc/shadow, /home/*/.ssh/**), or **/*.key for anywhere.</xsd:documentation></xsd:annotation>
+        </xsd:attribute>
+    </xsd:complexType>
+
+    <xsd:complexType name="pathOverride">
+        <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>A path (and everything under it) treated differently from the rest of its rule. Anything left out comes from the rule. The most specific override wins.</xsd:documentation></xsd:annotation>
+        <xsd:attribute name="path" type="absolutePath" use="required">
+            <xsd:annotation><xsd:documentation>The path it applies to, and everything under it.</xsd:documentation></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="criteria" type="name">
+            <xsd:annotation><xsd:documentation>The criteria set to compare it with instead of the rule's (e.g. Dynamic for a file that churns).</xsd:documentation></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="severity" type="severity">
+            <xsd:annotation><xsd:documentation>Its severity instead of the rule's: 0 to 10000.</xsd:documentation></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="autoApprove" type="xsd:boolean">
+            <xsd:annotation><xsd:documentation>true: its changes are recorded but go straight into the baseline, without waiting for someone to approve them.</xsd:documentation></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="archive" type="archive">
+            <xsd:annotation><xsd:documentation>none or text, instead of the rule's.</xsd:documentation></xsd:annotation>
+        </xsd:attribute>
+        <xsd:assert test="@criteria or @severity or @autoApprove or @archive">
+            <xsd:annotation><xsd:documentation>An override has to change something: its criteria, severity, autoApprove or archive.</xsd:documentation></xsd:annotation>
+        </xsd:assert>
+    </xsd:complexType>
+
+    <xsd:complexType name="stop">
+        <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>A stop point: this path and everything under it isn't watched at all.</xsd:documentation></xsd:annotation>
+        <xsd:attribute name="path" type="absolutePath" use="required">
+            <xsd:annotation><xsd:documentation>The path left out, with everything under it. In a base policy it has to be under its rule's start.</xsd:documentation></xsd:annotation>
+        </xsd:attribute>
+    </xsd:complexType>
+
+    <xsd:complexType name="pattern">
+        <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo></xsd:annotation>
+        <xsd:attribute name="glob" type="glob" use="required">
+            <xsd:annotation><xsd:documentation>A name glob (*.log, cache) or, with a '/', a whole-path glob (/opt/*/tmp/**).</xsd:documentation></xsd:annotation>
+        </xsd:attribute>
+    </xsd:complexType>
+
+    <xsd:complexType name="rule">
+        <xsd:annotation><xsd:appinfo><ui:element label="{@start}"/></xsd:appinfo><xsd:documentation>A start point: a directory (or file) and everything under it, compared with a criteria set. The most specific rule covering a path wins, so a rule for /opt/app takes over that part of /opt.</xsd:documentation></xsd:annotation>
+        <xsd:choice minOccurs="0" maxOccurs="unbounded">
+            <xsd:element name="stop" type="stop"/>
+            <xsd:element name="exclude" type="pattern">
+                <xsd:annotation><xsd:documentation>Paths in this rule matching the glob aren't watched (nor anything under a matching directory).</xsd:documentation></xsd:annotation>
+            </xsd:element>
+            <xsd:element name="include" type="pattern">
+                <xsd:annotation><xsd:documentation>When a rule has includes, only files matching one are watched (directories are still walked).</xsd:documentation></xsd:annotation>
+            </xsd:element>
+            <xsd:element name="override" type="pathOverride"/>
+        </xsd:choice>
+        <xsd:attribute name="start" type="absolutePath" use="required">
+            <xsd:annotation><xsd:documentation>Where the rule starts: /etc, /usr/bin, /opt/app.</xsd:documentation>
+                <xsd:appinfo><ui:attribute label="Start point" order="1" placeholder="/etc"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="criteria" type="name" use="required">
+            <xsd:annotation><xsd:documentation>The criteria set it compares with: ReadOnly, Content, Dynamic, Growing, Existence, or one this policy defines.</xsd:documentation>
+                <xsd:appinfo><ui:attribute order="2" suggest="ReadOnly Content Dynamic Growing Existence" suggestFrom="//criteria/@name"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="recurse" type="recurse" default="-1">
+            <xsd:annotation><xsd:documentation>-1 all the way down, 0 the start point alone, n levels below it.</xsd:documentation>
+                <xsd:appinfo><ui:attribute label="Depth" group="Advanced"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="severity" type="severity">
+            <xsd:annotation><xsd:documentation>0 to 10000; the rule group's when left out.</xsd:documentation>
+                <xsd:appinfo><ui:attribute order="3" placeholder="the group's"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="archive" type="archive" default="none">
+            <xsd:annotation><xsd:documentation>text: keep text files' content for line-by-line diffs.</xsd:documentation>
+                <xsd:appinfo><ui:attribute group="Content"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="archiveLimit" type="xsd:positiveInteger">
+            <xsd:annotation><xsd:documentation>The largest file whose content is archived (bytes); 65536 when left out.</xsd:documentation>
+                <xsd:appinfo><ui:attribute group="Content" placeholder="65536"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="autoApprove" type="xsd:boolean" default="false">
+            <xsd:annotation><xsd:documentation>true: changes here go straight into the baseline (still recorded), without waiting for approval.</xsd:documentation>
+                <xsd:appinfo><ui:attribute order="4"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+        <xsd:assert test="not(@archiveLimit) or string(@archive) = 'text'">
+            <xsd:annotation><xsd:documentation>archiveLimit only matters when archive is text.</xsd:documentation></xsd:annotation>
+        </xsd:assert>
+    </xsd:complexType>
+
+    <!-- ===================================== base policy ===================================== -->
+
+    <xsd:element name="policy">
+        <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A base policy: everything a scan watches and how. Tags and clients change it with modifications rather than copies.</xsd:documentation></xsd:annotation>
+        <xsd:complexType>
+            <xsd:choice minOccurs="0" maxOccurs="unbounded">
+                <xsd:element name="criteria" type="criteria"/>
+                <xsd:element name="secret" type="secret"/>
+                <xsd:element name="exclude" type="pattern">
+                    <xsd:annotation><xsd:documentation>Not watched anywhere: paths matching the glob (editor swap files, *.tmp).</xsd:documentation></xsd:annotation>
+                </xsd:element>
+                <xsd:element name="ruleGroup">
+                    <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A named group of rules sharing a default severity.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:sequence>
+                            <xsd:element name="rule" type="rule" minOccurs="0" maxOccurs="unbounded"/>
+                        </xsd:sequence>
+                        <xsd:attribute name="name" type="xsd:string" use="required">
+                            <xsd:annotation><xsd:documentation>The group's name: system binaries, configuration, logs...</xsd:documentation></xsd:annotation>
+                        </xsd:attribute>
+                        <xsd:attribute name="severity" type="severity" default="5000">
+                            <xsd:annotation><xsd:documentation>The severity of its rules that don't give their own.</xsd:documentation></xsd:annotation>
+                        </xsd:attribute>
+                    </xsd:complexType>
+                </xsd:element>
+                <xsd:element name="rule" type="rule"/>
+            </xsd:choice>
+            <xsd:attribute name="name" type="name" use="required">
+                <xsd:annotation><xsd:documentation>The policy's name (linux-base). Saving with a new name makes a new policy.</xsd:documentation></xsd:annotation>
+            </xsd:attribute>
+            <xsd:attribute name="description" type="xsd:string">
+                <xsd:annotation><xsd:documentation>What it's for, shown in the policy list.</xsd:documentation>
+                    <xsd:appinfo><ui:attribute widget="textarea"/></xsd:appinfo></xsd:annotation>
+            </xsd:attribute>
+            <xsd:assert test="every $criteria in (.//rule/@criteria, .//override/@criteria) satisfies $criteria = criteria/@name">
+                <xsd:annotation><xsd:documentation>Every criteria set a rule or override names has to be defined in this policy.</xsd:documentation></xsd:annotation>
+            </xsd:assert>
+            <xsd:assert test="every $rule in .//rule satisfies count(.//rule[string(@start) = string($rule/@start)]) = 1">
+                <xsd:annotation><xsd:documentation>Two rules can't have the same start point.</xsd:documentation></xsd:annotation>
+            </xsd:assert>
+        </xsd:complexType>
+    </xsd:element>
+
+    <!-- ===================================== modification ===================================== -->
+
+    <xsd:element name="modification">
+        <xsd:annotation><xsd:documentation>A tag's or one client's changes to its base policy. Applied in order: the base, then each tag's modification (by tag name), then the client's own.</xsd:documentation></xsd:annotation>
+        <xsd:complexType>
+            <xsd:choice minOccurs="0" maxOccurs="unbounded">
+                <xsd:element name="criteria" type="criteria"/>
+                <xsd:element name="rule">
+                    <xsd:annotation><xsd:documentation>Adds a rule, or replaces the rule with the same start.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:complexContent>
+                            <xsd:extension base="rule">
+                                <xsd:attribute name="group" type="xsd:string">
+                                    <xsd:annotation><xsd:documentation>The rule group it joins (for its default severity); a replaced rule keeps its group when left out.</xsd:documentation></xsd:annotation>
+                                </xsd:attribute>
+                            </xsd:extension>
+                        </xsd:complexContent>
+                    </xsd:complexType>
+                </xsd:element>
+                <xsd:element name="removeRule">
+                    <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>Removes the rule with this start.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:attribute name="start" type="absolutePath" use="required">
+                            <xsd:annotation><xsd:documentation>The start of the rule to remove.</xsd:documentation></xsd:annotation>
+                        </xsd:attribute>
+                    </xsd:complexType>
+                </xsd:element>
+                <xsd:element name="stop">
+                    <xsd:annotation><xsd:documentation>Adds a stop point to the rule covering it: the path and everything under it isn't watched.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:complexContent>
+                            <xsd:extension base="stop">
+                                <xsd:attribute name="rule" type="absolutePath">
+                                    <xsd:annotation><xsd:documentation>The start of the rule it goes on; the most specific rule covering the path when left out.</xsd:documentation></xsd:annotation>
+                                </xsd:attribute>
+                            </xsd:extension>
+                        </xsd:complexContent>
+                    </xsd:complexType>
+                </xsd:element>
+                <xsd:element name="removeStop">
+                    <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>Takes out a stop point, so the path is watched again.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:attribute name="path" type="absolutePath" use="required">
+                            <xsd:annotation><xsd:documentation>The stop point's path.</xsd:documentation></xsd:annotation>
+                        </xsd:attribute>
+                    </xsd:complexType>
+                </xsd:element>
+                <xsd:element name="override">
+                    <xsd:annotation><xsd:documentation>Treats a path differently in the rule covering it; replaces an override of the same path.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:complexContent>
+                            <xsd:extension base="pathOverride">
+                                <xsd:attribute name="rule" type="absolutePath">
+                                    <xsd:annotation><xsd:documentation>The start of the rule it goes on; the most specific rule covering the path when left out.</xsd:documentation></xsd:annotation>
+                                </xsd:attribute>
+                            </xsd:extension>
+                        </xsd:complexContent>
+                    </xsd:complexType>
+                </xsd:element>
+                <xsd:element name="removeOverride">
+                    <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>Takes out the override of a path.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:attribute name="path" type="absolutePath" use="required">
+                            <xsd:annotation><xsd:documentation>The override's path.</xsd:documentation></xsd:annotation>
+                        </xsd:attribute>
+                    </xsd:complexType>
+                </xsd:element>
+                <xsd:element name="exclude">
+                    <xsd:annotation><xsd:documentation>Stops watching paths matching a glob: everywhere, or in one rule.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:complexContent>
+                            <xsd:extension base="pattern">
+                                <xsd:attribute name="rule" type="absolutePath">
+                                    <xsd:annotation><xsd:documentation>The start of the rule it applies to; everywhere when left out.</xsd:documentation></xsd:annotation>
+                                </xsd:attribute>
+                            </xsd:extension>
+                        </xsd:complexContent>
+                    </xsd:complexType>
+                </xsd:element>
+                <xsd:element name="removeExclude" type="pattern">
+                    <xsd:annotation><xsd:documentation>Takes out an exclude with this glob, wherever it is.</xsd:documentation></xsd:annotation>
+                </xsd:element>
+                <xsd:element name="include">
+                    <xsd:annotation><xsd:documentation>Adds an include to a rule: once a rule has includes, only files matching one are watched.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:complexContent>
+                            <xsd:extension base="pattern">
+                                <xsd:attribute name="rule" type="absolutePath" use="required">
+                                    <xsd:annotation><xsd:documentation>The start of the rule it applies to.</xsd:documentation></xsd:annotation>
+                                </xsd:attribute>
+                            </xsd:extension>
+                        </xsd:complexContent>
+                    </xsd:complexType>
+                </xsd:element>
+                <xsd:element name="removeInclude" type="pattern">
+                    <xsd:annotation><xsd:documentation>Takes out an include with this glob.</xsd:documentation></xsd:annotation>
+                </xsd:element>
+                <xsd:element name="secret" type="secret"/>
+                <xsd:element name="removeSecret">
+                    <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>Takes out a secret, so the file is read and hashed again.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:attribute name="path" type="secretPath" use="required">
+                            <xsd:annotation><xsd:documentation>The secret's path or glob, exactly as it was given.</xsd:documentation></xsd:annotation>
+                        </xsd:attribute>
+                    </xsd:complexType>
+                </xsd:element>
+            </xsd:choice>
+            <xsd:attribute name="base" type="name">
+                <xsd:annotation><xsd:documentation>The base policy to start from instead of the default. A client's own choice beats its tags'; tags naming different bases are a conflict.</xsd:documentation></xsd:annotation>
+            </xsd:attribute>
+        </xsd:complexType>
+    </xsd:element>
+</xsd:schema>

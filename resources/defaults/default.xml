@@ -8,9 +8,8 @@
     
     <server:group name="default">
         <server:log message="clientID = ${clientID}" output="STDERR" />
-        <server:resource uri="clients:${clientID}" name="client" />
-        <server:resourceMetaData resource="client"/>
-       
+        <!-- per-client work (deploying managed files) goes here; reading the client's whole repository node as a server:resource
+             took minutes of CPU, so it's gone -->
        
         <server:choose>
             <server:when test="//var[@name = 'os.name' and @value = 'Linux']">

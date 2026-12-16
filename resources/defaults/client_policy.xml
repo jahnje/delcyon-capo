@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+What this capo client lets the server do. The client enforces it, whatever the server sends.
+
+Paths are globs matched against the file's real path (symlinks followed): * matches within one name, ** across
+directories, and a pattern ending in /** also covers the directory itself. ${capo.dir} is this client's capo directory.
+Change this file and restart the client to apply.
+-->
+<policy>
+    <!-- never read, list into or report on these -->
+    <neverRead path="/etc/shadow"/>
+    <neverRead path="/etc/shadow-"/>
+    <neverRead path="/etc/gshadow"/>
+    <neverRead path="/etc/gshadow-"/>
+    <neverRead path="/etc/security/opasswd"/>
+    <neverRead path="/etc/ssh/ssh_host_*_key"/>
+    <neverRead path="/etc/pki/tls/private/**"/>
+    <neverRead path="/etc/pki/CA/private/**"/>
+    <neverRead path="/etc/ssl/private/**"/>
+    <neverRead path="/root/.ssh/**"/>
+    <neverRead path="/home/*/.ssh/**"/>
+    <neverRead path="/root/.gnupg/**"/>
+    <neverRead path="/home/*/.gnupg/**"/>
+    <neverRead path="/root/.pgpass"/>
+    <neverRead path="/home/*/.pgpass"/>
+    <neverRead path="/root/.my.cnf"/>
+    <neverRead path="/home/*/.my.cnf"/>
+    <neverRead path="/root/.java/**"/>
+    <neverRead path="/var/lib/pgsql/**"/>
+    <neverRead path="/var/lib/postgresql/**"/>
+    <neverRead path="/var/lib/mysql/**"/>
+    <neverRead path="/proc/*/environ"/>
+    <neverRead path="/proc/*/mem"/>
+    <neverRead path="/proc/kcore"/>
+    <neverRead path="**/*.key"/>
+    <neverRead path="**/id_rsa"/>
+    <neverRead path="**/id_ecdsa"/>
+    <neverRead path="**/id_ed25519"/>
+    <neverRead path="${capo.dir}/config/keystore"/>
+
+    <!-- the only places the server may write; none by default. For example: <allowWrite path="/etc/motd"/> -->
+
+    <!-- running commands on this machine: client:command, shell: resources, remote groups, client-side diffs and snapshots -->
+    <commands enabled="false"/>
+    <!-- scheduled tasks sent by the server -->
+    <tasks enabled="false"/>
+    <!-- the server sending this client a new release (into ${capo.dir}/releases - the one place it may always write
+         when this is on) and the client switching to it and restarting itself -->
+    <selfUpdate enabled="true"/>
+    <!-- resources other than files (jdbc:, http:, repo: and the like) opened on this machine for the server -->
+    <otherResources enabled="false"/>
+    <!-- sending this machine's environment variables with each request (they can hold secrets) -->
+    <environment enabled="false"/>
+    <!-- staying connected so the server can ask for things at any time, not just when this client checks in -->
+    <onDemand enabled="true"/>
+</policy>

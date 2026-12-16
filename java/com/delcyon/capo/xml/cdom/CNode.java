@@ -658,7 +658,8 @@ public abstract class CNode implements Node, ControlledClone, NodeValidationUtil
                 try
                 {
                     walkTree(null, newChild, (p,c)->{
-                        if(((CNode)c).ownerDocument == null && ((CNode)p).ownerDocument != null)
+                        //p is null for newChild itself, whose owner document was set just above
+                        if(p != null && ((CNode)c).ownerDocument == null && ((CNode)p).ownerDocument != null)
                         {
                             ((CNode)c).ownerDocument = ((CNode)p).ownerDocument;
                         }

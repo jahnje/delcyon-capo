@@ -44,7 +44,8 @@ public class Util
     		
     		URL[] classpathURLs = classPathURLVector.toArray(new URL[]{});
 
-    		independentClassLoader =  new URLClassLoader(classpathURLs,null){
+    		//the platform class loader, not null: since Java 9 a null parent sees only java.base, so java.sql (Jackrabbit's DataSource) and the rest are missing
+    		independentClassLoader =  new URLClassLoader(classpathURLs,ClassLoader.getPlatformClassLoader()){
     			@Override
     			protected Class<?> findClass(String name) throws ClassNotFoundException
     			{
@@ -52,6 +53,11 @@ public class Util
     				if(name.startsWith("com.delcyon.capo.xml.cdom."))
     				{
     					//System.out.println("looking for class '"+name+"'");
+    					return parentClassLoader.loadClass(name);
+    				}
+    				//the CDOM classes come from the parent, so the types their methods hand out have to as well
+    				if(name.equals("com.delcyon.capo.util.NamespaceContextMap"))
+    				{
     					return parentClassLoader.loadClass(name);
     				}
     				if(name.startsWith("com.delcyon.capo.util.CloneControl"))

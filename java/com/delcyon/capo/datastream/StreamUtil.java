@@ -57,34 +57,29 @@ public class StreamUtil
 	    }
 	    
 	    
+	    //reads until the pattern, the end of the stream or a full buffer - whichever comes first. A message bigger than the
+	    //buffer only fills it (callers peek at a message's start), rather than running off its end (FB24955: a server
+	    //message over 4 KB broke the client's standby)
 	    int destPos = 0;
-	    while(true)
+	    while(destPos < buffer.length)
 	    {
-	        int count =  inputStream.read(localBuffer);
-	        totalRead += count;
+	        int count =  inputStream.read(localBuffer, 0, Math.min(localBuffer.length, buffer.length - destPos));
 	        if(count < 0)
 	        {
-	            break;
+	            return destPos == 0 ? -1 : destPos;
 	        }
 	        if(count > 0)
 	        {
-	            try
-	            {
-	                System.arraycopy(localBuffer, 0, buffer, destPos, count);
-	            } catch (ArrayIndexOutOfBoundsException arrayIndexOutOfBoundsException)
-	            {	                
-	                throw arrayIndexOutOfBoundsException;
-	            }
+	            System.arraycopy(localBuffer, 0, buffer, destPos, count);
 	            destPos += count;
-
+	            totalRead = destPos;
 	            if(searchForBytePattern(pattern, buffer, totalRead - pattern.length, pattern.length).size() > 0)
 	            {
 	                break;
 	            }
-
 	        }
 	    }
-	    return totalRead;
+	    return destPos;
 	}
 	
 	public static byte[] fullyReadUntilPattern(BufferedInputStream inputStream,boolean includePattern, byte... pattern) throws Exception

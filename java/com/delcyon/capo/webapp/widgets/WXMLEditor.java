@@ -13,6 +13,7 @@ import com.delcyon.capo.xml.cdom.CDocumentBuilder;
 import eu.webtoolkit.jwt.WCompositeWidget;
 import eu.webtoolkit.jwt.WContainerWidget;
 import eu.webtoolkit.jwt.WGridLayout;
+import eu.webtoolkit.jwt.WLength;
 
 public class WXMLEditor extends WCompositeWidget
 {
@@ -65,7 +66,8 @@ public class WXMLEditor extends WCompositeWidget
             contentPaneLayout = new WGridLayout();          
             contentPaneLayout.setColumnStretch(1, 1);
             contentPaneLayout.setContentsMargins(0, 0, 0, 0);
-            contentPaneLayout.setColumnResizable(0);
+            //start the element tree at its own width: in JWt 4.13 a resizable column with no initial size opened 2px wide when the editor was shown later, in a tab
+            contentPaneLayout.setColumnResizable(0, true, new WLength(250));
             contentPaneLayout.setRowStretch(1, 1);
             contentPaneLayout.setRowStretch(0, 1);
         }

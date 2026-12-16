@@ -401,7 +401,11 @@ public class ReflectionUtility
 		for (int currentField = 0; currentField < fieldVector.size(); currentField++)
 		{
 			Field field = fieldVector.get(currentField);
-			field.setAccessible(true);
+			if (field.trySetAccessible() == false)
+			{
+				//a JDK class's private field (Enum.name, Throwable.detailMessage) can't be opened without --add-opens on Java 9+; leave it out
+				continue;
+			}
 			ToStringControl fieldToStringControl = field.getAnnotation(ToStringControl.class);
 			boolean forceInclude = false;
 			if(fieldToStringControl != null)

@@ -17,10 +17,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 package com.delcyon.capo;
 
 import java.io.PrintStream;
-import java.net.URL;
 import java.security.KeyStore;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.PropertyResourceBundle;
@@ -39,8 +39,10 @@ import javax.xml.transform.OutputKeys;
 import javax.xml.transform.Transformer;
 import javax.xml.transform.TransformerFactory;
 
-import org.scannotation.AnnotationDB;
-import org.scannotation.ClasspathUrlFinder;
+import io.github.classgraph.AnnotationInfo;
+import io.github.classgraph.ClassGraph;
+import io.github.classgraph.ClassInfo;
+import io.github.classgraph.ScanResult;
 import org.tanukisoftware.wrapper.WrapperListener;
 import org.tanukisoftware.wrapper.WrapperManager;
 import org.w3c.dom.Document;
@@ -102,12 +104,15 @@ public abstract class CapoApplication extends ContextThread implements WrapperLi
 	
 	protected static CapoApplication capoApplication;
 	public static Level LOGGING_LEVEL = Level.INFO;
+	/** the log file starts over past this (bytes) */
+	private static final int LOG_FILE_LIMIT = 10 * 1024 * 1024;
 	public static Logger logger = null;
 	private static LeveledConsoleHandler leveledConsoleHandler;
 	private static FileHandler fileHandler;
 	private static String logFileName = null;	
 	private Transformer transformer;
 	private Map<String, Set<String>> annotaionMap;
+	private String version;
 	private CopyOnWriteArrayList<Exception> exceptionList;
 	private SSLSocketFactory sslSocketFactory;
 	private HashMap<String, String> applicationVariableHashMap = new HashMap<String, String>();
@@ -147,14 +152,14 @@ public abstract class CapoApplication extends ContextThread implements WrapperLi
                 {
                     Collections.addAll(argsVector, new String[]{clientAsServiceArgument,"false"});
                 }
-                CapoClient.main(argsVector.toArray(args));
+                CapoClient.main(argsVector.toArray(new String[0]));
             }
             else 
             {
                 argsVector = argsVector.subList(1, argsVector.size());
                 if(args[0].equals("-server"))
                 {
-                    CapoServer.main(argsVector.toArray(args));    
+                    CapoServer.main(argsVector.toArray(new String[0]));    
                 }
                 else
                 {
@@ -163,7 +168,7 @@ public abstract class CapoApplication extends ContextThread implements WrapperLi
                         Collections.addAll(argsVector, new String[]{clientAsServiceArgument,"false"});
                     }
                     CapoClient capoClient = new CapoClient();                
-                    capoClient.start(argsVector.toArray(args));
+                    capoClient.start(argsVector.toArray(new String[0]));
                 }
             }
         } catch (Exception exception)
@@ -205,7 +210,9 @@ public abstract class CapoApplication extends ContextThread implements WrapperLi
 				{
 					logFileName = getApplication().getApplicationDirectoryName().replaceAll(" ", "_").toLowerCase() + ".log";
 					logger.log(Level.FINE, "Opening LogElement File:" + logFileName);
-					fileHandler = new FileHandler(logFileName);
+					//appended to, one line per message like the console, and started over at 10 MB rather than growing forever
+					fileHandler = new FileHandler(logFileName, LOG_FILE_LIMIT, 1, true);
+					fileHandler.setFormatter(new LogPrefixFormatter(""));
 					fileHandler.setLevel(LOGGING_LEVEL);
 					logger.addHandler(fileHandler);
 				}
@@ -214,6 +221,7 @@ public abstract class CapoApplication extends ContextThread implements WrapperLi
 		
 		PropertyResourceBundle versionResourceBundle = new PropertyResourceBundle(ClassLoader.getSystemResource("version.properties").openStream());
 		String version = versionResourceBundle.getString("version");
+		this.version = version;
         String versionDate = versionResourceBundle.getString("version.date");
 		
 		logger.log(Level.INFO, "Starting Capo "+getApplication().getApplicationDirectoryName()+" version: "+version+" compiled on: "+versionDate);
@@ -230,12 +238,18 @@ public abstract class CapoApplication extends ContextThread implements WrapperLi
 		transformer = tFactory.newTransformer();
 		transformer.setOutputProperty(OutputKeys.INDENT, "yes");
 		
-		//find annotations
-		URL[] urls = ClasspathUrlFinder.findClassPaths();
-		AnnotationDB annotationDB = new AnnotationDB();
-		
-		annotationDB.scanArchives(urls);
-		annotaionMap = annotationDB.getAnnotationIndex();
+		//find annotations: annotation class name -> the classes carrying it. ClassGraph reads current class files (and jars with module-info), which scannotation's javassist could not.
+		annotaionMap = new HashMap<String, Set<String>>();
+		try (ScanResult scanResult = new ClassGraph().enableClassInfo().enableAnnotationInfo().ignoreClassVisibility().scan())
+		{
+			for (ClassInfo classInfo : scanResult.getAllClasses())
+			{
+				for (AnnotationInfo annotationInfo : classInfo.getAnnotationInfo())
+				{
+					annotaionMap.computeIfAbsent(annotationInfo.getName(), name -> new HashSet<String>()).add(classInfo.getName());
+				}
+			}
+		}
 		
 		//setup XPathFunction Resolvers		
 		XPath.setXPathFunctionResolver(new CapoXPathFunctionResolver());
@@ -385,6 +399,12 @@ public abstract class CapoApplication extends ContextThread implements WrapperLi
     }
 	
 	public abstract String getApplicationDirectoryName();
+
+	/** the capo build this is, from version.properties */
+	public String getVersion()
+	{
+		return version;
+	}
 
 	public static Map<String, Set<String>> getAnnotationMap()
 	{

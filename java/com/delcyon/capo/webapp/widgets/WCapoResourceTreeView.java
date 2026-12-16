@@ -53,7 +53,12 @@ public class WCapoResourceTreeView extends CapoWTreeView
         rightClicked().addListener(this, new Signal2.Listener<WModelIndex, WMouseEvent>() {
             @Override
             public void trigger(WModelIndex arg1, WMouseEvent arg2) {
-                    getTreeViewRightClickMenu().popup(arg2);;
+                    //the menu acts on the selected node (Create Node makes a child of it, Delete deletes it), so select the one right-clicked
+                    if (arg1 != null)
+                    {
+                        select(arg1);
+                    }
+                    getTreeViewRightClickMenu().popup(arg2);
                 }
         });
     }

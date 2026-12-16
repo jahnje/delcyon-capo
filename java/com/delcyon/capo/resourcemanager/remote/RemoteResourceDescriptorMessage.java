@@ -112,6 +112,7 @@ public class RemoteResourceDescriptorMessage extends AbstractResponse
 	private StreamType[] supportedStreamTypes;
 	private Boolean isSupportedStreamType;
 	private Exception exception;
+	private String exceptionMessage;
 	private State previousState;
     private State desiredState;
     private ContentMetaData outputMetaData;
@@ -363,10 +364,26 @@ public class RemoteResourceDescriptorMessage extends AbstractResponse
 
 	public void setException(Exception exception)
 	{
-		this.exception = exception;		
+		this.exception = exception;
+		//sent separately: a JDK exception's message is in a private field the serializer can't open (Throwable.detailMessage)
+		this.exceptionMessage = exception == null ? null : exception.getMessage();
 	}
 	public Exception getException()
 	{
+		if (exception != null && exception.getMessage() == null && exceptionMessage != null)
+		{
+			//the same kind of exception, with its message back
+			try
+			{
+				Exception withMessage = exception.getClass().getConstructor(String.class).newInstance(exceptionMessage);
+				withMessage.setStackTrace(exception.getStackTrace());
+				return withMessage;
+			}
+			catch (ReflectiveOperationException reflectiveOperationException)
+			{
+				return new Exception(exceptionMessage, exception);
+			}
+		}
 		return exception;
 	}
 

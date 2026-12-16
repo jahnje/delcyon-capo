@@ -78,8 +78,7 @@ public class RestartElement extends AbstractClientSideControl implements ClientS
 	    
 	    if(CapoApplication.getConfiguration().getBooleanValue(Preferences.IGNORE_RESTART_REQUEST) == false)
 	    {
-	        CapoApplication.logger.log(Level.WARNING, "Attempting to restart due to server request.");
-	        WrapperManager.restartAndReturn();
+	        ((com.delcyon.capo.client.CapoClient) CapoApplication.getApplication()).requestRestart("the server asked");
 	    }
 	    else
 	    {

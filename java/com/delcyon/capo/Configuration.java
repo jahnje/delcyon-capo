@@ -220,7 +220,7 @@ public class Configuration
 		{
 			for (String className : preferenceProvidersSet)
 			{
-				Class preferenceClass = Class.forName(className).getAnnotation(PreferenceProvider.class).preferences();
+				Class preferenceClass = Class.forName(className, false, CapoApplication.class.getClassLoader()).getAnnotation(PreferenceProvider.class).preferences();
 				if (preferenceClass.isEnum())
 				{
 					Object[] enumObjects = preferenceClass.getEnumConstants();
@@ -309,6 +309,12 @@ public class Configuration
 			break;
 		}
 		
+		//--CAPO_DIR on the command line decides where this config is read from, as it does where the data goes; the stored
+		//preference was used before, so a client started fresh with --CAPO_DIR read the default capo/config/config.xml
+		if (commandLine.hasOption(PREFERENCE.CAPO_DIR.option))
+		{
+			capoDirString = commandLine.getOptionValue(PREFERENCE.CAPO_DIR.option);
+		}
 		disableAutoSync = hasOption(PREFERENCE.DISABLE_CONFIG_AUTOSYNC);
 		
 		
@@ -557,9 +563,9 @@ public class Configuration
 			{
 				try
 				{
-				    Location location = Class.forName(className).getAnnotation(DirectoyProvider.class).location();
-				    Class preferenceClass = Class.forName(className).getAnnotation(DirectoyProvider.class).preferences();
-                    String preferenceName = Class.forName(className).getAnnotation(DirectoyProvider.class).preferenceName();
+				    Location location = Class.forName(className, false, CapoApplication.class.getClassLoader()).getAnnotation(DirectoyProvider.class).location();
+				    Class preferenceClass = Class.forName(className, false, CapoApplication.class.getClassLoader()).getAnnotation(DirectoyProvider.class).preferences();
+                    String preferenceName = Class.forName(className, false, CapoApplication.class.getClassLoader()).getAnnotation(DirectoyProvider.class).preferenceName();
 				    if (location == Location.BOTH)
 				    {					
 				        preferenceVector.add((Preference)Enum.valueOf(preferenceClass, preferenceName));
@@ -589,7 +595,7 @@ public class Configuration
 		{
 			try
 			{
-			defaultDocumentProviderVector.add(Class.forName(className).getAnnotation(DefaultDocumentProvider.class));
+			defaultDocumentProviderVector.add(Class.forName(className, false, CapoApplication.class.getClassLoader()).getAnnotation(DefaultDocumentProvider.class));
 			} catch (ClassNotFoundException classNotFoundException)
 			{
 				CapoApplication.logger.log(Level.WARNING, "Error getting document providers",classNotFoundException);

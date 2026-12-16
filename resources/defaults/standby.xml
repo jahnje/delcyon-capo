@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+A client's standby request: between check-ins the client stays connected so the server can ask it for things at any
+time (the web UI browsing its files, an API reading one). server:onDemand holds the connection for the time the client
+asks for and runs whatever has been queued for it.
+-->
+<server:Capo xmlns:server="http://www.delcyon.com/capo-server" xmlns:client="http://www.delcyon.com/capo-client" mainGroup="standby" name="main">
+    <server:group name="standby">
+        <server:onDemand duration="${standbyDuration}"/>
+    </server:group>
+</server:Capo>

@@ -30,6 +30,7 @@ import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
 import org.xml.sax.SAXParseException;
 import org.xml.sax.ext.DefaultHandler2;
+import org.xml.sax.ext.EntityResolver2;
 
 import com.delcyon.capo.xml.XPath;
 
@@ -158,9 +159,31 @@ public class CDOMHandler extends DefaultHandler2
     }
     
     @Override
+    public InputSource resolveEntity(String name, String publicId, String baseURI, String systemId) throws SAXException, IOException
+    {
+        //SAX2 parsers call this one, not resolveEntity(publicId, systemId), so the caller's resolver has to be asked here too
+        if (entityResolver instanceof EntityResolver2)
+        {
+            return ((EntityResolver2) entityResolver).resolveEntity(name, publicId, baseURI, systemId);
+        }
+        else if (entityResolver != null)
+        {
+            return entityResolver.resolveEntity(publicId, systemId);
+        }
+        else
+        {
+            return null;
+        }
+    }
+
+    @Override
     public void error(SAXParseException saxParseException) throws SAXException
     {
-        errorHandler.error(saxParseException);
+        //a validation error only reaches here when validating; with no handler it's not fatal, as with the JDK's builder
+        if (errorHandler != null)
+        {
+            errorHandler.error(saxParseException);
+        }
     }
     
     @Override
@@ -178,6 +201,10 @@ public class CDOMHandler extends DefaultHandler2
         catch (Exception e)
         {    
             e.printStackTrace();
+        }
+        if (errorHandler == null)
+        {
+            throw saxParseException;
         }
         errorHandler.fatalError(saxParseException);
     }

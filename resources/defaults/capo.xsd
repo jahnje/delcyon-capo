@@ -310,4 +310,18 @@
         </xsd:complexType>
     </xsd:element>
     
+    <!-- a client's standby: holds its connection for duration ms and runs what the server has queued for it -->
+    <xsd:element name="onDemand">
+        <xsd:complexType>
+            <xsd:attribute name="duration" use="optional"/>
+        </xsd:complexType>
+    </xsd:element>
+    
+    <!-- keeps a client on the release it should run: sends and switches it when it's running another -->
+    <xsd:element name="selfUpdate">
+        <xsd:complexType>
+            <xsd:attribute name="name" use="optional"/>
+        </xsd:complexType>
+    </xsd:element>
+    
 </xsd:schema>

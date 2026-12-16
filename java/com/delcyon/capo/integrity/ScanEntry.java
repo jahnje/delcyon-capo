@@ -1,0 +1,189 @@
+package com.delcyon.capo.integrity;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * One path in a scan: what the client recorded about it, and how its policy said to treat it (its criteria's
+ * attributes, severity, auto-approval). A scan is a manifest of these, one tab-separated line each, so a scan says how
+ * it's to be compared without the policy it was made with.
+ */
+public class ScanEntry
+{
+    /** the columns of a manifest line, in order */
+    public static final String HEADER = "path\ttype\tmode\tuid\tgid\towner\tgroup\tsize\tmtime\tctime\tinode\tlinks\ttarget\tsha256\tcriteria\tattributes\tseverity\tflags";
+
+    public String path = "";
+    /** file, directory, symlink, other */
+    public String type = "";
+    /** permission bits, octal (e.g. 0644) */
+    public String mode = "";
+    public String uid = "";
+    public String gid = "";
+    public String owner = "";
+    public String group = "";
+    public long size;
+    /** ms */
+    public long mtime;
+    /** ms */
+    public long ctime;
+    public String inode = "";
+    public int links;
+    /** a symlink's target */
+    public String target = "";
+    /** "" when it wasn't hashed (not a file, a secret, or not in its criteria) */
+    public String sha256 = "";
+    public String criteria = "";
+    /** the attributes its criteria compares */
+    public Set<String> attributes = new LinkedHashSet<String>();
+    public int severity;
+    public boolean secret;
+    public boolean autoApprove;
+    public boolean growing;
+    /** its text content is in the scan's archive */
+    public boolean archived;
+
+    public ScanEntry()
+    {
+    }
+
+    /** reads a manifest line */
+    public ScanEntry(String line)
+    {
+        String[] fields = line.split("\t", -1);
+        if (fields.length < 18)
+        {
+            throw new IllegalArgumentException("Not a scan line (" + fields.length + " fields): " + line);
+        }
+        path = unescape(fields[0]);
+        type = fields[1];
+        mode = fields[2];
+        uid = fields[3];
+        gid = fields[4];
+        owner = unescape(fields[5]);
+        group = unescape(fields[6]);
+        size = parseLong(fields[7]);
+        mtime = parseLong(fields[8]);
+        ctime = parseLong(fields[9]);
+        inode = fields[10];
+        links = (int) parseLong(fields[11]);
+        target = unescape(fields[12]);
+        sha256 = fields[13];
+        criteria = unescape(fields[14]);
+        attributes = new LinkedHashSet<String>(fields[15].isEmpty() ? List.of() : Arrays.asList(fields[15].split(",")));
+        severity = (int) parseLong(fields[16]);
+        secret = fields[17].contains("S");
+        autoApprove = fields[17].contains("A");
+        growing = fields[17].contains("G");
+        archived = fields[17].contains("C");
+    }
+
+    /** the manifest line */
+    public String toLine()
+    {
+        return String.join("\t", escape(path), type, mode, uid, gid, escape(owner), escape(group), size + "", mtime + "", ctime + "", inode, links + "", escape(target), sha256, escape(criteria), String.join(",", attributes), severity + "",
+                (secret ? "S" : "") + (autoApprove ? "A" : "") + (growing ? "G" : "") + (archived ? "C" : ""));
+    }
+
+    /**
+     * What differs from an earlier version of this path, by the attributes this entry's criteria compares. A growing
+     * file may get bigger (its size, times and content then change freely), but not smaller.
+     */
+    public List<String> differences(ScanEntry before)
+    {
+        List<String> differences = new ArrayList<String>();
+        for (String attribute : attributes)
+        {
+            String was = before.value(attribute);
+            String now = value(attribute);
+            if (was.equals(now))
+            {
+                continue;
+            }
+            if (growing && attribute.equals("size") && size >= before.size)
+            {
+                continue;
+            }
+            if (growing && (attribute.equals("mtime") || attribute.equals("ctime") || attribute.equals("sha256")))
+            {
+                continue;
+            }
+            //a hash only one side has (a file that became a secret, or one the client couldn't read) isn't a change
+            if (attribute.equals("sha256") && (was.isEmpty() || now.isEmpty()))
+            {
+                continue;
+            }
+            differences.add(attribute.equals("size") && growing ? "size (shrank)" : attribute);
+        }
+        return differences;
+    }
+
+    /** an attribute's value, as text */
+    public String value(String attribute)
+    {
+        switch (attribute)
+        {
+            case "type":
+                return type;
+            case "mode":
+                return mode;
+            case "owner":
+                return owner.isEmpty() ? uid : owner;
+            case "group":
+                return group.isEmpty() ? gid : group;
+            case "size":
+                return size + "";
+            case "mtime":
+                return mtime + "";
+            case "ctime":
+                return ctime + "";
+            case "inode":
+                return inode;
+            case "links":
+                return links + "";
+            case "target":
+                return target;
+            case "sha256":
+                return sha256;
+            default:
+                return "";
+        }
+    }
+
+    private long parseLong(String value)
+    {
+        return value.isEmpty() ? 0 : Long.parseLong(value);
+    }
+
+    /** tabs, newlines and backslashes in names */
+    private String escape(String value)
+    {
+        return value.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r");
+    }
+
+    private String unescape(String value)
+    {
+        if (value.indexOf('\\') < 0)
+        {
+            return value;
+        }
+        StringBuilder result = new StringBuilder();
+        for (int index = 0; index < value.length(); index++)
+        {
+            char character = value.charAt(index);
+            if (character == '\\' && index + 1 < value.length())
+            {
+                char next = value.charAt(++index);
+                result.append(next == 't' ? '\t' : next == 'n' ? '\n' : next == 'r' ? '\r' : next);
+            }
+            else
+            {
+                result.append(character);
+            }
+        }
+        return result.toString();
+    }
+}

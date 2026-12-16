@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.logging.Level;
 
 import com.delcyon.capo.CapoApplication;
+import com.delcyon.capo.client.CapoClient;
 import com.delcyon.capo.datastream.stream_attribute_filter.MD5FilterInputStream;
 import com.delcyon.capo.datastream.stream_attribute_filter.MD5FilterOutputStream;
 import com.delcyon.capo.datastream.stream_attribute_filter.SizeFilterInputStream;
@@ -216,7 +217,14 @@ public class FileResourceContentMetaData extends AbstractContentMetaData
         setValue(FileAttributes.symlink, isSymlink+"");
          
     
-		if (exists == true && file.canRead() == true && (file.isDirectory() == false || isSymlink))
+		//on a client, a file its policy never reads isn't opened even for its MD5 - listing /etc mustn't hash /etc/shadow
+		boolean neverRead = CapoApplication.getApplication() instanceof CapoClient && ((CapoClient) CapoApplication.getApplication()).getPolicy() != null
+		        && ((CapoClient) CapoApplication.getApplication()).getPolicy().canRead(file) == false;
+		if (neverRead)
+		{
+		    setValue(Attributes.readable, false);
+		}
+		if (neverRead == false && exists == true && file.canRead() == true && (file.isDirectory() == false || isSymlink))
 		{	
 			if(Files.isRegularFile(file.toPath()))
 			{

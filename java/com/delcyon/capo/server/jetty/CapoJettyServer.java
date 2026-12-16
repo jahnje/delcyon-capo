@@ -99,7 +99,7 @@ public class CapoJettyServer implements Runnable
         
      // === jetty-https.xml ===
         // SSL Context Factory
-        SslContextFactory sslContextFactory = new SslContextFactory();
+        SslContextFactory.Server sslContextFactory = new SslContextFactory.Server();
        
         sslContextFactory.setKeyStore(keyStore);
         sslContextFactory.setKeyStorePassword(keyStorePassowrd);
@@ -143,9 +143,11 @@ public class CapoJettyServer implements Runnable
         webapp.addServlet(WebResourcesServlet.class, "/wr/*");        
         webapp.addServlet(JWTResourcesServlet.class, "/wt-resources/*");
         webapp.addServlet(DefaultServlet.class, "/public/*");
+        //installs a client: wget -qO- https://<server>/install/client.sh | sh -s -- --otp <password>
+        webapp.addServlet(com.delcyon.capo.webapp.servlets.InstallServlet.class, "/install/*");
         webapp.addServlet(CapoWebWTServlet.class, "/*");        
         webapp.setResourceBase(CapoApplication.getDataManager().getResourceDirectory(PREFERENCE.WEB_DIR.toString()).getResourceURI().getResourceURIString());
-        webapp.getSessionHandler().getSessionManager().setMaxInactiveInterval(CapoApplication.getConfiguration().getIntValue(CapoServer.Preferences.WEB_SESSION_TIMEOUT));        
+        webapp.getSessionHandler().setMaxInactiveInterval(CapoApplication.getConfiguration().getIntValue(CapoServer.Preferences.WEB_SESSION_TIMEOUT));        
         webapp.addEventListener(new ServletInit());
  
         // A WebAppContext is a ContextHandler as well so it needs to be set to the server so it is aware of where to

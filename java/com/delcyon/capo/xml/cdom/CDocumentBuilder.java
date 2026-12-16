@@ -44,6 +44,7 @@ public class CDocumentBuilder extends DocumentBuilder
     private EntityResolver entityResolver;
     private ErrorHandler errorHandler;
     private boolean namespaceAware = true;
+    private boolean dropIgnorableWhitespace = false;
     private static final SAXParserFactory saxParserFactory = SAXParserFactory.newInstance();
     
     /**
@@ -97,7 +98,14 @@ public class CDocumentBuilder extends DocumentBuilder
 //        String systemSAXParserFactoryName = System.getProperty("javax.xml.parsers.SAXParserFactory");
 //        System.clearProperty("javax.xml.parsers.SAXParserFactory");
         SAXParserFactory _saxParserFactory = null;
-        if(namespaceAware == false) {
+        if(dropIgnorableWhitespace == true)
+        {
+            //validate against the DTD, so whitespace between elements is reported as ignorable and left out, as the JDK's builder does (java.util.prefs reads its files this way)
+            _saxParserFactory = SAXParserFactory.newInstance();
+            _saxParserFactory.setNamespaceAware(namespaceAware);
+            _saxParserFactory.setValidating(true);
+        }
+        else if(namespaceAware == false) {
             _saxParserFactory = SAXParserFactory.newInstance();
             _saxParserFactory.setNamespaceAware(false);
         }
@@ -180,6 +188,15 @@ public class CDocumentBuilder extends DocumentBuilder
     {
         this.namespaceAware = namespaceAware;
         
+    }
+
+    /**
+     * Leave out whitespace between elements whose DTD says they hold only elements - what a validating JAXP factory with
+     * setIgnoringElementContentWhitespace(true) asks for.
+     */
+    public void setDropIgnorableWhitespace(boolean dropIgnorableWhitespace)
+    {
+        this.dropIgnorableWhitespace = dropIgnorableWhitespace;
     }
 
 }

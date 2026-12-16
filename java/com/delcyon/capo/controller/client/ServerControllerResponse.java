@@ -24,6 +24,8 @@ import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 
 import com.delcyon.capo.CapoApplication;
+import com.delcyon.capo.client.CapoClient;
+import com.delcyon.capo.client.ClientPolicy;
 import com.delcyon.capo.controller.AbstractControl;
 import com.delcyon.capo.controller.Group;
 import com.delcyon.capo.controller.server.ControllerResponse;
@@ -65,6 +67,19 @@ public class ServerControllerResponse implements XMLServerResponseProcessor
 		Element controlElement = getControlElementDeclaration();
 		if (controlElement != null)
 		{
+			String refusal = policyRefusal(controlElement.getLocalName());
+			if (refusal != null)
+			{
+				//answer, so the server isn't left waiting: the request back, marked refused
+				Element refusedElement = (Element) controlElement.cloneNode(true);
+				refusedElement.setAttribute("refused", refusal);
+				ControllerResponse controllerResponse = new ControllerResponse();
+				controllerResponse.setSessionID(xmlServerResponse.getSessionID());
+				controllerResponse.setType(xmlServerResponse.getResponseType());
+				controllerResponse.appendElement(refusedElement);
+				xmlServerResponse.writeDocument(controllerResponse.getResponseDocument());
+				return;
+			}
 			ClientSideControl clientSideControl = (ClientSideControl) AbstractControl.getControlElementInstanceForLocalName(controlElement.getLocalName());
 			Element resultElement = null;
 			if (clientSideControl != null)
@@ -93,6 +108,43 @@ public class ServerControllerResponse implements XMLServerResponseProcessor
 		
 	}
 	
+	/**
+	 * Which client-side controls this client's policy lets the server run here. Listing a directory (list), reading a
+	 * file (read) and an integrity scan (scan) are always allowed - they apply the never-read list themselves; anything that runs commands, schedules tasks or restarts the
+	 * client needs its permission.
+	 */
+	private String policyRefusal(String controlName)
+	{
+		if (CapoApplication.getApplication() instanceof CapoClient == false)
+		{
+			return null;
+		}
+		ClientPolicy policy = ((CapoClient) CapoApplication.getApplication()).getPolicy();
+		ClientPolicy.Permission needed = null;
+		switch (controlName)
+		{
+			case "list":
+			case "read":
+			case "scan":
+				return null; //they only read, and apply the never-read list themselves
+			case "task":
+				needed = ClientPolicy.Permission.tasks;
+				break;
+			case "restart":
+			case "activateRelease":
+				needed = ClientPolicy.Permission.selfUpdate;
+				break;
+			default: //command, remoteGroup, diff, snapshot and anything new
+				needed = ClientPolicy.Permission.commands;
+		}
+		if (policy.isAllowed(needed) == false)
+		{
+			CapoApplication.logger.log(Level.WARNING, "Refused the server's "+controlName+" - this client's policy doesn't allow "+needed);
+			return "this client's policy doesn't allow "+needed;
+		}
+		return null;
+	}
+
 	@Override
 	public Document getResponseDocument()
 	{

@@ -33,7 +33,9 @@ public class CDocumentBuilderFactory extends DocumentBuilderFactory
     @Override
     public DocumentBuilder newDocumentBuilder() throws ParserConfigurationException
     {
-       return new CDocumentBuilder();
+       CDocumentBuilder documentBuilder = new CDocumentBuilder();
+       documentBuilder.setDropIgnorableWhitespace(isValidating() && isIgnoringElementContentWhitespace());
+       return documentBuilder;
     }
 
     /* (non-Javadoc)

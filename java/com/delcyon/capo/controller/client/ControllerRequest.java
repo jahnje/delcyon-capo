@@ -26,6 +26,7 @@ import org.w3c.dom.Element;
 
 import com.delcyon.capo.CapoApplication;
 import com.delcyon.capo.client.CapoClient;
+import com.delcyon.capo.client.ClientPolicy;
 import com.delcyon.capo.controller.elements.GroupElement.Attributes;
 import com.delcyon.capo.controller.server.ControllerClientRequestProcessor;
 import com.delcyon.capo.protocol.client.XMLRequest;
@@ -61,8 +62,22 @@ public class ControllerRequest extends XMLRequest
 	public void loadSystemVariables()
 	{
 		Element rootElement = controllerRequestElement;
-		// load environment
+		// what the server knows this machine by, found here rather than by running commands
+		setVariable("client.hostname", localHostname());
+		setVariable("client.MAC", localMAC());
+		// the release this client runs, so the server can tell whether it needs another
+		if (((CapoClient)CapoApplication.getApplication()).getReleases() != null)
+		{
+			setVariable("client.release", ((CapoClient)CapoApplication.getApplication()).getReleases().getRunningRelease());
+			setVariable("client.failedRelease", ((CapoClient)CapoApplication.getApplication()).getReleases().getFailedRelease());
+		}
+		setVariable("client.capoVersion", CapoApplication.getApplication().getVersion());
+		// load environment - only if this client's policy allows: environment variables can hold secrets
 		Set<Entry<String, String>> envEntrySet = System.getenv().entrySet();
+		if (((CapoClient)CapoApplication.getApplication()).getPolicy() != null && ((CapoClient)CapoApplication.getApplication()).getPolicy().isAllowed(ClientPolicy.Permission.environment) == false)
+		{
+			envEntrySet = java.util.Collections.emptySet();
+		}
 		for (Entry<String, String> entry : envEntrySet)
 		{
 			Element variableElement = getRequestDocument().createElement("var"); // TODO
@@ -100,6 +115,54 @@ public class ControllerRequest extends XMLRequest
 			rootElement.appendChild(variableElement);
 			CapoClient.logger.log(Level.FINEST, "Storing " + variableElement.getAttribute(Attributes.name.toString()) + " ==> " + variableElement.getAttribute(Attributes.value.toString()));
 		}
+	}
+
+	/** adds a variable the server's script can use as ${name} */
+	public void setVariable(String name, String value)
+	{
+		Element variableElement = getRequestDocument().createElement("var");
+		variableElement.setAttribute(Attributes.name.toString(), name);
+		variableElement.setAttribute(Attributes.value.toString(), value == null ? "" : value);
+		controllerRequestElement.appendChild(variableElement);
+	}
+
+	private String localHostname()
+	{
+		try
+		{
+			return java.net.InetAddress.getLocalHost().getHostName();
+		}
+		catch (Exception exception)
+		{
+			CapoClient.logger.log(Level.WARNING, "Couldn't find this machine's hostname: " + exception);
+			return "";
+		}
+	}
+
+	/** the hardware address of the first interface that's up, not loopback and has one, as aa:bb:cc:dd:ee:ff */
+	private String localMAC()
+	{
+		try
+		{
+			for (java.net.NetworkInterface networkInterface : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces()))
+			{
+				byte[] address = networkInterface.getHardwareAddress();
+				if (networkInterface.isUp() && networkInterface.isLoopback() == false && address != null && address.length == 6)
+				{
+					StringBuilder mac = new StringBuilder();
+					for (byte part : address)
+					{
+						mac.append(mac.length() == 0 ? "" : ":").append(String.format("%02x", part));
+					}
+					return mac.toString();
+				}
+			}
+		}
+		catch (Exception exception)
+		{
+			CapoClient.logger.log(Level.WARNING, "Couldn't find this machine's MAC address: " + exception);
+		}
+		return "";
 	}
 
 	@Override

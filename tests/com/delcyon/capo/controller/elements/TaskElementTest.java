@@ -62,6 +62,9 @@ public class TaskElementTest
     {
         Util.deleteTree("capo");
         Util.copyTree("test-data/capo", "capo");
+        //these tests run tasks on the client, which a client's default policy refuses (FB24955)
+        java.nio.file.Files.writeString(java.nio.file.Path.of("capo/client/config/policy.xml"),
+                "<policy><tasks enabled=\"true\"/><onDemand enabled=\"true\"/></policy>");
 //        Util.copyTree("lib", "capo/server/lib");
 //        Util.copyTree("lib", "capo/client/lib");
            
