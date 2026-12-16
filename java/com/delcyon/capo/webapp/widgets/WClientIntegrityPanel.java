@@ -43,6 +43,9 @@ public class WClientIntegrityPanel extends WContainerWidget
     private final WPushButton approveAll = new WPushButton("Approve all");
     /** the changes listed, in order, and the one selected */
     private List<Element> listedChanges = new java.util.ArrayList<Element>();
+    /** every pending change, for counting what's under a directory */
+    private List<Element> allChanges = new java.util.ArrayList<Element>();
+    private final eu.webtoolkit.jwt.WLineEdit approveUnderPath = new eu.webtoolkit.jwt.WLineEdit();
     private String selectedPath;
     private final WTimer timer = new WTimer();
     private final eu.webtoolkit.jwt.WProgressBar progressBar = new eu.webtoolkit.jwt.WProgressBar();
@@ -83,6 +86,16 @@ public class WClientIntegrityPanel extends WContainerWidget
         changesBar.setMargin(4, Side.Bottom);
         approveAll.clicked().addListener(this, this::approveAll);
         changesBar.addWidget(approveAll);
+        //a directory and everything under it into the baseline
+        changesBar.addWidget(new WText(" or everything under ", TextFormat.Plain));
+        approveUnderPath.setPlaceholderText("/home/jeremiah");
+        approveUnderPath.setAttributeValue("style", "width: 320px; display: inline-block;");
+        approveUnderPath.enterPressed().addListener(this, () -> approveUnder(approveUnderPath.getText().trim()));
+        changesBar.addWidget(approveUnderPath);
+        WPushButton approveUnderButton = new WPushButton("Approve");
+        approveUnderButton.setMargin(4, Side.Left);
+        approveUnderButton.clicked().addListener(this, () -> approveUnder(approveUnderPath.getText().trim()));
+        changesBar.addWidget(approveUnderButton);
         addWidget(changesBar);
         //the list beside the selected change, as the file explorer has them
         WContainerWidget changesRow = new WContainerWidget();
@@ -210,6 +223,7 @@ public class WClientIntegrityPanel extends WContainerWidget
         {
             List<Element> changes = service().getPendingChanges(clientID);
             changes.sort(Comparator.comparingInt((Element change) -> Integer.parseInt(change.getAttribute("severity"))).reversed().thenComparing(change -> change.getAttribute("path")));
+            allChanges = changes;
             listedChanges = changes.subList(0, Math.min(changes.size(), MAXIMUM_ROWS));
             changesTable.clear();
             changesHeading.setText(changes.isEmpty() ? "No changes waiting since the baseline." : changes.size() + " changes waiting since the baseline" + (changes.size() > MAXIMUM_ROWS ? " (the " + MAXIMUM_ROWS + " most severe shown)" : "") + ":");
@@ -320,6 +334,7 @@ public class WClientIntegrityPanel extends WContainerWidget
         approve.clicked().addListener(this, () -> act(feedback, () -> service().approve(clientID, List.of(path))));
         approveBar.addWidget(approve);
         changeDetail.addWidget(approveBar);
+        changeDetail.addWidget(approveUnderBar(path, feedback));
         changeDetail.addWidget(policyActions(path, feedback));
         changeDetail.addWidget(feedback);
 
@@ -336,6 +351,62 @@ public class WClientIntegrityPanel extends WContainerWidget
             CapoApplication.logger.log(Level.WARNING, "Couldn't load " + path + " of " + clientID, exception);
             changeDetail.addWidget(line("Couldn't load its details: " + exception.getMessage(), "color: #a94442;"));
         }
+    }
+
+    /** approve a directory and everything under it: a button for each directory around this change, with how many wait there */
+    private WContainerWidget approveUnderBar(String path, WText feedback)
+    {
+        WContainerWidget bar = new WContainerWidget();
+        bar.setMargin(6, Side.Top);
+        List<String> directories = new java.util.ArrayList<String>();
+        Element change = selectedChange();
+        if (change != null && "directory".equals(change.getAttribute("type")))
+        {
+            directories.add(path);
+        }
+        for (String directory = parentOf(path); directory.equals("/") == false; directory = parentOf(directory))
+        {
+            directories.add(directory);
+        }
+        boolean any = false;
+        for (String directory : directories)
+        {
+            long count = allChanges.stream().filter(pending -> isAtOrUnder(pending.getAttribute("path"), directory)).count();
+            if (count < 2 && directory.equals(path) == false)
+            {
+                continue;
+            }
+            if (any == false)
+            {
+                bar.addWidget(new WText("Approve everything under: ", TextFormat.Plain));
+                any = true;
+            }
+            WPushButton button = small(directory + " (" + String.format("%,d", count) + ")", "Every change waiting at or under " + directory + " goes into the baseline");
+            button.clicked().addListener(this, () -> act(feedback, () -> service().approveUnder(clientID, directory)));
+            bar.addWidget(button);
+        }
+        return bar;
+    }
+
+    private void approveUnder(String directory)
+    {
+        if (directory.startsWith("/") == false)
+        {
+            message.setText("Give an absolute directory, like /home/jeremiah");
+            return;
+        }
+        act(new WText(), () -> service().approveUnder(clientID, directory));
+    }
+
+    private String parentOf(String path)
+    {
+        int slash = path.lastIndexOf('/');
+        return slash <= 0 ? "/" : path.substring(0, slash);
+    }
+
+    private boolean isAtOrUnder(String path, String directory)
+    {
+        return path.equals(directory) || directory.equals("/") || path.startsWith(directory + "/");
     }
 
     /** policy for this path, saved into the client's (or one of its tags') modification, then the changes judged again */
@@ -437,6 +508,7 @@ public class WClientIntegrityPanel extends WContainerWidget
                 CapoApplication.logger.log(Level.WARNING, "Integrity action on " + clientID + " failed", exception);
             }
             feedback.setText("Couldn't: " + exception.getMessage());
+            message.setText("Couldn't: " + exception.getMessage());
             feedback.setAttributeValue("style", "color: #a94442; font-weight: bold; margin-top: 6px; white-space: pre-wrap;");
         }
     }

@@ -419,10 +419,34 @@ public class IntegrityService implements RepositoryDocuments
             ScanArchive baseline = new ScanArchive(baselineBytes);
             ScanComparison comparison = new ScanComparison(baseline, scan, policy);
             List<Change> autoApproved = comparison.getAutoApproved();
-            pending = comparison.getPending();
-            if (autoApproved.isEmpty() == false || comparison.dropped.isEmpty() == false)
+            pending = new ArrayList<Change>();
+            //what was asked to be watched and baselined goes into the baseline
+            List<String> adopt = adoptPaths(clientID);
+            List<Change> adopted = new ArrayList<Change>();
+            for (Change change : comparison.getPending())
             {
-                ScanArchive promoted = comparison.promote(baseline, scan, autoApproved);
+                if (adopt.stream().anyMatch(path -> isAtOrUnder(change.path, path)))
+                {
+                    adopted.add(change);
+                }
+                else
+                {
+                    pending.add(change);
+                }
+            }
+            if (adopted.isEmpty() == false)
+            {
+                recordApprovals(clientID, scanID, adopted);
+            }
+            if (adopt.isEmpty() == false)
+            {
+                clearAdoptPaths(clientID);
+            }
+            List<Change> intoBaseline = new ArrayList<Change>(autoApproved);
+            intoBaseline.addAll(adopted);
+            if (intoBaseline.isEmpty() == false || comparison.dropped.isEmpty() == false)
+            {
+                ScanArchive promoted = comparison.promote(baseline, scan, intoBaseline);
                 promoted.info.setProperty("promoted", scanID);
                 writeBytes(baselineURI, promoted.toBytes());
             }
@@ -434,7 +458,7 @@ public class IntegrityService implements RepositoryDocuments
                     high++;
                 }
             }
-            result = pending.size() + " pending" + (high > 0 ? " (" + high + " at severity 7000+)" : "") + ", " + autoApproved.size() + " auto-approved" + (comparison.dropped.isEmpty() ? "" : ", " + comparison.dropped.size() + " no longer watched") + "; " + scan.entries.size()
+            result = (adopted.isEmpty() ? "" : adopted.size() + " baselined as asked, ") + pending.size() + " pending" + (high > 0 ? " (" + high + " at severity 7000+)" : "") + ", " + autoApproved.size() + " auto-approved" + (comparison.dropped.isEmpty() ? "" : ", " + comparison.dropped.size() + " no longer watched") + "; " + scan.entries.size()
                     + " paths";
         }
         writeChanges(clientID, scanID, pending);
@@ -479,7 +503,75 @@ public class IntegrityService implements RepositoryDocuments
     /** approves pending changes: they go into the baseline as the last scan found them */
     public String approve(String clientID, java.util.Collection<String> paths) throws Exception
     {
-        return judge(clientID, new java.util.HashSet<String>(paths));
+        java.util.Set<String> chosen = new java.util.HashSet<String>(paths);
+        return judge(clientID, chosen::contains);
+    }
+
+    /** approves every pending change at or under a directory: it and its contents become the baseline */
+    public String approveUnder(String clientID, String directory) throws Exception
+    {
+        return judge(clientID, path -> isAtOrUnder(path, directory));
+    }
+
+    /**
+     * Watches a path from now on and baselines it with everything under it: a rule for it (unless the policy already
+     * watches it) in the client's or a tag's modification, then a scan whose findings under the path go straight into
+     * the baseline. A rule is more specific than its parent's stop points, so a directory inside an ignored one can be
+     * watched. Returns what it did.
+     */
+    public String watchAndBaseline(String clientID, String path, String criteria, IntegrityPolicyService.Target target, String targetName) throws Exception
+    {
+        String done;
+        IntegrityPolicy.Decision decision = policyService.getEffectivePolicy(clientID).decide(path, true);
+        if (decision.watched && decision.rule != null && criteria.equals(decision.criteria.name))
+        {
+            done = path + " is already watched (" + decision.reason + ")";
+        }
+        else
+        {
+            policyService.addToModification(target, targetName, "rule", Map.of("start", path, "criteria", criteria));
+            done = "Added a rule for " + path + " (" + criteria + ") to " + target + " " + targetName + "'s modification";
+        }
+        synchronized (repositoryLock)
+        {
+            Document tracking = trackingDocument(clientID);
+            Element adopt = tracking.createElement("adopt");
+            adopt.setAttribute("path", path);
+            adopt.setAttribute("time", System.currentTimeMillis() + "");
+            tracking.getDocumentElement().appendChild(adopt);
+            writeTracking(clientID, tracking);
+        }
+        scan(clientID, false);
+        return done + "; scanning now - what it finds under it goes into the baseline";
+    }
+
+    /** paths whose findings go straight into the baseline at the next scan */
+    private List<String> adoptPaths(String clientID) throws Exception
+    {
+        List<String> paths = new ArrayList<String>();
+        NodeList adopts = trackingDocument(clientID).getDocumentElement().getElementsByTagName("adopt");
+        for (int index = 0; index < adopts.getLength(); index++)
+        {
+            paths.add(((Element) adopts.item(index)).getAttribute("path"));
+        }
+        return paths;
+    }
+
+    private void clearAdoptPaths(String clientID) throws Exception
+    {
+        Document tracking = trackingDocument(clientID);
+        NodeList adopts = tracking.getDocumentElement().getElementsByTagName("adopt");
+        for (int index = adopts.getLength() - 1; index >= 0; index--)
+        {
+            adopts.item(index).getParentNode().removeChild(adopts.item(index));
+        }
+        writeTracking(clientID, tracking);
+    }
+
+    private boolean isAtOrUnder(String path, String directory)
+    {
+        String trimmed = directory.length() > 1 && directory.endsWith("/") ? directory.substring(0, directory.length() - 1) : directory;
+        return path.equals(trimmed) || trimmed.equals("/") || path.startsWith(trimmed + "/");
     }
 
     /**
@@ -488,10 +580,10 @@ public class IntegrityService implements RepositoryDocuments
      */
     public String reconsider(String clientID) throws Exception
     {
-        return judge(clientID, java.util.Set.of());
+        return judge(clientID, path -> false);
     }
 
-    private String judge(String clientID, java.util.Set<String> approve) throws Exception
+    private String judge(String clientID, java.util.function.Predicate<String> approve) throws Exception
     {
         synchronized (repositoryLock)
         {
@@ -509,7 +601,7 @@ public class IntegrityService implements RepositoryDocuments
             List<Change> pending = new ArrayList<Change>();
             for (Change change : comparison.getPending())
             {
-                if (approve.contains(change.path))
+                if (approve.test(change.path))
                 {
                     byPerson.add(change);
                 }

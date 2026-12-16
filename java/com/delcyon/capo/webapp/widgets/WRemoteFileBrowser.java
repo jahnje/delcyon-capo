@@ -3,6 +3,7 @@ package com.delcyon.capo.webapp.widgets;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.List;
 import java.util.logging.Level;
 
 import org.w3c.dom.Element;
@@ -14,6 +15,7 @@ import com.delcyon.capo.resourcemanager.ResourceDescriptor;
 import com.delcyon.capo.server.CapoServer;
 import com.delcyon.capo.server.OnDemandService;
 
+import eu.webtoolkit.jwt.Side;
 import eu.webtoolkit.jwt.TextFormat;
 import eu.webtoolkit.jwt.WContainerWidget;
 import eu.webtoolkit.jwt.WLineEdit;
@@ -41,6 +43,8 @@ public class WRemoteFileBrowser extends WContainerWidget
     private final WText statusText = new WText();
     private final WTable table = new WTable();
     private final WContainerWidget previewContainer = new WContainerWidget();
+    /** how the client's integrity policy treats the path being looked at, and what to do about it */
+    private final WContainerWidget integrityBar = new WContainerWidget();
 
     public WRemoteFileBrowser()
     {
@@ -58,6 +62,9 @@ public class WRemoteFileBrowser extends WContainerWidget
         addWidget(pathBar);
         statusText.setMargin(5);
         addWidget(statusText);
+        integrityBar.setAttributeValue("style", "margin: 0 5px 8px 5px; padding: 6px 8px; background: #f8f9fa; border: 1px solid #e3e3e3;");
+        integrityBar.setHidden(true);
+        addWidget(integrityBar);
         table.addStyleClass("table table-condensed");
         table.setHeaderCount(1);
         addWidget(table);
@@ -128,6 +135,7 @@ public class WRemoteFileBrowser extends WContainerWidget
                 return;
             }
             currentPath = path;
+            showIntegrity(path, true);
             NodeList entries = listing.getElementsByTagName(ListElement.ENTRY);
             statusText.setText(clientID + ": " + path + " - " + entries.getLength() + " entries" + ("true".equals(listing.getAttribute(ListElement.Attributes.truncated.toString())) ? " (only the first " + ListElement.MAXIMUM_ENTRIES + ")" : ""));
             String[] headers = {"Name", "Type", "Size", "Modified", "Readable"};
@@ -168,6 +176,7 @@ public class WRemoteFileBrowser extends WContainerWidget
     {
         previewContainer.clear();
         pathEdit.setText(path);
+        showIntegrity(path, false);
         try
         {
             byte[] content = onDemandService().read(clientID, path, PREVIEW_BYTES, TIMEOUT);
@@ -196,6 +205,104 @@ public class WRemoteFileBrowser extends WContainerWidget
         catch (Exception exception)
         {
             previewContainer.addWidget(new WText("Couldn't read " + path + ": " + exception.getMessage(), TextFormat.Plain));
+        }
+    }
+
+    // ===================================== integrity =====================================
+
+    /**
+     * What the client's effective integrity policy does with a path - watched (by which rule, compared how) or not
+     * (and why) - with Watch &amp; baseline (a rule for it, a scan, and what it finds there into the baseline) and Ignore.
+     */
+    private void showIntegrity(String path, boolean directory)
+    {
+        integrityBar.clear();
+        integrityBar.setHidden(false);
+        CapoServer server = (CapoServer) CapoApplication.getApplication();
+        try
+        {
+            com.delcyon.capo.integrity.IntegrityPolicy policy = server.getIntegrityPolicyService().getEffectivePolicy(clientID);
+            com.delcyon.capo.integrity.IntegrityPolicy.Decision decision = policy.decide(path, directory);
+            WText status = new WText("Integrity: " + (decision.watched ? "watched by " : "not watched - ") + decision.reason.replace("not watched: ", "")
+                    + (decision.watched ? ", compared as " + decision.criteria.name + ", severity " + decision.severity + (decision.autoApprove ? ", auto-approved" : "") + (decision.secret ? ", a secret" : "") : ""), TextFormat.Plain);
+            status.setInline(false);
+            status.setAttributeValue("style", decision.watched ? "color: #3c763d;" : "color: #6c757d;");
+            integrityBar.addWidget(status);
+
+            WContainerWidget actions = new WContainerWidget();
+            actions.setMargin(4, Side.Top);
+            eu.webtoolkit.jwt.WComboBox criteria = new eu.webtoolkit.jwt.WComboBox();
+            List<String> criteriaNames = new java.util.ArrayList<String>(policy.getCriteria().keySet());
+            for (String name : criteriaNames)
+            {
+                criteria.addItem(name);
+            }
+            criteria.setCurrentIndex(Math.max(0, criteriaNames.indexOf(decision.watched ? decision.criteria.name : "Content")));
+            criteria.setToolTip("How it's compared: ReadOnly everything, Content no times, Dynamic permissions and owner only, Growing may only grow, Existence just that it's there");
+            eu.webtoolkit.jwt.WComboBox target = new eu.webtoolkit.jwt.WComboBox();
+            target.addItem("for this client");
+            for (String tag : server.getReleaseService().getTags(clientID))
+            {
+                target.addItem("for every client tagged " + tag);
+            }
+            WText result = new WText("", TextFormat.Plain);
+            result.setInline(false);
+            WPushButton watch = new WPushButton("Watch & baseline" + (directory ? " this directory" : " this file"));
+            watch.setToolTip("Watch " + path + (directory ? " and everything in it" : "") + " from now on, and take it as it is now as its baseline (a rule for it if the policy doesn't watch it, then a scan)");
+            watch.clicked().addListener(this, () -> {
+                try
+                {
+                    com.delcyon.capo.integrity.IntegrityPolicyService.Target forWhom = target.getCurrentIndex() == 0 ? com.delcyon.capo.integrity.IntegrityPolicyService.Target.client : com.delcyon.capo.integrity.IntegrityPolicyService.Target.tag;
+                    String name = target.getCurrentIndex() == 0 ? clientID : target.getCurrentText().toString().substring("for every client tagged ".length());
+                    result.setText(server.getIntegrityService().watchAndBaseline(clientID, path, criteria.getCurrentText().toString(), forWhom, name));
+                    result.setAttributeValue("style", "color: #3c763d; font-weight: bold;");
+                }
+                catch (Exception exception)
+                {
+                    result.setText("Couldn't: " + exception.getMessage());
+                    result.setAttributeValue("style", "color: #a94442; font-weight: bold; white-space: pre-wrap;");
+                }
+            });
+            WPushButton ignore = new WPushButton("Ignore");
+            ignore.setToolTip("A stop point: " + path + (directory ? " and everything in it" : "") + " isn't watched");
+            ignore.setMargin(4, Side.Left);
+            ignore.setDisabled(decision.watched == false);
+            ignore.clicked().addListener(this, () -> {
+                try
+                {
+                    boolean forClient = target.getCurrentIndex() == 0;
+                    server.getIntegrityPolicyService().addToModification(forClient ? com.delcyon.capo.integrity.IntegrityPolicyService.Target.client : com.delcyon.capo.integrity.IntegrityPolicyService.Target.tag,
+                            forClient ? clientID : target.getCurrentText().toString().substring("for every client tagged ".length()), "stop", java.util.Map.of("path", path));
+                    String reconsidered;
+                    try
+                    {
+                        reconsidered = "; " + server.getIntegrityService().reconsider(clientID);
+                    }
+                    catch (IllegalStateException notTrackedYet)
+                    {
+                        reconsidered = "";
+                    }
+                    result.setText("Ignored " + path + reconsidered);
+                    result.setAttributeValue("style", "color: #3c763d; font-weight: bold;");
+                }
+                catch (Exception exception)
+                {
+                    result.setText("Couldn't: " + exception.getMessage());
+                    result.setAttributeValue("style", "color: #a94442; font-weight: bold; white-space: pre-wrap;");
+                }
+            });
+            actions.addWidget(watch);
+            actions.addWidget(new WText(" compared as ", TextFormat.Plain));
+            actions.addWidget(criteria);
+            actions.addWidget(new WText(" ", TextFormat.Plain));
+            actions.addWidget(target);
+            actions.addWidget(ignore);
+            integrityBar.addWidget(actions);
+            integrityBar.addWidget(result);
+        }
+        catch (Exception exception)
+        {
+            integrityBar.addWidget(new WText("Integrity: couldn't work out the policy - " + exception.getMessage(), TextFormat.Plain));
         }
     }
 
