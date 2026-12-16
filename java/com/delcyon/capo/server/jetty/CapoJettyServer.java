@@ -139,6 +139,10 @@ public class CapoJettyServer implements Runnable
         // available, ranging from configuring to support annotation scanning in the webapp (through
         // PlusConfiguration) to choosing where the webapp will unpack itself.
         WebAppContext webapp = new WebAppContext();//"capo/server/webapp","/");
+        //JWt sends every form field on the page with each request: a page with a few hundred checkboxes (an integrity
+        //client's changes) passed Jetty's defaults (1000 fields, 200 KB) and every click after that was refused
+        webapp.setMaxFormKeys(100000);
+        webapp.setMaxFormContentSize(50 * 1024 * 1024);
         webapp.setContextPath("/");
         webapp.addServlet(WebResourcesServlet.class, "/wr/*");        
         webapp.addServlet(JWTResourcesServlet.class, "/wt-resources/*");
