@@ -225,6 +225,10 @@ public class WCapoResourceEditor extends WTabWidget
         if (clientID != null)
         {
             remoteFileBrowser.setClient(clientID, (ResourceDescriptor) this.model);
+            remoteFileBrowser.setOpenInIntegrity(path -> {
+                setCurrentIndex(getIndexOf(clientIntegrityPanel));
+                clientIntegrityPanel.showPath(path);
+            });
             clientReleasePanel.setClient(clientID);
             clientIntegrityPanel.setClient(clientID);
         }

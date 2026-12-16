@@ -436,7 +436,7 @@ public class IntegrityService implements RepositoryDocuments
             }
             if (adopted.isEmpty() == false)
             {
-                recordApprovals(clientID, scanID, adopted);
+                recordApprovals(clientID, scanID, adopted, baseline, "watched and baselined " + String.join(", ", adopt));
             }
             if (adopt.isEmpty() == false)
             {
@@ -503,14 +503,28 @@ public class IntegrityService implements RepositoryDocuments
     /** approves pending changes: they go into the baseline as the last scan found them */
     public String approve(String clientID, java.util.Collection<String> paths) throws Exception
     {
+        return approve(clientID, paths, paths.size() == 1 ? "approved" : "approved " + paths.size() + " changes");
+    }
+
+    /** approves pending changes, saying how ("approved all") in the approval's record */
+    public String approve(String clientID, java.util.Collection<String> paths, String how) throws Exception
+    {
         java.util.Set<String> chosen = new java.util.HashSet<String>(paths);
-        return judge(clientID, chosen::contains);
+        return judge(clientID, chosen::contains, how);
+    }
+
+    /** approves some changes and everything at or under some directories, as one approval */
+    public String approve(String clientID, java.util.Collection<String> paths, java.util.Collection<String> directories, String how) throws Exception
+    {
+        java.util.Set<String> chosen = new java.util.HashSet<String>(paths);
+        List<String> under = new ArrayList<String>(directories);
+        return judge(clientID, path -> chosen.contains(path) || under.stream().anyMatch(directory -> isAtOrUnder(path, directory)), how);
     }
 
     /** approves every pending change at or under a directory: it and its contents become the baseline */
     public String approveUnder(String clientID, String directory) throws Exception
     {
-        return judge(clientID, path -> isAtOrUnder(path, directory));
+        return judge(clientID, path -> isAtOrUnder(path, directory), "approved everything under " + directory);
     }
 
     /**
@@ -580,10 +594,10 @@ public class IntegrityService implements RepositoryDocuments
      */
     public String reconsider(String clientID) throws Exception
     {
-        return judge(clientID, path -> false);
+        return judge(clientID, path -> false, "");
     }
 
-    private String judge(String clientID, java.util.function.Predicate<String> approve) throws Exception
+    private String judge(String clientID, java.util.function.Predicate<String> approve, String how) throws Exception
     {
         synchronized (repositoryLock)
         {
@@ -617,7 +631,7 @@ public class IntegrityService implements RepositoryDocuments
                 promoted.info.setProperty("promoted", last.info.getProperty("id", ""));
                 writeBytes(clientURI(clientID) + "/" + BASELINE, promoted.toBytes());
             }
-            recordApprovals(clientID, last.info.getProperty("id", ""), byPerson);
+            recordApprovals(clientID, last.info.getProperty("id", ""), byPerson, baseline, how);
             writeChanges(clientID, getTracking(clientID).getAttribute("lastScan"), pending);
             return (byPerson.isEmpty() ? "" : byPerson.size() + " approved, ") + pending.size() + " pending" + (comparison.getAutoApproved().isEmpty() ? "" : ", " + comparison.getAutoApproved().size() + " auto-approved")
                     + (comparison.dropped.isEmpty() ? "" : ", " + comparison.dropped.size() + " no longer watched");
@@ -652,31 +666,230 @@ public class IntegrityService implements RepositoryDocuments
         return judged;
     }
 
-    /** who approved what is kept: approvals.xml, newest last */
-    private void recordApprovals(String clientID, String scanID, List<Change> approved) throws Exception
+    // ===================================== approvals, and undoing them =====================================
+
+    public static final String APPROVALS = "approvals.xml";
+    public static final String APPROVAL_BATCHES = "approvals";
+    /** a path the baseline didn't have before it was approved */
+    private static final String ABSENT = "absent";
+    /** how many recent batches a path's history looks through */
+    private static final int HISTORY_BATCHES = 40;
+
+    /**
+     * Records an approval - one file, a directory, everything, a Watch &amp; baseline - as a batch that keeps what the
+     * baseline held for each path before (approvals/&lt;id&gt;.zip), so it can be undone, and lists it in approvals.xml.
+     */
+    private void recordApprovals(String clientID, String scanID, List<Change> approved, ScanArchive baseline, String how) throws Exception
     {
         if (approved.isEmpty())
         {
             return;
         }
-        String uri = clientURI(clientID) + "/approvals.xml";
-        Document document = readDocument(uri);
+        String id = System.currentTimeMillis() + "";
+        ScanArchive before = new ScanArchive();
+        for (Change change : approved)
+        {
+            ScanEntry was = baseline.entries.get(change.path);
+            if (was == null)
+            {
+                was = new ScanEntry();
+                was.path = change.path;
+                was.type = ABSENT;
+            }
+            before.entries.put(change.path, was);
+            if (baseline.content.containsKey(change.path))
+            {
+                before.content.put(change.path, baseline.content.get(change.path));
+            }
+        }
+        before.info.setProperty("id", id);
+        before.info.setProperty("how", how);
+        before.info.setProperty("scan", scanID);
+        writeBytes(clientURI(clientID) + "/" + APPROVAL_BATCHES + "/" + id + ".zip", before.toBytes());
+        Document document = approvalsDocument(clientID);
+        Element batch = document.createElement("batch");
+        batch.setAttribute("id", id);
+        batch.setAttribute("time", id);
+        batch.setAttribute("how", how);
+        batch.setAttribute("scan", scanID);
+        batch.setAttribute("count", approved.size() + "");
+        //a few paths, to say what it was without opening it
+        batch.setAttribute("sample", String.join(", ", approved.stream().limit(3).map(change -> change.path).toList()) + (approved.size() > 3 ? ", ..." : ""));
+        document.getDocumentElement().appendChild(batch);
+        writeDocument(clientURI(clientID) + "/" + APPROVALS, document);
+    }
+
+    private Document approvalsDocument(String clientID) throws Exception
+    {
+        Document document = readDocument(clientURI(clientID) + "/" + APPROVALS);
         if (document == null)
         {
             document = CapoApplication.getDocumentBuilder().newDocument();
             document.appendChild(document.createElement("approvals"));
         }
-        for (Change change : approved)
+        return document;
+    }
+
+    /** the approval batches, newest first: &lt;batch id time how scan count sample [undone]&gt; */
+    public List<Element> getApprovalBatches(String clientID) throws Exception
+    {
+        List<Element> batches = new ArrayList<Element>();
+        NodeList nodes = approvalsDocument(clientID).getDocumentElement().getElementsByTagName("batch");
+        for (int index = nodes.getLength() - 1; index >= 0; index--)
         {
-            Element approval = document.createElement("approval");
-            approval.setAttribute("path", change.path);
-            approval.setAttribute("kind", change.kind.toString());
-            approval.setAttribute("attributes", String.join(" ", change.attributes));
-            approval.setAttribute("scan", scanID);
-            approval.setAttribute("time", System.currentTimeMillis() + "");
-            document.getDocumentElement().appendChild(approval);
+            batches.add((Element) nodes.item(index));
         }
-        writeDocument(uri, document);
+        return batches;
+    }
+
+    /** the paths in a batch, as the baseline had them before (type "absent": it wasn't there) */
+    public ScanArchive getApprovalBatch(String clientID, String batchID) throws Exception
+    {
+        byte[] bytes = readBytes(clientURI(clientID) + "/" + APPROVAL_BATCHES + "/" + checkID(batchID) + ".zip");
+        if (bytes == null)
+        {
+            throw new IllegalArgumentException("There's no approval " + batchID + " to undo (approvals from before undo was possible kept nothing to undo with)");
+        }
+        return new ScanArchive(bytes);
+    }
+
+    /** the paths of a batch already undone */
+    public java.util.Set<String> getUndonePaths(Element batch)
+    {
+        java.util.Set<String> undone = new java.util.LinkedHashSet<String>();
+        NodeList nodes = batch.getElementsByTagName("undone");
+        for (int index = 0; index < nodes.getLength(); index++)
+        {
+            undone.add(((Element) nodes.item(index)).getAttribute("path"));
+        }
+        return undone;
+    }
+
+    /** the batches that approved a path, newest first (of the last few dozen) */
+    public List<Element> getApprovalHistory(String clientID, String path) throws Exception
+    {
+        List<Element> history = new ArrayList<Element>();
+        int looked = 0;
+        for (Element batch : getApprovalBatches(clientID))
+        {
+            if (looked++ >= HISTORY_BATCHES)
+            {
+                break;
+            }
+            byte[] bytes = readBytes(clientURI(clientID) + "/" + APPROVAL_BATCHES + "/" + batch.getAttribute("id") + ".zip");
+            if (bytes != null && new ScanArchive(bytes).entries.containsKey(path))
+            {
+                history.add(batch);
+            }
+        }
+        return history;
+    }
+
+    /**
+     * Undoes an approval, for all its paths (paths null) or some: the baseline gets back what it had for each, and the
+     * last scan is judged again, so they wait for approval once more. A path approved again since is left as it is.
+     */
+    public String unapprove(String clientID, String batchID, java.util.Collection<String> paths) throws Exception
+    {
+        synchronized (repositoryLock)
+        {
+            ScanArchive before = getApprovalBatch(clientID, batchID);
+            ScanArchive baseline = baseline(clientID);
+            if (baseline == null)
+            {
+                throw new IllegalStateException(clientID + " has no baseline");
+            }
+            Document document = approvalsDocument(clientID);
+            Element batch = null;
+            List<Element> newer = new ArrayList<Element>();
+            NodeList nodes = document.getDocumentElement().getElementsByTagName("batch");
+            for (int index = 0; index < nodes.getLength(); index++)
+            {
+                Element candidate = (Element) nodes.item(index);
+                if (candidate.getAttribute("id").equals(batchID))
+                {
+                    batch = candidate;
+                }
+                else if (batch != null)
+                {
+                    newer.add(candidate);
+                }
+            }
+            if (batch == null)
+            {
+                throw new IllegalArgumentException("There's no approval " + batchID);
+            }
+            java.util.Set<String> alreadyUndone = getUndonePaths(batch);
+            //paths approved again by a later batch keep that approval
+            java.util.Set<String> approvedSince = new java.util.HashSet<String>();
+            for (Element later : newer)
+            {
+                byte[] bytes = readBytes(clientURI(clientID) + "/" + APPROVAL_BATCHES + "/" + later.getAttribute("id") + ".zip");
+                if (bytes != null)
+                {
+                    java.util.Set<String> undoneLater = getUndonePaths(later);
+                    for (String laterPath : new ScanArchive(bytes).entries.keySet())
+                    {
+                        if (undoneLater.contains(laterPath) == false)
+                        {
+                            approvedSince.add(laterPath);
+                        }
+                    }
+                }
+            }
+            int restored = 0;
+            int kept = 0;
+            for (ScanEntry was : before.entries.values())
+            {
+                if ((paths != null && paths.contains(was.path) == false) || alreadyUndone.contains(was.path))
+                {
+                    continue;
+                }
+                if (approvedSince.contains(was.path))
+                {
+                    kept++;
+                    continue;
+                }
+                if (ABSENT.equals(was.type))
+                {
+                    baseline.entries.remove(was.path);
+                    baseline.content.remove(was.path);
+                }
+                else
+                {
+                    baseline.entries.put(was.path, was);
+                    if (before.content.containsKey(was.path))
+                    {
+                        baseline.content.put(was.path, before.content.get(was.path));
+                    }
+                    else
+                    {
+                        baseline.content.remove(was.path);
+                    }
+                }
+                Element undone = document.createElement("undone");
+                undone.setAttribute("path", was.path);
+                undone.setAttribute("time", System.currentTimeMillis() + "");
+                batch.appendChild(undone);
+                restored++;
+            }
+            if (restored > 0)
+            {
+                writeBytes(clientURI(clientID) + "/" + BASELINE, baseline.toBytes());
+                writeDocument(clientURI(clientID) + "/" + APPROVALS, document);
+            }
+            String reconsidered = reconsider(clientID);
+            return "Unapproved " + restored + (kept > 0 ? " (" + kept + " kept: approved again since)" : "") + "; " + reconsidered;
+        }
+    }
+
+    private String checkID(String id)
+    {
+        if (id == null || id.matches("[0-9]+") == false)
+        {
+            throw new IllegalArgumentException("Not an approval: " + id);
+        }
+        return id;
     }
 
     private ScanArchive baseline(String clientID) throws Exception

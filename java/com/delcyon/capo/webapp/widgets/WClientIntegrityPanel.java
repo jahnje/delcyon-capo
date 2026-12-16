@@ -47,6 +47,15 @@ public class WClientIntegrityPanel extends WContainerWidget
     private List<Element> allChanges = new java.util.ArrayList<Element>();
     private final eu.webtoolkit.jwt.WLineEdit approveUnderPath = new eu.webtoolkit.jwt.WLineEdit();
     private String selectedPath;
+    /** Waiting: the changes since the baseline; Approved: the approvals, to look back on and undo */
+    private boolean viewWaiting = true;
+    private final WPushButton waitingTab = new WPushButton("Waiting");
+    private final WPushButton approvedTab = new WPushButton("Approved");
+    private final WContainerWidget waitingBar = new WContainerWidget();
+    private final WPushButton approveChecked = new WPushButton("Approve checked");
+    private final java.util.Set<String> checkedPaths = new java.util.LinkedHashSet<String>();
+    private List<Element> batches = new java.util.ArrayList<Element>();
+    private String selectedBatch;
     private final WTimer timer = new WTimer();
     private final eu.webtoolkit.jwt.WProgressBar progressBar = new eu.webtoolkit.jwt.WProgressBar();
     private final WText progressText = new WText("", TextFormat.Plain);
@@ -78,25 +87,38 @@ public class WClientIntegrityPanel extends WContainerWidget
         buttons.addWidget(scanNow);
         buttons.addWidget(stopTracking);
         addWidget(buttons);
+        //two views of the same place: what waits, and what's been approved
+        WContainerWidget views = new WContainerWidget();
+        views.setMargin(15, Side.Top);
+        waitingTab.clicked().addListener(this, () -> showView(true));
+        approvedTab.clicked().addListener(this, () -> showView(false));
+        approvedTab.setMargin(4, Side.Left);
+        views.addWidget(waitingTab);
+        views.addWidget(approvedTab);
+        addWidget(views);
+        styleViewTabs();
         changesHeading.setInline(false);
-        changesHeading.setMargin(15, Side.Top);
+        changesHeading.setMargin(8, Side.Top);
         changesHeading.setAttributeValue("style", "font-weight: bold;");
         addWidget(changesHeading);
-        WContainerWidget changesBar = new WContainerWidget();
-        changesBar.setMargin(4, Side.Bottom);
+        waitingBar.setMargin(4, Side.Bottom);
+        approveChecked.addStyleClass("btn-primary");
+        approveChecked.clicked().addListener(this, this::approveCheckedPaths);
+        waitingBar.addWidget(approveChecked);
+        approveAll.setMargin(4, Side.Left);
         approveAll.clicked().addListener(this, this::approveAll);
-        changesBar.addWidget(approveAll);
+        waitingBar.addWidget(approveAll);
         //a directory and everything under it into the baseline
-        changesBar.addWidget(new WText(" or everything under ", TextFormat.Plain));
+        waitingBar.addWidget(new WText(" or everything under ", TextFormat.Plain));
         approveUnderPath.setPlaceholderText("/home/jeremiah");
         approveUnderPath.setAttributeValue("style", "width: 320px; display: inline-block;");
         approveUnderPath.enterPressed().addListener(this, () -> approveUnder(approveUnderPath.getText().trim()));
-        changesBar.addWidget(approveUnderPath);
+        waitingBar.addWidget(approveUnderPath);
         WPushButton approveUnderButton = new WPushButton("Approve");
         approveUnderButton.setMargin(4, Side.Left);
         approveUnderButton.clicked().addListener(this, () -> approveUnder(approveUnderPath.getText().trim()));
-        changesBar.addWidget(approveUnderButton);
-        addWidget(changesBar);
+        waitingBar.addWidget(approveUnderButton);
+        addWidget(waitingBar);
         //the list beside the selected change, as the file explorer has them
         WContainerWidget changesRow = new WContainerWidget();
         changesRow.setAttributeValue("style", "display: flex; gap: 12px; align-items: flex-start;");
@@ -216,7 +238,35 @@ public class WClientIntegrityPanel extends WContainerWidget
         }
     }
 
-    /** the pending changes, most severe first, beside the selected one */
+    // ===================================== waiting and approved =====================================
+
+    /**
+     * Shows a path - from the file browser's Open in Integrity - on the Waiting view: its change if one waits, otherwise
+     * what's known of it (the baseline, the last scan, how the policy treats it, its approvals).
+     */
+    public void showPath(String path)
+    {
+        viewWaiting = true;
+        styleViewTabs();
+        selectedPath = path;
+        refreshStatus();
+        loadChanges();
+    }
+
+    private void showView(boolean waiting)
+    {
+        viewWaiting = waiting;
+        styleViewTabs();
+        loadChanges();
+    }
+
+    private void styleViewTabs()
+    {
+        waitingTab.setAttributeValue("style", viewWaiting ? "font-weight: bold; border-bottom: 3px solid #0b62a4;" : "");
+        approvedTab.setAttributeValue("style", viewWaiting ? "" : "font-weight: bold; border-bottom: 3px solid #0b62a4;");
+    }
+
+    /** the current view: the pending changes (most severe first) or the approvals, beside the selected one */
     private void loadChanges()
     {
         try
@@ -224,52 +274,116 @@ public class WClientIntegrityPanel extends WContainerWidget
             List<Element> changes = service().getPendingChanges(clientID);
             changes.sort(Comparator.comparingInt((Element change) -> Integer.parseInt(change.getAttribute("severity"))).reversed().thenComparing(change -> change.getAttribute("path")));
             allChanges = changes;
-            listedChanges = changes.subList(0, Math.min(changes.size(), MAXIMUM_ROWS));
-            changesTable.clear();
-            changesHeading.setText(changes.isEmpty() ? "No changes waiting since the baseline." : changes.size() + " changes waiting since the baseline" + (changes.size() > MAXIMUM_ROWS ? " (the " + MAXIMUM_ROWS + " most severe shown)" : "") + ":");
-            approveAll.setHidden(changes.isEmpty());
-            approveAll.setText("Approve all " + changes.size());
-            approveAll.removeStyleClass("btn-danger");
-            if (changes.isEmpty())
+            waitingTab.setText("Waiting (" + String.format("%,d", changes.size()) + ")");
+            waitingBar.setHidden(viewWaiting == false);
+            if (viewWaiting == false)
             {
-                changeDetail.clear();
-                changeDetail.addWidget(new WText("Nothing to look at.", TextFormat.Plain));
+                loadApprovals();
                 return;
             }
-            String[] headers = { "Severity", "Change", "Path", "What changed", "First seen" };
-            for (int column = 0; column < headers.length; column++)
+            listedChanges = changes.subList(0, Math.min(changes.size(), MAXIMUM_ROWS));
+            java.util.Set<String> waiting = new java.util.HashSet<String>();
+            for (Element change : changes)
             {
-                WText header = new WText(headers[column], TextFormat.Plain);
-                changesTable.getElementAt(0, column).addWidget(header);
-                changesTable.getElementAt(0, column).setAttributeValue("style", "font-weight: bold; padding: 5px 8px; border-bottom: 2px solid #bbb; background: #f5f5f5; position: sticky; top: 0; text-align: left;");
+                waiting.add(change.getAttribute("path"));
             }
-            int row = 1;
-            boolean selectedListed = false;
-            for (Element change : listedChanges)
+            checkedPaths.retainAll(waiting);
+            changesTable.clear();
+            changesHeading.setText(changes.isEmpty() ? "No changes waiting since the baseline." : String.format("%,d", changes.size()) + " changes waiting since the baseline" + (changes.size() > MAXIMUM_ROWS ? " (the " + MAXIMUM_ROWS + " most severe shown)" : "") + ":");
+            approveAll.setHidden(changes.isEmpty());
+            approveAll.setText("Approve all " + String.format("%,d", changes.size()));
+            approveAll.removeStyleClass("btn-danger");
+            updateApproveChecked();
+            if (changes.isEmpty() == false)
             {
-                String path = change.getAttribute("path");
-                String[] cells = { change.getAttribute("severity"), change.getAttribute("kind") + ("directory".equals(change.getAttribute("type")) ? " directory" : ""), path, describe(change), firstSeen(change.getAttribute("firstSeen")) };
-                for (int column = 0; column < cells.length; column++)
+                eu.webtoolkit.jwt.WCheckBox all = new eu.webtoolkit.jwt.WCheckBox();
+                all.setToolTip("Check every change shown");
+                all.setChecked(listedChanges.stream().allMatch(change -> checkedPaths.contains(change.getAttribute("path"))));
+                eu.webtoolkit.jwt.Signal.Listener allToggled = () -> {
+                    for (Element change : listedChanges)
+                    {
+                        if (all.isChecked())
+                        {
+                            checkedPaths.add(change.getAttribute("path"));
+                        }
+                        else
+                        {
+                            checkedPaths.remove(change.getAttribute("path"));
+                        }
+                    }
+                    loadChanges();
+                };
+                all.checked().addListener(this, allToggled);
+                all.unChecked().addListener(this, allToggled);
+                changesTable.getElementAt(0, 0).addWidget(all);
+                String[] headers = { "Severity", "Change", "Path", "What changed", "First seen" };
+                for (int column = 0; column < headers.length; column++)
                 {
-                    eu.webtoolkit.jwt.WTableCell cell = changesTable.getElementAt(row, column);
-                    cell.addWidget(new WText(cells[column], TextFormat.Plain));
-                    cell.clicked().addListener(this, () -> selectChange(path));
+                    changesTable.getElementAt(0, column + 1).addWidget(new WText(headers[column], TextFormat.Plain));
                 }
-                selectedListed |= path.equals(selectedPath);
-                row++;
+                for (int column = 0; column <= headers.length; column++)
+                {
+                    changesTable.getElementAt(0, column).setAttributeValue("style", "font-weight: bold; padding: 5px 8px; border-bottom: 2px solid #bbb; background: #f5f5f5; position: sticky; top: 0; text-align: left; z-index: 1;");
+                }
+                int row = 1;
+                for (Element change : listedChanges)
+                {
+                    String path = change.getAttribute("path");
+                    eu.webtoolkit.jwt.WCheckBox check = new eu.webtoolkit.jwt.WCheckBox();
+                    check.setChecked(checkedPaths.contains(path));
+                    eu.webtoolkit.jwt.Signal.Listener checkToggled = () -> {
+                        if (check.isChecked())
+                        {
+                            checkedPaths.add(path);
+                        }
+                        else
+                        {
+                            checkedPaths.remove(path);
+                        }
+                        updateApproveChecked();
+                    };
+                    check.checked().addListener(this, checkToggled);
+                    check.unChecked().addListener(this, checkToggled);
+                    changesTable.getElementAt(row, 0).addWidget(check);
+                    String[] cells = { change.getAttribute("severity"), change.getAttribute("kind") + ("directory".equals(change.getAttribute("type")) ? " directory" : ""), path, describe(change), firstSeen(change.getAttribute("firstSeen")) };
+                    for (int column = 0; column < cells.length; column++)
+                    {
+                        eu.webtoolkit.jwt.WTableCell cell = changesTable.getElementAt(row, column + 1);
+                        cell.addWidget(new WText(cells[column], TextFormat.Plain));
+                        cell.clicked().addListener(this, () -> selectChange(path));
+                    }
+                    row++;
+                }
             }
-            if (selectedListed == false)
+            if (selectedPath == null && listedChanges.isEmpty() == false)
             {
                 selectedPath = listedChanges.get(0).getAttribute("path");
             }
             styleRows();
-            showChange();
+            showPathDetail();
         }
         catch (Exception exception)
         {
             CapoApplication.logger.log(Level.WARNING, "Couldn't load " + clientID + "'s changes", exception);
             changesHeading.setText("Couldn't load the changes: " + exception.getMessage());
         }
+    }
+
+    private void updateApproveChecked()
+    {
+        approveChecked.setText("Approve checked (" + checkedPaths.size() + ")");
+        approveChecked.setDisabled(checkedPaths.isEmpty());
+        approveChecked.setHidden(allChanges.isEmpty());
+    }
+
+    private void approveCheckedPaths()
+    {
+        List<String> paths = new java.util.ArrayList<String>(checkedPaths);
+        act(new WText(), () -> {
+            String result = service().approve(clientID, paths, List.of(), paths.size() == 1 ? "approved" : "approved " + paths.size() + " checked");
+            checkedPaths.clear();
+            return result;
+        });
     }
 
     /** alternate rows shaded, the selected one highlighted */
@@ -279,9 +393,9 @@ public class WClientIntegrityPanel extends WContainerWidget
         {
             boolean selected = listedChanges.get(row - 1).getAttribute("path").equals(selectedPath);
             String background = selected ? "#d9edf7" : row % 2 == 0 ? "#f4f6f8" : "#ffffff";
-            for (int column = 0; column < 5; column++)
+            for (int column = 0; column < 6; column++)
             {
-                changesTable.getElementAt(row, column).setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + ";" + (column == 2 ? " word-break: break-all;" : "") + (column == 0 ? " text-align: right;" : ""));
+                changesTable.getElementAt(row, column).setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + ";" + (column == 3 ? " word-break: break-all;" : "") + (column == 1 ? " text-align: right;" : "") + (column == 5 ? " white-space: nowrap;" : ""));
             }
         }
     }
@@ -290,12 +404,13 @@ public class WClientIntegrityPanel extends WContainerWidget
     {
         selectedPath = path;
         styleRows();
-        showChange();
+        showPathDetail();
     }
 
+    /** the change waiting for the selected path, or null */
     private Element selectedChange()
     {
-        for (Element change : listedChanges)
+        for (Element change : allChanges)
         {
             if (change.getAttribute("path").equals(selectedPath))
             {
@@ -305,62 +420,76 @@ public class WClientIntegrityPanel extends WContainerWidget
         return null;
     }
 
-    // ===================================== the selected change =====================================
+    // ===================================== a path =====================================
 
-    private void showChange()
+    /** the selected path: its change if one waits, what to do, its approvals, its properties and contents */
+    private void showPathDetail()
     {
         changeDetail.clear();
-        Element change = selectedChange();
-        if (change == null)
+        if (selectedPath == null)
         {
+            changeDetail.addWidget(new WText("Nothing to look at.", TextFormat.Plain));
             return;
         }
-        String path = change.getAttribute("path");
+        String path = selectedPath;
+        Element change = selectedChange();
         WText heading = new WText(path, TextFormat.Plain);
         heading.setInline(false);
         heading.setAttributeValue("style", "font-family: monospace; font-weight: bold; font-size: 15px; word-break: break-all;");
         changeDetail.addWidget(heading);
-        changeDetail.addWidget(line(change.getAttribute("kind") + ("directory".equals(change.getAttribute("type")) ? " directory" : "") + " - severity " + change.getAttribute("severity") + ", compared as " + change.getAttribute("criteria") + " - first seen "
-                + firstSeen(change.getAttribute("firstSeen")), "color: #6c757d;"));
-
-        //what to do about it
-        WText feedback = new WText("", TextFormat.Plain);
-        feedback.setInline(false);
-        WContainerWidget approveBar = new WContainerWidget();
-        approveBar.setMargin(8, Side.Top);
-        WPushButton approve = new WPushButton("Approve - make this the baseline");
-        approve.addStyleClass("btn-primary");
-        approve.setToolTip("This change goes into the baseline, as the last scan found it, and stops being reported");
-        approve.clicked().addListener(this, () -> act(feedback, () -> service().approve(clientID, List.of(path))));
-        approveBar.addWidget(approve);
-        changeDetail.addWidget(approveBar);
-        changeDetail.addWidget(approveUnderBar(path, feedback));
-        changeDetail.addWidget(policyActions(path, feedback));
-        changeDetail.addWidget(feedback);
-
+        IntegrityService.ChangeDetail detail = null;
         try
         {
-            IntegrityService.ChangeDetail detail = service().getChangeDetail(clientID, path);
+            detail = service().getChangeDetail(clientID, path);
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.WARNING, "Couldn't load " + path + " of " + clientID, exception);
+        }
+        if (change != null)
+        {
+            changeDetail.addWidget(line(change.getAttribute("kind") + ("directory".equals(change.getAttribute("type")) ? " directory" : "") + " - severity " + change.getAttribute("severity") + ", compared as " + change.getAttribute("criteria") + " - first seen "
+                    + firstSeen(change.getAttribute("firstSeen")), "color: #6c757d;"));
+        }
+        else
+        {
+            changeDetail.addWidget(line("No change waiting for it" + (detail == null || detail.before == null ? " - it isn't in the baseline" : " - it's in the baseline as below") + ".", "color: #6c757d;"));
+        }
+        try
+        {
+            boolean directory = (change != null && "directory".equals(change.getAttribute("type"))) || (detail != null && ((detail.after != null && "directory".equals(detail.after.type)) || (detail.before != null && "directory".equals(detail.before.type))));
+            com.delcyon.capo.integrity.IntegrityPolicy.Decision decision = ((CapoServer) CapoApplication.getApplication()).getIntegrityPolicyService().getEffectivePolicy(clientID).decide(path, directory);
+            changeDetail.addWidget(line("Policy: " + (decision.watched ? "watched by " + decision.reason + ", compared as " + decision.criteria.name + ", severity " + decision.severity + (decision.autoApprove ? ", auto-approved" : "") : "not watched - " + decision.reason), "color: #6c757d; font-size: 12px;"));
+        }
+        catch (Exception exception)
+        {
+            //the policy line is a help, not essential
+        }
+
+        WText feedback = new WText("", TextFormat.Plain);
+        feedback.setInline(false);
+        changeDetail.addWidget(approveSection(path, change, feedback));
+        changeDetail.addWidget(policyActions(path, feedback));
+        changeDetail.addWidget(feedback);
+        changeDetail.addWidget(history(path, feedback));
+        if (detail != null)
+        {
             changeDetail.addWidget(section("Properties"));
             changeDetail.addWidget(properties(detail));
             changeDetail.addWidget(section("Contents"));
             changeDetail.addWidget(contents(path, detail));
         }
-        catch (Exception exception)
-        {
-            CapoApplication.logger.log(Level.WARNING, "Couldn't load " + path + " of " + clientID, exception);
-            changeDetail.addWidget(line("Couldn't load its details: " + exception.getMessage(), "color: #a94442;"));
-        }
     }
 
-    /** approve a directory and everything under it: a button for each directory around this change, with how many wait there */
-    private WContainerWidget approveUnderBar(String path, WText feedback)
+    /**
+     * Approve: this change, and - checked - everything waiting under any of the directories around it, as one approval.
+     */
+    private WContainerWidget approveSection(String path, Element change, WText feedback)
     {
-        WContainerWidget bar = new WContainerWidget();
-        bar.setMargin(6, Side.Top);
+        WContainerWidget box = new WContainerWidget();
+        box.setMargin(8, Side.Top);
         List<String> directories = new java.util.ArrayList<String>();
-        Element change = selectedChange();
-        if (change != null && "directory".equals(change.getAttribute("type")))
+        if (allChanges.stream().anyMatch(pending -> pending.getAttribute("path").startsWith(path + "/")))
         {
             directories.add(path);
         }
@@ -368,24 +497,220 @@ public class WClientIntegrityPanel extends WContainerWidget
         {
             directories.add(directory);
         }
+        java.util.Set<String> checkedDirectories = new java.util.LinkedHashSet<String>();
+        WPushButton approve = new WPushButton(change != null ? "Approve - make this the baseline" : "Approve what's checked");
+        approve.addStyleClass("btn-primary");
+        approve.setToolTip("Into the baseline as the last scan found it" + (directories.isEmpty() ? "" : ", with everything under the directories checked below"));
+        approve.setDisabled(change == null);
+        approve.clicked().addListener(this, () -> act(feedback, () -> service().approve(clientID, change != null ? List.of(path) : List.of(), checkedDirectories,
+                checkedDirectories.isEmpty() ? "approved" : "approved " + (change != null ? path + " and " : "") + "everything under " + String.join(", ", checkedDirectories))));
+        box.addWidget(approve);
+        WContainerWidget under = new WContainerWidget();
+        under.setMargin(4, Side.Top);
         boolean any = false;
         for (String directory : directories)
         {
             long count = allChanges.stream().filter(pending -> isAtOrUnder(pending.getAttribute("path"), directory)).count();
-            if (count < 2 && directory.equals(path) == false)
+            if (count == 0 || (count == 1 && change != null && directory.equals(path) == false && isAtOrUnder(path, directory)))
             {
                 continue;
             }
             if (any == false)
             {
-                bar.addWidget(new WText("Approve everything under: ", TextFormat.Plain));
+                under.addWidget(new WText("With everything waiting under:", TextFormat.Plain));
                 any = true;
             }
-            WPushButton button = small(directory + " (" + String.format("%,d", count) + ")", "Every change waiting at or under " + directory + " goes into the baseline");
-            button.clicked().addListener(this, () -> act(feedback, () -> service().approveUnder(clientID, directory)));
-            bar.addWidget(button);
+            eu.webtoolkit.jwt.WCheckBox check = new eu.webtoolkit.jwt.WCheckBox(directory + "  (" + String.format("%,d", count) + ")");
+            check.setInline(false);
+            check.setToolTip("Every change waiting at or under " + directory);
+            eu.webtoolkit.jwt.Signal.Listener checkToggled = () -> {
+                if (check.isChecked())
+                {
+                    checkedDirectories.add(directory);
+                }
+                else
+                {
+                    checkedDirectories.remove(directory);
+                }
+                approve.setDisabled(change == null && checkedDirectories.isEmpty());
+            };
+            check.checked().addListener(this, checkToggled);
+            check.unChecked().addListener(this, checkToggled);
+            under.addWidget(check);
         }
-        return bar;
+        box.addWidget(under);
+        return box;
+    }
+
+    /** the approvals of this path, each one undoable */
+    private WContainerWidget history(String path, WText feedback)
+    {
+        WContainerWidget box = new WContainerWidget();
+        try
+        {
+            List<Element> approvals = service().getApprovalHistory(clientID, path);
+            if (approvals.isEmpty())
+            {
+                return box;
+            }
+            box.addWidget(section("Approvals"));
+            for (Element batch : approvals)
+            {
+                boolean undone = service().getUndonePaths(batch).contains(path);
+                WContainerWidget row = new WContainerWidget();
+                row.setAttributeValue("style", "margin: 3px 0;" + (undone ? " color: #999;" : ""));
+                row.addWidget(new WText(when(batch.getAttribute("time")) + " - " + batch.getAttribute("how") + (undone ? " (undone)" : "") + " ", TextFormat.Plain));
+                if (undone == false)
+                {
+                    WPushButton unapprove = small("Unapprove", "The baseline gets back what it had for this path before, and the change waits again");
+                    unapprove.clicked().addListener(this, () -> act(feedback, () -> service().unapprove(clientID, batch.getAttribute("id"), List.of(path))));
+                    row.addWidget(unapprove);
+                }
+                box.addWidget(row);
+            }
+        }
+        catch (Exception exception)
+        {
+            box.addWidget(line("Couldn't read its approvals: " + exception.getMessage(), "color: #a94442;"));
+        }
+        return box;
+    }
+
+    // ===================================== approvals =====================================
+
+    /** the approvals, newest first, beside the selected one's paths */
+    private void loadApprovals() throws Exception
+    {
+        batches = service().getApprovalBatches(clientID);
+        changesTable.clear();
+        changesHeading.setText(batches.isEmpty() ? "Nothing approved yet (that can be undone)." : batches.size() + " approvals, newest first - select one to see its paths and undo it:");
+        changeDetail.clear();
+        if (batches.isEmpty())
+        {
+            return;
+        }
+        String[] headers = { "When", "How", "Paths", "Undone", "For example" };
+        for (int column = 0; column < headers.length; column++)
+        {
+            changesTable.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
+            changesTable.getElementAt(0, column).setAttributeValue("style", "font-weight: bold; padding: 5px 8px; border-bottom: 2px solid #bbb; background: #f5f5f5; position: sticky; top: 0; text-align: left;");
+        }
+        if (selectedBatch == null || batches.stream().noneMatch(batch -> batch.getAttribute("id").equals(selectedBatch)))
+        {
+            selectedBatch = batches.get(0).getAttribute("id");
+        }
+        int row = 1;
+        for (Element batch : batches)
+        {
+            String id = batch.getAttribute("id");
+            int undone = service().getUndonePaths(batch).size();
+            String[] cells = { when(batch.getAttribute("time")), batch.getAttribute("how"), String.format("%,d", Integer.parseInt(batch.getAttribute("count"))), undone == 0 ? "" : String.format("%,d", undone), batch.getAttribute("sample") };
+            String background = id.equals(selectedBatch) ? "#d9edf7" : row % 2 == 0 ? "#f4f6f8" : "#ffffff";
+            for (int column = 0; column < cells.length; column++)
+            {
+                eu.webtoolkit.jwt.WTableCell cell = changesTable.getElementAt(row, column);
+                cell.addWidget(new WText(cells[column], TextFormat.Plain));
+                cell.setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + ";" + (column == 4 ? " word-break: break-all;" : "") + (column == 0 ? " white-space: nowrap;" : ""));
+                cell.clicked().addListener(this, () -> {
+                    selectedBatch = id;
+                    try
+                    {
+                        loadApprovals();
+                    }
+                    catch (Exception exception)
+                    {
+                        message.setText("Couldn't: " + exception.getMessage());
+                    }
+                });
+            }
+            row++;
+        }
+        showBatch();
+    }
+
+    /** an approval's paths, checkable, with Unapprove all and Unapprove checked */
+    private void showBatch() throws Exception
+    {
+        Element batch = batches.stream().filter(candidate -> candidate.getAttribute("id").equals(selectedBatch)).findFirst().orElse(null);
+        if (batch == null)
+        {
+            return;
+        }
+        WText heading = new WText(when(batch.getAttribute("time")) + " - " + batch.getAttribute("how"), TextFormat.Plain);
+        heading.setInline(false);
+        heading.setAttributeValue("style", "font-weight: bold; font-size: 15px;");
+        changeDetail.addWidget(heading);
+        WText feedback = new WText("", TextFormat.Plain);
+        feedback.setInline(false);
+        com.delcyon.capo.integrity.ScanArchive before;
+        try
+        {
+            before = service().getApprovalBatch(clientID, selectedBatch);
+        }
+        catch (IllegalArgumentException missing)
+        {
+            changeDetail.addWidget(line(missing.getMessage(), "color: #6c757d;"));
+            return;
+        }
+        java.util.Set<String> undone = service().getUndonePaths(batch);
+        java.util.Set<String> checked = new java.util.LinkedHashSet<String>();
+        WContainerWidget buttons = new WContainerWidget();
+        buttons.setMargin(8, Side.Top);
+        WPushButton unapproveAll = new WPushButton("Unapprove all " + String.format("%,d", before.entries.size() - undone.size()));
+        unapproveAll.setToolTip("The baseline gets back what it had for every path in this approval, and they wait again");
+        unapproveAll.setDisabled(undone.size() >= before.entries.size());
+        unapproveAll.clicked().addListener(this, () -> {
+            if (unapproveAll.getText().toString().startsWith("Unapprove all"))
+            {
+                unapproveAll.setText("Really unapprove them all?");
+                unapproveAll.addStyleClass("btn-danger");
+                return;
+            }
+            act(feedback, () -> service().unapprove(clientID, selectedBatch, null));
+        });
+        WPushButton unapproveChecked = new WPushButton("Unapprove checked (0)");
+        unapproveChecked.setMargin(4, Side.Left);
+        unapproveChecked.setDisabled(true);
+        unapproveChecked.clicked().addListener(this, () -> act(feedback, () -> service().unapprove(clientID, selectedBatch, new java.util.ArrayList<String>(checked))));
+        buttons.addWidget(unapproveAll);
+        buttons.addWidget(unapproveChecked);
+        changeDetail.addWidget(buttons);
+        changeDetail.addWidget(feedback);
+        changeDetail.addWidget(section("Paths" + (before.entries.size() > MAXIMUM_ROWS ? " (the first " + MAXIMUM_ROWS + ")" : "")));
+        int shown = 0;
+        for (com.delcyon.capo.integrity.ScanEntry entry : before.entries.values())
+        {
+            if (shown++ >= MAXIMUM_ROWS)
+            {
+                break;
+            }
+            boolean pathUndone = undone.contains(entry.path);
+            WContainerWidget row = new WContainerWidget();
+            row.setAttributeValue("style", "padding: 2px 4px;" + (shown % 2 == 0 ? " background: #f4f6f8;" : ""));
+            eu.webtoolkit.jwt.WCheckBox check = new eu.webtoolkit.jwt.WCheckBox();
+            check.setDisabled(pathUndone);
+            eu.webtoolkit.jwt.Signal.Listener checkToggled = () -> {
+                if (check.isChecked())
+                {
+                    checked.add(entry.path);
+                }
+                else
+                {
+                    checked.remove(entry.path);
+                }
+                unapproveChecked.setText("Unapprove checked (" + checked.size() + ")");
+                unapproveChecked.setDisabled(checked.isEmpty());
+            };
+            check.checked().addListener(this, checkToggled);
+            check.unChecked().addListener(this, checkToggled);
+            row.addWidget(check);
+            WText pathText = new WText(" " + entry.path + ("absent".equals(entry.type) ? "  (new then)" : "") + (pathUndone ? "  (undone)" : ""), TextFormat.Plain);
+            pathText.setAttributeValue("style", "cursor: pointer; font-family: monospace; font-size: 12px;" + (pathUndone ? " color: #999;" : " color: #0b62a4;"));
+            pathText.setToolTip("Look at it");
+            pathText.clicked().addListener(this, () -> showPath(entry.path));
+            row.addWidget(pathText);
+            changeDetail.addWidget(row);
+        }
     }
 
     private void approveUnder(String directory)
@@ -483,7 +808,7 @@ public class WClientIntegrityPanel extends WContainerWidget
         try
         {
             String result = action.call();
-            //the next change takes the place of one that's gone
+            //on Waiting, the next change takes the place of one that's gone
             int index = -1;
             for (int position = 0; position < listedChanges.size(); position++)
             {
@@ -492,9 +817,9 @@ public class WClientIntegrityPanel extends WContainerWidget
                     index = position;
                 }
             }
+            boolean wasWaiting = selectedChange() != null;
             loadChanges();
-            boolean stillThere = selectedChange() != null && selectedChange().getAttribute("path").equals(selectedPath) && listedChanges.stream().anyMatch(change -> change.getAttribute("path").equals(selectedPath));
-            if (stillThere == false && listedChanges.isEmpty() == false)
+            if (viewWaiting && wasWaiting && selectedChange() == null && listedChanges.isEmpty() == false)
             {
                 selectChange(listedChanges.get(Math.max(0, Math.min(index, listedChanges.size() - 1))).getAttribute("path"));
             }
@@ -508,8 +833,8 @@ public class WClientIntegrityPanel extends WContainerWidget
                 CapoApplication.logger.log(Level.WARNING, "Integrity action on " + clientID + " failed", exception);
             }
             feedback.setText("Couldn't: " + exception.getMessage());
-            message.setText("Couldn't: " + exception.getMessage());
             feedback.setAttributeValue("style", "color: #a94442; font-weight: bold; margin-top: 6px; white-space: pre-wrap;");
+            message.setText("Couldn't: " + exception.getMessage());
         }
     }
 
@@ -517,16 +842,16 @@ public class WClientIntegrityPanel extends WContainerWidget
     {
         if (approveAll.getText().toString().startsWith("Approve all"))
         {
-            approveAll.setText("Really approve all " + listedChanges.size() + "?");
+            approveAll.setText("Really approve all " + String.format("%,d", allChanges.size()) + "?");
             approveAll.addStyleClass("btn-danger");
             return;
         }
         List<String> paths = new java.util.ArrayList<String>();
-        for (Element change : listedChanges)
+        for (Element change : allChanges)
         {
             paths.add(change.getAttribute("path"));
         }
-        act(new WText(), () -> service().approve(clientID, paths));
+        act(new WText(), () -> service().approve(clientID, paths, List.of(), "approved all " + paths.size()));
     }
 
     /** the path as the baseline has it beside how the last scan found it, the differences marked */

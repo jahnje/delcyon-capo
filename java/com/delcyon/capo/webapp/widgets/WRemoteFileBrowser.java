@@ -45,6 +45,8 @@ public class WRemoteFileBrowser extends WContainerWidget
     private final WContainerWidget previewContainer = new WContainerWidget();
     /** how the client's integrity policy treats the path being looked at, and what to do about it */
     private final WContainerWidget integrityBar = new WContainerWidget();
+    /** opens a path in the client's Integrity tab (set by the editor holding both) */
+    private java.util.function.Consumer<String> openInIntegrity;
 
     public WRemoteFileBrowser()
     {
@@ -84,6 +86,12 @@ public class WRemoteFileBrowser extends WContainerWidget
         }
         this.clientID = clientID;
         this.clientNode = clientNode;
+    }
+
+    /** what Open in Integrity does with a path */
+    public void setOpenInIntegrity(java.util.function.Consumer<String> openInIntegrity)
+    {
+        this.openInIntegrity = openInIntegrity;
     }
 
     /** lists the current directory the first time the browser is shown for a client */
@@ -291,6 +299,14 @@ public class WRemoteFileBrowser extends WContainerWidget
                     result.setAttributeValue("style", "color: #a94442; font-weight: bold; white-space: pre-wrap;");
                 }
             });
+            if (openInIntegrity != null)
+            {
+                WPushButton open = new WPushButton("Open in Integrity");
+                open.setToolTip("Its baseline, its last scan, any change waiting, its approvals - on the Integrity tab");
+                open.setMargin(8, Side.Right);
+                open.clicked().addListener(this, () -> openInIntegrity.accept(path));
+                actions.addWidget(open);
+            }
             actions.addWidget(watch);
             actions.addWidget(new WText(" compared as ", TextFormat.Plain));
             actions.addWidget(criteria);

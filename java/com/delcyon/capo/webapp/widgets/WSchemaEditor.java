@@ -726,7 +726,7 @@ public class WSchemaEditor extends WContainerWidget
                     WCheckBox checkBox = new WCheckBox(choice.getKey());
                     checkBox.setChecked(chosen.contains(choice.getKey()));
                     checkBox.setToolTip(choice.getValue());
-                    checkBox.changed().addListener(this, () -> {
+                    eu.webtoolkit.jwt.Signal.Listener checkBoxToggled = () -> {
                         if (checkBox.isChecked())
                         {
                             chosen.add(choice.getKey());
@@ -745,7 +745,9 @@ public class WSchemaEditor extends WContainerWidget
                             }
                         }
                         setAttribute(element, attribute, String.join(" ", ordered), error);
-                    });
+                    };
+                    checkBox.checked().addListener(this, checkBoxToggled);
+                    checkBox.unChecked().addListener(this, checkBoxToggled);
                     holder.addWidget(checkBox);
                 }
                 break;
