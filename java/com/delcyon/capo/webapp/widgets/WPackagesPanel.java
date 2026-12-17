@@ -26,11 +26,10 @@ import eu.webtoolkit.jwt.WTable;
 import eu.webtoolkit.jwt.WText;
 
 /**
- * A client's resources - things capo reads, keeps and manages on a machine. The first is its installed packages: read
- * them now, look through them, and compare them with another client's (only here, only there, a different version),
- * checking the ones to act on.
+ * A client's installed packages: read them now, look through them, and compare them with another client's (only here,
+ * only there, a different version), checking the ones to act on.
  */
-public class WResourcesPanel extends WContainerWidget
+public class WPackagesPanel extends WContainerWidget
 {
     private static final int MAXIMUM_ROWS = 3000;
 
@@ -51,7 +50,7 @@ public class WResourcesPanel extends WContainerWidget
     private List<PackageDifference> differences;
     private final Set<String> checked = new LinkedHashSet<String>();
 
-    public WResourcesPanel()
+    public WPackagesPanel()
     {
         setMargin(10);
         WText title = new WText("Packages", TextFormat.Plain);
