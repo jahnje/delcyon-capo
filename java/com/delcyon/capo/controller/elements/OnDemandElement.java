@@ -277,4 +277,31 @@ public class OnDemandElement extends AbstractControl
         }
         return answer;
     }
+
+    /** what the client's repositories offer (client:packages action="available"): by name, or by what it provides */
+    public Element availablePackages(String term, boolean provides) throws Exception
+    {
+        Element packagesElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:packages");
+        packagesElement.setAttribute("action", "available");
+        packagesElement.setAttribute("term", term);
+        packagesElement.setAttribute("by", provides ? "provides" : "name");
+        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(packagesElement);
+        if (answer != null && "packages".equals(answer.getLocalName()) == false)
+        {
+            answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "packages").item(0);
+        }
+        if (answer == null)
+        {
+            throw new Exception("The client didn't answer the package search");
+        }
+        if (answer.hasAttribute("refused"))
+        {
+            throw new SecurityException(answer.getAttribute("refused"));
+        }
+        if (answer.hasAttribute("error"))
+        {
+            throw new IllegalArgumentException(answer.getAttribute("error"));
+        }
+        return answer;
+    }
 }

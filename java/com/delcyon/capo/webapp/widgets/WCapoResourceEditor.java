@@ -108,6 +108,8 @@ public class WCapoResourceEditor extends WTabWidget
     private final WPackagesPanel packagesPanel = new WPackagesPanel();
     /** a client's file kept in the repository: repo:/clients/<client>/resources/<path on the client> */
     private static final Pattern CLIENT_FILE = Pattern.compile("repo:/+clients/+([^/]+)/+resources(/.+)$");
+    /** a client's kept package lists: repo:/clients/<client>/packages - opens as its Packages tab */
+    private static final Pattern CLIENT_PACKAGES = Pattern.compile("repo:/+clients/+([^/]+)/+packages/?$");
     /** the releases node: repo:/releases */
     private static final Pattern RELEASES_NODE = Pattern.compile("repo:/+releases/?$");
     private static final Pattern INTEGRITY_NODE = Pattern.compile("repo:/+integrity/?$");
@@ -228,7 +230,13 @@ public class WCapoResourceEditor extends WTabWidget
         setTabHidden(getIndexOf(clientReleasePanel), clientID == null);
         setTabHidden(getIndexOf(clientIntegrityPanel), clientID == null);
         setTabHidden(getIndexOf(comparePanel), clientID == null);
-        setTabHidden(getIndexOf(packagesPanel), clientID == null);
+        Matcher packagesNode = this.model instanceof ResourceDescriptor ? CLIENT_PACKAGES.matcher(((ResourceDescriptor) this.model).getResourceURI().getResourceURIString()) : null;
+        boolean isPackagesNode = packagesNode != null && packagesNode.matches();
+        setTabHidden(getIndexOf(packagesPanel), clientID == null && isPackagesNode == false);
+        if (isPackagesNode)
+        {
+            packagesPanel.setClient(packagesNode.group(1));
+        }
         if (clientID != null)
         {
             remoteFileBrowser.setClient(clientID, (ResourceDescriptor) this.model);
@@ -256,7 +264,13 @@ public class WCapoResourceEditor extends WTabWidget
             clientCopyPanel.setFile(clientFile.group(1), clientFile.group(2), (ResourceDescriptor) this.model);
         }
 
-        if (isTabHidden(getCurrentIndex()))
+        Matcher packagesNodeNow = this.model instanceof ResourceDescriptor ? CLIENT_PACKAGES.matcher(((ResourceDescriptor) this.model).getResourceURI().getResourceURIString()) : null;
+        if (packagesNodeNow != null && packagesNodeNow.matches() && getCurrentIndex() != getIndexOf(packagesPanel))
+        {
+            //the packages node is its client's packages
+            setCurrentIndex(getIndexOf(packagesPanel));
+        }
+        else if (isTabHidden(getCurrentIndex()))
         {
             showFirstTab();
         }

@@ -24,6 +24,10 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * &lt;downgrade&gt; and &lt;remove&gt; children naming packages (name-version-release.arch, or name.arch to remove) - runs
  * dnf (yum where there's no dnf) or apt-get, needs the policy's packages permission, and answers with what the
  * package manager wrote; a preview asks it what it would do and does nothing.
+ * Finding what can be installed - &lt;client:packages action="available" term="htop" by="name|provides"/&gt; - asks the
+ * package manager's repositories (dnf repoquery, yum, apt-cache) for packages whose name matches, or that provide a
+ * file or capability; read-only and always allowed. It answers with lines: name, epoch, version, release, arch, repo,
+ * summary.
  */
 @ControlElementProvider(name="packages")
 public class PackagesElement extends AbstractClientSideControl implements ClientSideControl
@@ -37,7 +41,7 @@ public class PackagesElement extends AbstractClientSideControl implements Client
 
     public enum Attributes
     {
-        action, manager, count, error, preview, refused, exit
+        action, manager, count, error, preview, refused, exit, term, by, truncated
     }
 
     private static final String[] supportedNamespaces = {CapoApplication.CLIENT_NAMESPACE_URI};
@@ -72,6 +76,12 @@ public class PackagesElement extends AbstractClientSideControl implements Client
                 change(packagesElement, content);
                 packagesElement.appendChild(content);
                 removeRequests(packagesElement);
+                return (Element) packagesElement.cloneNode(true);
+            }
+            if ("available".equals(getAttributeValue(Attributes.action)))
+            {
+                available(packagesElement, content);
+                packagesElement.appendChild(content);
                 return (Element) packagesElement.cloneNode(true);
             }
             if ("list".equals(getAttributeValue(Attributes.action)) == false)
@@ -209,6 +219,99 @@ public class PackagesElement extends AbstractClientSideControl implements Client
         packagesElement.setAttribute(Attributes.exit.toString(), exit + "");
         String text = output.length() > 400000 ? output.substring(output.length() - 400000) : output.toString();
         content.setTextContent(Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    // ===================================== what can be installed =====================================
+
+    /** the most packages a search answers with */
+    private static final int MAXIMUM_AVAILABLE = 500;
+    /** what a search may look for: a name or part of one, a path, a capability */
+    private static final java.util.regex.Pattern TERM = java.util.regex.Pattern.compile("[A-Za-z0-9_+./*()-][A-Za-z0-9_+./*:()-]*");
+
+    private void available(Element packagesElement, Element content) throws Exception
+    {
+        String term = packagesElement.getAttribute(Attributes.term.toString()).trim();
+        boolean provides = "provides".equals(packagesElement.getAttribute(Attributes.by.toString()));
+        if (TERM.matcher(term).matches() == false || term.startsWith("-"))
+        {
+            throw new IllegalArgumentException("search for a name, a path or a capability (letters, digits and . _ + - / * : ( )): " + term);
+        }
+        String dnf = executable("/usr/bin/dnf", "/bin/dnf");
+        String yum = executable("/usr/bin/yum", "/bin/yum");
+        String repoquery = executable("/usr/bin/repoquery", "/bin/repoquery");
+        String aptCache = executable("/usr/bin/apt-cache", "/bin/apt-cache");
+        List<String> lines = new java.util.ArrayList<String>();
+        String format = "%{name}\t%{epoch}\t%{version}\t%{release}\t%{arch}\t%{repoid}\t%{summary}\n";
+        String glob = provides || term.contains("*") ? term : "*" + term + "*";
+        if (dnf != null || (yum != null && repoquery != null))
+        {
+            List<String> command = new java.util.ArrayList<String>();
+            if (dnf != null)
+            {
+                command.addAll(List.of(dnf, "-q", "repoquery", "--available", "--latest-limit=1", "--qf", format));
+            }
+            else
+            {
+                command.addAll(List.of(repoquery, "-q", "--qf", format.replace("%{repoid}", "%{repo}")));
+            }
+            if (provides)
+            {
+                command.add("--whatprovides");
+            }
+            command.add(glob);
+            packagesElement.setAttribute(Attributes.manager.toString(), dnf != null ? "dnf" : "yum");
+            for (String line : run(command).split("\n"))
+            {
+                if (line.isBlank() == false && line.contains("\t"))
+                {
+                    lines.add(line.replace("(none)", ""));
+                }
+            }
+        }
+        else if (yum != null)
+        {
+            //no repoquery: yum list's columns are name.arch, [epoch:]version-release, repo
+            packagesElement.setAttribute(Attributes.manager.toString(), "yum");
+            List<String> command = provides ? List.of(yum, "-q", "provides", term) : List.of(yum, "-q", "list", "available", glob);
+            for (String line : run(command).split("\n"))
+            {
+                String[] columns = line.trim().split("\\s+");
+                if (columns.length == 3 && columns[0].contains(".") && columns[1].contains("-"))
+                {
+                    String name = columns[0].substring(0, columns[0].lastIndexOf('.'));
+                    String arch = columns[0].substring(columns[0].lastIndexOf('.') + 1);
+                    String evr = columns[1];
+                    String epoch = evr.contains(":") ? evr.substring(0, evr.indexOf(':')) : "";
+                    String versionRelease = evr.contains(":") ? evr.substring(evr.indexOf(':') + 1) : evr;
+                    lines.add(String.join("\t", name, epoch, versionRelease.substring(0, versionRelease.lastIndexOf('-')), versionRelease.substring(versionRelease.lastIndexOf('-') + 1), arch, columns[2], ""));
+                }
+            }
+        }
+        else if (aptCache != null)
+        {
+            //apt-cache search: "name - summary"; the version installed is apt's choice
+            packagesElement.setAttribute(Attributes.manager.toString(), "apt");
+            List<String> command = provides ? List.of(aptCache, "search", "--", term) : List.of(aptCache, "search", "--names-only", "--", term.replace("*", ""));
+            for (String line : run(command).split("\n"))
+            {
+                int dash = line.indexOf(" - ");
+                if (dash > 0)
+                {
+                    lines.add(String.join("\t", line.substring(0, dash), "", "", "", "", "", line.substring(dash + 3)));
+                }
+            }
+        }
+        else
+        {
+            throw new IllegalStateException("there's no dnf, yum or apt-cache on this machine");
+        }
+        if (lines.size() > MAXIMUM_AVAILABLE)
+        {
+            packagesElement.setAttribute(Attributes.truncated.toString(), "true");
+            lines = lines.subList(0, MAXIMUM_AVAILABLE);
+        }
+        packagesElement.setAttribute(Attributes.count.toString(), lines.size() + "");
+        content.setTextContent(Base64.getEncoder().encodeToString(String.join("\n", lines).getBytes(StandardCharsets.UTF_8)));
     }
 
     /** runs a package manager, its stdout and stderr into output, as plain English */

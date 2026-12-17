@@ -56,6 +56,18 @@ public class WPackagesPanel extends WContainerWidget
     private final WContainerWidget planBox = new WContainerWidget();
     private final eu.webtoolkit.jwt.WTimer jobTimer = new eu.webtoolkit.jwt.WTimer();
     private PackageService.PackagePlan plan;
+    //this client on its own: remove what's installed, find what to install
+    private final Set<String> checkedInstalled = new LinkedHashSet<String>();
+    private final WContainerWidget listBar = new WContainerWidget();
+    private final WPushButton removeChecked = new WPushButton("Remove checked");
+    private final WContainerWidget searchBox = new WContainerWidget();
+    private final WLineEdit searchTerm = new WLineEdit();
+    private final WComboBox searchBy = new WComboBox();
+    private final WText searchStatus = new WText("", TextFormat.Plain);
+    private final WTable searchTable = new WTable();
+    private final WPushButton installChecked = new WPushButton("Install checked");
+    private final Set<String> checkedAvailable = new LinkedHashSet<String>();
+    private List<InstalledPackage> found = new ArrayList<InstalledPackage>();
 
     public WPackagesPanel()
     {
@@ -121,6 +133,62 @@ public class WPackagesPanel extends WContainerWidget
         checkedText.setInline(false);
         checkedText.setAttributeValue("style", "margin: 4px 0; color: #6c757d;");
         addWidget(checkedText);
+        //this client on its own: remove what's checked in its list
+        removeChecked.setDisabled(true);
+        removeChecked.clicked().addListener(this, () -> {
+            plan = service().planFor(clientID, List.of(), new ArrayList<String>(checkedInstalled));
+            showPlan("Remove from " + clientID + ":");
+        });
+        listBar.setMargin(4, Side.Bottom);
+        listBar.addWidget(removeChecked);
+        addWidget(listBar);
+        //and find what its repositories offer, to install
+        searchBox.setAttributeValue("style", "border: 1px solid #ddd; padding: 8px 12px; margin: 8px 0;");
+        WText searchTitle = new WText("Find packages to install", TextFormat.Plain);
+        searchTitle.setInline(false);
+        searchTitle.setAttributeValue("style", "font-weight: bold;");
+        searchBox.addWidget(searchTitle);
+        WContainerWidget searchBar = new WContainerWidget();
+        searchBar.setMargin(4, Side.Top);
+        searchTerm.setPlaceholderText("htop, nginx*, /usr/bin/zip, libssl.so.3");
+        searchTerm.setAttributeValue("style", "width: 300px; display: inline-block;");
+        searchTerm.enterPressed().addListener(this, this::search);
+        searchBar.addWidget(searchTerm);
+        searchBy.addItem("by name");
+        searchBy.addItem("by a file or capability it provides");
+        searchBy.setMargin(6, Side.Left);
+        searchBar.addWidget(searchBy);
+        WPushButton searchButton = new WPushButton("Search");
+        searchButton.setMargin(6, Side.Left);
+        searchButton.clicked().addListener(this, this::search);
+        searchBar.addWidget(searchButton);
+        searchBox.addWidget(searchBar);
+        searchStatus.setInline(false);
+        searchStatus.setAttributeValue("style", "margin: 4px 0;");
+        searchBox.addWidget(searchStatus);
+        WContainerWidget searchResults = new WContainerWidget();
+        searchResults.setAttributeValue("style", "max-height: 320px; overflow: auto;");
+        searchTable.setAttributeValue("style", "width: 100%; border-collapse: collapse; font-size: 13px;");
+        searchResults.addWidget(searchTable);
+        searchBox.addWidget(searchResults);
+        installChecked.addStyleClass("btn-primary");
+        installChecked.setDisabled(true);
+        installChecked.setMargin(4, Side.Top);
+        installChecked.clicked().addListener(this, () -> {
+            List<String> install = new ArrayList<String>();
+            for (InstalledPackage available : found)
+            {
+                if (checkedAvailable.contains(available.key()))
+                {
+                    //the version found; apt finds names only
+                    install.add(available.version.isEmpty() ? available.name : available.nevra());
+                }
+            }
+            plan = service().planFor(clientID, install, List.of());
+            showPlan("Install on " + clientID + ":");
+        });
+        searchBox.addWidget(installChecked);
+        addWidget(searchBox);
         //what's checked, made to match: either way round
         matchThere.addStyleClass("btn-primary");
         matchThere.clicked().addListener(this, () -> makePlan(true));
@@ -249,6 +317,8 @@ public class WPackagesPanel extends WContainerWidget
         kinds.setHidden(differences == null);
         checkedText.setHidden(differences == null);
         matchBar.setHidden(differences == null);
+        listBar.setHidden(differences != null);
+        searchBox.setHidden(differences != null);
         if (packages == null)
         {
             status.setText(clientID + ": not read yet.");
@@ -283,11 +353,28 @@ public class WPackagesPanel extends WContainerWidget
             }
         }
         heading.setText(String.format("%,d", shown.size()) + (shown.size() == packages.packages.size() ? " packages" : " of " + String.format("%,d", packages.packages.size()) + " packages"));
-        header("Package", "Version", "Arch", "Vendor", "Installed", "Summary");
+        header("", "Package", "Version", "Arch", "Vendor", "Installed", "Summary");
+        updateRemoveChecked();
         int row = 1;
         for (InstalledPackage installed : shown.subList(0, Math.min(shown.size(), MAXIMUM_ROWS)))
         {
-            cells(row, null, installed.name, installed.evr(), installed.arch, installed.vendor, installed.installTime == 0 ? "" : new SimpleDateFormat("yyyy-MM-dd").format(new Date(installed.installTime * 1000)), installed.summary);
+            WCheckBox check = new WCheckBox();
+            String key = installed.key();
+            check.setChecked(checkedInstalled.contains(key));
+            eu.webtoolkit.jwt.Signal.Listener toggled = () -> {
+                if (check.isChecked())
+                {
+                    checkedInstalled.add(key);
+                }
+                else
+                {
+                    checkedInstalled.remove(key);
+                }
+                updateRemoveChecked();
+            };
+            check.checked().addListener(this, toggled);
+            check.unChecked().addListener(this, toggled);
+            cells(row, check, installed.name, installed.evr(), installed.arch, installed.vendor, installed.installTime == 0 ? "" : new SimpleDateFormat("yyyy-MM-dd").format(new Date(installed.installTime * 1000)), installed.summary);
             row++;
         }
     }
@@ -386,11 +473,17 @@ public class WPackagesPanel extends WContainerWidget
     /** the plan for what's checked: there = make the other client match this one */
     private void makePlan(boolean there)
     {
-        PackageService.PackagePlan made = there ? service().plan(packages, otherPackages, checked) : service().plan(otherPackages, packages, checked);
-        plan = made;
+        plan = there ? service().plan(packages, otherPackages, checked) : service().plan(otherPackages, packages, checked);
+        showPlan("Make " + plan.target + " match " + plan.source + ":");
+    }
+
+    /** the plan, with Preview and Apply */
+    private void showPlan(String heading)
+    {
+        boolean matching = plan.source.equals(plan.target) == false;
         planBox.clear();
         planBox.setHidden(false);
-        WText title = new WText("Make " + plan.target + " match " + plan.source + ":", TextFormat.Plain);
+        WText title = new WText(heading, TextFormat.Plain);
         title.setInline(false);
         title.setAttributeValue("style", "font-weight: bold;");
         planBox.addWidget(title);
@@ -398,10 +491,10 @@ public class WPackagesPanel extends WContainerWidget
         {
             planBox.addWidget(line("Nothing to change for what's checked."));
         }
-        group("Install (at " + plan.source + "'s version)", plan.install);
+        group(matching ? "Install (at " + plan.source + "'s version)" : "Install", plan.install);
         group("Upgrade to " + plan.source + "'s version", plan.upgrade);
         group("Downgrade to " + plan.source + "'s version", plan.downgrade);
-        group("Remove (" + plan.source + " hasn't got them)", plan.remove);
+        group(matching ? "Remove (" + plan.source + " hasn't got them)" : "Remove (and anything that needs them - Preview shows what)", plan.remove);
         for (String alone : plan.leftAlone)
         {
             planBox.addWidget(line("Note: " + alone));
@@ -433,6 +526,80 @@ public class WPackagesPanel extends WContainerWidget
         jobBox.setObjectName("job");
         planBox.addWidget(jobBox);
         showJob();
+    }
+
+    private void updateRemoveChecked()
+    {
+        removeChecked.setText("Remove checked (" + checkedInstalled.size() + ")");
+        removeChecked.setDisabled(checkedInstalled.isEmpty());
+    }
+
+    // ===================================== finding what to install =====================================
+
+    private void search()
+    {
+        searchTable.clear();
+        checkedAvailable.clear();
+        installChecked.setDisabled(true);
+        String term = searchTerm.getText().trim();
+        if (term.isEmpty())
+        {
+            searchStatus.setText("Give a name, part of one, a glob (nginx*), a path or a capability.");
+            return;
+        }
+        try
+        {
+            found = service().search(clientID, term, searchBy.getCurrentIndex() == 1);
+            searchStatus.setText(found.isEmpty() ? "Nothing in " + clientID + "'s repositories matches." : found.size() + " in " + clientID + "'s repositories" + (found.size() >= 500 ? " (the first 500 - narrow it)" : "") + ":");
+            searchStatus.setAttributeValue("style", "margin: 4px 0;");
+        }
+        catch (Exception exception)
+        {
+            searchStatus.setText("Couldn't search: " + exception.getMessage());
+            searchStatus.setAttributeValue("style", "margin: 4px 0; color: #a94442; font-weight: bold;");
+            return;
+        }
+        Set<String> installedKeys = packages == null ? Set.of() : packages.byKey().keySet();
+        String[] headers = { "", "Package", "Version", "Arch", "Repository", "Summary" };
+        for (int column = 0; column < headers.length; column++)
+        {
+            searchTable.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
+            searchTable.getElementAt(0, column).setAttributeValue("style", "font-weight: bold; padding: 4px 8px; border-bottom: 2px solid #bbb; background: #f5f5f5; text-align: left;");
+        }
+        int row = 1;
+        for (InstalledPackage available : found)
+        {
+            String key = available.key();
+            boolean installed = installedKeys.contains(key);
+            WCheckBox check = new WCheckBox();
+            check.setDisabled(installed);
+            check.setToolTip(installed ? "Already installed" : "Install it");
+            eu.webtoolkit.jwt.Signal.Listener toggled = () -> {
+                if (check.isChecked())
+                {
+                    checkedAvailable.add(key);
+                }
+                else
+                {
+                    checkedAvailable.remove(key);
+                }
+                installChecked.setText("Install checked (" + checkedAvailable.size() + ")");
+                installChecked.setDisabled(checkedAvailable.isEmpty());
+            };
+            check.checked().addListener(this, toggled);
+            check.unChecked().addListener(this, toggled);
+            String background = row % 2 == 0 ? "#f4f6f8" : "#ffffff";
+            String[] texts = { available.name + (installed ? "  (installed)" : ""), available.evr(), available.arch, available.vendor, available.summary };
+            searchTable.getElementAt(row, 0).addWidget(check);
+            searchTable.getElementAt(row, 0).setAttributeValue("style", "padding: 3px 8px; border-bottom: 1px solid #eee; background: " + background + ";");
+            for (int column = 0; column < texts.length; column++)
+            {
+                searchTable.getElementAt(row, column + 1).addWidget(new WText(texts[column], TextFormat.Plain));
+                searchTable.getElementAt(row, column + 1).setAttributeValue("style", "padding: 3px 8px; border-bottom: 1px solid #eee; background: " + background + ";" + (column == texts.length - 1 ? "" : " white-space: nowrap;") + (installed ? " color: #999;" : ""));
+            }
+            row++;
+        }
+        installChecked.setText("Install checked (0)");
     }
 
     private void group(String title, List<String> names)
@@ -506,9 +673,17 @@ public class WPackagesPanel extends WContainerWidget
             jobTimer.stop();
             if (job.preview == false)
             {
-                //the target's list was read again: compare afresh
+                //the target's list was read again: show it, or compare afresh
                 try
                 {
+                    if (differences == null)
+                    {
+                        packages = service().latest(clientID);
+                        checkedInstalled.clear();
+                        checkedAvailable.clear();
+                        showPackages();
+                        return;
+                    }
                     if (plan.target.equals(clientID))
                     {
                         packages = service().latest(clientID);

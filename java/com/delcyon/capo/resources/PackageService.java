@@ -250,6 +250,33 @@ public class PackageService implements RepositoryDocuments
         }
     }
 
+    /** packages a client's repositories offer: by name (part of one, or a glob), or by a file or capability they provide */
+    public List<InstalledPackage> search(String clientID, String term, boolean provides) throws Exception
+    {
+        Element answer = onDemandService.ask(clientID, session -> session.availablePackages(term, provides), TIMEOUT);
+        String text = new String(Base64.getDecoder().decode(answer.getElementsByTagName("content").item(0).getTextContent().trim()), StandardCharsets.UTF_8);
+        List<InstalledPackage> found = new ArrayList<InstalledPackage>();
+        for (String line : text.split("\n"))
+        {
+            String[] fields = line.split("\t", -1);
+            if (fields.length >= 7)
+            {
+                //name, epoch, version, release, arch, repo (where a package keeps its vendor), no install time, summary
+                found.add(new InstalledPackage(String.join("\t", fields[0], fields[1], fields[2], fields[3], fields[4], fields[5], "0", fields[6])));
+            }
+        }
+        return found;
+    }
+
+    /** a plan for one client: install these (name-version-release.arch, or a name), remove these (name.arch) */
+    public PackagePlan planFor(String clientID, java.util.Collection<String> install, java.util.Collection<String> remove)
+    {
+        PackagePlan plan = new PackagePlan(clientID, clientID);
+        plan.install.addAll(install);
+        plan.remove.addAll(remove);
+        return plan;
+    }
+
     /**
      * What makes the target's packages match the source's, for the differences chosen (by key): what the source has
      * and the target doesn't is installed at the source's exact version, what only the target has is removed, and a
