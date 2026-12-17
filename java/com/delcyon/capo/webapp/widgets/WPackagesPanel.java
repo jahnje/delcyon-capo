@@ -75,6 +75,24 @@ public class WPackagesPanel extends WContainerWidget
     private final Set<String> checkedUpdates = new LinkedHashSet<String>();
     private final WPushButton updateChecked = new WPushButton("Update checked");
     private final WPushButton updateAll = new WPushButton("Update all");
+    private final WPushButton read = new WPushButton("Read now");
+    private final WPushButton checkForUpdates = new WPushButton("Check for updates");
+    private final WPushButton compare = new WPushButton("Compare");
+    private final WPushButton searchButton = new WPushButton("Search");
+    //slow work (asking the client) runs off the request; its button says it's going, a timer picks up the answer
+    private final java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newCachedThreadPool(runnable -> {
+        Thread thread = new Thread(runnable, "packages panel");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final eu.webtoolkit.jwt.WTimer busyTimer = new eu.webtoolkit.jwt.WTimer();
+    private java.util.concurrent.Future<Object> busyWork;
+    private java.util.function.Consumer<Object> busyDone;
+    private java.util.function.Consumer<Exception> busyFailed;
+    private WPushButton busyButton;
+    private eu.webtoolkit.jwt.WString busyLabel;
+    private String busyDoing;
+    private long busyStarted;
 
     public WPackagesPanel()
     {
@@ -88,10 +106,8 @@ public class WPackagesPanel extends WContainerWidget
         statusBar.setMargin(8, Side.Top);
         status.setMargin(8, Side.Right);
         statusBar.addWidget(status);
-        WPushButton read = new WPushButton("Read now");
         read.clicked().addListener(this, this::readNow);
         statusBar.addWidget(read);
-        WPushButton checkForUpdates = new WPushButton("Check for updates");
         checkForUpdates.setMargin(6, Side.Left);
         checkForUpdates.setToolTip("Ask " + "the client's repositories for newer versions of what's installed");
         checkForUpdates.clicked().addListener(this, this::checkUpdates);
@@ -102,7 +118,6 @@ public class WPackagesPanel extends WContainerWidget
         compareBar.setMargin(8, Side.Top);
         compareBar.addWidget(new WText("Compare with ", TextFormat.Plain));
         compareBar.addWidget(otherClient);
-        WPushButton compare = new WPushButton("Compare");
         compare.addStyleClass("btn-primary");
         compare.setMargin(6, Side.Left);
         compare.clicked().addListener(this, this::compare);
@@ -186,7 +201,6 @@ public class WPackagesPanel extends WContainerWidget
         searchBy.addItem("by a file or capability it provides");
         searchBy.setMargin(6, Side.Left);
         searchBar.addWidget(searchBy);
-        WPushButton searchButton = new WPushButton("Search");
         searchButton.setMargin(6, Side.Left);
         searchButton.clicked().addListener(this, this::search);
         searchBar.addWidget(searchButton);
@@ -230,6 +244,8 @@ public class WPackagesPanel extends WContainerWidget
         addWidget(planBox);
         jobTimer.setInterval(java.time.Duration.ofSeconds(2));
         jobTimer.timeout().addListener(this, this::showJob);
+        busyTimer.setInterval(java.time.Duration.ofMillis(700));
+        busyTimer.timeout().addListener(this, this::busyTick);
         //the list, with what acts on it right above it
         addWidget(heading);
         addWidget(filterBar);
@@ -296,42 +312,92 @@ public class WPackagesPanel extends WContainerWidget
 
     private void readNow()
     {
-        try
-        {
-            packages = service().refresh(clientID);
-            message.setText("");
+        String client = clientID;
+        busy(read, "Reading " + client, () -> service().refresh(client), (PackageList read) -> {
+            packages = read;
             if (differences != null && otherPackages != null)
             {
                 differences = service().compare(packages, otherPackages);
             }
             showPackages();
+        }, exception -> fail("Couldn't read " + client + "'s packages", exception));
+    }
+
+    // ===================================== slow work =====================================
+
+    /**
+     * Runs work (asking a client, which can take a while) off this request: the button is disabled and says what's going
+     * on, with the seconds so far, until the answer comes; then done gets it here, or failed the exception. One at a time.
+     */
+    @SuppressWarnings("unchecked")
+    private <T> void busy(WPushButton button, String doing, java.util.concurrent.Callable<T> work, java.util.function.Consumer<T> done, java.util.function.Consumer<Exception> failed)
+    {
+        if (busyWork != null)
+        {
+            message.setText("Still " + busyDoing.substring(0, 1).toLowerCase() + busyDoing.substring(1) + " - wait for that first.");
+            message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; color: #8a6d3b;");
+            return;
+        }
+        message.setText("");
+        busyButton = button;
+        busyLabel = button.getText();
+        busyDoing = doing;
+        busyStarted = System.currentTimeMillis();
+        busyDone = value -> done.accept((T) value);
+        busyFailed = failed;
+        button.setDisabled(true);
+        button.setText(doing + "...");
+        busyWork = worker.submit(() -> (Object) work.call());
+        busyTimer.start();
+    }
+
+    private void busyTick()
+    {
+        if (busyWork == null)
+        {
+            busyTimer.stop();
+            return;
+        }
+        if (busyWork.isDone() == false)
+        {
+            busyButton.setText(busyDoing + "... " + (System.currentTimeMillis() - busyStarted) / 1000 + " s");
+            return;
+        }
+        busyTimer.stop();
+        java.util.concurrent.Future<Object> work = busyWork;
+        busyWork = null;
+        busyButton.setDisabled(false);
+        busyButton.setText(busyLabel);
+        try
+        {
+            busyDone.accept(work.get());
+        }
+        catch (java.util.concurrent.ExecutionException exception)
+        {
+            busyFailed.accept(exception.getCause() instanceof Exception ? (Exception) exception.getCause() : exception);
         }
         catch (Exception exception)
         {
-            fail("Couldn't read " + clientID + "'s packages", exception);
+            busyFailed.accept(exception);
         }
     }
 
     private void compare()
     {
-        try
-        {
-            if (packages == null)
-            {
-                packages = service().refresh(clientID);
-            }
+        String client = clientID;
+        PackageList mine = packages;
+        String other = otherClient.getCurrentText().toString();
+        busy(compare, "Reading " + other + (mine == null ? " and " + client : ""), () -> {
             //the other side as it is now
-            otherPackages = service().refresh(otherClient.getCurrentText().toString());
+            return new PackageList[] { mine != null ? mine : service().refresh(client), service().refresh(other) };
+        }, (PackageList[] both) -> {
+            packages = both[0];
+            otherPackages = both[1];
             differences = service().compare(packages, otherPackages);
             viewUpdates = false;
             checked.clear();
-            message.setText("");
             showPackages();
-        }
-        catch (Exception exception)
-        {
-            fail("Couldn't compare", exception);
-        }
+        }, exception -> fail("Couldn't compare", exception));
     }
 
     private void fail(String what, Exception exception)
@@ -562,12 +628,15 @@ public class WPackagesPanel extends WContainerWidget
             });
             buttons.addWidget(preview);
             buttons.addWidget(apply);
+            buttons.setObjectName("planButtons");
             planBox.addWidget(buttons);
         }
         WContainerWidget jobBox = new WContainerWidget();
         jobBox.setObjectName("job");
         planBox.addWidget(jobBox);
         showJob();
+        //it's above the list the button was pressed under: bring it into view
+        planBox.doJavaScript(planBox.getJsRef() + ".scrollIntoView({behavior: 'smooth', block: 'start'});");
     }
 
     private void updateRemoveChecked()
@@ -580,23 +649,19 @@ public class WPackagesPanel extends WContainerWidget
 
     private void checkUpdates()
     {
-        try
-        {
-            updates = service().updates(clientID);
-            if (packages == null)
-            {
-                packages = service().latestOrRead(clientID);
-            }
+        String client = clientID;
+        PackageList mine = packages;
+        busy(checkForUpdates, "Checking " + client + " for updates", () -> {
+            List<InstalledPackage> newer = service().updates(client);
+            return new Object[] { newer, mine != null ? mine : service().latestOrRead(client) };
+        }, (Object[] answer) -> {
+            updates = (List<InstalledPackage>) answer[0];
+            packages = (PackageList) answer[1];
             viewUpdates = true;
             differences = null;
             checkedUpdates.clear();
-            message.setText("");
             showPackages();
-        }
-        catch (Exception exception)
-        {
-            fail("Couldn't check for updates", exception);
-        }
+        }, exception -> fail("Couldn't check for updates", exception));
     }
 
     /** the update versions (name-version-release.arch) of the keys given */
@@ -698,18 +763,23 @@ public class WPackagesPanel extends WContainerWidget
             searchStatus.setText("Give a name, part of one, a glob (nginx*), a path or a capability.");
             return;
         }
-        try
-        {
-            found = service().search(clientID, term, searchBy.getCurrentIndex() == 1);
-            searchStatus.setText(found.isEmpty() ? "Nothing in " + clientID + "'s repositories matches." : found.size() + " in " + clientID + "'s repositories" + (found.size() >= 500 ? " (the first 500 - narrow it)" : "") + ":");
+        String client = clientID;
+        boolean provides = searchBy.getCurrentIndex() == 1;
+        searchStatus.setText("");
+        busy(searchButton, "Searching", () -> service().search(client, term, provides), (List<InstalledPackage> answer) -> {
+            found = answer;
+            searchStatus.setText(found.isEmpty() ? "Nothing in " + client + "'s repositories matches." : found.size() + " in " + client + "'s repositories" + (found.size() >= 500 ? " (the first 500 - narrow it)" : "") + ":");
             searchStatus.setAttributeValue("style", "margin: 4px 0;");
-        }
-        catch (Exception exception)
-        {
+            showFound();
+        }, exception -> {
             searchStatus.setText("Couldn't search: " + exception.getMessage());
             searchStatus.setAttributeValue("style", "margin: 4px 0; color: #a94442; font-weight: bold;");
-            return;
-        }
+        });
+    }
+
+    /** what the search found, to check and install */
+    private void showFound()
+    {
         Set<String> installedKeys = packages == null ? Set.of() : packages.byKey().keySet();
         String[] headers = { "", "Package", "Version", "Arch", "Repository", "Summary" };
         for (int column = 0; column < headers.length; column++)
@@ -833,6 +903,15 @@ public class WPackagesPanel extends WContainerWidget
         if (job.running == false)
         {
             jobTimer.stop();
+            if (job.preview == false && job.failed == false)
+            {
+                //done: nothing left to apply here (a failed one keeps its buttons, to try again)
+                eu.webtoolkit.jwt.WWidget buttons = planBox.find("planButtons");
+                if (buttons != null)
+                {
+                    buttons.setHidden(true);
+                }
+            }
             if (job.preview == false)
             {
                 //the target's list was read again: show it, or compare afresh
