@@ -502,35 +502,8 @@ public class IntegrityService implements RepositoryDocuments
 
     // ===================================== comparing two clients =====================================
 
-    /** what's compared between two machines: times, inodes and link counts always differ from host to host */
-    public static final java.util.Set<String> COMPARABLE_ACROSS_CLIENTS = new java.util.LinkedHashSet<String>(List.of("type", "mode", "owner", "group", "size", "target", "sha256"));
-
-    /** one path compared between two clients */
-    public static class ClientDifference
-    {
-        public enum Kind
-        {
-            onlyHere, onlyThere, different
-        }
-
-        public final String path;
-        public final Kind kind;
-        public final List<String> attributes;
-        public final ScanEntry here;
-        public final ScanEntry there;
-
-        ClientDifference(String path, Kind kind, List<String> attributes, ScanEntry here, ScanEntry there)
-        {
-            this.path = path;
-            this.kind = kind;
-            this.attributes = attributes;
-            this.here = here;
-            this.there = there;
-        }
-    }
-
-    /** a client's last scan, or its baseline */
-    private ScanArchive side(String clientID, boolean baselineSide) throws Exception
+    /** a client's last scan, or its baseline (an error if it has none yet) */
+    public ScanArchive getArchive(String clientID, boolean baselineSide) throws Exception
     {
         ScanArchive archive = baselineSide ? baseline(clientID) : lastScan(clientID);
         if (archive == null)
@@ -538,70 +511,6 @@ public class IntegrityService implements RepositoryDocuments
             throw new IllegalStateException(clientID + " has no " + (baselineSide ? "baseline" : "scan") + " yet - start tracking it");
         }
         return archive;
-    }
-
-    /**
-     * How one client differs from another, path by path: there only here, only there, or on both but different in what
-     * matters across machines (type, permissions, owner, group, size, symlink target, content - each as the entries'
-     * criteria compare it). Secrets are compared by everything but content. Sorted by path.
-     */
-    public List<ClientDifference> compareClients(String here, boolean hereBaseline, String there, boolean thereBaseline) throws Exception
-    {
-        ScanArchive hereArchive = side(here, hereBaseline);
-        ScanArchive thereArchive = side(there, thereBaseline);
-        List<ClientDifference> differences = new ArrayList<ClientDifference>();
-        java.util.TreeSet<String> paths = new java.util.TreeSet<String>(hereArchive.entries.keySet());
-        paths.addAll(thereArchive.entries.keySet());
-        for (String path : paths)
-        {
-            ScanEntry mine = hereArchive.entries.get(path);
-            ScanEntry theirs = thereArchive.entries.get(path);
-            if (theirs == null)
-            {
-                differences.add(new ClientDifference(path, ClientDifference.Kind.onlyHere, List.of(), mine, null));
-            }
-            else if (mine == null)
-            {
-                differences.add(new ClientDifference(path, ClientDifference.Kind.onlyThere, List.of(), null, theirs));
-            }
-            else
-            {
-                List<String> differing = new ArrayList<String>();
-                java.util.Set<String> compared = new java.util.LinkedHashSet<String>(mine.attributes);
-                compared.addAll(theirs.attributes);
-                for (String attribute : COMPARABLE_ACROSS_CLIENTS)
-                {
-                    if (compared.contains(attribute) == false)
-                    {
-                        continue;
-                    }
-                    String a = mine.value(attribute);
-                    String b = theirs.value(attribute);
-                    //a hash only one side has (a secret, a file one side doesn't hash) isn't a difference
-                    if (attribute.equals("sha256") && (a.isEmpty() || b.isEmpty()))
-                    {
-                        continue;
-                    }
-                    if (a.equals(b) == false)
-                    {
-                        differing.add(attribute);
-                    }
-                }
-                if (differing.isEmpty() == false)
-                {
-                    differences.add(new ClientDifference(path, ClientDifference.Kind.different, differing, mine, theirs));
-                }
-            }
-        }
-        return differences;
-    }
-
-    /** a path on two clients, with whatever text of each was archived: before is there, after is here */
-    public ChangeDetail getComparisonDetail(String here, boolean hereBaseline, String there, boolean thereBaseline, String path) throws Exception
-    {
-        ScanArchive hereArchive = side(here, hereBaseline);
-        ScanArchive thereArchive = side(there, thereBaseline);
-        return new ChangeDetail(thereArchive.entries.get(path), hereArchive.entries.get(path), thereArchive.content.get(path), hereArchive.content.get(path));
     }
 
     /** a path as the baseline has it and as the last scan found it */

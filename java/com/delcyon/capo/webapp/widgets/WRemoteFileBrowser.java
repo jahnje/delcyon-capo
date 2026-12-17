@@ -47,6 +47,8 @@ public class WRemoteFileBrowser extends WContainerWidget
     private final WContainerWidget integrityBar = new WContainerWidget();
     /** opens a path in the client's Integrity tab (set by the editor holding both) */
     private java.util.function.Consumer<String> openInIntegrity;
+    /** compares a path with another side (set by the editor holding both) */
+    private java.util.function.Consumer<String> compareWith;
 
     public WRemoteFileBrowser()
     {
@@ -86,6 +88,12 @@ public class WRemoteFileBrowser extends WContainerWidget
         }
         this.clientID = clientID;
         this.clientNode = clientNode;
+    }
+
+    /** what Compare with... does with a path */
+    public void setCompareWith(java.util.function.Consumer<String> compareWith)
+    {
+        this.compareWith = compareWith;
     }
 
     /** what Open in Integrity does with a path */
@@ -299,6 +307,14 @@ public class WRemoteFileBrowser extends WContainerWidget
                     result.setAttributeValue("style", "color: #a94442; font-weight: bold; white-space: pre-wrap;");
                 }
             });
+            if (compareWith != null)
+            {
+                WPushButton compare = new WPushButton("Compare with\u2026");
+                compare.setToolTip("This " + (directory ? "directory" : "file") + " now beside the same path on another client - its settings and contents side by side; change either side on the Compare tab");
+                compare.setMargin(8, Side.Right);
+                compare.clicked().addListener(this, () -> compareWith.accept(path));
+                actions.addWidget(compare);
+            }
             if (openInIntegrity != null)
             {
                 WPushButton open = new WPushButton("Open in Integrity");

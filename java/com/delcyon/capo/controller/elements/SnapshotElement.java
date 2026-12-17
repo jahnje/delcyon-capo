@@ -1,203 +1,110 @@
-/**
-Copyright (C) 2012  Delcyon, Inc.
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation, either version 3 of the License, or
-(at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program.  If not, see <http://www.gnu.org/licenses/>.
- */
 package com.delcyon.capo.controller.elements;
 
 import java.io.File;
-import java.util.ArrayDeque;
-import java.util.Arrays;
-import java.util.List;
-import java.util.logging.Level;
+import java.util.Base64;
 
 import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
 
 import com.delcyon.capo.CapoApplication;
+import com.delcyon.capo.client.CapoClient;
+import com.delcyon.capo.client.ClientPolicy;
 import com.delcyon.capo.controller.AbstractClientSideControl;
 import com.delcyon.capo.controller.ControlElementProvider;
 import com.delcyon.capo.controller.client.ClientSideControl;
-import com.delcyon.capo.resourcemanager.ResourceDescriptor;
-import com.delcyon.capo.resourcemanager.types.ContentMetaData;
-import com.delcyon.capo.xml.XPath;
-import com.delcyon.capo.xml.dom.ResourceAttr;
-import com.delcyon.capo.xml.dom.ResourceDocument;
+import com.delcyon.capo.integrity.IntegrityPolicy;
+import com.delcyon.capo.integrity.IntegrityScanner;
+import com.delcyon.capo.integrity.ScanArchive;
 
 /**
- * @author jeremiah
- *
+ * A snapshot of one path on the client, now - a file, or a directory and everything under it - described as an
+ * integrity scan would describe it (with small text files' content), for comparing with another machine or a kept copy.
+ * Read-only; the client's never-read list applies, and it has nothing to do with the client's integrity scans. Stops at
+ * maximumEntries (truncated="true").
+ * <pre>&lt;client:snapshot maximumEntries="60000"&gt;&lt;policy .../&gt;&lt;/client:snapshot&gt;</pre>
  */
 @ControlElementProvider(name="snapshot")
 public class SnapshotElement extends AbstractClientSideControl implements ClientSideControl
 {
+    public static final String CONTENT = "content";
 
-	
-	
-	private enum Attributes
-	{
-		name, startPath,endPath
-		
-	}
-	
-	
-	private static final String[] supportedNamespaces = {CapoApplication.SERVER_NAMESPACE_URI,CapoApplication.CLIENT_NAMESPACE_URI};
-	
-	
-	
-	@Override
-	public Attributes[] getAttributes()
-	{
-		return Attributes.values();
-	}
-	
-	@Override
-	public Attributes[] getRequiredAttributes()
-	{
-		return new Attributes[]{};
-	}
-
-	
-	@Override
-	public String[] getSupportedNamespaces()
-	{
-		return supportedNamespaces;
-	}
-
-	
-	
-	
-	
-
-	@Override
-	public Element processClientSideElement() throws Exception
-	{
-	    
-	    CapoApplication.logger.log(Level.INFO, "Asking client for snapshot");
-		//Return something here so that the server stops waiting for a document to read, and will shut down the connection. 
-		return (Element)(getControlElementDeclaration().cloneNode(true));
-	}
-	
-	
-	@Override
-	public Object processServerSideElement() throws Exception
-	{
-		if (getControlElementDeclaration().getNamespaceURI().equals(CapoApplication.CLIENT_NAMESPACE_URI))
-		{
-		    CapoApplication.logger.log(Level.INFO, "Asking client to capture snapshot.");
-			getControllerClientRequestProcessor().sendServerSideClientElement((Element) getParentGroup().replaceVarsInAttributeValues(getControlElementDeclaration().cloneNode(true)));
-		}
-		else
-		{
-		    CapoApplication.logger.log(Level.INFO, "Asking server for snapshot");		    
-		    ResourceDescriptor rootResourceDescriptor = getParentGroup().getResourceDescriptor(this,getAttributeValue(Attributes.startPath));
-		    walkTree(getControlElementDeclaration(),rootResourceDescriptor);
-		    CapoApplication.logger.log(Level.INFO, "Done");
-		    //XPath.dumpNode(getControlElementDeclaration(), System.out);
-		    
-		}
-		
-		return null;
-
-	}
-	private void walkTree(Element rootElement,ResourceDescriptor rootResourceDescriptor) throws Exception
+    public enum Attributes
     {
-    	ArrayDeque<ResourceDescriptor> stack = new ArrayDeque<ResourceDescriptor>(50);
-    	setAttributes(rootElement, rootResourceDescriptor);
-    	stack.push(rootResourceDescriptor);
-    	ResourceDescriptor currentResourceDescriptor = null;
-    	Element currentElement = rootElement;
-    	while(stack.isEmpty() == false)
-    	{
-    		currentResourceDescriptor = getNextChild(stack.peek(),currentResourceDescriptor); 
-    		if(currentResourceDescriptor == null) //no more kids
-    		{
-    			currentResourceDescriptor = stack.pop();
-    			currentResourceDescriptor.release(getParentGroup());
-    			currentElement = (Element) currentElement.getParentNode();    			
-    		}
-    		else if(getNextChild(currentResourceDescriptor, null) != null)//has more/next kids 
-    		{
-    			
-    			Element _currentElement = rootElement.getOwnerDocument().createElementNS(CapoApplication.RESOURCE_NAMESPACE_URI,"resource:"+currentResourceDescriptor.getLocalName());
-    			setAttributes(_currentElement, currentResourceDescriptor);
-    			currentElement.appendChild(_currentElement);
-    			currentElement = _currentElement;
-    			stack.push(currentResourceDescriptor);
-    			currentResourceDescriptor = null;//getNextChild(currentFile, null);
-    		}
-    		else //no kids
-    		{   
-    			Element childElement = rootElement.getOwnerDocument().createElementNS(CapoApplication.RESOURCE_NAMESPACE_URI,"resource:"+currentResourceDescriptor.getLocalName());
-    			setAttributes(childElement, currentResourceDescriptor);
-    			currentElement.appendChild(childElement);
-    			currentResourceDescriptor.release(getParentGroup());
-    		}
-    	}
+        maximumEntries, entries, truncated, error
     }
-   
-   
-    private ResourceDescriptor getNextChild(ResourceDescriptor parent, ResourceDescriptor child) throws Exception
+
+    private static final String[] supportedNamespaces = {CapoApplication.CLIENT_NAMESPACE_URI};
+
+    @Override
+    public Attributes[] getAttributes()
     {
-    	List<ContentMetaData> children = parent.getResourceMetaData(getParentGroup()).getContainedResources();
-    	if(children == null || children.size() == 0)
-    	{
-    		return null;
-    	}
-    	else
-    	{
-    		//Arrays.sort(children);
-    		if(child == null)
-    		{
-    			return parent.getChildResourceDescriptor(null, children.get(0).getResourceURI().getPath());
-    		}
-    		for(int index =0; index < children.size();index++)
-    		{
-    			if(children.get(index).getResourceURI().equals(child.getResourceURI()))
-    			{
-    				if(children.size() > index+1)
-    				{
-    					return parent.getChildResourceDescriptor(getContextControlElement(), children.get(index+1).getResourceURI().getPath());    					
-    				}
-    				else
-    				{
-    					return null;
-    				}
-    			}    					
-    		}
-    		return null;
-    	}
-    	
+        return Attributes.values();
     }
-	
-    private void setAttributes(Element element, ResourceDescriptor resourceDescriptor) throws Exception
+
+    @Override
+    public Attributes[] getRequiredAttributes()
     {
-    		ContentMetaData contentMetaData = resourceDescriptor.getResourceMetaData(getParentGroup());
-    		
-    		element.setAttribute("uri", contentMetaData.getResourceURI().getResourceURIString());
-    		
-    		element.setAttribute("new",false+"");
-    		element.setAttribute("modified",false+"");
-        	List<String> supportedAttributeList = contentMetaData.getSupportedAttributes();
-        	for (String attributeName : supportedAttributeList)
-        	{
-        		if (contentMetaData.getValue(attributeName) != null)
-        		{                
-        			element.setAttribute(attributeName,contentMetaData.getValue(attributeName));
-        			
-        		}
-        	}
-        	//System.out.println(element.getAttribute("symlink")+" "+element.getAttribute("uri"));
-        	
+        return new Attributes[]{Attributes.maximumEntries};
+    }
+
+    @Override
+    public String[] getSupportedNamespaces()
+    {
+        return supportedNamespaces;
+    }
+
+    @Override
+    public Element processClientSideElement() throws Exception
+    {
+        Element snapshotElement = getControlElementDeclaration();
+        Element policyElement = null;
+        NodeList children = snapshotElement.getChildNodes();
+        for (int index = 0; index < children.getLength(); index++)
+        {
+            Node child = children.item(index);
+            if (child instanceof Element && "policy".equals(child.getLocalName() == null ? child.getNodeName() : child.getLocalName()))
+            {
+                policyElement = (Element) child;
+            }
+        }
+        Element content = snapshotElement.getOwnerDocument().createElement(CONTENT);
+        try
+        {
+            if (policyElement == null)
+            {
+                throw new IllegalArgumentException("a snapshot needs the policy to take it with");
+            }
+            ClientPolicy clientPolicy = ((CapoClient) CapoApplication.getApplication()).getPolicy();
+            long maximumEntries = Long.parseLong(getAttributeValue(Attributes.maximumEntries));
+            IntegrityScanner scanner = new IntegrityScanner(new IntegrityPolicy(policyElement), path -> clientPolicy.canRead(path.toFile()), null);
+            //capo's own working files aren't part of the machine
+            File integrityDirectory = clientPolicy.getIntegrityDirectory().getCanonicalFile();
+            scanner.skip(integrityDirectory.toPath());
+            scanner.skip(new File(integrityDirectory.getParentFile(), WriteElement.BACKUPS).toPath());
+            ScanArchive snapshot = scanner.scan((entries, path) -> {}, () -> scanner.getEntries() >= maximumEntries);
+            snapshotElement.setAttribute(Attributes.entries.toString(), snapshot.entries.size() + "");
+            if ("true".equals(snapshot.info.getProperty("cancelled")))
+            {
+                snapshotElement.setAttribute(Attributes.truncated.toString(), "true");
+            }
+            content.setTextContent(Base64.getEncoder().encodeToString(snapshot.toBytes()));
+        }
+        catch (Exception exception)
+        {
+            snapshotElement.setAttribute(Attributes.error.toString(), exception.getMessage() == null ? exception.toString() : exception.getMessage());
+        }
+        if (policyElement != null)
+        {
+            snapshotElement.removeChild(policyElement);
+        }
+        snapshotElement.appendChild(content);
+        return (Element) snapshotElement.cloneNode(true);
+    }
+
+    @Override
+    public Object processServerSideElement() throws Exception
+    {
+        throw new UnsupportedOperationException("client:snapshot is used through OnDemandService, not in scripts");
     }
 }

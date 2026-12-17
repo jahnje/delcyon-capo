@@ -104,6 +104,7 @@ public class WCapoResourceEditor extends WTabWidget
     private final WIntegrityPanel integrityPanel = new WIntegrityPanel();
     private final WClientIntegrityPanel clientIntegrityPanel = new WClientIntegrityPanel();
     private final WClientCopyPanel clientCopyPanel = new WClientCopyPanel();
+    private final WComparePanel comparePanel = new WComparePanel();
     /** a client's file kept in the repository: repo:/clients/<client>/resources/<path on the client> */
     private static final Pattern CLIENT_FILE = Pattern.compile("repo:/+clients/+([^/]+)/+resources(/.+)$");
     /** the releases node: repo:/releases */
@@ -225,9 +226,15 @@ public class WCapoResourceEditor extends WTabWidget
         setTabHidden(getIndexOf(remoteFileBrowser), clientID == null);
         setTabHidden(getIndexOf(clientReleasePanel), clientID == null);
         setTabHidden(getIndexOf(clientIntegrityPanel), clientID == null);
+        setTabHidden(getIndexOf(comparePanel), clientID == null);
         if (clientID != null)
         {
             remoteFileBrowser.setClient(clientID, (ResourceDescriptor) this.model);
+            comparePanel.setClient(clientID);
+            remoteFileBrowser.setCompareWith(path -> {
+                setCurrentIndex(getIndexOf(comparePanel));
+                comparePanel.compareFrom(clientID, path);
+            });
             remoteFileBrowser.setOpenInIntegrity(path -> {
                 setCurrentIndex(getIndexOf(clientIntegrityPanel));
                 clientIntegrityPanel.showPath(path);
@@ -298,9 +305,12 @@ public class WCapoResourceEditor extends WTabWidget
         //a client's release: tags, pin and what it runs
         this.addTab(clientReleasePanel, "Release");
         //a client's own file system, live; after Details, so picking a client never waits on the client
-        this.addTab(remoteFileBrowser, "Remote files");
+        //the client's files: where looking at, comparing, importing and watching start
+        this.addTab(remoteFileBrowser, "Files");
         //its file integrity: tracking, scans and changes
         this.addTab(clientIntegrityPanel, "Integrity");
+        //a file or directory on two sides
+        this.addTab(comparePanel, "Compare");
         //a client's file kept here: push it back, compare it
         this.addTab(clientCopyPanel, "Client copy");
         // this might be able to be removed, but was put there when we we're using a background image

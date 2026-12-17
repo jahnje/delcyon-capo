@@ -61,21 +61,6 @@ public class WClientIntegrityPanel extends WContainerWidget
     private String afterLabel = "Now";
     private String beforeMissing = "in the baseline";
     private String afterMissing = "there any more";
-    //compare: this client with another
-    private boolean viewCompare = false;
-    private final WPushButton compareTab = new WPushButton("Compare");
-    private final WContainerWidget compareBar = new WContainerWidget();
-    private final eu.webtoolkit.jwt.WComboBox otherClient = new eu.webtoolkit.jwt.WComboBox();
-    private final eu.webtoolkit.jwt.WComboBox sides = new eu.webtoolkit.jwt.WComboBox();
-    private final eu.webtoolkit.jwt.WLineEdit compareFilter = new eu.webtoolkit.jwt.WLineEdit();
-    private final eu.webtoolkit.jwt.WCheckBox showOnlyHere = new eu.webtoolkit.jwt.WCheckBox("only here");
-    private final eu.webtoolkit.jwt.WCheckBox showOnlyThere = new eu.webtoolkit.jwt.WCheckBox("only there");
-    private final eu.webtoolkit.jwt.WCheckBox showDifferent = new eu.webtoolkit.jwt.WCheckBox("different");
-    private final WContainerWidget compareSummary = new WContainerWidget();
-    private List<IntegrityService.ClientDifference> differences = new java.util.ArrayList<IntegrityService.ClientDifference>();
-    private List<IntegrityService.ClientDifference> shownDifferences = new java.util.ArrayList<IntegrityService.ClientDifference>();
-    private String comparedWith;
-    private boolean comparedBaselines;
     private String selectedBatch;
     private final WTimer timer = new WTimer();
     private final eu.webtoolkit.jwt.WProgressBar progressBar = new eu.webtoolkit.jwt.WProgressBar();
@@ -114,11 +99,8 @@ public class WClientIntegrityPanel extends WContainerWidget
         waitingTab.clicked().addListener(this, () -> showView(true));
         approvedTab.clicked().addListener(this, () -> showView(false));
         approvedTab.setMargin(4, Side.Left);
-        compareTab.clicked().addListener(this, () -> showCompare());
-        compareTab.setMargin(4, Side.Left);
         views.addWidget(waitingTab);
         views.addWidget(approvedTab);
-        views.addWidget(compareTab);
         addWidget(views);
         styleViewTabs();
         changesHeading.setInline(false);
@@ -143,44 +125,6 @@ public class WClientIntegrityPanel extends WContainerWidget
         approveUnderButton.clicked().addListener(this, () -> approveUnder(approveUnderPath.getText().trim()));
         waitingBar.addWidget(approveUnderButton);
         addWidget(waitingBar);
-        //compare: with which client, which sides, and what to show
-        compareBar.setMargin(4, Side.Bottom);
-        compareBar.setHidden(true);
-        compareBar.addWidget(new WText("Compare with ", TextFormat.Plain));
-        compareBar.addWidget(otherClient);
-        compareBar.addWidget(new WText(" using ", TextFormat.Plain));
-        sides.addItem("last scans");
-        sides.addItem("baselines");
-        compareBar.addWidget(sides);
-        WPushButton compareButton = new WPushButton("Compare");
-        compareButton.addStyleClass("btn-primary");
-        compareButton.setMargin(6, Side.Left);
-        compareButton.clicked().addListener(this, this::runComparison);
-        compareBar.addWidget(compareButton);
-        WContainerWidget filters = new WContainerWidget();
-        filters.setMargin(6, Side.Top);
-        filters.addWidget(new WText("Show paths under ", TextFormat.Plain));
-        compareFilter.setPlaceholderText("/etc");
-        compareFilter.setAttributeValue("style", "width: 260px; display: inline-block;");
-        compareFilter.enterPressed().addListener(this, this::showComparison);
-        filters.addWidget(compareFilter);
-        for (eu.webtoolkit.jwt.WCheckBox show : List.of(showOnlyHere, showOnlyThere, showDifferent))
-        {
-            show.setChecked(true);
-            show.setMargin(10, Side.Left);
-            show.checked().addListener(this, this::showComparison);
-            show.unChecked().addListener(this, this::showComparison);
-            filters.addWidget(show);
-        }
-        WPushButton filterButton = new WPushButton("Show");
-        filterButton.setMargin(8, Side.Left);
-        filterButton.clicked().addListener(this, this::showComparison);
-        filters.addWidget(filterButton);
-        compareBar.addWidget(filters);
-        compareSummary.setMargin(6, Side.Top);
-        compareSummary.setAttributeValue("style", "font-size: 12px;");
-        compareBar.addWidget(compareSummary);
-        addWidget(compareBar);
         //the list beside the selected change, as the file explorer has them
         WContainerWidget changesRow = new WContainerWidget();
         changesRow.setAttributeValue("style", "display: flex; gap: 12px; align-items: flex-start;");
@@ -308,7 +252,6 @@ public class WClientIntegrityPanel extends WContainerWidget
      */
     public void showPath(String path)
     {
-        viewCompare = false;
         beforeLabel = "Baseline";
         afterLabel = "Now";
         beforeMissing = "in the baseline";
@@ -322,7 +265,6 @@ public class WClientIntegrityPanel extends WContainerWidget
 
     private void showView(boolean waiting)
     {
-        viewCompare = false;
         beforeLabel = "Baseline";
         afterLabel = "Now";
         beforeMissing = "in the baseline";
@@ -334,13 +276,6 @@ public class WClientIntegrityPanel extends WContainerWidget
 
     private void styleViewTabs()
     {
-        compareTab.setAttributeValue("style", viewCompare ? "font-weight: bold; border-bottom: 3px solid #0b62a4;" : "");
-        if (viewCompare)
-        {
-            waitingTab.setAttributeValue("style", "");
-            approvedTab.setAttributeValue("style", "");
-            return;
-        }
         waitingTab.setAttributeValue("style", viewWaiting ? "font-weight: bold; border-bottom: 3px solid #0b62a4;" : "");
         approvedTab.setAttributeValue("style", viewWaiting ? "" : "font-weight: bold; border-bottom: 3px solid #0b62a4;");
     }
@@ -354,13 +289,7 @@ public class WClientIntegrityPanel extends WContainerWidget
             changes.sort(Comparator.comparingInt((Element change) -> Integer.parseInt(change.getAttribute("severity"))).reversed().thenComparing(change -> change.getAttribute("path")));
             allChanges = changes;
             waitingTab.setText("Waiting (" + String.format("%,d", changes.size()) + ")");
-            waitingBar.setHidden(viewWaiting == false || viewCompare);
-            compareBar.setHidden(viewCompare == false);
-            if (viewCompare)
-            {
-                showComparison();
-                return;
-            }
+            waitingBar.setHidden(viewWaiting == false);
             if (viewWaiting == false)
             {
                 loadApprovals();
@@ -659,195 +588,6 @@ public class WClientIntegrityPanel extends WContainerWidget
             box.addWidget(line("Couldn't read its approvals: " + exception.getMessage(), "color: #a94442;"));
         }
         return box;
-    }
-
-    // ===================================== comparing with another client =====================================
-
-    private void showCompare()
-    {
-        viewCompare = true;
-        viewWaiting = false;
-        styleViewTabs();
-        try
-        {
-            String current = otherClient.getCount() == 0 ? null : otherClient.getCurrentText().toString();
-            otherClient.clear();
-            List<String> others = new java.util.ArrayList<String>();
-            for (String other : ((CapoServer) CapoApplication.getApplication()).getReleaseService().listClients())
-            {
-                if (other.equals(clientID) == false)
-                {
-                    others.add(other);
-                    otherClient.addItem(other);
-                }
-            }
-            if (current != null && others.contains(current))
-            {
-                otherClient.setCurrentIndex(others.indexOf(current));
-            }
-        }
-        catch (Exception exception)
-        {
-            message.setText("Couldn't list the clients: " + exception.getMessage());
-        }
-        loadChanges();
-    }
-
-    private void runComparison()
-    {
-        try
-        {
-            comparedWith = otherClient.getCurrentText().toString();
-            comparedBaselines = sides.getCurrentIndex() == 1;
-            differences = service().compareClients(clientID, comparedBaselines, comparedWith, comparedBaselines);
-            selectedPath = null;
-            message.setText("");
-            showComparison();
-        }
-        catch (Exception exception)
-        {
-            message.setText("Couldn't compare: " + exception.getMessage());
-            differences = new java.util.ArrayList<IntegrityService.ClientDifference>();
-            comparedWith = null;
-            showComparison();
-        }
-    }
-
-    /** the differences that pass the filters, a summary by directory, and the selected one */
-    private void showComparison()
-    {
-        changesTable.clear();
-        changeDetail.clear();
-        compareSummary.clear();
-        listedChanges = new java.util.ArrayList<Element>();
-        if (comparedWith == null)
-        {
-            changesHeading.setText("Pick a client to compare " + clientID + " with.");
-            return;
-        }
-        beforeLabel = "On " + comparedWith;
-        afterLabel = "Here (" + clientID + ")";
-        beforeMissing = "on " + comparedWith;
-        afterMissing = "here";
-        String prefix = compareFilter.getText().trim();
-        shownDifferences = new java.util.ArrayList<IntegrityService.ClientDifference>();
-        Map<String, Integer> byDirectory = new java.util.TreeMap<String, Integer>();
-        int onlyHere = 0;
-        int onlyThere = 0;
-        int different = 0;
-        for (IntegrityService.ClientDifference difference : differences)
-        {
-            switch (difference.kind)
-            {
-                case onlyHere:
-                    onlyHere++;
-                    break;
-                case onlyThere:
-                    onlyThere++;
-                    break;
-                default:
-                    different++;
-            }
-            if (prefix.isEmpty() == false && isAtOrUnder(difference.path, prefix.length() > 1 && prefix.endsWith("/") ? prefix.substring(0, prefix.length() - 1) : prefix) == false)
-            {
-                continue;
-            }
-            boolean shown = (difference.kind == IntegrityService.ClientDifference.Kind.onlyHere && showOnlyHere.isChecked()) || (difference.kind == IntegrityService.ClientDifference.Kind.onlyThere && showOnlyThere.isChecked())
-                    || (difference.kind == IntegrityService.ClientDifference.Kind.different && showDifferent.isChecked());
-            if (shown)
-            {
-                shownDifferences.add(difference);
-                String[] parts = difference.path.split("/");
-                String directory = parts.length > 3 ? "/" + parts[1] + "/" + parts[2] : parts.length > 2 ? "/" + parts[1] : "/";
-                byDirectory.merge(directory, 1, Integer::sum);
-            }
-        }
-        changesHeading.setText(clientID + " compared with " + comparedWith + " (" + (comparedBaselines ? "baselines" : "last scans") + "): " + String.format("%,d only here, %,d only on %s, %,d different", onlyHere, onlyThere, comparedWith, different)
-                + (shownDifferences.size() == differences.size() ? "" : String.format(" - %,d shown", shownDifferences.size())) + (shownDifferences.size() > MAXIMUM_ROWS ? " (the first " + MAXIMUM_ROWS + " listed)" : ""));
-        //where they are, to narrow down: click one to show only that
-        compareSummary.addWidget(new WText("By directory: ", TextFormat.Plain));
-        byDirectory.entrySet().stream().sorted((first, second) -> second.getValue() - first.getValue()).limit(14).forEach(entry -> {
-            WText chip = new WText(entry.getKey() + " " + String.format("%,d", entry.getValue()), TextFormat.Plain);
-            chip.setAttributeValue("style", "display: inline-block; border: 1px solid #ccc; border-radius: 10px; padding: 0 8px; margin: 2px; cursor: pointer; color: #0b62a4;");
-            chip.clicked().addListener(this, () -> {
-                compareFilter.setText(entry.getKey());
-                showComparison();
-            });
-            compareSummary.addWidget(chip);
-        });
-        String[] headers = { "Path", "", "What differs" };
-        for (int column = 0; column < headers.length; column++)
-        {
-            changesTable.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
-            changesTable.getElementAt(0, column).setAttributeValue("style", "font-weight: bold; padding: 5px 8px; border-bottom: 2px solid #bbb; background: #f5f5f5; position: sticky; top: 0; text-align: left;");
-        }
-        List<IntegrityService.ClientDifference> listed = shownDifferences.subList(0, Math.min(shownDifferences.size(), MAXIMUM_ROWS));
-        if (selectedPath == null && listed.isEmpty() == false)
-        {
-            selectedPath = listed.get(0).path;
-        }
-        int row = 1;
-        for (IntegrityService.ClientDifference difference : listed)
-        {
-            String kind = difference.kind == IntegrityService.ClientDifference.Kind.onlyHere ? "only here" : difference.kind == IntegrityService.ClientDifference.Kind.onlyThere ? "only on " + comparedWith : "different";
-            String[] cells = { difference.path, kind, describeDifference(difference) };
-            String background = difference.path.equals(selectedPath) ? "#d9edf7" : row % 2 == 0 ? "#f4f6f8" : "#ffffff";
-            for (int column = 0; column < cells.length; column++)
-            {
-                eu.webtoolkit.jwt.WTableCell cell = changesTable.getElementAt(row, column);
-                cell.addWidget(new WText(cells[column], TextFormat.Plain));
-                cell.setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + ";" + (column == 0 ? " word-break: break-all;" : " white-space: nowrap;"));
-                cell.clicked().addListener(this, () -> {
-                    selectedPath = difference.path;
-                    showComparison();
-                });
-            }
-            row++;
-        }
-        showDifferenceDetail();
-    }
-
-    /** "mode 0644 / 0600, sha256" */
-    private String describeDifference(IntegrityService.ClientDifference difference)
-    {
-        List<String> parts = new java.util.ArrayList<String>();
-        for (String attribute : difference.attributes)
-        {
-            String here = difference.here.value(attribute);
-            String there = difference.there.value(attribute);
-            parts.add(attribute.equals("sha256") || here.length() + there.length() > 40 ? attribute : attribute + " " + there + " / " + here);
-        }
-        return String.join(", ", parts);
-    }
-
-    private void showDifferenceDetail()
-    {
-        changeDetail.clear();
-        if (selectedPath == null)
-        {
-            return;
-        }
-        WText heading = new WText(selectedPath, TextFormat.Plain);
-        heading.setInline(false);
-        heading.setAttributeValue("style", "font-family: monospace; font-weight: bold; font-size: 15px; word-break: break-all;");
-        changeDetail.addWidget(heading);
-        WPushButton open = small("Open in Waiting", "This path on " + clientID + ": its baseline, its last scan, any change waiting, its approvals");
-        String path = selectedPath;
-        open.clicked().addListener(this, () -> showPath(path));
-        changeDetail.addWidget(open);
-        try
-        {
-            IntegrityService.ChangeDetail detail = service().getComparisonDetail(clientID, comparedBaselines, comparedWith, comparedBaselines, selectedPath);
-            changeDetail.addWidget(section("Properties"));
-            changeDetail.addWidget(properties(detail));
-            changeDetail.addWidget(line("Times, inodes and link counts are always different from one machine to another, so they aren't compared.", "color: #6c757d; font-size: 12px;"));
-            changeDetail.addWidget(section("Contents"));
-            changeDetail.addWidget(contents(selectedPath, detail));
-        }
-        catch (Exception exception)
-        {
-            changeDetail.addWidget(line("Couldn't load it: " + exception.getMessage(), "color: #a94442;"));
-        }
     }
 
     // ===================================== approvals =====================================
@@ -1149,11 +889,6 @@ public class WClientIntegrityPanel extends WContainerWidget
         {
             compared.addAll(detail.before.attributes);
         }
-        if (viewCompare)
-        {
-            //between two machines, times, inodes and link counts aren't compared
-            compared.retainAll(IntegrityService.COMPARABLE_ACROSS_CLIENTS);
-        }
         for (String attribute : com.delcyon.capo.integrity.IntegrityPolicy.ATTRIBUTES)
         {
             String before = detail.before == null ? "" : display(attribute, detail.before.value(attribute));
@@ -1220,7 +955,7 @@ public class WClientIntegrityPanel extends WContainerWidget
         }
         else
         {
-            contents.addWidget(line(detail.after == null ? (viewCompare ? "It isn't here, and " + beforeLabel.replaceFirst("^On ", "") + "'s copy wasn't kept." : "It's gone, and its content wasn't kept.") : "Its content isn't archived (not text, too big, or its rule doesn't keep content).", "color: #6c757d;"));
+            contents.addWidget(line(detail.after == null ? "It's gone, and its content wasn't kept." : "Its content isn't archived (not text, too big, or its rule doesn't keep content).", "color: #6c757d;"));
         }
         if (detail.after != null && "file".equals(detail.after.type))
         {

@@ -199,12 +199,19 @@ public class CapoServer extends CapoApplication
 	private final ReleaseService releaseService = new ReleaseService();
 	private final com.delcyon.capo.integrity.IntegrityPolicyService integrityPolicyService = new com.delcyon.capo.integrity.IntegrityPolicyService(releaseService);
 	private final com.delcyon.capo.integrity.IntegrityService integrityService = new com.delcyon.capo.integrity.IntegrityService(integrityPolicyService, onDemandService);
+	private final com.delcyon.capo.compare.CompareService compareService = new com.delcyon.capo.compare.CompareService(onDemandService, integrityService);
 	private CapoJcrServer capoJcrServer;
 
 	/** file integrity policies: bases, tags' and clients' modifications, and each client's effective policy */
 	public com.delcyon.capo.integrity.IntegrityPolicyService getIntegrityPolicyService()
 	{
 		return integrityPolicyService;
+	}
+
+	/** comparing files and directories between clients, scans, baselines and kept copies */
+	public com.delcyon.capo.compare.CompareService getCompareService()
+	{
+		return compareService;
 	}
 
 	/** clients' file integrity: tracking, scans, baselines and changes */

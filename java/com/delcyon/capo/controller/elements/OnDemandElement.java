@@ -200,4 +200,34 @@ public class OnDemandElement extends AbstractControl
         }
         return answer;
     }
+
+    /**
+     * A snapshot of one path on the client, now (client:snapshot), taken with the policy given - a file, or a directory
+     * and everything under it. Returns the snapshot's zip; truncated says whether it stopped at maximumEntries.
+     */
+    public byte[] snapshot(Element policy, long maximumEntries, boolean[] truncated) throws Exception
+    {
+        Element snapshotElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:snapshot");
+        snapshotElement.setAttribute("maximumEntries", maximumEntries + "");
+        snapshotElement.appendChild(snapshotElement.getOwnerDocument().importNode(policy, true));
+        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(snapshotElement);
+        if (answer != null && "snapshot".equals(answer.getLocalName()) == false)
+        {
+            answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "snapshot").item(0);
+        }
+        if (answer == null)
+        {
+            throw new Exception("The client didn't answer the snapshot");
+        }
+        if (answer.hasAttribute("refused"))
+        {
+            throw new SecurityException(answer.getAttribute("refused"));
+        }
+        if (answer.hasAttribute("error"))
+        {
+            throw new IllegalArgumentException(answer.getAttribute("error"));
+        }
+        truncated[0] = "true".equals(answer.getAttribute("truncated"));
+        return Base64.getDecoder().decode(answer.getElementsByTagName("content").item(0).getTextContent().trim());
+    }
 }

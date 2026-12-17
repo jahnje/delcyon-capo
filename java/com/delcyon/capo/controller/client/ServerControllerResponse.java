@@ -126,6 +126,7 @@ public class ServerControllerResponse implements XMLServerResponseProcessor
 			case "list":
 			case "read":
 			case "scan":
+			case "snapshot":
 				return null; //they only read, and apply the never-read list themselves
 			case "write":
 				return null; //it writes only where the policy's allowWrite says, and checks that itself
