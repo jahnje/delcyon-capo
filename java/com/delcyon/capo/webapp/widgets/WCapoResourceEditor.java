@@ -103,6 +103,9 @@ public class WCapoResourceEditor extends WTabWidget
     private final WReleasesPanel releasesPanel = new WReleasesPanel();
     private final WIntegrityPanel integrityPanel = new WIntegrityPanel();
     private final WClientIntegrityPanel clientIntegrityPanel = new WClientIntegrityPanel();
+    private final WClientCopyPanel clientCopyPanel = new WClientCopyPanel();
+    /** a client's file kept in the repository: repo:/clients/<client>/resources/<path on the client> */
+    private static final Pattern CLIENT_FILE = Pattern.compile("repo:/+clients/+([^/]+)/+resources(/.+)$");
     /** the releases node: repo:/releases */
     private static final Pattern RELEASES_NODE = Pattern.compile("repo:/+releases/?$");
     private static final Pattern INTEGRITY_NODE = Pattern.compile("repo:/+integrity/?$");
@@ -234,6 +237,14 @@ public class WCapoResourceEditor extends WTabWidget
         }
         setTabHidden(getIndexOf(releasesPanel), isReleasesNode(this.model) == false);
         setTabHidden(getIndexOf(integrityPanel), isIntegrityNode(this.model) == false);
+        //a client's file in the repository can go back to the client
+        Matcher clientFile = this.model instanceof ResourceDescriptor ? CLIENT_FILE.matcher(((ResourceDescriptor) this.model).getResourceURI().getResourceURIString()) : null;
+        boolean isClientFile = clientFile != null && clientFile.matches() && contentFormatType != ContentFormatType.BINARY && length != null;
+        setTabHidden(getIndexOf(clientCopyPanel), isClientFile == false);
+        if (isClientFile)
+        {
+            clientCopyPanel.setFile(clientFile.group(1), clientFile.group(2), (ResourceDescriptor) this.model);
+        }
 
         if (isTabHidden(getCurrentIndex()))
         {
@@ -290,6 +301,8 @@ public class WCapoResourceEditor extends WTabWidget
         this.addTab(remoteFileBrowser, "Remote files");
         //its file integrity: tracking, scans and changes
         this.addTab(clientIntegrityPanel, "Integrity");
+        //a client's file kept here: push it back, compare it
+        this.addTab(clientCopyPanel, "Client copy");
         // this might be able to be removed, but was put there when we we're using a background image
         contentContainerWidget.setAttributeValue("style", "background-color: rgba(255, 255, 255, 0.55);");
         currentChanged().addListener(this, (Integer index) -> showPendingWidget(index));

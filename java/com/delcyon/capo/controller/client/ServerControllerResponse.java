@@ -127,6 +127,8 @@ public class ServerControllerResponse implements XMLServerResponseProcessor
 			case "read":
 			case "scan":
 				return null; //they only read, and apply the never-read list themselves
+			case "write":
+				return null; //it writes only where the policy's allowWrite says, and checks that itself
 			case "task":
 				needed = ClientPolicy.Permission.tasks;
 				break;

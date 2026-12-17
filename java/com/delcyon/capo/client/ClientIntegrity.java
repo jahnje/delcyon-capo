@@ -92,6 +92,8 @@ public class ClientIntegrity
             }
             IntegrityScanner scanner = new IntegrityScanner(policy, path -> clientPolicy.canRead(path.toFile()), previous);
             scanner.skip(directory.getCanonicalFile().toPath());
+            //and the copies client:write keeps of what it replaced
+            scanner.skip(new File(directory.getCanonicalFile().getParentFile(), com.delcyon.capo.controller.elements.WriteElement.BACKUPS).toPath());
             this.scanner = scanner;
             ScanArchive scan = scanner.scan((count, path) -> {
                 entries = count;

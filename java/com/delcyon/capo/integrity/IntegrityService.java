@@ -765,6 +765,67 @@ public class IntegrityService implements RepositoryDocuments
         return undone;
     }
 
+    /**
+     * A file the server pushed to a client goes into its baseline as the client now has it - recorded as an approval
+     * ("pushed from the repository"), so it can be undone - and stops waiting as a change. Nothing happens for a client
+     * that isn't tracked, or a path its policy doesn't watch. Returns what it did.
+     */
+    public String recordPush(String clientID, ScanEntry written, byte[] content) throws Exception
+    {
+        synchronized (repositoryLock)
+        {
+            ScanArchive baseline = baseline(clientID);
+            if (baseline == null)
+            {
+                return "";
+            }
+            IntegrityPolicy.Decision decision = policyService.getEffectivePolicy(clientID).decide(written.path, false);
+            if (decision.watched == false)
+            {
+                return "";
+            }
+            written.criteria = decision.criteria.name;
+            written.attributes = new java.util.LinkedHashSet<String>(decision.criteria.attributes);
+            written.growing = decision.criteria.growing;
+            written.severity = decision.severity;
+            written.autoApprove = decision.autoApprove;
+            written.secret = decision.secret;
+            if (written.secret || written.attributes.contains("sha256") == false)
+            {
+                written.sha256 = written.secret ? "" : written.sha256;
+            }
+            ScanEntry was = baseline.entries.get(written.path);
+            Change change = new Change(written.path, was == null ? ScanComparison.Kind.added : ScanComparison.Kind.changed, was == null ? List.of() : written.differences(was), was, written);
+            recordApprovals(clientID, getTracking(clientID).getAttribute("lastScan"), List.of(change), baseline, "pushed from the repository");
+            baseline.entries.put(written.path, written);
+            if (decision.archive && written.secret == false && content.length <= decision.archiveLimit)
+            {
+                baseline.content.put(written.path, content);
+            }
+            else
+            {
+                baseline.content.remove(written.path);
+            }
+            writeBytes(clientURI(clientID) + "/" + BASELINE, baseline.toBytes());
+            //it no longer waits as a change
+            Document changes = readDocument(clientURI(clientID) + "/" + CHANGES);
+            if (changes != null)
+            {
+                NodeList nodes = changes.getDocumentElement().getElementsByTagName("change");
+                for (int index = nodes.getLength() - 1; index >= 0; index--)
+                {
+                    if (((Element) nodes.item(index)).getAttribute("path").equals(written.path))
+                    {
+                        nodes.item(index).getParentNode().removeChild(nodes.item(index));
+                    }
+                }
+                changes.getDocumentElement().setAttribute("pending", changes.getDocumentElement().getElementsByTagName("change").getLength() + "");
+                writeDocument(clientURI(clientID) + "/" + CHANGES, changes);
+            }
+            return "it's the baseline now (undo on the client's Integrity tab, Approved)";
+        }
+    }
+
     /** the batches that approved a path, newest first (of the last few dozen) */
     public List<Element> getApprovalHistory(String clientID, String path) throws Exception
     {

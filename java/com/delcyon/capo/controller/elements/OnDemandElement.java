@@ -156,4 +156,36 @@ public class OnDemandElement extends AbstractControl
         }
         return answer;
     }
+
+    /**
+     * Writes a file on the client (client:write): only where its policy allows, the old copy kept. Returns the client's
+     * answer: entry (the file as it now is, a scan line) and backup, or refused / error.
+     */
+    public Element write(String path, byte[] content) throws Exception
+    {
+        Element writeElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:write");
+        writeElement.setAttribute("path", path);
+        writeElement.setAttribute("sha256", java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content)));
+        Element contentElement = writeElement.getOwnerDocument().createElement("content");
+        contentElement.setTextContent(Base64.getEncoder().encodeToString(content));
+        writeElement.appendChild(contentElement);
+        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(writeElement);
+        if (answer != null && "write".equals(answer.getLocalName()) == false)
+        {
+            answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "write").item(0);
+        }
+        if (answer == null)
+        {
+            throw new Exception("The client didn't answer the write of " + path);
+        }
+        if (answer.hasAttribute("refused"))
+        {
+            throw new SecurityException(answer.getAttribute("refused"));
+        }
+        if (answer.hasAttribute("error"))
+        {
+            throw new IllegalArgumentException(answer.getAttribute("error"));
+        }
+        return answer;
+    }
 }

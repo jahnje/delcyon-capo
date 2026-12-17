@@ -50,6 +50,58 @@ public class ScanEntry
     {
     }
 
+    /**
+     * A file as it is now, described as a scan would: type, permissions, owner, size, times, inode, links, a symlink's
+     * target and (for a file, when hash is true) its SHA-256. The policy's fields (criteria, severity...) are left for
+     * whoever knows the policy.
+     */
+    public ScanEntry(java.nio.file.Path file, boolean hash) throws java.io.IOException
+    {
+        java.nio.file.attribute.BasicFileAttributes basic = java.nio.file.Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+        path = file.toString();
+        type = basic.isSymbolicLink() ? "symlink" : basic.isDirectory() ? "directory" : basic.isRegularFile() ? "file" : "other";
+        size = basic.isDirectory() ? 0 : basic.size();
+        mtime = basic.lastModifiedTime().toMillis();
+        try
+        {
+            java.util.Map<String, Object> unix = java.nio.file.Files.readAttributes(file, "unix:mode,uid,gid,owner,group,ctime,ino,nlink", java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            mode = String.format("%04o", ((Integer) unix.get("mode")) & 07777);
+            uid = unix.get("uid") + "";
+            gid = unix.get("gid") + "";
+            owner = unix.get("owner") == null ? "" : ((java.security.Principal) unix.get("owner")).getName();
+            group = unix.get("group") == null ? "" : ((java.security.Principal) unix.get("group")).getName();
+            ctime = ((java.nio.file.attribute.FileTime) unix.get("ctime")).toMillis();
+            inode = unix.get("ino") + "";
+            links = (Integer) unix.get("nlink");
+        }
+        catch (UnsupportedOperationException | IllegalArgumentException exception)
+        {
+            //no unix view (not Linux): what the basic view has
+        }
+        if (basic.isSymbolicLink())
+        {
+            target = java.nio.file.Files.readSymbolicLink(file).toString();
+        }
+        else if (basic.isRegularFile() && hash)
+        {
+            try (java.io.InputStream inputStream = java.nio.file.Files.newInputStream(file))
+            {
+                java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+                byte[] buffer = new byte[1 << 16];
+                int count;
+                while ((count = inputStream.read(buffer)) >= 0)
+                {
+                    digest.update(buffer, 0, count);
+                }
+                sha256 = java.util.HexFormat.of().formatHex(digest.digest());
+            }
+            catch (java.security.NoSuchAlgorithmException noSuchAlgorithmException)
+            {
+                throw new java.io.IOException(noSuchAlgorithmException);
+            }
+        }
+    }
+
     /** reads a manifest line */
     public ScanEntry(String line)
     {

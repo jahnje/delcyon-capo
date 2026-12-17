@@ -154,6 +154,17 @@ public class IntegrityScanTest
     }
 
     @Test
+    public void aFileIsDescribedAsAScanWouldDescribeIt() throws Exception
+    {
+        ScanEntry scanned = scan(null).entries.get(root + "/etc/app/app.conf");
+        ScanEntry described = new ScanEntry(root.resolve("etc/app/app.conf"), true);
+        for (String attribute : IntegrityPolicy.ATTRIBUTES)
+        {
+            Assert.assertEquals(attribute, scanned.value(attribute), described.value(attribute));
+        }
+    }
+
+    @Test
     public void namesWithTabsAndNewlinesSurvive() throws Exception
     {
         Files.writeString(root.resolve("etc/app/odd\tname\nhere"), "x\n");

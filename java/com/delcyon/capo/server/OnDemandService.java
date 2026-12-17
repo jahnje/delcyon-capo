@@ -87,6 +87,23 @@ public class OnDemandService
         return ask(clientID, session -> session.read(path, maximumBytes), timeoutMillis);
     }
 
+    /** the largest file a push sends (bytes) */
+    public static final long MAXIMUM_PUSH_BYTES = 10 * 1024 * 1024;
+
+    /**
+     * Pushes a file to a client - the repository's copy of one of its files, say - to the same path there. The client
+     * writes it only where its policy allows; the old copy is kept in its capo directory's backups. Returns the
+     * client's answer (entry: the file as it now is; backup).
+     */
+    public Element write(String clientID, String path, byte[] content, long timeoutMillis) throws Exception
+    {
+        if (content.length > MAXIMUM_PUSH_BYTES)
+        {
+            throw new IllegalArgumentException("It's " + content.length + " bytes; a push takes up to " + MAXIMUM_PUSH_BYTES);
+        }
+        return ask(clientID, session -> session.write(path, content), timeoutMillis);
+    }
+
     /** the largest file import takes (bytes) */
     public static final long MAXIMUM_IMPORT_BYTES = 10 * 1024 * 1024;
 
