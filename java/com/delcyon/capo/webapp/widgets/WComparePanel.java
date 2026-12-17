@@ -196,13 +196,50 @@ public class WComparePanel extends WContainerWidget
         {
             List<String> clients = server().getReleaseService().listClients();
             leftChooser.setClients(clients, leftChooser.client.getCount() == 0 ? clientID : null);
-            String other = clients.stream().filter(client -> client.equals(clientID) == false).findFirst().orElse(clientID);
+            String other = likelyOther(clientID, clients);
             rightChooser.setClients(clients, rightChooser.client.getCount() == 0 ? other : null);
         }
         catch (Exception exception)
         {
             message.setText("Couldn't list the clients: " + exception.getMessage());
         }
+    }
+
+    /**
+     * The other client to compare with when nothing's chosen: one on the default release and connected (it can answer),
+     * else any other.
+     */
+    private String likelyOther(String clientID, List<String> clients)
+    {
+        String fallback = clientID;
+        try
+        {
+            String defaultRelease = server().getReleaseService().getDefaultRelease();
+            for (String client : clients)
+            {
+                if (client.equals(clientID))
+                {
+                    continue;
+                }
+                if (fallback.equals(clientID))
+                {
+                    fallback = client;
+                }
+                org.w3c.dom.Element update = server().getReleaseService().getLastUpdate(client);
+                Long lastStandby = server().getOnDemandService().getLastStandby(client);
+                boolean current = update != null && update.getAttribute("running").equals(defaultRelease);
+                boolean connected = server().getOnDemandService().isStandingBy(client) || (lastStandby != null && System.currentTimeMillis() - lastStandby < 120000);
+                if (current && connected)
+                {
+                    return client;
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            //any other client, then
+        }
+        return fallback;
     }
 
     /** from the file browser: this client's path now, against the same path on another client now, compared at once */
@@ -213,14 +250,12 @@ public class WComparePanel extends WContainerWidget
         String right = rightChooser.client.getCurrentText().toString();
         if (right.equals(clientID))
         {
+            List<String> clients = new ArrayList<String>();
             for (int index = 0; index < rightChooser.client.getCount(); index++)
             {
-                if (rightChooser.client.getItemText(index).toString().equals(clientID) == false)
-                {
-                    right = rightChooser.client.getItemText(index).toString();
-                    break;
-                }
+                clients.add(rightChooser.client.getItemText(index).toString());
             }
+            right = likelyOther(clientID, clients);
         }
         rightChooser.set(right, Source.live, path);
         runComparison();

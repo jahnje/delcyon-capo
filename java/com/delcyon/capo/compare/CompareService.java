@@ -236,6 +236,23 @@ public class CompareService implements RepositoryDocuments
 
     private ScanArchive load(Side side, boolean[] truncated) throws Exception
     {
+        try
+        {
+            return loadSide(side, truncated);
+        }
+        catch (SecurityException refused)
+        {
+            //an older release refuses what it doesn't know as if it were a command
+            throw new IllegalStateException(side.clientID + " refused: " + refused.getMessage() + " (a client on an older release refuses what it doesn't know - update it on its Release tab)", refused);
+        }
+        catch (java.util.concurrent.TimeoutException | IllegalArgumentException | IllegalStateException problem)
+        {
+            throw new IllegalStateException(side.clientID + ": " + problem.getMessage(), problem);
+        }
+    }
+
+    private ScanArchive loadSide(Side side, boolean[] truncated) throws Exception
+    {
         switch (side.source)
         {
             case live:

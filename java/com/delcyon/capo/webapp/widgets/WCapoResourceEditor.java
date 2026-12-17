@@ -105,6 +105,7 @@ public class WCapoResourceEditor extends WTabWidget
     private final WClientIntegrityPanel clientIntegrityPanel = new WClientIntegrityPanel();
     private final WClientCopyPanel clientCopyPanel = new WClientCopyPanel();
     private final WComparePanel comparePanel = new WComparePanel();
+    private final WResourcesPanel resourcesPanel = new WResourcesPanel();
     /** a client's file kept in the repository: repo:/clients/<client>/resources/<path on the client> */
     private static final Pattern CLIENT_FILE = Pattern.compile("repo:/+clients/+([^/]+)/+resources(/.+)$");
     /** the releases node: repo:/releases */
@@ -227,10 +228,12 @@ public class WCapoResourceEditor extends WTabWidget
         setTabHidden(getIndexOf(clientReleasePanel), clientID == null);
         setTabHidden(getIndexOf(clientIntegrityPanel), clientID == null);
         setTabHidden(getIndexOf(comparePanel), clientID == null);
+        setTabHidden(getIndexOf(resourcesPanel), clientID == null);
         if (clientID != null)
         {
             remoteFileBrowser.setClient(clientID, (ResourceDescriptor) this.model);
             comparePanel.setClient(clientID);
+            resourcesPanel.setClient(clientID);
             remoteFileBrowser.setCompareWith(path -> {
                 setCurrentIndex(getIndexOf(comparePanel));
                 comparePanel.compareFrom(clientID, path);
@@ -258,7 +261,7 @@ public class WCapoResourceEditor extends WTabWidget
             showFirstTab();
         }
         //a panel that's already the current tab gets no tab change to load it
-        else if (getCurrentIndex() == getIndexOf(releasesPanel) || getCurrentIndex() == getIndexOf(integrityPanel) || getCurrentIndex() == getIndexOf(clientIntegrityPanel) || getCurrentIndex() == getIndexOf(clientReleasePanel))
+        else if (getCurrentIndex() == getIndexOf(releasesPanel) || getCurrentIndex() == getIndexOf(integrityPanel) || getCurrentIndex() == getIndexOf(clientIntegrityPanel) || getCurrentIndex() == getIndexOf(clientReleasePanel) || getCurrentIndex() == getIndexOf(resourcesPanel))
         {
             showPendingWidget(getCurrentIndex());
         }
@@ -311,6 +314,8 @@ public class WCapoResourceEditor extends WTabWidget
         this.addTab(clientIntegrityPanel, "Integrity");
         //a file or directory on two sides
         this.addTab(comparePanel, "Compare");
+        //what capo manages on it: its packages first
+        this.addTab(resourcesPanel, "Resources");
         //a client's file kept here: push it back, compare it
         this.addTab(clientCopyPanel, "Client copy");
         // this might be able to be removed, but was put there when we we're using a background image
@@ -365,6 +370,10 @@ public class WCapoResourceEditor extends WTabWidget
         else if (index == getIndexOf(integrityPanel))
         {
             integrityPanel.load();
+        }
+        else if (index == getIndexOf(resourcesPanel))
+        {
+            resourcesPanel.load();
         }
         else if (index == getIndexOf(clientIntegrityPanel))
         {

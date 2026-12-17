@@ -230,4 +230,29 @@ public class OnDemandElement extends AbstractControl
         truncated[0] = "true".equals(answer.getAttribute("truncated"));
         return Base64.getDecoder().decode(answer.getElementsByTagName("content").item(0).getTextContent().trim());
     }
+
+    /** the client's installed packages (client:packages action="list"): manager, count and the list's lines */
+    public Element packages(String action) throws Exception
+    {
+        Element packagesElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:packages");
+        packagesElement.setAttribute("action", action);
+        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(packagesElement);
+        if (answer != null && "packages".equals(answer.getLocalName()) == false)
+        {
+            answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "packages").item(0);
+        }
+        if (answer == null)
+        {
+            throw new Exception("The client didn't answer the package " + action);
+        }
+        if (answer.hasAttribute("refused"))
+        {
+            throw new SecurityException(answer.getAttribute("refused"));
+        }
+        if (answer.hasAttribute("error"))
+        {
+            throw new IllegalArgumentException(answer.getAttribute("error"));
+        }
+        return answer;
+    }
 }

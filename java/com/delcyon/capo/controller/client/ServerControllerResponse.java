@@ -130,6 +130,8 @@ public class ServerControllerResponse implements XMLServerResponseProcessor
 				return null; //they only read, and apply the never-read list themselves
 			case "write":
 				return null; //it writes only where the policy's allowWrite says, and checks that itself
+			case "packages":
+				return null; //listing is inventory (a fixed, read-only query); changing them checks the packages permission itself
 			case "task":
 				needed = ClientPolicy.Permission.tasks;
 				break;
