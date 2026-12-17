@@ -49,6 +49,13 @@ public class WPackagesPanel extends WContainerWidget
     private PackageList otherPackages;
     private List<PackageDifference> differences;
     private final Set<String> checked = new LinkedHashSet<String>();
+    //making one side match the other
+    private final WContainerWidget matchBar = new WContainerWidget();
+    private final WPushButton matchThere = new WPushButton("");
+    private final WPushButton matchHere = new WPushButton("");
+    private final WContainerWidget planBox = new WContainerWidget();
+    private final eu.webtoolkit.jwt.WTimer jobTimer = new eu.webtoolkit.jwt.WTimer();
+    private PackageService.PackagePlan plan;
 
     public WPackagesPanel()
     {
@@ -114,6 +121,20 @@ public class WPackagesPanel extends WContainerWidget
         checkedText.setInline(false);
         checkedText.setAttributeValue("style", "margin: 4px 0; color: #6c757d;");
         addWidget(checkedText);
+        //what's checked, made to match: either way round
+        matchThere.addStyleClass("btn-primary");
+        matchThere.clicked().addListener(this, () -> makePlan(true));
+        matchHere.setMargin(6, Side.Left);
+        matchHere.clicked().addListener(this, () -> makePlan(false));
+        matchBar.addWidget(matchThere);
+        matchBar.addWidget(matchHere);
+        matchBar.setMargin(4, Side.Bottom);
+        addWidget(matchBar);
+        planBox.setAttributeValue("style", "border: 1px solid #ddd; background: #fafbfc; padding: 8px 12px; margin: 6px 0;");
+        planBox.setHidden(true);
+        addWidget(planBox);
+        jobTimer.setInterval(java.time.Duration.ofSeconds(2));
+        jobTimer.timeout().addListener(this, this::showJob);
         WContainerWidget tableBox = new WContainerWidget();
         tableBox.setAttributeValue("style", "max-height: 640px; overflow: auto; border: 1px solid #ddd;");
         table.setAttributeValue("style", "width: 100%; border-collapse: collapse; font-size: 13px;");
@@ -227,6 +248,7 @@ public class WPackagesPanel extends WContainerWidget
         table.clear();
         kinds.setHidden(differences == null);
         checkedText.setHidden(differences == null);
+        matchBar.setHidden(differences == null);
         if (packages == null)
         {
             status.setText(clientID + ": not read yet.");
@@ -349,7 +371,162 @@ public class WPackagesPanel extends WContainerWidget
 
     private void updateChecked()
     {
-        checkedText.setText(checked.size() + " checked - next: install, remove or align them on " + (otherPackages == null ? "the other client" : otherPackages.clientID) + " (exact versions).");
+        String other = otherPackages == null ? "the other client" : otherPackages.clientID;
+        checkedText.setText(checked.size() + " checked.");
+        matchThere.setText("Make " + other + " match " + clientID + " (" + checked.size() + ")");
+        matchThere.setToolTip("On " + other + ": install what only " + clientID + " has, at its exact version; remove what only " + other + " has; move different versions to " + clientID + "'s");
+        matchHere.setText("Make " + clientID + " match " + other + " (" + checked.size() + ")");
+        matchHere.setToolTip("The other way round: change " + clientID + " to match " + other);
+        matchThere.setDisabled(checked.isEmpty());
+        matchHere.setDisabled(checked.isEmpty());
+    }
+
+    // ===================================== making them match =====================================
+
+    /** the plan for what's checked: there = make the other client match this one */
+    private void makePlan(boolean there)
+    {
+        PackageService.PackagePlan made = there ? service().plan(packages, otherPackages, checked) : service().plan(otherPackages, packages, checked);
+        plan = made;
+        planBox.clear();
+        planBox.setHidden(false);
+        WText title = new WText("Make " + plan.target + " match " + plan.source + ":", TextFormat.Plain);
+        title.setInline(false);
+        title.setAttributeValue("style", "font-weight: bold;");
+        planBox.addWidget(title);
+        if (plan.isEmpty())
+        {
+            planBox.addWidget(line("Nothing to change for what's checked."));
+        }
+        group("Install (at " + plan.source + "'s version)", plan.install);
+        group("Upgrade to " + plan.source + "'s version", plan.upgrade);
+        group("Downgrade to " + plan.source + "'s version", plan.downgrade);
+        group("Remove (" + plan.source + " hasn't got them)", plan.remove);
+        for (String alone : plan.leftAlone)
+        {
+            planBox.addWidget(line("Note: " + alone));
+        }
+        if (plan.isEmpty() == false)
+        {
+            WContainerWidget buttons = new WContainerWidget();
+            buttons.setMargin(8, Side.Top);
+            WPushButton preview = new WPushButton("Preview on " + plan.target);
+            preview.setToolTip("Ask " + plan.target + "'s package manager what it would do, changing nothing");
+            preview.clicked().addListener(this, () -> run(false));
+            WPushButton apply = new WPushButton("Apply on " + plan.target);
+            apply.setMargin(6, Side.Left);
+            apply.setToolTip("Install, upgrade, downgrade and remove these on " + plan.target + " now (as root)");
+            apply.clicked().addListener(this, () -> {
+                if (apply.getText().toString().startsWith("Apply"))
+                {
+                    apply.setText("Really change " + plan.target + "'s packages?");
+                    apply.addStyleClass("btn-danger");
+                    return;
+                }
+                run(true);
+            });
+            buttons.addWidget(preview);
+            buttons.addWidget(apply);
+            planBox.addWidget(buttons);
+        }
+        WContainerWidget jobBox = new WContainerWidget();
+        jobBox.setObjectName("job");
+        planBox.addWidget(jobBox);
+        showJob();
+    }
+
+    private void group(String title, List<String> names)
+    {
+        if (names.isEmpty())
+        {
+            return;
+        }
+        planBox.addWidget(line(title + " - " + names.size() + ":"));
+        WText list = new WText(String.join("  ", names), TextFormat.Plain);
+        list.setInline(false);
+        list.setAttributeValue("style", "font-family: monospace; font-size: 12px; margin: 2px 0 6px 12px; max-height: 120px; overflow: auto; word-break: break-all;");
+        planBox.addWidget(list);
+    }
+
+    private WText line(String text)
+    {
+        WText line = new WText(text, TextFormat.Plain);
+        line.setInline(false);
+        line.setAttributeValue("style", "margin: 2px 0;");
+        return line;
+    }
+
+    private void run(boolean forReal)
+    {
+        try
+        {
+            service().apply(plan, forReal == false);
+            jobTimer.start();
+            showJob();
+        }
+        catch (Exception exception)
+        {
+            fail("Couldn't start it", exception);
+        }
+    }
+
+    /** how the plan's target's change is going: its output, kept up to date while it runs */
+    private void showJob()
+    {
+        if (plan == null)
+        {
+            jobTimer.stop();
+            return;
+        }
+        WContainerWidget jobBox = (WContainerWidget) planBox.find("job");
+        if (jobBox == null)
+        {
+            return;
+        }
+        jobBox.clear();
+        PackageService.PackageJob job = service().getJob(plan.target);
+        if (job == null || job.plan != plan)
+        {
+            jobTimer.stop();
+            return;
+        }
+        WText state = new WText(job.running ? (job.preview ? "Asking " : "Changing packages on ") + plan.target + " - " + (System.currentTimeMillis() - job.started) / 1000 + " s" : job.summary, TextFormat.Plain);
+        state.setInline(false);
+        state.setAttributeValue("style", "font-weight: bold; margin-top: 8px;" + (job.running ? "" : job.failed ? " color: #a94442;" : " color: #3c763d;"));
+        jobBox.addWidget(state);
+        if (job.output.isEmpty() == false)
+        {
+            WText output = new WText(job.output, TextFormat.Plain);
+            output.setInline(false);
+            output.setAttributeValue("style", "white-space: pre; font-family: monospace; font-size: 12px; overflow: auto; max-height: 420px; border: 1px solid #ddd; background: #fff; padding: 6px; margin-top: 4px;");
+            jobBox.addWidget(output);
+        }
+        if (job.running == false)
+        {
+            jobTimer.stop();
+            if (job.preview == false)
+            {
+                //the target's list was read again: compare afresh
+                try
+                {
+                    if (plan.target.equals(clientID))
+                    {
+                        packages = service().latest(clientID);
+                    }
+                    else
+                    {
+                        otherPackages = service().latest(plan.target);
+                    }
+                    differences = service().compare(packages, otherPackages);
+                    checked.clear();
+                    showPackages();
+                }
+                catch (Exception exception)
+                {
+                    fail("Couldn't compare again", exception);
+                }
+            }
+        }
     }
 
     private String versions(List<InstalledPackage> packages)

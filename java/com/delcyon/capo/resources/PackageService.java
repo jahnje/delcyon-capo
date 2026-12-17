@@ -12,6 +12,7 @@ import java.util.TreeSet;
 
 import org.w3c.dom.Element;
 
+import com.delcyon.capo.CapoApplication;
 import com.delcyon.capo.server.OnDemandService;
 import com.delcyon.capo.server.RepositoryDocuments;
 
@@ -26,6 +27,8 @@ public class PackageService implements RepositoryDocuments
     public static final String PACKAGES = "packages";
     private static final int KEPT = 10;
     private static final long TIMEOUT = 180000;
+    /** how long a package change may take */
+    private static final long CHANGE_TIMEOUT = 35 * 60 * 1000L;
 
     /** one installed package */
     public static class InstalledPackage
@@ -196,6 +199,282 @@ public class PackageService implements RepositoryDocuments
             }
         }
         return differences;
+    }
+
+    // ===================================== making one client's packages match another's =====================================
+
+    /** what making a target's packages match a source's takes: name lists to install, upgrade, downgrade and remove */
+    public static class PackagePlan
+    {
+        public final String source;
+        public final String target;
+        public final List<String> install = new ArrayList<String>();
+        public final List<String> upgrade = new ArrayList<String>();
+        public final List<String> downgrade = new ArrayList<String>();
+        public final List<String> remove = new ArrayList<String>();
+        /** what it leaves alone, and why */
+        public final List<String> leftAlone = new ArrayList<String>();
+
+        PackagePlan(String source, String target)
+        {
+            this.source = source;
+            this.target = target;
+        }
+
+        public boolean isEmpty()
+        {
+            return install.isEmpty() && upgrade.isEmpty() && downgrade.isEmpty() && remove.isEmpty();
+        }
+
+        /** kind -> names, for the client */
+        public Map<String, List<String>> changes()
+        {
+            Map<String, List<String>> changes = new java.util.LinkedHashMap<String, List<String>>();
+            if (install.isEmpty() == false)
+            {
+                changes.put("install", install);
+            }
+            if (upgrade.isEmpty() == false)
+            {
+                changes.put("upgrade", upgrade);
+            }
+            if (downgrade.isEmpty() == false)
+            {
+                changes.put("downgrade", downgrade);
+            }
+            if (remove.isEmpty() == false)
+            {
+                changes.put("remove", remove);
+            }
+            return changes;
+        }
+    }
+
+    /**
+     * What makes the target's packages match the source's, for the differences chosen (by key): what the source has
+     * and the target doesn't is installed at the source's exact version, what only the target has is removed, and a
+     * different version is upgraded or downgraded to the source's. A package installed in several versions (kernels)
+     * only gets the source's versions it's missing - none of its installed ones is removed.
+     */
+    public PackagePlan plan(PackageList source, PackageList target, java.util.Collection<String> keys)
+    {
+        PackagePlan plan = new PackagePlan(source.clientID, target.clientID);
+        Map<String, List<InstalledPackage>> sourceByKey = source.byKey();
+        Map<String, List<InstalledPackage>> targetByKey = target.byKey();
+        for (String key : new TreeSet<String>(keys))
+        {
+            List<InstalledPackage> wanted = sourceByKey.getOrDefault(key, List.of());
+            List<InstalledPackage> there = targetByKey.getOrDefault(key, List.of());
+            if (wanted.isEmpty() && there.isEmpty())
+            {
+                continue;
+            }
+            if (wanted.isEmpty())
+            {
+                plan.remove.add(key);
+                continue;
+            }
+            if (there.isEmpty())
+            {
+                for (InstalledPackage installed : wanted)
+                {
+                    plan.install.add(installed.nevra());
+                }
+                continue;
+            }
+            if (wanted.size() > 1 || there.size() > 1)
+            {
+                TreeSet<String> have = versions(there);
+                for (InstalledPackage installed : wanted)
+                {
+                    if (have.contains(installed.evr()) == false)
+                    {
+                        plan.install.add(installed.nevra());
+                    }
+                }
+                plan.leftAlone.add(key + ": installed in several versions - " + target.clientID + "'s are kept, " + source.clientID + "'s missing ones added");
+                continue;
+            }
+            InstalledPackage want = wanted.get(0);
+            int comparison = compareVersions(want, there.get(0));
+            if (comparison > 0)
+            {
+                plan.upgrade.add(want.nevra());
+            }
+            else if (comparison < 0)
+            {
+                plan.downgrade.add(want.nevra());
+            }
+        }
+        return plan;
+    }
+
+    /** which of two installed packages' versions is newer: epoch, then version, then release, each as rpm compares them */
+    public int compareVersions(InstalledPackage first, InstalledPackage second)
+    {
+        int epochs = Long.compare(first.epoch.isEmpty() ? 0 : Long.parseLong(first.epoch), second.epoch.isEmpty() ? 0 : Long.parseLong(second.epoch));
+        if (epochs != 0)
+        {
+            return epochs;
+        }
+        int versions = compareVersionStrings(first.version, second.version);
+        return versions != 0 ? versions : compareVersionStrings(first.release, second.release);
+    }
+
+    /**
+     * rpm's version comparison (rpmvercmp): split into runs of digits and runs of letters; digits beat letters, numbers
+     * compare as numbers, letters as text, '~' sorts before anything (even the end), and the one with more left wins.
+     */
+    public int compareVersionStrings(String first, String second)
+    {
+        if (first.equals(second))
+        {
+            return 0;
+        }
+        int one = 0;
+        int two = 0;
+        while (one < first.length() || two < second.length())
+        {
+            //skip what isn't a letter, digit or tilde
+            while (one < first.length() && Character.isLetterOrDigit(first.charAt(one)) == false && first.charAt(one) != '~')
+            {
+                one++;
+            }
+            while (two < second.length() && Character.isLetterOrDigit(second.charAt(two)) == false && second.charAt(two) != '~')
+            {
+                two++;
+            }
+            boolean tildeOne = one < first.length() && first.charAt(one) == '~';
+            boolean tildeTwo = two < second.length() && second.charAt(two) == '~';
+            if (tildeOne || tildeTwo)
+            {
+                if (tildeOne == false)
+                {
+                    return 1;
+                }
+                if (tildeTwo == false)
+                {
+                    return -1;
+                }
+                one++;
+                two++;
+                continue;
+            }
+            if (one >= first.length() || two >= second.length())
+            {
+                break;
+            }
+            boolean numeric = Character.isDigit(first.charAt(one));
+            int startOne = one;
+            int startTwo = two;
+            while (one < first.length() && (numeric ? Character.isDigit(first.charAt(one)) : Character.isLetter(first.charAt(one))))
+            {
+                one++;
+            }
+            while (two < second.length() && (numeric ? Character.isDigit(second.charAt(two)) : Character.isLetter(second.charAt(two))))
+            {
+                two++;
+            }
+            String partOne = first.substring(startOne, one);
+            String partTwo = second.substring(startTwo, two);
+            if (partTwo.isEmpty())
+            {
+                //a number beats letters
+                return numeric ? 1 : -1;
+            }
+            if (numeric)
+            {
+                partOne = partOne.replaceFirst("^0+(?=.)", "");
+                partTwo = partTwo.replaceFirst("^0+(?=.)", "");
+                if (partOne.length() != partTwo.length())
+                {
+                    return partOne.length() > partTwo.length() ? 1 : -1;
+                }
+            }
+            int comparison = partOne.compareTo(partTwo);
+            if (comparison != 0)
+            {
+                return comparison > 0 ? 1 : -1;
+            }
+        }
+        boolean moreOne = one < first.length();
+        boolean moreTwo = two < second.length();
+        return moreOne == moreTwo ? 0 : moreOne ? 1 : -1;
+    }
+
+    /** a package change running, or the last one, on a client */
+    public static class PackageJob
+    {
+        public final PackagePlan plan;
+        public final boolean preview;
+        public final long started = System.currentTimeMillis();
+        public volatile boolean running = true;
+        public volatile boolean failed;
+        public volatile String output = "";
+        public volatile String summary = "";
+
+        PackageJob(PackagePlan plan, boolean preview)
+        {
+            this.plan = plan;
+            this.preview = preview;
+        }
+    }
+
+    private final Map<String, PackageJob> jobs = new java.util.concurrent.ConcurrentHashMap<String, PackageJob>();
+    private final java.util.concurrent.ExecutorService runner = java.util.concurrent.Executors.newCachedThreadPool(runnable -> {
+        Thread thread = new Thread(runnable, "package change");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    /**
+     * Runs a plan on its target in the background - or, as a preview, asks its package manager what it would do. When a
+     * real change finishes the target's package list is read again. One at a time per client.
+     */
+    public synchronized PackageJob apply(PackagePlan plan, boolean preview)
+    {
+        PackageJob running = jobs.get(plan.target);
+        if (running != null && running.running)
+        {
+            throw new IllegalStateException(plan.target + " is already changing packages");
+        }
+        if (plan.isEmpty())
+        {
+            throw new IllegalArgumentException("There's nothing to change");
+        }
+        PackageJob job = new PackageJob(plan, preview);
+        jobs.put(plan.target, job);
+        runner.submit(() -> {
+            try
+            {
+                Element answer = onDemandService.ask(plan.target, session -> session.packages("change", preview, plan.changes()), CHANGE_TIMEOUT);
+                job.output = new String(Base64.getDecoder().decode(answer.getElementsByTagName("content").item(0).getTextContent().trim()), StandardCharsets.UTF_8);
+                boolean worked = "0".equals(answer.getAttribute("exit"));
+                job.failed = worked == false && preview == false;
+                if (preview == false)
+                {
+                    refresh(plan.target);
+                }
+                job.summary = preview ? "Preview from " + answer.getAttribute("manager") + " on " + plan.target + " - nothing was changed" : worked ? "Done on " + plan.target + "; its package list was read again" : "It stopped with an error on " + plan.target + " (exit " + answer.getAttribute("exit") + "); its package list was read again";
+            }
+            catch (Exception exception)
+            {
+                job.failed = true;
+                job.summary = "Couldn't: " + exception.getMessage();
+                CapoApplication.logger.log(java.util.logging.Level.WARNING, "Package change on " + plan.target + " failed", exception);
+            }
+            finally
+            {
+                job.running = false;
+            }
+        });
+        return job;
+    }
+
+    /** the package change running on a client, or its last one; null if none since the server started */
+    public PackageJob getJob(String clientID)
+    {
+        return jobs.get(clientID);
     }
 
     private TreeSet<String> versions(List<InstalledPackage> packages)

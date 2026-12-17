@@ -53,4 +53,8 @@ Change this file and restart the client to apply.
     <environment enabled="false"/>
     <!-- staying connected so the server can ask for things at any time, not just when this client checks in -->
     <onDemand enabled="true"/>
+    <!-- the server installing, removing, upgrading or downgrading packages here (dnf, yum or apt-get, as root), to
+         make this machine's packages match another's; on when this element is left out. Reading the package list is
+         always allowed. -->
+    <packages enabled="true"/>
 </policy>

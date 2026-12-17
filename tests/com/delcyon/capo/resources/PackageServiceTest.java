@@ -50,4 +50,48 @@ public class PackageServiceTest
         Assert.assertEquals("openssl-1:3.0.7-29.el9.x86_64", byKey.get("openssl.x86_64").right.get(0).nevra());
         Assert.assertEquals("bash-5.1.8-9.el9.x86_64", left.packages.stream().filter(p -> p.name.equals("bash")).findFirst().get().nevra());
     }
+
+    @Test
+    public void versionsCompareAsRpmDoes() throws Exception
+    {
+        PackageService service = new PackageService(null);
+        //rpm's own test cases (rpmvercmp)
+        String[][] cases = { { "1.0", "1.0", "0" }, { "1.0", "2.0", "-1" }, { "2.0", "1.0", "1" }, { "2.0.1", "2.0.1", "0" }, { "2.0", "2.0.1", "-1" }, { "2.0.1a", "2.0.1", "1" }, { "5.5p1", "5.5p2", "-1" },
+                { "5.5p10", "5.5p1", "1" }, { "10xyz", "10.1xyz", "-1" }, { "xyz10", "xyz10.1", "-1" }, { "1.0aa", "1.0a", "1" }, { "10.0001", "10.1", "0" }, { "10.0039", "10.0039", "0" }, { "4.999.9", "5.0", "-1" },
+                { "20101121", "20101122", "-1" }, { "2_0", "2.0", "0" }, { "a", "a", "0" }, { "1.0~rc1", "1.0", "-1" }, { "1.0~rc1", "1.0~rc2", "-1" }, { "1.0~rc1~git123", "1.0~rc1", "-1" }, { "1.0a", "1.0", "1" },
+                { "6.0.rc1", "6.0", "1" }, { "1b.fc17", "1.fc17", "-1" }, { "5.14.0", "5.14.0", "0" }, { "611.el9", "570.el9", "1" } };
+        for (String[] test : cases)
+        {
+            Assert.assertEquals(test[0] + " vs " + test[1], Integer.parseInt(test[2]), service.compareVersionStrings(test[0], test[1]));
+        }
+    }
+
+    @Test
+    public void aPlanMakesTheTargetMatch() throws Exception
+    {
+        PackageList source = list("a",
+                "htop\t\t3.3.0\t1.el9\tx86_64\tFedora\t1\tviewer",
+                "openssl\t1\t3.0.7\t29.el9\tx86_64\tAlma\t1\ttls",
+                "zlib\t\t1.2.11\t40.el9\tx86_64\tAlma\t1\tz",
+                "kernel\t\t5.14.0\t611.el9\tx86_64\tAlma\t1\tk",
+                "kernel\t\t5.14.0\t570.el9\tx86_64\tAlma\t1\tk");
+        PackageList target = list("b",
+                "openssl\t1\t3.0.7\t27.el9\tx86_64\tAlma\t1\ttls",
+                "zlib\t\t1.2.11\t41.el9\tx86_64\tAlma\t1\tz",
+                "nginx\t\t1.20.1\t14.el9\tx86_64\tAlma\t1\tweb",
+                "kernel\t\t5.14.0\t611.el9\tx86_64\tAlma\t1\tk",
+                "kernel\t\t5.14.0\t503.el9\tx86_64\tAlma\t1\tk");
+        PackageService service = new PackageService(null);
+        java.util.List<String> keys = service.compare(source, target).stream().map(difference -> difference.key).toList();
+        PackageService.PackagePlan plan = service.plan(source, target, keys);
+        Assert.assertEquals(java.util.List.of("htop-3.3.0-1.el9.x86_64", "kernel-5.14.0-570.el9.x86_64"), plan.install.stream().sorted().toList());
+        Assert.assertEquals(java.util.List.of("openssl-1:3.0.7-29.el9.x86_64"), plan.upgrade);
+        Assert.assertEquals(java.util.List.of("zlib-1.2.11-40.el9.x86_64"), plan.downgrade);
+        Assert.assertEquals(java.util.List.of("nginx.x86_64"), plan.remove);
+        Assert.assertTrue("no installed kernel is removed", plan.remove.stream().noneMatch(name -> name.startsWith("kernel")));
+        Assert.assertEquals(1, plan.leftAlone.size());
+        PackageService.PackagePlan some = service.plan(source, target, java.util.List.of("htop.x86_64"));
+        Assert.assertEquals(java.util.List.of("htop-3.3.0-1.el9.x86_64"), some.install);
+        Assert.assertTrue(some.upgrade.isEmpty() && some.remove.isEmpty());
+    }
 }

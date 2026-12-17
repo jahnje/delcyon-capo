@@ -234,8 +234,30 @@ public class OnDemandElement extends AbstractControl
     /** the client's installed packages (client:packages action="list"): manager, count and the list's lines */
     public Element packages(String action) throws Exception
     {
+        return packages(action, false, java.util.Map.of());
+    }
+
+    /**
+     * client:packages: "list", or "change" - kind (install, upgrade, downgrade, remove) -> package names, run or (preview)
+     * only asked about. Returns the client's answer (content: the list, or what the package manager wrote).
+     */
+    public Element packages(String action, boolean preview, java.util.Map<String, java.util.List<String>> changes) throws Exception
+    {
         Element packagesElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:packages");
         packagesElement.setAttribute("action", action);
+        if (action.equals("change"))
+        {
+            packagesElement.setAttribute("preview", preview + "");
+            for (java.util.Map.Entry<String, java.util.List<String>> change : changes.entrySet())
+            {
+                for (String name : change.getValue())
+                {
+                    Element named = packagesElement.getOwnerDocument().createElement(change.getKey());
+                    named.setTextContent(name);
+                    packagesElement.appendChild(named);
+                }
+            }
+        }
         Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(packagesElement);
         if (answer != null && "packages".equals(answer.getLocalName()) == false)
         {

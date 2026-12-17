@@ -20,6 +20,10 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * ones - as tab-separated lines: name, epoch, version, release, arch, vendor, install time (s), summary. Read-only and
  * always allowed: it's inventory, run with fixed arguments.
  * <pre>&lt;client:packages action="list"/&gt;   answers manager="rpm|dpkg", count, and a content child (base64)</pre>
+ * Changing them - &lt;client:packages action="change" preview="true|false"&gt; with &lt;install&gt;, &lt;upgrade&gt;,
+ * &lt;downgrade&gt; and &lt;remove&gt; children naming packages (name-version-release.arch, or name.arch to remove) - runs
+ * dnf (yum where there's no dnf) or apt-get, needs the policy's packages permission, and answers with what the
+ * package manager wrote; a preview asks it what it would do and does nothing.
  */
 @ControlElementProvider(name="packages")
 public class PackagesElement extends AbstractClientSideControl implements ClientSideControl
@@ -29,10 +33,11 @@ public class PackagesElement extends AbstractClientSideControl implements Client
     private static final String RPM_FORMAT = "%{NAME}\\t%{EPOCH}\\t%{VERSION}\\t%{RELEASE}\\t%{ARCH}\\t%{VENDOR}\\t%{INSTALLTIME}\\t%{SUMMARY}\\n";
     private static final String DPKG_FORMAT = "${Package}\\t${Version}\\t${Architecture}\\t${db:Status-Abbrev}\\t${binary:Summary}\\n";
     private static final long TIMEOUT_SECONDS = 120;
+    private static final long CHANGE_TIMEOUT_MINUTES = 30;
 
     public enum Attributes
     {
-        action, manager, count, error
+        action, manager, count, error, preview, refused, exit
     }
 
     private static final String[] supportedNamespaces = {CapoApplication.CLIENT_NAMESPACE_URI};
@@ -62,9 +67,16 @@ public class PackagesElement extends AbstractClientSideControl implements Client
         Element content = packagesElement.getOwnerDocument().createElement(CONTENT);
         try
         {
+            if ("change".equals(getAttributeValue(Attributes.action)))
+            {
+                change(packagesElement, content);
+                packagesElement.appendChild(content);
+                removeRequests(packagesElement);
+                return (Element) packagesElement.cloneNode(true);
+            }
             if ("list".equals(getAttributeValue(Attributes.action)) == false)
             {
-                throw new IllegalArgumentException("this client only lists packages (action=\"list\")");
+                throw new IllegalArgumentException("unknown package action " + getAttributeValue(Attributes.action));
             }
             StringBuilder lines = new StringBuilder();
             String rpm = executable("/usr/bin/rpm", "/bin/rpm");
@@ -112,6 +124,126 @@ public class PackagesElement extends AbstractClientSideControl implements Client
         }
         packagesElement.appendChild(content);
         return (Element) packagesElement.cloneNode(true);
+    }
+
+    // ===================================== changing them =====================================
+
+    /** a package as the server names it: no spaces, and nothing that could be read as an option */
+    private static final java.util.regex.Pattern PACKAGE = java.util.regex.Pattern.compile("[A-Za-z0-9_+][A-Za-z0-9._+:~=-]*");
+
+    private void change(Element packagesElement, Element content) throws Exception
+    {
+        com.delcyon.capo.client.ClientPolicy policy = ((com.delcyon.capo.client.CapoClient) CapoApplication.getApplication()).getPolicy();
+        if (policy.isAllowed(com.delcyon.capo.client.ClientPolicy.Permission.packages) == false)
+        {
+            packagesElement.setAttribute(Attributes.refused.toString(), "this client's policy doesn't allow package changes - <packages enabled=\"false\"/> in " + policy.getPolicyFile());
+            return;
+        }
+        boolean preview = "true".equals(packagesElement.getAttribute(Attributes.preview.toString()));
+        java.util.Map<String, List<String>> requested = new java.util.LinkedHashMap<String, List<String>>();
+        for (String kind : List.of("install", "upgrade", "downgrade", "remove"))
+        {
+            List<String> names = new java.util.ArrayList<String>();
+            org.w3c.dom.NodeList nodes = packagesElement.getElementsByTagName(kind);
+            for (int index = 0; index < nodes.getLength(); index++)
+            {
+                String name = nodes.item(index).getTextContent().trim();
+                if (PACKAGE.matcher(name).matches() == false)
+                {
+                    throw new IllegalArgumentException("not a package name: " + name);
+                }
+                names.add(name);
+            }
+            if (names.isEmpty() == false)
+            {
+                requested.put(kind, names);
+            }
+        }
+        String dnf = executable("/usr/bin/dnf", "/bin/dnf");
+        String yum = executable("/usr/bin/yum", "/bin/yum");
+        String aptGet = executable("/usr/bin/apt-get", "/bin/apt-get");
+        StringBuilder output = new StringBuilder();
+        int exit = 0;
+        for (java.util.Map.Entry<String, List<String>> request : requested.entrySet())
+        {
+            List<String> command = new java.util.ArrayList<String>();
+            if (dnf != null || yum != null)
+            {
+                packagesElement.setAttribute(Attributes.manager.toString(), dnf != null ? "dnf" : "yum");
+                command.add(dnf != null ? dnf : yum);
+                command.add(preview ? "--assumeno" : "-y");
+                //upgrading to a given version is installing it
+                command.add(request.getKey().equals("upgrade") ? "install" : request.getKey());
+                command.addAll(request.getValue());
+            }
+            else if (aptGet != null)
+            {
+                packagesElement.setAttribute(Attributes.manager.toString(), "apt-get");
+                command.add(aptGet);
+                command.add(preview ? "-s" : "-y");
+                if (request.getKey().equals("remove"))
+                {
+                    command.add("remove");
+                }
+                else
+                {
+                    command.add("--allow-downgrades");
+                    command.add("install");
+                }
+                command.addAll(request.getValue());
+            }
+            else
+            {
+                throw new IllegalStateException("there's no dnf, yum or apt-get on this machine");
+            }
+            output.append("$ ").append(String.join(" ", command)).append('\n');
+            int result = runChange(command, output);
+            output.append("(exit ").append(result).append(")\n\n");
+            //a preview with --assumeno ends 1 when it had something to do; anything else that fails stops the change
+            if (result != 0 && (preview == false || dnf == null && yum == null))
+            {
+                exit = result;
+                break;
+            }
+        }
+        packagesElement.setAttribute(Attributes.exit.toString(), exit + "");
+        String text = output.length() > 400000 ? output.substring(output.length() - 400000) : output.toString();
+        content.setTextContent(Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** runs a package manager, its stdout and stderr into output, as plain English */
+    private int runChange(List<String> command, StringBuilder output) throws Exception
+    {
+        ProcessBuilder processBuilder = new ProcessBuilder(command).redirectErrorStream(true);
+        processBuilder.environment().put("LANG", "C");
+        processBuilder.environment().put("DEBIAN_FRONTEND", "noninteractive");
+        Process process = processBuilder.start();
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (InputStream inputStream = process.getInputStream())
+        {
+            inputStream.transferTo(bytes);
+        }
+        if (process.waitFor(CHANGE_TIMEOUT_MINUTES, TimeUnit.MINUTES) == false)
+        {
+            process.destroyForcibly();
+            output.append(bytes.toString(StandardCharsets.UTF_8)).append("\n(stopped: it took longer than ").append(CHANGE_TIMEOUT_MINUTES).append(" minutes)\n");
+            return -1;
+        }
+        output.append(bytes.toString(StandardCharsets.UTF_8));
+        return process.exitValue();
+    }
+
+    /** the package names asked for aren't sent back */
+    private void removeRequests(Element packagesElement)
+    {
+        for (String kind : List.of("install", "upgrade", "downgrade", "remove"))
+        {
+            org.w3c.dom.NodeList nodes = packagesElement.getElementsByTagName(kind);
+            for (int index = nodes.getLength() - 1; index >= 0; index--)
+            {
+                nodes.item(index).getParentNode().removeChild(nodes.item(index));
+            }
+        }
     }
 
     private String executable(String... candidates)
