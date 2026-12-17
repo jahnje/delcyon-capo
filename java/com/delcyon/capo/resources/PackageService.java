@@ -253,7 +253,26 @@ public class PackageService implements RepositoryDocuments
     /** packages a client's repositories offer: by name (part of one, or a glob), or by a file or capability they provide */
     public List<InstalledPackage> search(String clientID, String term, boolean provides) throws Exception
     {
-        Element answer = onDemandService.ask(clientID, session -> session.availablePackages(term, provides), TIMEOUT);
+        return query(clientID, session -> session.availablePackages(term, provides));
+    }
+
+    /** the newer versions a client's repositories have of its installed packages: one per package (the newest) */
+    public List<InstalledPackage> updates(String clientID) throws Exception
+    {
+        return query(clientID, session -> session.packageUpdates());
+    }
+
+    /** a plan for one client: update these to the version given (name-version-release.arch) */
+    public PackagePlan planUpdates(String clientID, java.util.Collection<String> upgrade)
+    {
+        PackagePlan plan = new PackagePlan(clientID, clientID);
+        plan.upgrade.addAll(upgrade);
+        return plan;
+    }
+
+    private List<InstalledPackage> query(String clientID, OnDemandService.ClientWork<Element> work) throws Exception
+    {
+        Element answer = onDemandService.ask(clientID, work, TIMEOUT);
         String text = new String(Base64.getDecoder().decode(answer.getElementsByTagName("content").item(0).getTextContent().trim()), StandardCharsets.UTF_8);
         List<InstalledPackage> found = new ArrayList<InstalledPackage>();
         for (String line : text.split("\n"))

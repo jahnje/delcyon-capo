@@ -281,10 +281,24 @@ public class OnDemandElement extends AbstractControl
     /** what the client's repositories offer (client:packages action="available"): by name, or by what it provides */
     public Element availablePackages(String term, boolean provides) throws Exception
     {
+        return packageQuery("available", term, provides);
+    }
+
+    /** the newer versions the client's repositories have of its installed packages (client:packages action="updates") */
+    public Element packageUpdates() throws Exception
+    {
+        return packageQuery("updates", null, false);
+    }
+
+    private Element packageQuery(String action, String term, boolean provides) throws Exception
+    {
         Element packagesElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:packages");
-        packagesElement.setAttribute("action", "available");
-        packagesElement.setAttribute("term", term);
-        packagesElement.setAttribute("by", provides ? "provides" : "name");
+        packagesElement.setAttribute("action", action);
+        if (term != null)
+        {
+            packagesElement.setAttribute("term", term);
+            packagesElement.setAttribute("by", provides ? "provides" : "name");
+        }
         Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(packagesElement);
         if (answer != null && "packages".equals(answer.getLocalName()) == false)
         {

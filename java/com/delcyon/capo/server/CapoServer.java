@@ -209,6 +209,43 @@ public class CapoServer extends CapoApplication
 		return integrityPolicyService;
 	}
 
+	/**
+	 * The client to compare one with when nobody's chosen: another that's on the default release and connected (so it
+	 * can answer), else any other; the client itself when it's the only one.
+	 */
+	public String getLikelyOtherClient(String clientID)
+	{
+		String fallback = clientID;
+		try
+		{
+			String defaultRelease = releaseService.getDefaultRelease();
+			for (String client : releaseService.listClients())
+			{
+				if (client.equals(clientID))
+				{
+					continue;
+				}
+				if (fallback.equals(clientID))
+				{
+					fallback = client;
+				}
+				org.w3c.dom.Element update = releaseService.getLastUpdate(client);
+				Long lastStandby = onDemandService.getLastStandby(client);
+				boolean current = update != null && update.getAttribute("running").equals(defaultRelease);
+				boolean connected = onDemandService.isStandingBy(client) || (lastStandby != null && System.currentTimeMillis() - lastStandby < 120000);
+				if (current && connected)
+				{
+					return client;
+				}
+			}
+		}
+		catch (Exception exception)
+		{
+			//any other client, then
+		}
+		return fallback;
+	}
+
 	/** clients' installed packages: read, kept and compared */
 	public com.delcyon.capo.resources.PackageService getPackageService()
 	{

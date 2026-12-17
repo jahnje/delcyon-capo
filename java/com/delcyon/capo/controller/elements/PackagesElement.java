@@ -28,6 +28,8 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * package manager's repositories (dnf repoquery, yum, apt-cache) for packages whose name matches, or that provide a
  * file or capability; read-only and always allowed. It answers with lines: name, epoch, version, release, arch, repo,
  * summary.
+ * Updates - &lt;client:packages action="updates"/&gt; - the newer versions the repositories have of installed packages
+ * (dnf repoquery --upgrades, yum check-update, apt list --upgradable), in the same lines; read-only, always allowed.
  */
 @ControlElementProvider(name="packages")
 public class PackagesElement extends AbstractClientSideControl implements ClientSideControl
@@ -76,6 +78,12 @@ public class PackagesElement extends AbstractClientSideControl implements Client
                 change(packagesElement, content);
                 packagesElement.appendChild(content);
                 removeRequests(packagesElement);
+                return (Element) packagesElement.cloneNode(true);
+            }
+            if ("updates".equals(getAttributeValue(Attributes.action)))
+            {
+                updates(packagesElement, content);
+                packagesElement.appendChild(content);
                 return (Element) packagesElement.cloneNode(true);
             }
             if ("available".equals(getAttributeValue(Attributes.action)))
@@ -309,6 +317,68 @@ public class PackagesElement extends AbstractClientSideControl implements Client
         {
             packagesElement.setAttribute(Attributes.truncated.toString(), "true");
             lines = lines.subList(0, MAXIMUM_AVAILABLE);
+        }
+        packagesElement.setAttribute(Attributes.count.toString(), lines.size() + "");
+        content.setTextContent(Base64.getEncoder().encodeToString(String.join("\n", lines).getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** the newer versions the repositories have of what's installed */
+    private void updates(Element packagesElement, Element content) throws Exception
+    {
+        String dnf = executable("/usr/bin/dnf", "/bin/dnf");
+        String yum = executable("/usr/bin/yum", "/bin/yum");
+        String apt = executable("/usr/bin/apt", "/bin/apt");
+        List<String> lines = new java.util.ArrayList<String>();
+        if (dnf != null)
+        {
+            packagesElement.setAttribute(Attributes.manager.toString(), "dnf");
+            for (String line : run(List.of(dnf, "-q", "repoquery", "--upgrades", "--latest-limit=1", "--qf", "%{name}\t%{epoch}\t%{version}\t%{release}\t%{arch}\t%{repoid}\t%{summary}\n")).split("\n"))
+            {
+                if (line.isBlank() == false && line.contains("\t"))
+                {
+                    lines.add(line.replace("(none)", ""));
+                }
+            }
+        }
+        else if (yum != null)
+        {
+            //check-update ends 100 when there are updates, which isn't a failure
+            packagesElement.setAttribute(Attributes.manager.toString(), "yum");
+            StringBuilder output = new StringBuilder();
+            int exit = runChange(List.of(yum, "-q", "check-update"), output);
+            if (exit != 0 && exit != 100)
+            {
+                throw new IllegalStateException("yum check-update failed (" + exit + "): " + output);
+            }
+            for (String line : output.toString().split("\n"))
+            {
+                String[] columns = line.trim().split("\\s+");
+                if (columns.length == 3 && columns[0].contains(".") && columns[1].contains("-"))
+                {
+                    String evr = columns[1];
+                    String epoch = evr.contains(":") ? evr.substring(0, evr.indexOf(':')) : "";
+                    String versionRelease = evr.contains(":") ? evr.substring(evr.indexOf(':') + 1) : evr;
+                    lines.add(String.join("\t", columns[0].substring(0, columns[0].lastIndexOf('.')), epoch, versionRelease.substring(0, versionRelease.lastIndexOf('-')), versionRelease.substring(versionRelease.lastIndexOf('-') + 1),
+                            columns[0].substring(columns[0].lastIndexOf('.') + 1), columns[2], ""));
+                }
+            }
+        }
+        else if (apt != null)
+        {
+            //"name/suite version arch [upgradable from: old]"
+            packagesElement.setAttribute(Attributes.manager.toString(), "apt");
+            for (String line : run(List.of(apt, "list", "--upgradable")).split("\n"))
+            {
+                String[] columns = line.split("\\s+");
+                if (columns.length >= 3 && columns[0].contains("/"))
+                {
+                    lines.add(String.join("\t", columns[0].substring(0, columns[0].indexOf('/')), "", columns[1], "", columns[2], columns[0].substring(columns[0].indexOf('/') + 1), ""));
+                }
+            }
+        }
+        else
+        {
+            throw new IllegalStateException("there's no dnf, yum or apt on this machine");
         }
         packagesElement.setAttribute(Attributes.count.toString(), lines.size() + "");
         content.setTextContent(Base64.getEncoder().encodeToString(String.join("\n", lines).getBytes(StandardCharsets.UTF_8)));
