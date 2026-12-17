@@ -491,4 +491,37 @@ public abstract class CapoApplication extends ContextThread implements WrapperLi
 
 	
 	
+
+	/**
+	 * Makes a file only its owner can read or write - a keystore holds the private key that is this application's
+	 * identity. Says so when it was readable by others (a keystore written before this was done).
+	 */
+	public void restrictToOwner(com.delcyon.capo.resourcemanager.ResourceDescriptor resourceDescriptor)
+	{
+		try
+		{
+			String uri = resourceDescriptor.getResourceURI().getBaseURI();
+			//a keystore named relative to the config directory (the server's): resolve it there
+			java.nio.file.Path path = uri.startsWith("file:") ? new java.io.File(new java.net.URI(uri)).toPath()
+					: new java.io.File(new java.net.URI(getDataManager().getResourceDirectory(com.delcyon.capo.Configuration.PREFERENCE.CONFIG_DIR.toString()).getResourceURI().getBaseURI())).toPath().resolve(uri);
+			if (java.nio.file.Files.exists(path) == false)
+			{
+				return;
+			}
+			java.util.Set<java.nio.file.attribute.PosixFilePermission> ownerOnly = java.nio.file.attribute.PosixFilePermissions.fromString("rw-------");
+			if (java.nio.file.Files.getPosixFilePermissions(path).equals(ownerOnly) == false)
+			{
+				java.nio.file.Files.setPosixFilePermissions(path, ownerOnly);
+				logger.log(Level.INFO, "Made "+path+" readable only by its owner");
+			}
+		}
+		catch (UnsupportedOperationException notPosix)
+		{
+			//not a POSIX file system: nothing to set
+		}
+		catch (Exception exception)
+		{
+			logger.log(Level.WARNING, "Couldn't make "+resourceDescriptor.getResourceURI().getResourceURIString()+" readable only by its owner", exception);
+		}
+	}
 }

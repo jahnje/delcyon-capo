@@ -188,4 +188,16 @@ public class OnDemandElement extends AbstractControl
         }
         return answer;
     }
+
+    /** asks the client to restart (client:restart): it does unless its policy's selfUpdate is off */
+    public Element restart() throws Exception
+    {
+        Element restartElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:restart");
+        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(restartElement);
+        if (answer != null && answer.hasAttribute("refused"))
+        {
+            throw new SecurityException(answer.getAttribute("refused"));
+        }
+        return answer;
+    }
 }

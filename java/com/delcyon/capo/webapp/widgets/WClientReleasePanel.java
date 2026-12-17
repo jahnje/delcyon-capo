@@ -58,6 +58,32 @@ public class WClientReleasePanel extends WContainerWidget
         save.setMargin(5, Side.Top);
         save.clicked().addListener(this, this::save);
         addWidget(save);
+        //a restart, now: it comes back on the release it's running and checks in again
+        WContainerWidget restartBar = new WContainerWidget();
+        restartBar.setMargin(15, Side.Top);
+        WPushButton restart = new WPushButton("Restart client");
+        restart.setToolTip("The client restarts (through its launcher or service) and checks in again, on the same release - after changing its policy.xml, say");
+        restart.clicked().addListener(this, () -> {
+            if (restart.getText().toString().equals("Restart client"))
+            {
+                restart.setText("Really restart " + clientID + "?");
+                restart.addStyleClass("btn-danger");
+                return;
+            }
+            restart.setText("Restart client");
+            restart.removeStyleClass("btn-danger");
+            try
+            {
+                ((CapoServer) CapoApplication.getApplication()).getOnDemandService().restart(clientID, 30000);
+                message.setText(clientID + " is restarting; it checks in again within a minute or so.");
+            }
+            catch (Exception exception)
+            {
+                message.setText("Couldn't restart " + clientID + ": " + exception.getMessage());
+            }
+        });
+        restartBar.addWidget(restart);
+        addWidget(restartBar);
     }
 
     public void setClient(String clientID)

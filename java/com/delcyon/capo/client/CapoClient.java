@@ -586,6 +586,8 @@ public class CapoClient extends CapoApplication
 			return false;
 		}
 		
+		//one written before keystores were kept private gets made so
+		restrictToOwner(keystoreFile);
 		char[] password = getConfiguration().getValue(PREFERENCE.KEYSTORE_PASSWORD).toCharArray();
 		InputStream keyStoreFileInputStream = keystoreFile.getInputStream(null); 
 		keyStore.load(keyStoreFileInputStream, password);		
@@ -716,6 +718,7 @@ public class CapoClient extends CapoApplication
             OutputStream keyStoreFileOutputStream = keystoreFile.getOutputStream(null);
             keyStore.store(keyStoreFileOutputStream, password);
             keyStoreFileOutputStream.close();
+            restrictToOwner(keystoreFile);
             setKeyStore(keyStore);
 		}
 		else

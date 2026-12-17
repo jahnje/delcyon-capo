@@ -333,6 +333,7 @@ public class CapoServer extends CapoApplication
 		ResourceDescriptor keystoreFile = getDataManager().getResourceDescriptor(null, getConfiguration().getValue(PREFERENCE.KEYSTORE));
 		keystoreFile.addResourceParameters(null,new ResourceParameter(FileResourceType.Parameters.PARENT_PROVIDED_DIRECTORY,PREFERENCE.CONFIG_DIR));
 		char[] password = getConfiguration().getValue(PREFERENCE.KEYSTORE_PASSWORD).toCharArray();
+		restrictToOwner(keystoreFile);
 		if (keystoreFile.getResourceMetaData(null).exists() == false)
 		{
             keyStore = buildKeyStore();
@@ -956,6 +957,7 @@ public class CapoServer extends CapoApplication
         keyStore.store(keyStoreFileOutputStream, password);
         keyStoreFileOutputStream.close();
         keystoreFile.close(null);
+        restrictToOwner(keystoreFile);
 	}
 	
 }

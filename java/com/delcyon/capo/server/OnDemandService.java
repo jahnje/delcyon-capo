@@ -87,6 +87,12 @@ public class OnDemandService
         return ask(clientID, session -> session.read(path, maximumBytes), timeoutMillis);
     }
 
+    /** restarts a client: it comes back on the same release (through its launcher or service) and checks in again */
+    public void restart(String clientID, long timeoutMillis) throws Exception
+    {
+        ask(clientID, session -> session.restart(), timeoutMillis);
+    }
+
     /** the largest file a push sends (bytes) */
     public static final long MAXIMUM_PUSH_BYTES = 10 * 1024 * 1024;
 
