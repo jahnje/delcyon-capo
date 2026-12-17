@@ -234,17 +234,27 @@ public class OnDemandElement extends AbstractControl
     /** the client's installed packages (client:packages action="list"): manager, count and the list's lines */
     public Element packages(String action) throws Exception
     {
-        return packages(action, false, java.util.Map.of());
+        return packages(action, null, false, java.util.Map.of());
+    }
+
+    /** how a package change the client is running in the background is going (client:packages action="status") */
+    public Element packageStatus(String id) throws Exception
+    {
+        return packages("status", id, false, java.util.Map.of());
     }
 
     /**
-     * client:packages: "list", or "change" - kind (install, upgrade, downgrade, remove) -> package names, run or (preview)
+     * client:packages: "list", "status" of a change (by id), or "change" (started in the background, by id) - kind (install, upgrade, downgrade, remove) -> package names, run or (preview)
      * only asked about. Returns the client's answer (content: the list, or what the package manager wrote).
      */
-    public Element packages(String action, boolean preview, java.util.Map<String, java.util.List<String>> changes) throws Exception
+    public Element packages(String action, String id, boolean preview, java.util.Map<String, java.util.List<String>> changes) throws Exception
     {
         Element packagesElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:packages");
         packagesElement.setAttribute("action", action);
+        if (id != null)
+        {
+            packagesElement.setAttribute("id", id);
+        }
         if (action.equals("change"))
         {
             packagesElement.setAttribute("preview", preview + "");

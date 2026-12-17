@@ -151,6 +151,7 @@ public class CapoClient extends CapoApplication
 	private ClientPolicy policy;
 	private ClientReleases releases;
 	private ClientIntegrity integrity;
+	private final ClientPackages packages = new ClientPackages();
    
 	
 	public CapoClient() throws Exception
@@ -395,6 +396,12 @@ public class CapoClient extends CapoApplication
 		}, "restart");
 		restartThread.setDaemon(false);
 		restartThread.start();
+	}
+
+	/** this client's package changes, run in the background */
+	public ClientPackages getPackages()
+	{
+		return packages;
 	}
 
 	/** this client's integrity scans */

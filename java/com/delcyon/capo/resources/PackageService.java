@@ -28,7 +28,7 @@ public class PackageService implements RepositoryDocuments
     private static final int KEPT = 10;
     private static final long TIMEOUT = 180000;
     /** how long a package change may take */
-    private static final long CHANGE_TIMEOUT = 35 * 60 * 1000L;
+    private static final long CHANGE_TIMEOUT = 2 * 60 * 60 * 1000L;
 
     /** one installed package */
     public static class InstalledPackage
@@ -493,8 +493,28 @@ public class PackageService implements RepositoryDocuments
         runner.submit(() -> {
             try
             {
-                Element answer = onDemandService.ask(plan.target, session -> session.packages("change", preview, plan.changes()), CHANGE_TIMEOUT);
-                job.output = new String(Base64.getDecoder().decode(answer.getElementsByTagName("content").item(0).getTextContent().trim()), StandardCharsets.UTF_8);
+                //the client runs it in the background; asking how it's going keeps its connection free for everything else
+                String id = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss").format(new java.util.Date(job.started)) + (preview ? "-preview" : "-change");
+                onDemandService.ask(plan.target, session -> session.packages("change", id, preview, plan.changes()), TIMEOUT);
+                Element answer;
+                while (true)
+                {
+                    Thread.sleep(3000);
+                    answer = onDemandService.ask(plan.target, session -> session.packageStatus(id), TIMEOUT);
+                    job.output = new String(Base64.getDecoder().decode(answer.getElementsByTagName("content").item(0).getTextContent().trim()), StandardCharsets.UTF_8);
+                    if ("unknown".equals(answer.getAttribute("status")))
+                    {
+                        throw new IllegalStateException(plan.target + " isn't running this change any more (it restarted?) - read its list to see where it got to");
+                    }
+                    if ("done".equals(answer.getAttribute("status")))
+                    {
+                        break;
+                    }
+                    if (System.currentTimeMillis() - job.started > CHANGE_TIMEOUT)
+                    {
+                        throw new IllegalStateException("still running on " + plan.target + " after " + CHANGE_TIMEOUT / 60000 + " minutes; stopped waiting for it");
+                    }
+                }
                 boolean worked = "0".equals(answer.getAttribute("exit"));
                 job.failed = worked == false && preview == false;
                 if (preview == false)

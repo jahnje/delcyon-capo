@@ -818,6 +818,17 @@ public class WPackagesPanel extends WContainerWidget
             output.setInline(false);
             output.setAttributeValue("style", "white-space: pre; font-family: monospace; font-size: 12px; overflow: auto; max-height: 420px; border: 1px solid #ddd; background: #fff; padding: 6px; margin-top: 4px;");
             jobBox.addWidget(output);
+            //what it wrote, as a file - so far, while it's running
+            String started = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new java.util.Date(job.started));
+            String log = (job.preview ? "Preview" : "Package change") + " on " + plan.target + ", started " + started + "\n" + (job.running ? "(still running when saved)" : job.summary) + "\n\n" + job.output;
+            eu.webtoolkit.jwt.WMemoryResource logFile = new eu.webtoolkit.jwt.WMemoryResource("text/plain; charset=UTF-8");
+            logFile.setData(log.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            logFile.suggestFileName(plan.target + "-packages-" + new SimpleDateFormat("yyyyMMdd-HHmmss").format(new java.util.Date(job.started)) + (job.preview ? "-preview" : "") + ".log");
+            eu.webtoolkit.jwt.WAnchor save = new eu.webtoolkit.jwt.WAnchor(new eu.webtoolkit.jwt.WLink(logFile), "Save output");
+            save.addStyleClass("btn btn-default");
+            save.setToolTip("Download what the package manager wrote, as a text file");
+            save.setAttributeValue("style", "margin-top: 6px;");
+            jobBox.addWidget(save);
         }
         if (job.running == false)
         {

@@ -20,10 +20,11 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * ones - as tab-separated lines: name, epoch, version, release, arch, vendor, install time (s), summary. Read-only and
  * always allowed: it's inventory, run with fixed arguments.
  * <pre>&lt;client:packages action="list"/&gt;   answers manager="rpm|dpkg", count, and a content child (base64)</pre>
- * Changing them - &lt;client:packages action="change" preview="true|false"&gt; with &lt;install&gt;, &lt;upgrade&gt;,
- * &lt;downgrade&gt; and &lt;remove&gt; children naming packages (name-version-release.arch, or name.arch to remove) - runs
- * dnf (yum where there's no dnf) or apt-get, needs the policy's packages permission, and answers with what the
- * package manager wrote; a preview asks it what it would do and does nothing.
+ * Changing them - &lt;client:packages action="change" id="..." preview="true|false"&gt; with &lt;install&gt;,
+ * &lt;upgrade&gt;, &lt;downgrade&gt; and &lt;remove&gt; children naming packages (name-version-release.arch, or name.arch to
+ * remove) - starts dnf (yum where there's no dnf) or apt-get in the background (ClientPackages) and answers at once;
+ * &lt;client:packages action="status" id="..."/&gt; then says running or done, the exit code, and what the package
+ * manager has written so far. Needs the policy's packages permission; a preview asks what it would do and does nothing.
  * Finding what can be installed - &lt;client:packages action="available" term="htop" by="name|provides"/&gt; - asks the
  * package manager's repositories (dnf repoquery, yum, apt-cache) for packages whose name matches, or that provide a
  * file or capability; read-only and always allowed. It answers with lines: name, epoch, version, release, arch, repo,
@@ -39,11 +40,10 @@ public class PackagesElement extends AbstractClientSideControl implements Client
     private static final String RPM_FORMAT = "%{NAME}\\t%{EPOCH}\\t%{VERSION}\\t%{RELEASE}\\t%{ARCH}\\t%{VENDOR}\\t%{INSTALLTIME}\\t%{SUMMARY}\\n";
     private static final String DPKG_FORMAT = "${Package}\\t${Version}\\t${Architecture}\\t${db:Status-Abbrev}\\t${binary:Summary}\\n";
     private static final long TIMEOUT_SECONDS = 120;
-    private static final long CHANGE_TIMEOUT_MINUTES = 30;
 
     public enum Attributes
     {
-        action, manager, count, error, preview, refused, exit, term, by, truncated
+        action, manager, count, error, preview, refused, exit, term, by, truncated, id, status
     }
 
     private static final String[] supportedNamespaces = {CapoApplication.CLIENT_NAMESPACE_URI};
@@ -78,6 +78,16 @@ public class PackagesElement extends AbstractClientSideControl implements Client
                 change(packagesElement, content);
                 packagesElement.appendChild(content);
                 removeRequests(packagesElement);
+                return (Element) packagesElement.cloneNode(true);
+            }
+            if ("status".equals(getAttributeValue(Attributes.action)))
+            {
+                com.delcyon.capo.client.ClientPackages changes = ((com.delcyon.capo.client.CapoClient) CapoApplication.getApplication()).getPackages();
+                packagesElement.setAttribute(Attributes.status.toString(), changes.getStatus(packagesElement.getAttribute(Attributes.id.toString())).toString());
+                packagesElement.setAttribute(Attributes.exit.toString(), changes.getExit() + "");
+                packagesElement.setAttribute(Attributes.manager.toString(), changes.getManager());
+                content.setTextContent(Base64.getEncoder().encodeToString(changes.getOutput().getBytes(StandardCharsets.UTF_8)));
+                packagesElement.appendChild(content);
                 return (Element) packagesElement.cloneNode(true);
             }
             if ("updates".equals(getAttributeValue(Attributes.action)))
@@ -180,23 +190,25 @@ public class PackagesElement extends AbstractClientSideControl implements Client
         String dnf = executable("/usr/bin/dnf", "/bin/dnf");
         String yum = executable("/usr/bin/yum", "/bin/yum");
         String aptGet = executable("/usr/bin/apt-get", "/bin/apt-get");
-        StringBuilder output = new StringBuilder();
-        int exit = 0;
+        String manager;
+        if (dnf != null || yum != null)
+        {
+            manager = dnf != null ? "dnf" : "yum";
+        }
+        else if (aptGet != null)
+        {
+            manager = "apt-get";
+        }
+        else
+        {
+            throw new IllegalStateException("there's no dnf, yum or apt-get on this machine");
+        }
+        List<List<String>> commands = new java.util.ArrayList<List<String>>();
         for (java.util.Map.Entry<String, List<String>> request : requested.entrySet())
         {
             List<String> command = new java.util.ArrayList<String>();
-            if (dnf != null || yum != null)
+            if (manager.equals("apt-get"))
             {
-                packagesElement.setAttribute(Attributes.manager.toString(), dnf != null ? "dnf" : "yum");
-                command.add(dnf != null ? dnf : yum);
-                command.add(preview ? "--assumeno" : "-y");
-                //upgrading to a given version is installing it
-                command.add(request.getKey().equals("upgrade") ? "install" : request.getKey());
-                command.addAll(request.getValue());
-            }
-            else if (aptGet != null)
-            {
-                packagesElement.setAttribute(Attributes.manager.toString(), "apt-get");
                 command.add(aptGet);
                 command.add(preview ? "-s" : "-y");
                 if (request.getKey().equals("remove"))
@@ -208,25 +220,26 @@ public class PackagesElement extends AbstractClientSideControl implements Client
                     command.add("--allow-downgrades");
                     command.add("install");
                 }
-                command.addAll(request.getValue());
             }
             else
             {
-                throw new IllegalStateException("there's no dnf, yum or apt-get on this machine");
+                command.add(dnf != null ? dnf : yum);
+                command.add(preview ? "--assumeno" : "-y");
+                //upgrading to a given version is installing it
+                command.add(request.getKey().equals("upgrade") ? "install" : request.getKey());
             }
-            output.append("$ ").append(String.join(" ", command)).append('\n');
-            int result = runChange(command, output);
-            output.append("(exit ").append(result).append(")\n\n");
-            //a preview with --assumeno ends 1 when it had something to do; anything else that fails stops the change
-            if (result != 0 && (preview == false || dnf == null && yum == null))
-            {
-                exit = result;
-                break;
-            }
+            command.addAll(request.getValue());
+            commands.add(command);
         }
-        packagesElement.setAttribute(Attributes.exit.toString(), exit + "");
-        String text = output.length() > 400000 ? output.substring(output.length() - 400000) : output.toString();
-        content.setTextContent(Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8)));
+        String id = packagesElement.getAttribute(Attributes.id.toString());
+        if (id.matches("[A-Za-z0-9._-]+") == false)
+        {
+            throw new IllegalArgumentException("a change needs an id");
+        }
+        //in the background: it can take minutes, and this connection answers everything else
+        ((com.delcyon.capo.client.CapoClient) CapoApplication.getApplication()).getPackages().start(id, manager, preview, commands);
+        packagesElement.setAttribute(Attributes.manager.toString(), manager);
+        packagesElement.setAttribute(Attributes.status.toString(), "running");
     }
 
     // ===================================== what can be installed =====================================
@@ -344,8 +357,8 @@ public class PackagesElement extends AbstractClientSideControl implements Client
         {
             //check-update ends 100 when there are updates, which isn't a failure
             packagesElement.setAttribute(Attributes.manager.toString(), "yum");
-            StringBuilder output = new StringBuilder();
-            int exit = runChange(List.of(yum, "-q", "check-update"), output);
+            StringBuffer output = new StringBuffer();
+            int exit = ((com.delcyon.capo.client.CapoClient) CapoApplication.getApplication()).getPackages().run(List.of(yum, "-q", "check-update"), output);
             if (exit != 0 && exit != 100)
             {
                 throw new IllegalStateException("yum check-update failed (" + exit + "): " + output);
@@ -382,28 +395,6 @@ public class PackagesElement extends AbstractClientSideControl implements Client
         }
         packagesElement.setAttribute(Attributes.count.toString(), lines.size() + "");
         content.setTextContent(Base64.getEncoder().encodeToString(String.join("\n", lines).getBytes(StandardCharsets.UTF_8)));
-    }
-
-    /** runs a package manager, its stdout and stderr into output, as plain English */
-    private int runChange(List<String> command, StringBuilder output) throws Exception
-    {
-        ProcessBuilder processBuilder = new ProcessBuilder(command).redirectErrorStream(true);
-        processBuilder.environment().put("LANG", "C");
-        processBuilder.environment().put("DEBIAN_FRONTEND", "noninteractive");
-        Process process = processBuilder.start();
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try (InputStream inputStream = process.getInputStream())
-        {
-            inputStream.transferTo(bytes);
-        }
-        if (process.waitFor(CHANGE_TIMEOUT_MINUTES, TimeUnit.MINUTES) == false)
-        {
-            process.destroyForcibly();
-            output.append(bytes.toString(StandardCharsets.UTF_8)).append("\n(stopped: it took longer than ").append(CHANGE_TIMEOUT_MINUTES).append(" minutes)\n");
-            return -1;
-        }
-        output.append(bytes.toString(StandardCharsets.UTF_8));
-        return process.exitValue();
     }
 
     /** the package names asked for aren't sent back */
