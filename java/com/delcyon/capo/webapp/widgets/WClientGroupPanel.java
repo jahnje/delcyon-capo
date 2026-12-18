@@ -86,6 +86,14 @@ public class WClientGroupPanel extends WContainerWidget
         addWidget(heading);
         members.setAttributeValue("style", "border-collapse: collapse; font-size: 13px; margin-top: 6px;");
         addWidget(members);
+        //what's done with the ticked clients: compared with a reference, or updated and controlled together
+        eu.webtoolkit.jwt.WTabWidget tabs = new eu.webtoolkit.jwt.WTabWidget();
+        tabs.setMargin(10, Side.Top);
+        WContainerWidget compareTab = new WContainerWidget();
+        compareTab.setMargin(6, Side.Top);
+        tabs.addTab(compareTab, "Compare", eu.webtoolkit.jwt.ContentLoading.Eager);
+        tabs.addTab(new WGroupUpdatesPanel(this::allTicked), "Updates and control", eu.webtoolkit.jwt.ContentLoading.Eager);
+        addWidget(tabs);
 
         WContainerWidget compareRow = new WContainerWidget();
         compareRow.setMargin(12, Side.Top);
@@ -110,7 +118,7 @@ public class WClientGroupPanel extends WContainerWidget
         source.setMargin(6, Side.Left);
         source.setToolTip("now: read from each machine; last scan / baseline: what integrity has kept (no machine is read)");
         compareRow.addWidget(source);
-        addWidget(compareRow);
+        compareTab.addWidget(compareRow);
         WContainerWidget buttons = new WContainerWidget();
         buttons.setMargin(6, Side.Top);
         compareButton.addStyleClass("btn-primary");
@@ -123,13 +131,13 @@ public class WClientGroupPanel extends WContainerWidget
         progressText.setInline(false);
         progressText.setAttributeValue("style", "margin-top: 6px; white-space: pre-wrap; font-family: monospace; font-size: 12px;" + MUTED);
         buttons.addWidget(progressText);
-        addWidget(buttons);
+        compareTab.addWidget(buttons);
         message.setInline(false);
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;");
-        addWidget(message);
+        compareTab.addWidget(message);
         summary.setInline(false);
         summary.setAttributeValue("style", "margin-top: 8px; white-space: pre-wrap;");
-        addWidget(summary);
+        compareTab.addWidget(summary);
         filters.setMargin(6, Side.Top);
         filters.addWidget(new WText("Show only rows containing ", TextFormat.Plain));
         filter.setAttributeValue("style", "width: 240px; display: inline-block;");
@@ -137,14 +145,14 @@ public class WClientGroupPanel extends WContainerWidget
         filter.keyWentUp().addListener(this, () -> showRows());
         filters.addWidget(filter);
         filters.setHidden(true);
-        addWidget(filters);
+        compareTab.addWidget(filters);
         matrixBox.setAttributeValue("style", "max-height: 560px; overflow: auto; border: 1px solid #ddd; margin-top: 6px;");
         matrix.setAttributeValue("style", "border-collapse: collapse; font-size: 13px; width: 100%;");
         matrixBox.addWidget(matrix);
         matrixBox.setHidden(true);
-        addWidget(matrixBox);
+        compareTab.addWidget(matrixBox);
         detail.setMargin(8, Side.Top);
-        addWidget(detail);
+        compareTab.addWidget(detail);
     }
 
     private CapoServer server()
@@ -311,6 +319,19 @@ public class WClientGroupPanel extends WContainerWidget
     {
         int index = reference.getCurrentIndex();
         return index >= 0 && index < referenceClients.size() ? referenceClients.get(index) : null;
+    }
+
+    /** the ticked clients */
+    public List<String> allTicked()
+    {
+        List<String> all = new ArrayList<String>();
+        ticks.forEach((clientID, tick) -> {
+            if (tick.isChecked())
+            {
+                all.add(clientID);
+            }
+        });
+        return all;
     }
 
     /** the ticked clients, less the reference */
