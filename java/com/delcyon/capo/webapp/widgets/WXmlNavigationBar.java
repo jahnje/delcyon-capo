@@ -533,12 +533,18 @@ public class WXmlNavigationBar extends WNavigationBar
      */
     public void setLayoutItem(WLayoutItem layoutItem)
     {
-        if(this.layoutItem == null)
+        boolean first = this.layoutItem == null;
+        if(first)
         {            
             this.originalLayoutItem = layoutItem;
         }
         this.layoutItem  = layoutItem;
-        
+        //opened on a page's address (a reload, a bookmark): show that page, as the menu would have
+        String startingPath = WApplication.getInstance().getInternalPath();
+        if (first && (pathMethodMap.containsKey(startingPath) || pathClassMap.containsKey(startingPath)))
+        {
+            internalPathChanged();
+        }
     }
     
     
