@@ -31,6 +31,10 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * summary.
  * Updates - &lt;client:packages action="updates"/&gt; - the newer versions the repositories have of installed packages
  * (dnf repoquery --upgrades, yum check-update, apt list --upgradable), in the same lines; read-only, always allowed.
+ * Old kernels - &lt;client:packages action="kernels"/&gt; - the install-only packages older than the newest installed
+ * (dnf repoquery --installonly --latest-limit=-1), one per line, with running= (uname -r) and runningOld= when the
+ * kernel running is one of them; read-only. A status also says javaReplaced= when a change updated the JDK this
+ * client runs on.
  */
 @ControlElementProvider(name="packages")
 public class PackagesElement extends AbstractClientSideControl implements ClientSideControl
@@ -43,7 +47,7 @@ public class PackagesElement extends AbstractClientSideControl implements Client
 
     public enum Attributes
     {
-        action, manager, count, error, preview, refused, exit, term, by, truncated, id, status
+        action, manager, count, error, preview, refused, exit, term, by, truncated, id, status, javaReplaced, running, runningOld
     }
 
     private static final String[] supportedNamespaces = {CapoApplication.CLIENT_NAMESPACE_URI};
@@ -86,7 +90,14 @@ public class PackagesElement extends AbstractClientSideControl implements Client
                 packagesElement.setAttribute(Attributes.status.toString(), changes.getStatus(packagesElement.getAttribute(Attributes.id.toString())).toString());
                 packagesElement.setAttribute(Attributes.exit.toString(), changes.getExit() + "");
                 packagesElement.setAttribute(Attributes.manager.toString(), changes.getManager());
+                packagesElement.setAttribute(Attributes.javaReplaced.toString(), changes.isJavaReplaced() + "");
                 content.setTextContent(Base64.getEncoder().encodeToString(changes.getOutput().getBytes(StandardCharsets.UTF_8)));
+                packagesElement.appendChild(content);
+                return (Element) packagesElement.cloneNode(true);
+            }
+            if ("kernels".equals(getAttributeValue(Attributes.action)))
+            {
+                oldKernels(packagesElement, content);
                 packagesElement.appendChild(content);
                 return (Element) packagesElement.cloneNode(true);
             }
@@ -395,6 +406,42 @@ public class PackagesElement extends AbstractClientSideControl implements Client
         }
         packagesElement.setAttribute(Attributes.count.toString(), lines.size() + "");
         content.setTextContent(Base64.getEncoder().encodeToString(String.join("\n", lines).getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /**
+     * The kernels (and the other install-only packages kept in several versions) older than the newest installed - what
+     * dnf repoquery --installonly --latest-limit=-1 names - and the kernel running, with whether it's one of them.
+     * dnf only.
+     */
+    private void oldKernels(Element packagesElement, Element content) throws Exception
+    {
+        String dnf = executable("/usr/bin/dnf", "/bin/dnf");
+        if (dnf == null)
+        {
+            throw new IllegalStateException("finding old kernels needs dnf");
+        }
+        String running = System.getProperty("os.version", "");
+        packagesElement.setAttribute(Attributes.manager.toString(), "dnf");
+        packagesElement.setAttribute(Attributes.running.toString(), running);
+        List<String> old = new java.util.ArrayList<String>();
+        boolean runningOld = false;
+        for (String line : run(List.of(dnf, "-q", "repoquery", "--installonly", "--latest-limit=-1")).split("\n"))
+        {
+            line = line.trim();
+            if (line.isEmpty() || PACKAGE.matcher(line).matches() == false)
+            {
+                continue;
+            }
+            old.add(line);
+            //kernel-core-0:6.12.0-211.34.1.el10_2.x86_64 holds the release uname -r gives: 6.12.0-211.34.1.el10_2.x86_64
+            if (running.isEmpty() == false && line.endsWith(running))
+            {
+                runningOld = true;
+            }
+        }
+        packagesElement.setAttribute(Attributes.runningOld.toString(), runningOld + "");
+        packagesElement.setAttribute(Attributes.count.toString(), old.size() + "");
+        content.setTextContent(Base64.getEncoder().encodeToString(String.join("\n", old).getBytes(StandardCharsets.UTF_8)));
     }
 
     /** the package names asked for aren't sent back */

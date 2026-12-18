@@ -192,6 +192,12 @@ public class CapoClient extends CapoApplication
 
 	protected void init(String[] programArgs) throws Exception
 	{
+	    //start commands with a plain fork, not the JDK's jspawnhelper: an update of the JDK in place (dnf updating
+	    //java-*-openjdk) replaces the helper under the running JVM, and every command after it then fails until a restart
+	    if (System.getProperty("jdk.lang.Process.launchMechanism") == null && System.getProperty("os.name", "").toLowerCase().contains("linux"))
+	    {
+	        System.setProperty("jdk.lang.Process.launchMechanism", "FORK");
+	    }
 	    setApplicationState(ApplicationState.INITIALIZING);
 		setConfiguration(new Configuration(programArgs));
 		if (getConfiguration().hasOption(PREFERENCE.HELP))

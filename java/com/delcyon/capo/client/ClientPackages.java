@@ -121,6 +121,29 @@ public class ClientPackages
         return output.toString();
     }
 
+    /**
+     * Whether the Java this client runs on has been replaced since it started (a package change updated the JDK in
+     * place): it keeps running on the old one until it restarts.
+     */
+    public boolean isJavaReplaced()
+    {
+        long started = java.lang.management.ManagementFactory.getRuntimeMXBean().getStartTime();
+        java.io.File home = new java.io.File(System.getProperty("java.home"));
+        if (home.isDirectory() == false)
+        {
+            return true;
+        }
+        for (String part : List.of("lib/modules", "lib/jspawnhelper", "lib/server/libjvm.so"))
+        {
+            java.io.File file = new java.io.File(home, part);
+            if (file.exists() && file.lastModified() > started)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public int getExit()
     {
         return exit;

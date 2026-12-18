@@ -269,10 +269,72 @@ public class PackageService implements RepositoryDocuments
         return new String[] { answer.getAttribute("needed"), answer.getAttribute("reason") };
     }
 
-    /** reboots a client's machine (a few seconds after it answers); it checks in again when it's back */
-    public void reboot(String clientID) throws Exception
+    /** a client's old kernels: what's older than its newest installed one, and the kernel it's running */
+    public static class OldKernels
     {
-        onDemandService.ask(clientID, session -> session.reboot("now"), TIMEOUT);
+        public final String running;
+        /** it's running one of the old ones: it needs a reboot into the newest before they go */
+        public final boolean runningOld;
+        public final List<String> packages;
+
+        OldKernels(String running, boolean runningOld, List<String> packages)
+        {
+            this.running = running;
+            this.runningOld = runningOld;
+            this.packages = packages;
+        }
+    }
+
+    /** the old kernels a client has installed (dnf repoquery --installonly --latest-limit=-1) */
+    public OldKernels oldKernels(String clientID) throws Exception
+    {
+        Element answer = onDemandService.ask(clientID, session -> session.oldKernels(), TIMEOUT);
+        String text = new String(Base64.getDecoder().decode(answer.getElementsByTagName("content").item(0).getTextContent().trim()), StandardCharsets.UTF_8);
+        List<String> packages = new ArrayList<String>();
+        for (String line : text.split("\n"))
+        {
+            if (line.isBlank() == false)
+            {
+                packages.add(line.trim());
+            }
+        }
+        return new OldKernels(answer.getAttribute("running"), "true".equals(answer.getAttribute("runningOld")), packages);
+    }
+
+    /** how long a reboot may take before it's given up on */
+    private static final long REBOOT_TIMEOUT = 20 * 60 * 1000L;
+
+    /**
+     * Reboots a client's machine (a few seconds after it answers) and waits for it to come back: until it answers with a
+     * different boot time - or, from a release that doesn't say, answers again after it's been gone. Returns whether it
+     * needs a reboot now, as rebootNeeded does.
+     */
+    public String[] rebootAndWait(String clientID) throws Exception
+    {
+        Element answer = onDemandService.ask(clientID, session -> session.reboot("now"), TIMEOUT);
+        String booted = answer.getAttribute("booted");
+        long asked = System.currentTimeMillis();
+        boolean gone = false;
+        Thread.sleep(10000);
+        while (System.currentTimeMillis() - asked < REBOOT_TIMEOUT)
+        {
+            try
+            {
+                Element check = onDemandService.ask(clientID, session -> session.reboot("check"), 20000);
+                if ((booted.isEmpty() == false && booted.equals(check.getAttribute("booted")) == false) || (booted.isEmpty() && gone))
+                {
+                    //back: its package list may have changed (a kernel came into use)
+                    refresh(clientID);
+                    return new String[] { check.getAttribute("needed"), check.getAttribute("reason") };
+                }
+            }
+            catch (Exception exception)
+            {
+                gone = true;
+            }
+            Thread.sleep(5000);
+        }
+        throw new java.util.concurrent.TimeoutException(clientID + " hasn't come back " + REBOOT_TIMEOUT / 60000 + " minutes after rebooting");
     }
 
     /** a plan for one client: update these to the version given (name-version-release.arch) */
@@ -469,6 +531,8 @@ public class PackageService implements RepositoryDocuments
         public final long started = System.currentTimeMillis();
         public volatile boolean running = true;
         public volatile boolean failed;
+        /** a real change the package manager finished: there's nothing left to apply */
+        public volatile boolean changed;
         public volatile String output = "";
         public volatile String summary = "";
 
@@ -530,11 +594,37 @@ public class PackageService implements RepositoryDocuments
                 }
                 boolean worked = "0".equals(answer.getAttribute("exit"));
                 job.failed = worked == false && preview == false;
-                if (preview == false)
+                job.changed = worked && preview == false;
+                if (preview)
+                {
+                    job.summary = "Preview from " + answer.getAttribute("manager") + " on " + plan.target + " - nothing was changed";
+                    return;
+                }
+                StringBuilder summary = new StringBuilder(worked ? "Done on " + plan.target : "It stopped with an error on " + plan.target + " (exit " + answer.getAttribute("exit") + ")");
+                //the change is done whatever happens next: reading the list again is apart from it
+                try
                 {
                     refresh(plan.target);
+                    summary.append("; its package list was read again");
                 }
-                job.summary = preview ? "Preview from " + answer.getAttribute("manager") + " on " + plan.target + " - nothing was changed" : worked ? "Done on " + plan.target + "; its package list was read again" : "It stopped with an error on " + plan.target + " (exit " + answer.getAttribute("exit") + "); its package list was read again";
+                catch (Exception exception)
+                {
+                    summary.append(", but its package list couldn't be read again: ").append(exception.getMessage());
+                }
+                if ("true".equals(answer.getAttribute("javaReplaced")))
+                {
+                    //it updated the Java capo's client runs on: restart it onto the new one
+                    try
+                    {
+                        onDemandService.restart(plan.target, TIMEOUT);
+                        summary.append(". Java was updated, so capo's client there was restarted onto it - it checks in again in a moment");
+                    }
+                    catch (Exception exception)
+                    {
+                        summary.append(". Java was updated, but capo's client there couldn't be restarted onto it (").append(exception.getMessage()).append(") - reboot it");
+                    }
+                }
+                job.summary = summary.toString();
             }
             catch (Exception exception)
             {

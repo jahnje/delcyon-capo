@@ -24,7 +24,7 @@ public class RebootElement extends AbstractClientSideControl implements ClientSi
 {
     public enum Attributes
     {
-        action, needed, reason, refused, error
+        action, needed, reason, refused, error, booted
     }
 
     private static final String[] supportedNamespaces = {CapoApplication.CLIENT_NAMESPACE_URI};
@@ -66,9 +66,31 @@ public class RebootElement extends AbstractClientSideControl implements ClientSi
         {
             rebootElement.setAttribute(Attributes.error.toString(), exception.getMessage() == null ? exception.toString() : exception.getMessage());
         }
+        //when the machine started (ms): a different one later says it has rebooted
+        rebootElement.setAttribute(Attributes.booted.toString(), booted());
         //always one child element: the server treats an answer with none as no answer at all
         rebootElement.appendChild(rebootElement.getOwnerDocument().createElement("content"));
         return (Element) rebootElement.cloneNode(true);
+    }
+
+    /** when the machine booted (ms since 1970), from /proc/stat's btime; empty where there's none */
+    private String booted()
+    {
+        try
+        {
+            for (String line : java.nio.file.Files.readAllLines(java.nio.file.Path.of("/proc/stat")))
+            {
+                if (line.startsWith("btime "))
+                {
+                    return Long.parseLong(line.substring(6).trim()) * 1000 + "";
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            //not Linux
+        }
+        return "";
     }
 
     private void check(Element rebootElement) throws Exception

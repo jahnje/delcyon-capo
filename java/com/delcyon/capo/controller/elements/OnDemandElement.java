@@ -338,6 +338,12 @@ public class OnDemandElement extends AbstractControl
         return packageQuery("updates", null, false);
     }
 
+    /** the old kernels the client could remove, and the one it's running (client:packages action="kernels") */
+    public Element oldKernels() throws Exception
+    {
+        return packageQuery("kernels", null, false);
+    }
+
     private Element packageQuery(String action, String term, boolean provides) throws Exception
     {
         Element packagesElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:packages");

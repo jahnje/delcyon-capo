@@ -66,7 +66,14 @@ public class WPackagesPanel extends WContainerWidget
     //the machine: whether it needs a reboot, and rebooting it
     private final WPushButton reboot = new WPushButton("Reboot\u2026");
     private final WText rebootState = new WText("", TextFormat.Plain);
+    //said once, after it comes back from a reboot
+    private String backFromReboot = "";
+    //old kernels, once it's running the newest
+    private final WContainerWidget kernelBox = new WContainerWidget();
     private PackageService.PackagePlan plan;
+    //the plan's Preview and Apply: hidden while it runs, and for good once a real change is done
+    private WContainerWidget planButtons;
+    private WPushButton applyButton;
     //this client on its own: remove what's installed, find what to install
     private final Set<String> checkedInstalled = new LinkedHashSet<String>();
     private final WContainerWidget listBar = new WContainerWidget();
@@ -120,6 +127,8 @@ public class WPackagesPanel extends WContainerWidget
         addWidget(statusBar);
         rebootState.setInline(false);
         addWidget(rebootState);
+        kernelBox.setMargin(4, Side.Top);
+        addWidget(kernelBox);
 
         WContainerWidget compareBar = new WContainerWidget();
         compareBar.setMargin(8, Side.Top);
@@ -279,6 +288,7 @@ public class WPackagesPanel extends WContainerWidget
             checked.clear();
             message.setText("");
             rebootState.setText("");
+            kernelBox.clear();
             reboot.setText("Reboot\u2026");
             reboot.removeStyleClass("btn-danger");
         }
@@ -571,14 +581,21 @@ public class WPackagesPanel extends WContainerWidget
                 {
                     apply.setText("Really change " + plan.target + "'s packages?");
                     apply.addStyleClass("btn-danger");
+                    revertLater(apply, "Apply on " + plan.target);
                     return;
                 }
                 run(true);
             });
             buttons.addWidget(preview);
             buttons.addWidget(apply);
-            buttons.setObjectName("planButtons");
             planBox.addWidget(buttons);
+            planButtons = buttons;
+            applyButton = apply;
+        }
+        else
+        {
+            planButtons = null;
+            applyButton = null;
         }
         WContainerWidget jobBox = new WContainerWidget();
         jobBox.setObjectName("job");
@@ -602,9 +619,10 @@ public class WPackagesPanel extends WContainerWidget
         PackageList mine = packages;
         busy.run(checkForUpdates, "Checking " + client + " for updates", () -> {
             List<InstalledPackage> newer = service().updates(client);
-            return new Object[] { newer, mine != null ? mine : service().latestOrRead(client), rebootNeeded(client) };
+            return new Object[] { newer, mine != null ? mine : service().latestOrRead(client), rebootNeeded(client), oldKernels(client) };
         }, (Object[] answer) -> {
             showRebootNeeded((String[]) answer[2]);
+            showOldKernels((PackageService.OldKernels) answer[3]);
             updates = (List<InstalledPackage>) answer[0];
             packages = (PackageList) answer[1];
             viewUpdates = true;
@@ -629,6 +647,59 @@ public class WPackagesPanel extends WContainerWidget
         }
     }
 
+    /** its old kernels; null when it can't say (no dnf, an older release) */
+    private PackageService.OldKernels oldKernels(String client)
+    {
+        try
+        {
+            return service().oldKernels(client);
+        }
+        catch (Exception exception)
+        {
+            return null;
+        }
+    }
+
+    /** the old kernels, and removing them - only once it's running the newest */
+    private void showOldKernels(PackageService.OldKernels old)
+    {
+        kernelBox.clear();
+        if (old == null || old.packages.isEmpty())
+        {
+            return;
+        }
+        String client = clientID;
+        if (old.runningOld)
+        {
+            kernelBox.addWidget(line(client + " has " + old.packages.size() + " old kernel packages, but it's running one of them (" + old.running + "): reboot into the newest before removing them."));
+            return;
+        }
+        kernelBox.addWidget(new WText(client + " is running its newest kernel (" + old.running + "); " + old.packages.size() + " old kernel packages are still installed. ", TextFormat.Plain));
+        WPushButton remove = new WPushButton("Remove old kernels\u2026");
+        remove.setToolTip("Plan dnf remove of " + String.join(" ", old.packages) + " - Preview, then Apply");
+        remove.clicked().addListener(this, () -> {
+            plan = service().planFor(client, List.of(), old.packages);
+            showPlan("Remove " + client + "'s old kernels (it's running " + old.running + "):");
+        });
+        kernelBox.addWidget(remove);
+    }
+
+    /** a button asking "Really ...?" goes back to what it said if it isn't pressed again in a few seconds */
+    private void revertLater(WPushButton button, String text)
+    {
+        eu.webtoolkit.jwt.WTimer timer = new eu.webtoolkit.jwt.WTimer();
+        timer.setSingleShot(true);
+        timer.setInterval(java.time.Duration.ofSeconds(8));
+        timer.timeout().addListener(this, () -> {
+            if (button.getText().toString().startsWith("Really"))
+            {
+                button.setText(text);
+                button.removeStyleClass("btn-danger");
+            }
+        });
+        timer.start();
+    }
+
     private void showRebootNeeded(String[] needed)
     {
         if (needed == null || needed[0].equals("unknown"))
@@ -636,7 +707,9 @@ public class WPackagesPanel extends WContainerWidget
             rebootState.setText("");
             return;
         }
-        rebootState.setText(needed[0].equals("true") ? clientID + " needs a reboot" + (needed[1].isEmpty() ? "" : ": " + needed[1]) : clientID + " doesn't need a reboot.");
+        String back = backFromReboot;
+        backFromReboot = "";
+        rebootState.setText(back + (needed[0].equals("true") ? clientID + " needs a reboot" + (needed[1].isEmpty() ? "" : ": " + needed[1]) : clientID + " doesn't need a reboot."));
         rebootState.setAttributeValue("style", "margin-top: 4px; white-space: pre-wrap; " + (needed[0].equals("true") ? "font-weight: bold; color: #8a6d3b;" : "color: #6c757d;"));
     }
 
@@ -646,17 +719,25 @@ public class WPackagesPanel extends WContainerWidget
         {
             reboot.setText("Really reboot " + clientID + " now?");
             reboot.addStyleClass("btn-danger");
+            revertLater(reboot, "Reboot\u2026");
             return;
         }
         reboot.removeStyleClass("btn-danger");
         String client = clientID;
-        busy.run(reboot, "Asking " + client + " to reboot", () -> {
-            service().reboot(client);
-            return client;
-        }, (String rebooting) -> {
+        kernelBox.clear();
+        rebootState.setText(client + " is rebooting - this updates itself when it's back.");
+        rebootState.setAttributeValue("style", "margin-top: 4px; font-weight: bold; color: #8a6d3b;");
+        busy.run(reboot, "Rebooting " + client + " and waiting for it to come back", () -> service().rebootAndWait(client), (String[] needed) -> {
             reboot.setText("Reboot\u2026");
-            rebootState.setText(rebooting + " is rebooting (in 5 seconds). It checks in again when it's back - Read now or Check for updates then.");
-            rebootState.setAttributeValue("style", "margin-top: 4px; font-weight: bold; color: #3c763d;");
+            if (client.equals(clientID) == false)
+            {
+                return;
+            }
+            backFromReboot = client + " is back from its reboot (" + new SimpleDateFormat("HH:mm").format(new java.util.Date()) + "). ";
+            rebootState.setText(backFromReboot + "Checking it for updates...");
+            //what's installed (read again as it came back), what's newer, and whether it needs a reboot still
+            packages = null;
+            checkUpdates();
         }, exception -> {
             reboot.setText("Reboot\u2026");
             fail("Couldn't reboot " + client, exception);
@@ -848,6 +929,13 @@ public class WPackagesPanel extends WContainerWidget
         try
         {
             service().apply(plan, forReal == false);
+            //running: its progress takes the buttons' place
+            if (planButtons != null)
+            {
+                planButtons.setHidden(true);
+                applyButton.setText("Apply on " + plan.target);
+                applyButton.removeStyleClass("btn-danger");
+            }
             jobTimer.start();
             showJob();
         }
@@ -920,14 +1008,15 @@ public class WPackagesPanel extends WContainerWidget
         if (job.running == false)
         {
             jobTimer.stop();
-            if (job.preview == false && job.failed == false)
+            //a real change that's done leaves nothing to apply; after a preview, or a failure, they're back to go on or try again
+            if (planButtons != null)
             {
-                //done: nothing left to apply here (a failed one keeps its buttons, to try again)
-                eu.webtoolkit.jwt.WWidget buttons = planBox.find("planButtons");
-                if (buttons != null)
-                {
-                    buttons.setHidden(true);
-                }
+                planButtons.setHidden(job.changed);
+            }
+            if (job.changed)
+            {
+                //what it said about old kernels may be out of date now (Check for updates says again)
+                kernelBox.clear();
             }
             if (job.preview == false)
             {
