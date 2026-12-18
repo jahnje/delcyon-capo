@@ -35,6 +35,8 @@ public class WGroupUpdatesPanel extends WContainerWidget
 {
     private static final String MUTED = " color: #6c757d;";
     private final Supplier<List<String>> ticked;
+    /** a client as the page names it: its hostname */
+    private final java.util.function.Function<String, String> label;
     private final BusyButtons busy = new BusyButtons(this::notice);
     private final WPushButton check = new WPushButton("Check the ticked clients for updates");
     private final WPushButton applyAll = new WPushButton("Apply all their updates");
@@ -42,6 +44,8 @@ public class WGroupUpdatesPanel extends WContainerWidget
     private final WPushButton reboot = new WPushButton("Reboot the ticked clients");
     private final WPushButton restart = new WPushButton("Restart capo on the ticked clients");
     private final WText message = new WText("", TextFormat.Plain);
+    /** what the last updates did, a line a host */
+    private final WResultLines results = new WResultLines();
     private final WTable status = new WTable();
     private final WText checkedSummary = new WText("", TextFormat.Plain);
     private final WContainerWidget updatesBox = new WContainerWidget();
@@ -62,8 +66,9 @@ public class WGroupUpdatesPanel extends WContainerWidget
     private String shownOutput;
 
     /** ticked: the clients ticked on the Group page now */
-    public WGroupUpdatesPanel(Supplier<List<String>> ticked)
+    public WGroupUpdatesPanel(Supplier<List<String>> ticked, java.util.function.Function<String, String> label)
     {
+        this.label = label;
         this.ticked = ticked;
         setMargin(6, Side.Top);
         WContainerWidget buttons = new WContainerWidget();
@@ -88,6 +93,7 @@ public class WGroupUpdatesPanel extends WContainerWidget
         message.setInline(false);
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;");
         addWidget(message);
+        addWidget(results);
         status.setAttributeValue("style", "border-collapse: collapse; font-size: 13px; margin-top: 8px;");
         addWidget(status);
         checkedSummary.setInline(false);
@@ -357,7 +363,9 @@ public class WGroupUpdatesPanel extends WContainerWidget
             return jobs;
         }, result -> {
             showStatus(clients);
-            say("Updates finished - Check for updates again to see what's left, and Reboot those that need it.");
+            message.setText("");
+            results.clearLines();
+            jobs.forEach((clientID, job) -> results.add(job.failed == false, label.apply(clientID), job.summary.length() > 80 ? job.summary.substring(0, 80) + "..." : job.summary, job.output.length() > 4000 ? job.output.substring(job.output.length() - 4000) : job.output));
             updates.clear();
             applyAll.setHidden(true);
             applyTicked.setHidden(true);

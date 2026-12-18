@@ -42,6 +42,8 @@ public class WGroupConfigurationPanel extends WContainerWidget
     private final WPushButton pushAll = new WPushButton("");
     private final WCheckBox onlyOff = new WCheckBox("only paths not in place somewhere");
     private final WText message = new WText("", TextFormat.Plain);
+    /** what the last push did, a line a host */
+    private final WResultLines results = new WResultLines();
     private final WText progress = new WText("", TextFormat.Plain);
     private final WTable matrix = new WTable();
     private final WContainerWidget detail = new WContainerWidget();
@@ -88,6 +90,7 @@ public class WGroupConfigurationPanel extends WContainerWidget
         message.setInline(false);
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;");
         addWidget(message);
+        addWidget(results);
         WContainerWidget box = new WContainerWidget();
         box.setAttributeValue("style", "max-height: 460px; overflow: auto; margin-top: 6px;");
         matrix.setAttributeValue("style", "border-collapse: collapse; font-size: 13px; width: 100%;");
@@ -116,6 +119,13 @@ public class WGroupConfigurationPanel extends WContainerWidget
 
     /** each ticked host's rules, each checked against its file now - the hosts at once */
     private void checkThem()
+    {
+        results.clearLines();
+        checkAgain();
+    }
+
+    /** checks them again, keeping what was pushed (results) and the path looked at */
+    private void checkAgain()
     {
         List<String> clients = ticked.get();
         if (clients.isEmpty())
@@ -167,7 +177,10 @@ public class WGroupConfigurationPanel extends WContainerWidget
                 }
             }
             progress.setText(describe(clients, states));
-            selected = null;
+            if (selected != null && rows.containsKey(selected) == false)
+            {
+                selected = null;
+            }
             confirmingAll = false;
             showRows();
         }, exception -> notice("Couldn't check: " + exception.getMessage()), () -> progress.setText(describe(clients, states)));
@@ -379,7 +392,7 @@ public class WGroupConfigurationPanel extends WContainerWidget
         {
             return;
         }
-        List<String> done = new ArrayList<String>();
+        List<Object[]> done = new ArrayList<Object[]>();
         List<String[]> work = new ArrayList<String[]>();
         targets.forEach(target -> work.add(new String[] { hostOf(target[0]), target[0].rule.name }));
         CapoApplication.logger.log(Level.INFO, "Configuration pushed from the web pages: " + work.stream().map(each -> each[1] + " to " + each[0]).toList());
@@ -389,17 +402,23 @@ public class WGroupConfigurationPanel extends WContainerWidget
                 String host = hostOf(target[0]);
                 try
                 {
-                    done.add(label.apply(host) + ": " + configuration().push(host, target[0].rule));
+                    done.add(new Object[] { true, host, target[0].rule.path, configuration().push(host, target[0].rule) });
                 }
                 catch (Exception exception)
                 {
-                    done.add(label.apply(host) + ": couldn't push " + target[0].rule.name + " - " + exception.getMessage());
+                    done.add(new Object[] { false, host, target[0].rule.path, "Couldn't push " + target[0].rule.name + ": " + exception.getMessage() });
                 }
             }
             return done;
         }, result -> {
-            say(String.join("\n", result) + "\nCheck again to see them now.");
-            showRows();
+            message.setText("");
+            results.clearLines();
+            for (Object[] each : done)
+            {
+                results.add((Boolean) each[0], label.apply((String) each[1]), (String) each[2], (String) each[3]);
+            }
+            //and how they are now, without being asked
+            checkAgain();
         }, exception -> notice("Couldn't push: " + exception.getMessage()));
     }
 }

@@ -43,6 +43,8 @@ public class WGroupIntegrityPanel extends WContainerWidget
     private final WCheckBox showRemoved = new WCheckBox("removed");
     private final WCheckBox showChanged = new WCheckBox("changed");
     private final WText message = new WText("", TextFormat.Plain);
+    /** what the last approval did, a line a host */
+    private final WResultLines results = new WResultLines();
     private final WTable hostsTable = new WTable();
     private final WText changesTitle = new WText("", TextFormat.Plain);
     private final WContainerWidget filters = new WContainerWidget();
@@ -73,6 +75,7 @@ public class WGroupIntegrityPanel extends WContainerWidget
         message.setInline(false);
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;");
         addWidget(message);
+        addWidget(results);
         hostsTable.setAttributeValue("style", "border-collapse: collapse; font-size: 13px; margin-top: 6px;");
         addWidget(hostsTable);
         changesTitle.setInline(false);
@@ -361,20 +364,19 @@ public class WGroupIntegrityPanel extends WContainerWidget
 
     private void approve(String path, List<String> onHosts)
     {
-        List<String> results = new ArrayList<String>();
+        results.clearLines();
         for (String host : onHosts)
         {
             try
             {
-                results.add(label.apply(host) + ": " + integrity().approve(host, List.of(path)));
+                results.add(true, label.apply(host), path + " approved", integrity().approve(host, List.of(path)));
             }
             catch (Exception exception)
             {
                 CapoApplication.logger.log(Level.WARNING, "Couldn't approve " + path + " on " + host, exception);
-                results.add(label.apply(host) + ": couldn't - " + exception.getMessage());
+                results.add(false, label.apply(host), path, "Couldn't approve it: " + exception.getMessage());
             }
         }
         showIntegrity();
-        say(String.join("\n", results));
     }
 }

@@ -71,6 +71,11 @@ public class WClientGroupPanel extends WContainerWidget
     private final WPushButton cancelButton = new WPushButton("Cancel");
     private final WText progressText = new WText("", TextFormat.Plain);
     private final WText message = new WText("", TextFormat.Plain);
+    /** what the last copy or package change did, a line a host */
+    private final WResultLines results = new WResultLines();
+    /** comparing again after a change: the row to open again, and the change's results kept */
+    private String reselect;
+    private boolean keepResults;
     private final WText summary = new WText("", TextFormat.Plain);
     private final WContainerWidget filters = new WContainerWidget();
     private final WText filterLabel = new WText("Show paths under ", TextFormat.Plain);
@@ -142,7 +147,7 @@ public class WClientGroupPanel extends WContainerWidget
         tabs.addTab(compareTab, "Compare", eu.webtoolkit.jwt.ContentLoading.Eager);
         tabs.addTab(new WGroupConfigurationPanel(this::allTicked, this::label), "Configuration", eu.webtoolkit.jwt.ContentLoading.Eager);
         tabs.addTab(new WGroupIntegrityPanel(this::allTicked, this::label), "Integrity", eu.webtoolkit.jwt.ContentLoading.Eager);
-        tabs.addTab(new WGroupUpdatesPanel(this::allTicked), "Updates and control", eu.webtoolkit.jwt.ContentLoading.Eager);
+        tabs.addTab(new WGroupUpdatesPanel(this::allTicked, this::label), "Updates and control", eu.webtoolkit.jwt.ContentLoading.Eager);
         addWidget(tabs);
 
         WContainerWidget compareRow = new WContainerWidget();
@@ -186,6 +191,7 @@ public class WClientGroupPanel extends WContainerWidget
         message.setInline(false);
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;");
         compareTab.addWidget(message);
+        compareTab.addWidget(results);
         summary.setInline(false);
         summary.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;");
         compareTab.addWidget(summary);
@@ -473,6 +479,12 @@ public class WClientGroupPanel extends WContainerWidget
             return;
         }
         message.setText("");
+        if (keepResults == false)
+        {
+            results.clearLines();
+            reselect = null;
+        }
+        keepResults = false;
         String referenceID = referenceClient();
         List<String> ticked = allTicked();
         ticked.remove(referenceID);
@@ -672,7 +684,8 @@ public class WClientGroupPanel extends WContainerWidget
         summary.setText(text.toString() + String.format("\n%,d paths differ on at least one host.", rows.size()));
         filterLabel.setText("Show paths under ");
         filter.setPlaceholderText("(e.g. /etc/ssh)");
-        selected = null;
+        selected = reselect != null && rows.containsKey(reselect) ? reselect : null;
+        reselect = null;
         showRows();
     }
 
@@ -782,7 +795,8 @@ public class WClientGroupPanel extends WContainerWidget
         summary.setText(text.toString());
         filterLabel.setText("Show packages containing ");
         filter.setPlaceholderText("(e.g. kernel)");
-        selected = null;
+        selected = reselect != null && rows.containsKey(reselect) ? reselect : null;
+        reselect = null;
         showRows();
     }
 
@@ -1130,10 +1144,11 @@ public class WClientGroupPanel extends WContainerWidget
             }
             return jobs;
         }, done -> {
-            List<String> results = new ArrayList<String>(lines);
-            jobs.forEach((host, job) -> results.add(label(host) + ": " + (job.failed ? "FAILED - " : "") + job.summary));
-            say(String.join("\n", results) + "\nCompare again to see them now (each changed host's list was read again).");
-            showRows();
+            message.setText("");
+            results.clearLines();
+            lines.forEach(line -> results.add(false, line.substring(0, line.indexOf(':')), "", line));
+            jobs.forEach((host, job) -> results.add(job.failed == false, label(host), job.summary.length() > 80 ? job.summary.substring(0, 80) + "..." : job.summary, job.output.length() > 4000 ? job.output.substring(job.output.length() - 4000) : job.output));
+            compareAgain(SHOWN.equals(what) ? null : what);
         }, exception -> notice("Couldn't: " + exception.getMessage()), () -> {
             List<String> progress = new ArrayList<String>(lines);
             jobs.forEach((host, job) -> {
@@ -1263,23 +1278,33 @@ public class WClientGroupPanel extends WContainerWidget
     {
         CapoApplication.logger.log(Level.INFO, "Copying " + host + ":" + path + " to " + String.join(", ", targets) + " from the web pages");
         busy.run(button, "Copying", () -> {
-            List<String> results = new ArrayList<String>();
+            List<Object[]> done = new ArrayList<Object[]>();
             for (String target : targets)
             {
                 try
                 {
-                    results.add(server().getCompareService().copy(host, path, target, TIMEOUT).replaceFirst("^" + java.util.regex.Pattern.quote(target), java.util.regex.Matcher.quoteReplacement(label(target))));
+                    done.add(new Object[] { true, target, server().getCompareService().copy(host, path, target, TIMEOUT) });
                 }
                 catch (Exception exception)
                 {
-                    results.add(label(target) + ": couldn't - " + exception.getMessage());
+                    done.add(new Object[] { false, target, "Couldn't copy it: " + exception.getMessage() });
                 }
             }
-            return results;
-        }, (List<String> results) -> {
-            showDetail();
-            say(String.join("\n", results) + "\nCompare again to see them as they are now.");
+            return done;
+        }, (List<Object[]> done) -> {
+            message.setText("");
+            results.clearLines();
+            done.forEach(each -> results.add((Boolean) each[0], label((String) each[1]), path, (String) each[2]));
+            compareAgain(path);
         }, exception -> notice("Couldn't copy: " + exception.getMessage()));
+    }
+
+    /** after a change: the same comparison again, the change's results kept and this row opened again */
+    private void compareAgain(String key)
+    {
+        reselect = key;
+        keepResults = true;
+        runComparison();
     }
 
     private void act(WText feedback, java.util.concurrent.Callable<String> action)
