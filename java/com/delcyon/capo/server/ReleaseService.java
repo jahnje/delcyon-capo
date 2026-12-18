@@ -564,6 +564,47 @@ public class ReleaseService implements RepositoryDocuments
         return document == null ? null : document.getDocumentElement();
     }
 
+    /**
+     * The release the client should run when it's running something else (as of its last check-in), or null when it's
+     * on it, has nothing assigned, hasn't checked its release yet, or was given it and rolled it back.
+     */
+    public String behind(String clientID) throws Exception
+    {
+        Resolution resolution = resolve(clientID);
+        Element update = getLastUpdate(clientID);
+        if (resolution.release == null || update == null)
+        {
+            return null;
+        }
+        if (resolution.release.equals(update.getAttribute("running")))
+        {
+            return null;
+        }
+        //it was given that release and didn't take it (it stopped there and was rolled back): restarting won't change that
+        if (resolution.release.equals(update.getAttribute("target")) && update.getAttribute("result").startsWith("not updated"))
+        {
+            return null;
+        }
+        return resolution.release;
+    }
+
+    /**
+     * Updates a client to the release it should run, now rather than at its next check-in: restarts it, and a client
+     * checks its release as it starts, so it switches (and restarts again) onto it. Returns the release it's moving to;
+     * nothing is done if it's on it already.
+     */
+    public String updateNow(String clientID, OnDemandService onDemandService) throws Exception
+    {
+        String release = behind(clientID);
+        if (release == null)
+        {
+            throw new IllegalStateException(clientID + " is already on the release it should run");
+        }
+        onDemandService.restart(clientID, 30000);
+        CapoApplication.logger.log(java.util.logging.Level.INFO, "Updating " + clientID + " to release " + release + " now: restarted it");
+        return release;
+    }
+
     // ===================================== repository =====================================
 
     private String clientNode(String clientID)

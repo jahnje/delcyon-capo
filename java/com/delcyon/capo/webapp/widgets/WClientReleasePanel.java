@@ -38,6 +38,13 @@ public class WClientReleasePanel extends WContainerWidget
     private final eu.webtoolkit.jwt.WCheckBox clean = new eu.webtoolkit.jwt.WCheckBox("Clean copy - the reference other clients are compared with (it's tagged " + WClientGroupPanel.CLEAN + ")");
     private final WComboBox pinned = new WComboBox();
 
+    /** shown when it isn't on the release it should run: restarts it so it switches now */
+    private final WPushButton updateNow = new WPushButton();
+    private final eu.webtoolkit.jwt.WTimer watch = new eu.webtoolkit.jwt.WTimer();
+    /** when it was told to update (0: it wasn't), and to what */
+    private long updatingSince;
+    private String updatingTo;
+
     public WClientReleasePanel()
     {
         setMargin(10);
@@ -46,6 +53,11 @@ public class WClientReleasePanel extends WContainerWidget
         addWidget(message);
         statusTable.addStyleClass("table table-condensed");
         addWidget(statusTable);
+        updateNow.setMargin(10, Side.Bottom);
+        updateNow.clicked().addListener(this, this::updateNow);
+        addWidget(updateNow);
+        watch.setInterval(java.time.Duration.ofSeconds(5));
+        watch.timeout().addListener(this, this::watch);
         WContainerWidget tagBar = new WContainerWidget();
         tagBar.addWidget(new WText("Tags (comma separated): "));
         tags.setWidth(new eu.webtoolkit.jwt.WLength(300));
@@ -107,11 +119,60 @@ public class WClientReleasePanel extends WContainerWidget
         addWidget(restartBar);
     }
 
+    /** restarts it: a client checks its release as it starts, so it switches now rather than at its next check-in */
+    private void updateNow()
+    {
+        try
+        {
+            updatingTo = releaseService().updateNow(clientID, ((CapoServer) CapoApplication.getApplication()).getOnDemandService());
+            updatingSince = System.currentTimeMillis();
+            message.setText("\u2714 restarting onto " + updatingTo);
+            updateNow.setHidden(true);
+            watch.start();
+        }
+        catch (Exception exception)
+        {
+            message.setText("\u2718 couldn't update " + clientID + ": " + exception.getMessage());
+        }
+    }
+
+    /** reads it again until it's on its release, or a few minutes have gone */
+    private void watch()
+    {
+        load();
+        try
+        {
+            if (releaseService().behind(clientID) == null)
+            {
+                message.setText("\u2714 on " + updatingTo + " now");
+                stopWatching();
+            }
+            else if (System.currentTimeMillis() - updatingSince > 5 * 60 * 1000)
+            {
+                message.setText("\u2718 not on " + updatingTo + " 5 minutes after its restart - see Last update");
+                stopWatching();
+            }
+        }
+        catch (Exception exception)
+        {
+            stopWatching();
+        }
+    }
+
+    private void stopWatching()
+    {
+        watch.stop();
+        updatingSince = 0;
+        load();
+    }
+
     public void setClient(String clientID)
     {
         if (clientID.equals(this.clientID) == false)
         {
             message.setText("");
+            watch.stop();
+            updatingSince = 0;
         }
         this.clientID = clientID;
     }
@@ -133,6 +194,10 @@ public class WClientReleasePanel extends WContainerWidget
             row(1, "Running", update == null ? "(hasn't checked its release yet)" : update.getAttribute("running").isEmpty() ? "(none - not started from a release)" : update.getAttribute("running"));
             row(2, "Capo build", update == null ? "" : update.getAttribute("capoVersion"));
             row(3, "Last update", update == null ? "" : when(update.getAttribute("time")) + " - " + update.getAttribute("result"));
+            String behind = releaseService.behind(clientID);
+            updateNow.setText("Update now to " + behind);
+            updateNow.setToolTip("Restart " + clientID + " so it switches to " + behind + " now, not at its next check-in");
+            updateNow.setHidden(behind == null || updatingSince != 0);
             List<String> osTags = releaseService.getOSTags(clientID);
             row(4, "OS tag", osTags.isEmpty() ? "(none yet - it's set from the client's /etc/os-release when it checks in)" : String.join(", ", osTags) + " (from its /etc/os-release; it has it as well as the tags below)");
             tags.setText(String.join(", ", releaseService.getGivenTags(clientID)));

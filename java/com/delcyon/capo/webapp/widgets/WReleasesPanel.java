@@ -40,6 +40,14 @@ public class WReleasesPanel extends WContainerWidget
     private final WLineEdit newTag = new WLineEdit();
     private final WComboBox newTagRelease = new WComboBox();
     private final WTable clientsTable = new WTable();
+    private final WPushButton updateAll = new WPushButton();
+    private final WResultLines results = new WResultLines();
+    /** restarts sent, not answered yet: client to its future (the release it's moving to) */
+    private final Map<String, java.util.concurrent.CompletableFuture<String>> restarting = new TreeMap<String, java.util.concurrent.CompletableFuture<String>>();
+    /** clients told to update, and when: the table's read again until they're on it (or a few minutes have gone) */
+    private final Map<String, Long> updating = new TreeMap<String, Long>();
+    private final eu.webtoolkit.jwt.WTimer timer = new eu.webtoolkit.jwt.WTimer();
+    private static final long WATCH_MILLIS = 5 * 60 * 1000;
 
     public WReleasesPanel()
     {
@@ -86,6 +94,12 @@ public class WReleasesPanel extends WContainerWidget
         addWidget(tagBar);
 
         addWidget(heading("Clients"));
+        updateAll.setToolTip("Restarts each client that isn't on the release it should run; it checks its release as it starts and switches to it");
+        updateAll.clicked().addListener(this, this::updateAllNow);
+        addWidget(updateAll);
+        addWidget(results);
+        timer.setInterval(java.time.Duration.ofSeconds(1));
+        timer.timeout().addListener(this, this::tick);
         clientsTable.addStyleClass("table table-condensed");
         clientsTable.setHeaderCount(1);
         addWidget(clientsTable);
@@ -145,10 +159,24 @@ public class WReleasesPanel extends WContainerWidget
             }
 
             clientsTable.clear();
-            header(clientsTable, "Client", "Tags", "Pinned", "Should run", "Running", "Last update");
+            header(clientsTable, "Client", "Tags", "Pinned", "Should run", "Running", "Last update", "");
             row = 1;
+            int behind = 0;
             for (String clientID : releaseService.listClients())
             {
+                String release = releaseService.behind(clientID);
+                if (release != null && restarting.containsKey(clientID) == false)
+                {
+                    behind++;
+                    WPushButton now = new WPushButton("Update now");
+                    now.setToolTip("Restart " + clientID + " so it switches to " + release + " now, not at its next check-in");
+                    now.clicked().addListener(this, () -> updateNow(List.of(clientID)));
+                    clientsTable.getElementAt(row, 6).addWidget(now);
+                }
+                else if (restarting.containsKey(clientID) || updating.containsKey(clientID) && release != null)
+                {
+                    cell(clientsTable, row, 6, "updating...");
+                }
                 Resolution resolution = releaseService.resolve(clientID);
                 Element update = releaseService.getLastUpdate(clientID);
                 cell(clientsTable, row, 0, clientID);
@@ -159,11 +187,113 @@ public class WReleasesPanel extends WContainerWidget
                 cell(clientsTable, row, 5, update == null ? "" : when(update.getAttribute("time")) + " - " + update.getAttribute("result"));
                 row++;
             }
+            updateAll.setText("Update all now (" + behind + " behind)");
+            updateAll.setDisabled(behind == 0);
         }
         catch (Exception exception)
         {
             CapoApplication.logger.log(Level.WARNING, "Couldn't load releases", exception);
             message.setText("Couldn't load releases: " + exception.getMessage());
+        }
+    }
+
+    private void updateAllNow()
+    {
+        try
+        {
+            List<String> behind = new java.util.ArrayList<String>();
+            for (String clientID : releaseService().listClients())
+            {
+                if (releaseService().behind(clientID) != null && restarting.containsKey(clientID) == false)
+                {
+                    behind.add(clientID);
+                }
+            }
+            updateNow(behind);
+        }
+        catch (Exception exception)
+        {
+            message.setText("Couldn't: " + exception.getMessage());
+        }
+    }
+
+    /** restarts the clients (each in the background, at once) so they switch to their release now */
+    private void updateNow(List<String> clientIDs)
+    {
+        results.clearLines();
+        com.delcyon.capo.server.OnDemandService onDemand = ((CapoServer) CapoApplication.getApplication()).getOnDemandService();
+        for (String clientID : clientIDs)
+        {
+            restarting.put(clientID, java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try
+                {
+                    return releaseService().updateNow(clientID, onDemand);
+                }
+                catch (Exception exception)
+                {
+                    throw new java.util.concurrent.CompletionException(exception);
+                }
+            }));
+        }
+        timer.start();
+        load();
+    }
+
+    /** the restarts' answers as lines; the table read again every few seconds until they've switched */
+    private void tick()
+    {
+        boolean changed = false;
+        for (java.util.Iterator<Map.Entry<String, java.util.concurrent.CompletableFuture<String>>> each = restarting.entrySet().iterator(); each.hasNext();)
+        {
+            Map.Entry<String, java.util.concurrent.CompletableFuture<String>> entry = each.next();
+            if (entry.getValue().isDone() == false)
+            {
+                continue;
+            }
+            try
+            {
+                results.add(true, entry.getKey(), "restarting onto " + entry.getValue().join(), null);
+                updating.put(entry.getKey(), System.currentTimeMillis());
+            }
+            catch (Exception exception)
+            {
+                Throwable cause = exception.getCause() == null ? exception : exception.getCause();
+                results.add(false, entry.getKey(), "couldn't restart", cause.getMessage() == null ? cause.toString() : cause.getMessage());
+            }
+            each.remove();
+            changed = true;
+        }
+        long now = System.currentTimeMillis();
+        try
+        {
+            for (java.util.Iterator<Map.Entry<String, Long>> each = updating.entrySet().iterator(); each.hasNext();)
+            {
+                Map.Entry<String, Long> entry = each.next();
+                if (releaseService().behind(entry.getKey()) == null)
+                {
+                    results.add(true, entry.getKey(), "on its release now", null);
+                    each.remove();
+                    changed = true;
+                }
+                else if (now - entry.getValue() > WATCH_MILLIS)
+                {
+                    results.add(false, entry.getKey(), "hasn't switched yet", "Not on its release " + WATCH_MILLIS / 60000 + " minutes after its restart - see its Last update");
+                    each.remove();
+                    changed = true;
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.WARNING, "Couldn't check the clients' releases", exception);
+        }
+        if (changed || now / 1000 % 5 == 0)
+        {
+            load();
+        }
+        if (restarting.isEmpty() && updating.isEmpty())
+        {
+            timer.stop();
         }
     }
 
