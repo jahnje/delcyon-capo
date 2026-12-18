@@ -85,7 +85,8 @@ public class WComparePanel extends WContainerWidget
                 source.addItem(each.label);
             }
             addWidget(source);
-            path.setPlaceholderText("/etc");
+            path.setPlaceholderText("/etc, or several: /etc, /usr/lib/systemd");
+            path.setToolTip("A file or directory - or several, separated by commas (both sides then have the same ones)");
             path.setAttributeValue("style", "flex: 1 1 auto; max-width: 520px;");
             path.enterPressed().addListener(WComparePanel.this, WComparePanel.this::runComparison);
             addWidget(path);
@@ -107,7 +108,25 @@ public class WComparePanel extends WContainerWidget
 
         com.delcyon.capo.compare.CompareService.Side side()
         {
-            return new com.delcyon.capo.compare.CompareService.Side(client.getCurrentText().toString(), Source.values()[Math.max(0, source.getCurrentIndex())], path.getText().trim());
+            return sides().get(0);
+        }
+
+        /** a side for each path given (comma separated) */
+        List<com.delcyon.capo.compare.CompareService.Side> sides()
+        {
+            List<com.delcyon.capo.compare.CompareService.Side> sides = new ArrayList<com.delcyon.capo.compare.CompareService.Side>();
+            for (String each : path.getText().split(","))
+            {
+                if (each.isBlank() == false)
+                {
+                    sides.add(new com.delcyon.capo.compare.CompareService.Side(client.getCurrentText().toString(), Source.values()[Math.max(0, source.getCurrentIndex())], each.trim()));
+                }
+            }
+            if (sides.isEmpty())
+            {
+                throw new IllegalArgumentException("Give a path (or several, separated by commas)");
+            }
+            return sides;
         }
 
         void set(String clientID, Source chosenSource, String chosenPath)
@@ -270,22 +289,29 @@ public class WComparePanel extends WContainerWidget
             return;
         }
         message.setText("");
-        com.delcyon.capo.compare.CompareService.Side left;
-        com.delcyon.capo.compare.CompareService.Side right;
+        List<com.delcyon.capo.compare.CompareService.Side> lefts;
+        List<com.delcyon.capo.compare.CompareService.Side> rights;
         try
         {
             if (rightChooser.path.getText().isBlank())
             {
                 rightChooser.path.setText(leftChooser.path.getText());
             }
-            left = leftChooser.side();
-            right = rightChooser.side();
+            lefts = leftChooser.sides();
+            rights = rightChooser.sides();
+            if (lefts.size() != rights.size())
+            {
+                throw new IllegalArgumentException("Give both sides the same paths (or leave the right's empty)");
+            }
         }
         catch (IllegalArgumentException illegalArgumentException)
         {
             comparisonFailed(illegalArgumentException);
             return;
         }
+        com.delcyon.capo.compare.CompareService.Side left = lefts.get(0);
+        com.delcyon.capo.compare.CompareService.Side right = rights.get(0);
+        comparedPaths = lefts.size() == 1 ? null : String.join(", ", lefts.stream().map(side -> side.path).toList());
         com.delcyon.capo.compare.CompareService compareService = server().getCompareService();
         com.delcyon.capo.compare.CompareService.Progress progress = new com.delcyon.capo.compare.CompareService.Progress();
         running = progress;
@@ -293,13 +319,22 @@ public class WComparePanel extends WContainerWidget
         cancelButton.setDisabled(false);
         cancelButton.setHidden(false);
         showProgress(left, right, progress);
-        busy.run(compareButton, "Comparing", () -> compareService.compare(left, right, progress), (Result compared) -> {
+        busy.run(compareButton, "Comparing", () -> compareService.compareAll(lefts, rights, progress), (Result compared) -> {
             comparisonOver();
             result = compared;
             selected = null;
             filterPath.setText("");
             showResult();
         }, this::comparisonFailed, () -> showProgress(left, right, progress));
+    }
+
+    /** the paths compared, when there were several (the result's sides are then at /); else null */
+    private String comparedPaths;
+
+    /** a side as the heading names it: the paths compared, when there were several */
+    private String sideName(com.delcyon.capo.compare.CompareService.Side side)
+    {
+        return comparedPaths == null ? side.toString() : side.clientID + " " + comparedPaths + " (" + side.source.label + ")";
     }
 
     private void cancelComparison()
@@ -379,7 +414,7 @@ public class WComparePanel extends WContainerWidget
             //a file: just the file
             filters.setHidden(true);
             listColumn.setHidden(true);
-            heading.setText(result.left + "  \u21c4  " + result.right + (result.differences.isEmpty() ? ": the same" : ""));
+            heading.setText(sideName(result.left) + "  \u21c4  " + sideName(result.right) + (result.differences.isEmpty() ? ": the same" : ""));
             selected = "";
             showDetail();
             return;
@@ -402,7 +437,7 @@ public class WComparePanel extends WContainerWidget
                 different++;
             }
         }
-        heading.setText(result.left + "  \u21c4  " + result.right + ": " + String.format("%,d the same, %,d only left, %,d only right, %,d different", result.same, onlyLeft, onlyRight, different));
+        heading.setText(sideName(result.left) + "  \u21c4  " + sideName(result.right) + ": " + String.format("%,d the same, %,d only left, %,d only right, %,d different", result.same, onlyLeft, onlyRight, different));
         filters.setHidden(result.differences.isEmpty());
         listColumn.setHidden(result.differences.isEmpty());
         String prefix = filterPath.getText().trim();

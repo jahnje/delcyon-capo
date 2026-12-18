@@ -152,6 +152,8 @@ public class CompareService implements RepositoryDocuments
         public final List<Difference> differences = new ArrayList<Difference>();
         /** paths on both sides that are the same */
         public int same;
+        /** several paths put together (compareAll): a list, whatever each was */
+        boolean several;
         private final CompareService compareService;
         /** text read from a live side when it's first wanted (a directory's snapshot carries none) */
         private final Map<String, byte[]> fetchedContent = new HashMap<String, byte[]>();
@@ -168,6 +170,10 @@ public class CompareService implements RepositoryDocuments
         /** whether the sides are single files (not directories) */
         public boolean isFile()
         {
+            if (several)
+            {
+                return false;
+            }
             ScanEntry leftRoot = leftArchive.entries.get(left.path);
             ScanEntry rightRoot = rightArchive.entries.get(right.path);
             return (leftRoot == null || "directory".equals(leftRoot.type) == false) && (rightRoot == null || "directory".equals(rightRoot.type) == false);
@@ -297,6 +303,58 @@ public class CompareService implements RepositoryDocuments
             throw cause instanceof Exception ? (Exception) cause : exception;
         }
         return diff(left, leftArchive, right, rightArchive);
+    }
+
+    /**
+     * Compares several paths, each the same on both sides (/etc, /usr/lib/systemd): one after another, the results put
+     * together as one whose sides are at / - each difference by its absolute path - so it's looked at as one. A
+     * single pair is compared as it is (its sides' paths may differ).
+     */
+    public Result compareAll(List<Side> lefts, List<Side> rights, Progress progress) throws Exception
+    {
+        if (lefts.size() != rights.size() || lefts.isEmpty())
+        {
+            throw new IllegalArgumentException("Give each side the same paths");
+        }
+        if (lefts.size() == 1)
+        {
+            return compare(lefts.get(0), rights.get(0), progress);
+        }
+        Side left = new Side(lefts.get(0).clientID, lefts.get(0).source, "/");
+        Side right = new Side(rights.get(0).clientID, rights.get(0).source, "/");
+        ScanArchive leftArchive = new ScanArchive();
+        ScanArchive rightArchive = new ScanArchive();
+        List<Difference> differences = new ArrayList<Difference>();
+        int same = 0;
+        for (int index = 0; index < lefts.size(); index++)
+        {
+            Side pairLeft = lefts.get(index);
+            Side pairRight = rights.get(index);
+            if (pairLeft.path.equals(pairRight.path) == false)
+            {
+                throw new IllegalArgumentException("With several paths both sides have the same ones: " + pairLeft.path + " isn't " + pairRight.path);
+            }
+            if (progress.isCancelled())
+            {
+                throw new CancellationException("Cancelled");
+            }
+            Result pair = compare(pairLeft, pairRight, progress);
+            leftArchive.entries.putAll(pair.leftArchive.entries);
+            leftArchive.content.putAll(pair.leftArchive.content);
+            rightArchive.entries.putAll(pair.rightArchive.entries);
+            rightArchive.content.putAll(pair.rightArchive.content);
+            for (Difference difference : pair.differences)
+            {
+                differences.add(new Difference(pairLeft.absolute(difference.relative), difference.kind, difference.attributes, difference.left, difference.right));
+            }
+            same += pair.same;
+        }
+        Result result = new Result(left, right, leftArchive, rightArchive, this);
+        differences.sort((first, second) -> first.relative.compareTo(second.relative));
+        result.differences.addAll(differences);
+        result.same = same;
+        result.several = true;
+        return result;
     }
 
     /** what differs between two sides already loaded */

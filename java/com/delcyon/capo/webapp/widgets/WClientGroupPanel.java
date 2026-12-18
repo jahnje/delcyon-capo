@@ -79,6 +79,9 @@ public class WClientGroupPanel extends WContainerWidget
     private final WCheckBox showOnlyThere = new WCheckBox("only there");
     private final WCheckBox showDifferent = new WCheckBox("different");
     private final WContainerWidget byDirectory = new WContainerWidget();
+    /** packages: make the hosts match the reference, for the rows shown */
+    private final WContainerWidget packageActions = new WContainerWidget();
+    private final WPushButton matchShown = new WPushButton("");
     private final WContainerWidget matrixBox = new WContainerWidget();
     private final WTable matrix = new WTable();
     private final WContainerWidget detail = new WContainerWidget();
@@ -96,6 +99,11 @@ public class WClientGroupPanel extends WContainerWidget
     /** a file comparison's results, one a directory; empty for packages */
     private List<GroupResult> fileGroups = new ArrayList<GroupResult>();
     private boolean comparingFiles = true;
+    /** a package comparison's lists, by client */
+    private Map<String, PackageList> packageLists = new LinkedHashMap<String, PackageList>();
+    /** what's waiting for a second click to make hosts match: a package's key, or SHOWN for every row shown */
+    private String confirmingMatch;
+    private static final String SHOWN = "\u0000shown";
     private String selected;
     /** the detail's two sides and the host whose copy its actions use */
     private String leftHost;
@@ -205,6 +213,12 @@ public class WClientGroupPanel extends WContainerWidget
         filters.addWidget(byDirectory);
         filters.setHidden(true);
         compareTab.addWidget(filters);
+        packageActions.setMargin(6, Side.Top);
+        matchShown.setToolTip("Each host gets the reference's version of each package shown: installed, upgraded or downgraded to it, or removed where only the host has it - untick 'only there' to keep what they have that the reference hasn't");
+        matchShown.clicked().addListener(this, () -> match(SHOWN, matchShown));
+        packageActions.addWidget(matchShown);
+        packageActions.setHidden(true);
+        compareTab.addWidget(packageActions);
         matrixBox.setAttributeValue("style", "max-height: 520px; overflow: auto; border: 1px solid #ddd; margin-top: 6px;");
         matrix.setAttributeValue("style", "border-collapse: collapse; font-size: 13px; width: 100%;");
         matrixBox.addWidget(matrix);
@@ -725,6 +739,8 @@ public class WClientGroupPanel extends WContainerWidget
     {
         comparingFiles = false;
         fileGroups = new ArrayList<GroupResult>();
+        packageLists = lists;
+        confirmingMatch = null;
         PackageList referenceList = lists.get(referenceID);
         List<PackageList> others = new ArrayList<PackageList>();
         lists.forEach((clientID, list) -> {
@@ -822,6 +838,7 @@ public class WClientGroupPanel extends WContainerWidget
     {
         boolean any = rows.isEmpty() == false;
         filters.setHidden(any == false);
+        packageActions.setHidden(any == false || comparingFiles);
         matrixBox.setHidden(any == false);
         matrix.clear();
         byDirectory.clear();
@@ -842,6 +859,19 @@ public class WClientGroupPanel extends WContainerWidget
                     String[] parts = row.key.split("/");
                     directories.merge(parts.length > 3 ? "/" + parts[1] + "/" + parts[2] : parts.length > 2 ? "/" + parts[1] : "/", 1, Integer::sum);
                 }
+            }
+        }
+        if (comparingFiles == false)
+        {
+            boolean confirming = SHOWN.equals(confirmingMatch);
+            matchShown.setText(confirming ? "Really " + planSummary(plans(keysOf(matching))) + "?" : "Make the hosts match the reference for the " + String.format("%,d", matching.size()) + " packages shown");
+            if (confirming)
+            {
+                matchShown.addStyleClass("btn-danger");
+            }
+            else
+            {
+                matchShown.removeStyleClass("btn-danger");
             }
         }
         if (comparingFiles && directories.size() > 1)
@@ -896,6 +926,7 @@ public class WClientGroupPanel extends WContainerWidget
                     leftHost = null;
                     rightHost = null;
                     confirmingCopy = null;
+                    confirmingMatch = null;
                     showRows();
                 });
             }
@@ -972,8 +1003,146 @@ public class WClientGroupPanel extends WContainerWidget
         else
         {
             box.addWidget(packageVersions(row));
+            boolean differsSomewhere = row.kinds.isEmpty() == false;
+            if (differsSomewhere)
+            {
+                boolean confirming = row.key.equals(confirmingMatch);
+                WPushButton matchOne = small("", "Each host that differs gets the reference's version of " + row.key + " (or it's removed where only the host has it)");
+                matchOne.setText(confirming ? "Really " + planSummary(plans(List.of(row.key))) + "?" : "Make the hosts match the reference for " + row.key);
+                if (confirming)
+                {
+                    matchOne.addStyleClass("btn-danger");
+                }
+                matchOne.setMargin(0, Side.Left);
+                matchOne.setMargin(8, Side.Top);
+                matchOne.clicked().addListener(this, () -> match(row.key, matchOne));
+                box.addWidget(matchOne);
+            }
         }
         detail.addWidget(box);
+    }
+
+    // ===================================== making packages match =====================================
+
+    private List<String> keysOf(List<Row> shownRows)
+    {
+        List<String> keys = new ArrayList<String>();
+        shownRows.forEach(row -> keys.add(row.key));
+        return keys;
+    }
+
+    /** each host's plan to match the reference for these packages (only those it differs on); empty plans left out */
+    private List<PackageService.PackagePlan> plans(java.util.Collection<String> keys)
+    {
+        List<PackageService.PackagePlan> plans = new ArrayList<PackageService.PackagePlan>();
+        PackageList referenceList = packageLists.get(hosts.get(0));
+        for (String host : hosts.subList(1, hosts.size()))
+        {
+            List<String> differing = new ArrayList<String>();
+            for (String key : keys)
+            {
+                Row row = rows.get(key);
+                if (row != null && "same".equals(row.cells.get(host)) == false)
+                {
+                    differing.add(key);
+                }
+            }
+            if (differing.isEmpty() || packageLists.containsKey(host) == false)
+            {
+                continue;
+            }
+            PackageService.PackagePlan plan = server().getPackageService().plan(referenceList, packageLists.get(host), differing);
+            if (plan.isEmpty() == false)
+            {
+                plans.add(plan);
+            }
+        }
+        return plans;
+    }
+
+    /** "on GPU install 2, upgrade 3, remove 1; on ..." */
+    private String planSummary(List<PackageService.PackagePlan> plans)
+    {
+        if (plans.isEmpty())
+        {
+            return "change nothing (each host already matches)";
+        }
+        List<String> parts = new ArrayList<String>();
+        for (PackageService.PackagePlan plan : plans)
+        {
+            List<String> counts = new ArrayList<String>();
+            if (plan.install.isEmpty() == false) counts.add("install " + plan.install.size());
+            if (plan.upgrade.isEmpty() == false) counts.add("upgrade " + plan.upgrade.size());
+            if (plan.downgrade.isEmpty() == false) counts.add("downgrade " + plan.downgrade.size());
+            if (plan.remove.isEmpty() == false) counts.add("remove " + plan.remove.size());
+            parts.add("on " + label(plan.target) + " " + String.join(", ", counts));
+        }
+        return String.join("; ", parts);
+    }
+
+    /** first click: says what it'll do; second: each host's change runs, at once, followed until all are done */
+    private void match(String what, WPushButton button)
+    {
+        if (busy.isBusy())
+        {
+            notice("Something's still running - wait for it.");
+            return;
+        }
+        if (what.equals(confirmingMatch) == false)
+        {
+            confirmingMatch = what;
+            showRows();
+            return;
+        }
+        confirmingMatch = null;
+        List<Row> shownRows = new ArrayList<Row>();
+        rows.values().forEach(row -> {
+            if (shown(row))
+            {
+                shownRows.add(row);
+            }
+        });
+        List<PackageService.PackagePlan> plans = plans(SHOWN.equals(what) ? keysOf(shownRows) : List.of(what));
+        if (plans.isEmpty())
+        {
+            say("Nothing to change - each host already matches.");
+            showRows();
+            return;
+        }
+        Map<String, PackageService.PackageJob> jobs = new LinkedHashMap<String, PackageService.PackageJob>();
+        List<String> lines = new ArrayList<String>();
+        for (PackageService.PackagePlan plan : plans)
+        {
+            try
+            {
+                jobs.put(plan.target, server().getPackageService().apply(plan, false));
+            }
+            catch (Exception exception)
+            {
+                lines.add(label(plan.target) + ": couldn't start - " + exception.getMessage());
+            }
+        }
+        CapoApplication.logger.log(Level.INFO, "Packages made to match " + hosts.get(0) + " from the web pages on " + String.join(", ", jobs.keySet()) + ": " + planSummary(plans));
+        busy.run(button, "Changing packages", () -> {
+            while (jobs.values().stream().anyMatch(job -> job.running))
+            {
+                Thread.sleep(1000);
+            }
+            return jobs;
+        }, done -> {
+            List<String> results = new ArrayList<String>(lines);
+            jobs.forEach((host, job) -> results.add(label(host) + ": " + (job.failed ? "FAILED - " : "") + job.summary));
+            say(String.join("\n", results) + "\nCompare again to see them now (each changed host's list was read again).");
+            showRows();
+        }, exception -> notice("Couldn't: " + exception.getMessage()), () -> {
+            List<String> progress = new ArrayList<String>(lines);
+            jobs.forEach((host, job) -> {
+                String[] output = job.output.strip().split("\n");
+                progress.add(label(host) + ": " + (job.running ? "changing - " + output[output.length - 1] : (job.failed ? "FAILED - " : "") + job.summary));
+            });
+            message.setText(String.join("\n", progress));
+            message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap; color: #31708f;");
+        });
     }
 
     private WComboBox hostChooser(String chosen, java.util.function.Consumer<String> picked)
