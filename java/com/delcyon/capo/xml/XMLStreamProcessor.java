@@ -106,6 +106,10 @@ public class XMLStreamProcessor implements StreamProcessor
     //private ThreadGroup subThreadGroup = null;
     private Exception exception = null;
     private Document returnDocument;
+    /** the stream has ended: no reply is coming to anyone waiting */
+    private boolean streamEnded = false;
+    /** the longest a reply is waited for (a snapshot of a big tree can take minutes) */
+    private static final long REPLY_TIMEOUT_MILLIS = 30 * 60 * 1000L;
     
     private long initialTID = -1l;
     private Thread processorThread  = Thread.currentThread();    
@@ -174,6 +178,22 @@ public class XMLStreamProcessor implements StreamProcessor
 		
 		
 		
+		try
+		{
+		    readDocuments(bufferedInputStream, threadMap);
+		}
+		finally
+		{
+		    //anyone still waiting for a reply won't get one
+		    lock.lock();
+		    streamEnded = true;
+		    readyToRead.signalAll();
+		    lock.unlock();
+		}
+	}
+
+	private void readDocuments(BufferedInputStream bufferedInputStream, HashMap<String, ContextThread> threadMap) throws Exception
+	{
 		while(true)
 		{
 		    //check to see if a thread has thrown an exception and if so re-throw it, and exit out.
@@ -258,6 +278,7 @@ public class XMLStreamProcessor implements StreamProcessor
 		            lock.unlock();
 		            Thread.sleep(500);
 		            lock.lock();        
+		            attemptCount++;
 		        }
 		        if(lock.hasWaiters(readyToRead) == true)
 		        {
@@ -371,11 +392,31 @@ public class XMLStreamProcessor implements StreamProcessor
 		}
 		else
 		{
+			//wait for the reply - however long the other end takes - until it comes or the stream ends. The lock is only
+			//let go while waiting, so a reply is never handed over between waits, nor kept for the next one asking.
 			lock.lock();
-			//this unlocks until we are signaled, at which point we re aquire the lock
-			readyToRead.await(30,TimeUnit.SECONDS); 
-			lock.unlock(); //so we must unlock it once we are done.
-			 return returnDocument;
+			try
+			{
+			    returnDocument = null;
+			    long deadline = System.currentTimeMillis() + REPLY_TIMEOUT_MILLIS;
+			    while (returnDocument == null && streamEnded == false)
+			    {
+			        long left = deadline - System.currentTimeMillis();
+			        if (left <= 0)
+			        {
+			            CapoApplication.logger.log(Level.WARNING, "No reply after " + REPLY_TIMEOUT_MILLIS / 60000 + " minutes; stopped waiting");
+			            break;
+			        }
+			        readyToRead.await(Math.min(left, 5000), TimeUnit.MILLISECONDS);
+			    }
+			    Document reply = returnDocument;
+			    returnDocument = null;
+			    return reply;
+			}
+			finally
+			{
+			    lock.unlock();
+			}
 		}
 	   		
 	}
