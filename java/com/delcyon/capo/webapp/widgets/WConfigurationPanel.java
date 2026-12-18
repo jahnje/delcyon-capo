@@ -181,6 +181,9 @@ public class WConfigurationPanel extends WContainerWidget
 
     // ===================================== a new rule =====================================
 
+    /** whom the new rule's for (made with the form) */
+    private WAudienceChooser forWhomChooser;
+
     private void showRuleForm()
     {
         ruleForm.clear();
@@ -195,7 +198,6 @@ public class WConfigurationPanel extends WContainerWidget
         eu.webtoolkit.jwt.WLineEdit owner = new eu.webtoolkit.jwt.WLineEdit();
         eu.webtoolkit.jwt.WLineEdit group = new eu.webtoolkit.jwt.WLineEdit();
         eu.webtoolkit.jwt.WLineEdit mode = new eu.webtoolkit.jwt.WLineEdit();
-        eu.webtoolkit.jwt.WComboBox forWhom = new eu.webtoolkit.jwt.WComboBox();
         name.setPlaceholderText("sshd-config");
         path.setPlaceholderText("/etc/ssh/sshd_config");
         path.setWidth(new eu.webtoolkit.jwt.WLength(320));
@@ -218,23 +220,14 @@ public class WConfigurationPanel extends WContainerWidget
                 return;
             }
             com.delcyon.capo.server.ReleaseService releases = ((CapoServer) CapoApplication.getApplication()).getReleaseService();
-            List<String> clients = releases.listClients();
+            //this client first (on its page), then the others
+            List<String> clients = new ArrayList<String>(releases.listClients());
             if (clientID != null)
             {
-                forWhom.addItem("on " + clientID);
+                clients.remove(clientID);
+                clients.add(0, clientID);
             }
-            for (String tag : releases.listTags())
-            {
-                forWhom.addItem("on every client tagged " + tag);
-            }
-            forWhom.addItem("on every client");
-            for (String client : clients)
-            {
-                if (client.equals(clientID) == false)
-                {
-                    forWhom.addItem("on " + client);
-                }
-            }
+            forWhomChooser = new WAudienceChooser(clients, releases.listTags(), clientID == null ? List.of() : releases.getOSTags(clientID));
         }
         catch (Exception exception)
         {
@@ -257,6 +250,7 @@ public class WConfigurationPanel extends WContainerWidget
         ownership.addWidget(new WText(" mode ", TextFormat.Plain));
         ownership.addWidget(mode);
         ruleForm.addWidget(ownership);
+        WAudienceChooser forWhom = forWhomChooser;
         ruleForm.addWidget(formRow("For ", forWhom));
         WPushButton save = new WPushButton("Save rule");
         save.addStyleClass("btn-primary");
@@ -271,21 +265,9 @@ public class WConfigurationPanel extends WContainerWidget
             rule.owner = owner.getText().trim();
             rule.group = group.getText().trim();
             rule.mode = mode.getText().trim();
-            String chosen = forWhom.getCurrentText().toString();
-            if (chosen.equals("on every client"))
-            {
-                rule.all = true;
-            }
-            else if (chosen.startsWith("on every client tagged "))
-            {
-                rule.tags.add(chosen.substring("on every client tagged ".length()));
-            }
-            else
-            {
-                rule.clients.add(chosen.substring("on ".length()));
-            }
             try
             {
+                forWhom.applyTo(rule);
                 service().saveRule(rule);
                 ruleForm.setHidden(true);
                 loadRules();

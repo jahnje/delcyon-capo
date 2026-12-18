@@ -15,6 +15,7 @@
         <menu name="Console" path="/console"  method="getConsoleWidget"/>
         <menu name="Users"/>
         <menu name="Roles"/>
+        <menu name="Client registration" path="/admin/registration" method="getClientRegistration"/>
         <menu name="Configuration" path="/configuration">
             <menu name="Keys" path="config/keys"/>
         </menu>

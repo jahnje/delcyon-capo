@@ -30,7 +30,7 @@ public class WAddToLibraryForm extends WContainerWidget
     private final WCheckBox makeRule = new WCheckBox("and keep it on clients with a copy rule");
     private final WContainerWidget ruleFields = new WContainerWidget();
     private final WLineEdit ruleName = new WLineEdit();
-    private final WComboBox forWhom = new WComboBox();
+    private WAudienceChooser forWhom;
     private final WLineEdit owner = new WLineEdit();
     private final WLineEdit group = new WLineEdit();
     private final WLineEdit mode = new WLineEdit();
@@ -71,23 +71,23 @@ public class WAddToLibraryForm extends WContainerWidget
         ruleFields.setMargin(18, Side.Left);
         ruleName.setText(configuration.suggestRuleName(path, ""));
         ruleFields.addWidget(row("Rule name ", ruleName));
-        forWhom.addItem("on " + clientID);
+        //this client, the clients with any of the checked tags (its OS tag checked at first), or every client
+        java.util.Collection<String> tags = List.of();
+        java.util.Collection<String> osTags = List.of();
         try
         {
-            for (String tag : ((CapoServer) CapoApplication.getApplication()).getReleaseService().getTags(clientID))
-            {
-                forWhom.addItem("on every client tagged " + tag);
-            }
+            tags = ((CapoServer) CapoApplication.getApplication()).getReleaseService().listTags();
+            osTags = ((CapoServer) CapoApplication.getApplication()).getReleaseService().getOSTags(clientID);
         }
         catch (Exception exception)
         {
             //just this client and everyone, then
         }
-        forWhom.addItem("on every client");
+        forWhom = new WAudienceChooser(List.of(clientID), tags, osTags);
         //the names follow whom it's for: etc/redhat-release@el9 and redhat-release-el9 for the clients tagged el9
-        forWhom.changed().addListener(this, this::suggestNames);
+        forWhom.onChange(this::suggestNames);
         suggestNames();
-        ruleFields.addWidget(row("At " + path + " ", forWhom));
+        ruleFields.addWidget(row("At " + path + " on ", forWhom));
         owner.setPlaceholderText("keep");
         group.setPlaceholderText("keep");
         mode.setPlaceholderText("keep");
@@ -127,22 +127,11 @@ public class WAddToLibraryForm extends WContainerWidget
         }, exception -> say("Couldn't read its owner and mode (left as they are, then): " + exception.getMessage()));
     }
 
-    /** "" for every client, else the tag or the client */
-    private String audience()
-    {
-        String chosen = forWhom.getCurrentText().toString();
-        if (chosen.equals("on every client"))
-        {
-            return "";
-        }
-        return chosen.startsWith("on every client tagged ") ? chosen.substring("on every client tagged ".length()) : clientID;
-    }
-
     private void suggestNames()
     {
         ConfigurationService configuration = configuration();
-        libraryName.setText(configuration.suggestLibraryName(path, audience()));
-        ruleName.setText(configuration.suggestRuleName(path, audience()));
+        libraryName.setText(configuration.suggestLibraryName(path, forWhom.getAudience("+")));
+        ruleName.setText(configuration.suggestRuleName(path, forWhom.getAudience("-")));
         resetConfirm();
     }
 
@@ -217,18 +206,14 @@ public class WAddToLibraryForm extends WContainerWidget
             rule.owner = owner.getText().trim();
             rule.group = group.getText().trim();
             rule.mode = mode.getText().trim();
-            String chosen = forWhom.getCurrentText().toString();
-            if (chosen.equals("on every client"))
+            try
             {
-                rule.all = true;
+                forWhom.applyTo(rule);
             }
-            else if (chosen.startsWith("on every client tagged "))
+            catch (IllegalArgumentException noTag)
             {
-                rule.tags.add(chosen.substring("on every client tagged ".length()));
-            }
-            else
-            {
-                rule.clients.add(clientID);
+                say(noTag.getMessage());
+                return;
             }
         }
         //never replace a library file or a rule without saying so

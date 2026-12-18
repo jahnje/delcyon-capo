@@ -95,8 +95,9 @@ public class CapoWebApplication extends WApplication {
         ResourceDescriptor resourceDescriptor = CapoApplication.getDataManager().getResourceDescriptor(null, "repo:"+WApplication.getInstance().getInternalPath());
         if(resourceDescriptor.getResourceMetaData(null).exists() == false)
         {
-            resourceDescriptor.performAction(null, Action.CREATE);
-            resourceDescriptor.reset(State.OPEN);
+            //a page's address (Documentation > Installing a client, Admin > Console...) isn't a place in the repository:
+            //start at its root rather than making a node for it
+            resourceDescriptor = CapoApplication.getDataManager().getResourceDescriptor(null, "repo:/");
         }
         //ResourceDescriptor resourceDescriptor2 = CapoApplication.getDataManager().getResourceDirectory("CLIENTS_DIR");
         //ResourceDocumentBuilder documentBuilder = new ResourceDocumentBuilder();
@@ -112,6 +113,18 @@ public class CapoWebApplication extends WApplication {
     		capoResourceExplorer = new WCapoResourceExplorer();
     	}
     	return capoResourceExplorer;
+	}
+
+	/** Admin > Client registration: the one-time password new clients register with */
+	private eu.webtoolkit.jwt.WContainerWidget getClientRegistration()
+	{
+		eu.webtoolkit.jwt.WContainerWidget page = new eu.webtoolkit.jwt.WContainerWidget();
+		page.setMargin(14);
+		page.addWidget(new com.delcyon.capo.webapp.widgets.WClientRegistration(null));
+		eu.webtoolkit.jwt.WText more = new eu.webtoolkit.jwt.WText("The command that installs a client with it is under Documentation > Installing a client.", eu.webtoolkit.jwt.TextFormat.Plain);
+		more.setInline(false);
+		page.addWidget(more);
+		return page;
 	}
 
 	/** Documentation > Installing a client */

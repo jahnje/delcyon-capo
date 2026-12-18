@@ -168,6 +168,8 @@ public class Configuration
 	private DocumentBuilder documentBuilder;
 	private File capoConfigFile;
 	private ConcurrentHashMap<String, String> preferenceValueHashMap = new ConcurrentHashMap<String, String>();
+	/** preferences set while running (setValue - from the web pages): they win over the command line until a restart */
+	private final ConcurrentHashMap<String, String> setWhileRunning = new ConcurrentHashMap<String, String>();
 	private ConcurrentHashMap<String, Preference> preferenceHashMap = new ConcurrentHashMap<String, Preference>();
 	private boolean disableAutoSync;
 	
@@ -389,6 +391,10 @@ public class Configuration
 	 */
 	public String getValue(Preference preference)
 	{
+		if (setWhileRunning.containsKey(preference.getLongOption()))
+		{
+			return setWhileRunning.get(preference.getLongOption());
+		}
 		if (commandLine.hasOption(preference.getOption()))
 		{
 			//if the retain flag is specified persist the option or if the option exists and there is a default value, but no value in the preferences
@@ -610,8 +616,20 @@ public class Configuration
 		return preferenceHashMap.get(preferenceName);
 	}
 
+	/** where getValue's value comes from: "set here", "command line" or "saved" */
+	public String getSource(Preference preference)
+	{
+		if (setWhileRunning.containsKey(preference.getLongOption()))
+		{
+			return "set here";
+		}
+		return commandLine.hasOption(preference.getOption()) ? "command line" : "saved";
+	}
+
+	/** saves a preference, and uses it from now on - over the command line's, until a restart */
 	public void setValue(Preference preference, String value)
 	{
+		setWhileRunning.put(preference.getLongOption(), value == null ? "" : value);
 		putPref(preference.getLongOption(), value);
 		try
 		{

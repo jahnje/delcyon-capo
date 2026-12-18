@@ -20,15 +20,21 @@ public class WInstallDocumentation extends WContainerWidget
         String webURL = environment.getUrlScheme() + "://" + (host.endsWith(":443") ? host.substring(0, host.length() - 4) : host);
         heading("Installing a client", "font-size: 20px;");
         paragraph("Run this as root on the machine to bring in. It downloads the install script from this server, which installs Java 21 if it's missing (from the server's own packages), the server's default release of the client, and the capo-client service, and starts it. The client registers with the one-time password, then shows up under clients.");
-        command("wget -qO- --no-check-certificate " + webURL + "/install/client.sh | sh -s -- --otp '<one-time password>'");
+        WText wget = command("");
         paragraph("Without wget:");
-        command("curl -sk " + webURL + "/install/client.sh | sh -s -- --otp '<one-time password>'");
+        WText curl = command("");
+        //the commands carry the password as it's set (and change with it)
+        addWidget(new WClientRegistration(password -> {
+            String otp = password.isEmpty() ? "<the one-time password in the server's log>" : password.replace("'", "'\\''");
+            wget.setText("wget -qO- --no-check-certificate " + webURL + "/install/client.sh | sh -s -- --otp '" + otp + "'");
+            curl.setText("curl -sk " + webURL + "/install/client.sh | sh -s -- --otp '" + otp + "'");
+        }));
         if (host.startsWith("localhost") || host.startsWith("127.") || host.startsWith("[::1]"))
         {
             paragraph("You're browsing this server as " + host + ": on another machine, use the address it reaches this server by instead.", "color: #8a6d3b; font-weight: bold;");
         }
         heading("Options", "font-size: 15px; margin-top: 14px;");
-        option("--otp <password>", "the server's client verification password (its CLIENT_VERIFICATION_PASSWORD), used once to register the machine");
+        option("--otp <password>", "the one-time password above (the server's CLIENT_VERIFICATION_PASSWORD), used once to register the machine");
         option("--dir <directory>", "where to install (default /opt/capo/client)");
         option("--no-service", "install only: no service set up or started (and root isn't needed if Java 21 is there); start it with <dir>/bin/capo-client.sh");
         heading("Notes", "font-size: 15px; margin-top: 14px;");
@@ -57,13 +63,14 @@ public class WInstallDocumentation extends WContainerWidget
         addWidget(paragraph);
     }
 
-    private void command(String text)
+    private WText command(String text)
     {
         WText command = new WText(text, TextFormat.Plain);
         command.setInline(false);
         command.setAttributeValue("style", "font-family: monospace; background: #f4f6f8; border: 1px solid #ddd; padding: 8px 10px; margin: 4px 0 10px 0; white-space: pre-wrap; word-break: break-all; user-select: all;");
         command.setToolTip("Click to select it all");
         addWidget(command);
+        return command;
     }
 
     private void option(String name, String text)
