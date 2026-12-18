@@ -192,7 +192,7 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 	        {
 	            if(children.get(currentChild).getResourceURI().equals(node.getResourceURI()))
 	            {
-	                return createIndex(currentChild, 0, node);
+	                return createIndex(currentChild, 0, canonical(node));
 	            }
 	        }
 	    } catch (Exception exception)
@@ -263,6 +263,36 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 
 	}
 
+	/**
+	 * one descriptor a path: a tree view keeps its rows (and its selection) by index, and an index by its descriptor -
+	 * so a path that came back as a new object (its parent's children read again, after a client's page wrote under it)
+	 * would lose its row's highlight
+	 */
+	private final java.util.Map<String, ResourceDescriptor> descriptors = new java.util.HashMap<String, ResourceDescriptor>();
+
+	/** the descriptor already used for this one's path, while it's still usable; else this one, from now on */
+	private ResourceDescriptor canonical(ResourceDescriptor resourceDescriptor)
+	{
+	    if (resourceDescriptor == null || resourceDescriptor.getResourceURI() == null)
+	    {
+	        return resourceDescriptor;
+	    }
+	    String uri = resourceDescriptor.getResourceURI().getResourceURIString();
+	    ResourceDescriptor known = descriptors.get(uri);
+	    try
+	    {
+	        if (known != null && known.getResourceState() != com.delcyon.capo.resourcemanager.ResourceDescriptor.State.RELEASED)
+	        {
+	            return known;
+	        }
+	    }
+	    catch (Exception exception)
+	    {
+	        //its state can't be read: the new one, then
+	    }
+	    descriptors.put(uri, resourceDescriptor);
+	    return resourceDescriptor;
+	}
 	@Override
 	//we're making an index here using the our id as the ptr in create index
 	public WModelIndex getIndex(int row, int column, WModelIndex parent)
@@ -304,6 +334,7 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 	                {
 	                    System.out.println("HMMMMMMMMMMM");
 	                }
+	                childResourceDescriptor = canonical(childResourceDescriptor);
 	                if (column > 0)
 	                {
 	                    return createIndex(row, column, childResourceDescriptor.getResourceMetaData(null));
