@@ -32,6 +32,8 @@ public class BusyButtons
     private WString label;
     private String doing;
     private long started;
+    /** called on each tick while the work runs (to show its progress), or null */
+    private Runnable ticking;
 
     /** notice: where "still doing X" goes when something's started while another is running ("" clears it) */
     public BusyButtons(Consumer<String> notice)
@@ -46,8 +48,14 @@ public class BusyButtons
         return work != null;
     }
 
-    @SuppressWarnings("unchecked")
     public <T> void run(WPushButton button, String doing, Callable<T> work, Consumer<T> done, Consumer<Exception> failed)
+    {
+        run(button, doing, work, done, failed, null);
+    }
+
+    /** as run, and ticking is called about once a second while it runs - to show how it's going */
+    @SuppressWarnings("unchecked")
+    public <T> void run(WPushButton button, String doing, Callable<T> work, Consumer<T> done, Consumer<Exception> failed, Runnable ticking)
     {
         if (this.work != null)
         {
@@ -62,6 +70,7 @@ public class BusyButtons
         this.started = System.currentTimeMillis();
         this.done = value -> done.accept((T) value);
         this.failed = failed;
+        this.ticking = ticking;
         button.setDisabled(true);
         button.setText(doing + "...");
         this.work = worker.submit(() -> (Object) work.call());
@@ -78,6 +87,10 @@ public class BusyButtons
         if (work.isDone() == false)
         {
             button.setText(doing + "... " + (System.currentTimeMillis() - started) / 1000 + " s");
+            if (ticking != null)
+            {
+                ticking.run();
+            }
             return;
         }
         timer.stop();

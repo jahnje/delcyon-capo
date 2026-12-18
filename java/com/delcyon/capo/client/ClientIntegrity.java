@@ -26,7 +26,7 @@ public class ClientIntegrity
 
     public enum Status
     {
-        running, done, failed, unknown
+        running, done, failed, cancelled, unknown
     }
 
     private final File directory;
@@ -41,6 +41,8 @@ public class ClientIntegrity
     private volatile String sha256 = "";
     /** the running (or last) scan, for its progress */
     private volatile IntegrityScanner scanner;
+    /** the running scan is to stop */
+    private volatile boolean cancel;
 
     public ClientIntegrity(File directory, ClientPolicy clientPolicy)
     {
@@ -60,6 +62,7 @@ public class ClientIntegrity
             throw new IllegalStateException("Scan " + scanID + " is still running");
         }
         scanID = id;
+        cancel = false;
         status = Status.running;
         entries = 0;
         error = "";
@@ -94,11 +97,21 @@ public class ClientIntegrity
             scanner.skip(directory.getCanonicalFile().toPath());
             //and the copies client:write keeps of what it replaced
             scanner.skip(new File(directory.getCanonicalFile().getParentFile(), com.delcyon.capo.controller.elements.WriteElement.BACKUPS).toPath());
+            //and the live snapshots the server asks for
+            scanner.skip(new File(directory.getCanonicalFile().getParentFile(), ClientSnapshots.SNAPSHOTS_DIRECTORY).toPath());
             this.scanner = scanner;
             ScanArchive scan = scanner.scan((count, path) -> {
                 entries = count;
                 currentPath = path;
-            }, () -> false);
+            }, () -> cancel);
+            if (cancel)
+            {
+                CapoApplication.logger.log(Level.INFO, "Integrity scan " + id + " cancelled after " + scanner.getEntries() + " paths");
+                error = "cancelled";
+                finished = System.currentTimeMillis();
+                status = Status.cancelled;
+                return;
+            }
             scan.info.setProperty("id", id);
             File partial = new File(directory, id + ".zip.partial");
             try (FileOutputStream outputStream = new FileOutputStream(partial))
@@ -120,6 +133,15 @@ public class ClientIntegrity
             error = throwable.toString();
             finished = System.currentTimeMillis();
             status = Status.failed;
+        }
+    }
+
+    /** stops scan id, if it's the one running; nothing of it is kept */
+    public void cancel(String id)
+    {
+        if (id.equals(scanID) && status == Status.running)
+        {
+            cancel = true;
         }
     }
 

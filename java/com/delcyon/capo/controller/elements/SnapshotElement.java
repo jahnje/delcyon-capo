@@ -1,6 +1,5 @@
 package com.delcyon.capo.controller.elements;
 
-import java.io.File;
 import java.util.Base64;
 
 import org.w3c.dom.Element;
@@ -9,29 +8,41 @@ import org.w3c.dom.NodeList;
 
 import com.delcyon.capo.CapoApplication;
 import com.delcyon.capo.client.CapoClient;
-import com.delcyon.capo.client.ClientPolicy;
+import com.delcyon.capo.client.ClientSnapshots;
 import com.delcyon.capo.controller.AbstractClientSideControl;
 import com.delcyon.capo.controller.ControlElementProvider;
 import com.delcyon.capo.controller.client.ClientSideControl;
 import com.delcyon.capo.integrity.IntegrityPolicy;
-import com.delcyon.capo.integrity.IntegrityScanner;
-import com.delcyon.capo.integrity.ScanArchive;
 
 /**
  * A snapshot of one path on the client, now - a file, or a directory and everything under it - described as an
- * integrity scan would describe it (with small text files' content), for comparing with another machine or a kept copy.
- * Read-only; the client's never-read list applies, and it has nothing to do with the client's integrity scans. Stops at
- * maximumEntries (truncated="true").
- * <pre>&lt;client:snapshot maximumEntries="60000"&gt;&lt;policy .../&gt;&lt;/client:snapshot&gt;</pre>
+ * integrity scan would describe it, for comparing with another machine or a kept copy. Read-only; the client's
+ * never-read list applies, and it has nothing to do with the client's integrity scans. It runs in the background on
+ * the client (ClientSnapshots), so however big it is no request waits on it:
+ * <pre>
+ * &lt;client:snapshot id="compare-..." action="start"&gt;&lt;policy .../&gt;&lt;/client:snapshot&gt;
+ * &lt;client:snapshot id="..." action="status"/&gt;     status (running, done, failed, cancelled, unknown), entries, path, elapsed; size and sha256 once done
+ * &lt;client:snapshot id="..." action="fetch" offset="0" length="524288"/&gt;   a piece of it, base64
+ * &lt;client:snapshot id="..." action="cancel"/&gt;     stops it and throws it away
+ * &lt;client:snapshot id="..." action="discard"/&gt;    the server has it: thrown away
+ * </pre>
+ * (A client from before these answers start by taking the whole snapshot and returning it, with no status.)
  */
 @ControlElementProvider(name="snapshot")
 public class SnapshotElement extends AbstractClientSideControl implements ClientSideControl
 {
     public static final String CONTENT = "content";
+    /** the most fetched at once (bytes) */
+    public static final int MAXIMUM_CHUNK = 4 * 1024 * 1024;
 
     public enum Attributes
     {
-        maximumEntries, entries, truncated, error
+        id, action, offset, length, status, entries, path, elapsed, size, sha256, error, maximumEntries, truncated
+    }
+
+    public enum Action
+    {
+        start, status, fetch, cancel, discard
     }
 
     private static final String[] supportedNamespaces = {CapoApplication.CLIENT_NAMESPACE_URI};
@@ -45,7 +56,7 @@ public class SnapshotElement extends AbstractClientSideControl implements Client
     @Override
     public Attributes[] getRequiredAttributes()
     {
-        return new Attributes[]{Attributes.maximumEntries};
+        return new Attributes[]{Attributes.id, Attributes.action};
     }
 
     @Override
@@ -71,24 +82,48 @@ public class SnapshotElement extends AbstractClientSideControl implements Client
         Element content = snapshotElement.getOwnerDocument().createElement(CONTENT);
         try
         {
-            if (policyElement == null)
+            ClientSnapshots snapshots = ((CapoClient) CapoApplication.getApplication()).getSnapshots();
+            String id = getAttributeValue(Attributes.id);
+            switch (Action.valueOf(getAttributeValue(Attributes.action)))
             {
-                throw new IllegalArgumentException("a snapshot needs the policy to take it with");
+                case start:
+                    if (policyElement == null)
+                    {
+                        throw new IllegalArgumentException("a snapshot needs the policy to take it with");
+                    }
+                    snapshots.start(id, new IntegrityPolicy(policyElement));
+                    break;
+                case fetch:
+                    int length = (int) Math.min(Long.parseLong(getAttributeValue(Attributes.length)), MAXIMUM_CHUNK);
+                    content.setTextContent(Base64.getEncoder().encodeToString(snapshots.read(id, Long.parseLong(getAttributeValue(Attributes.offset)), length)));
+                    break;
+                case cancel:
+                    snapshots.cancel(id);
+                    break;
+                case discard:
+                    snapshots.discard(id);
+                    break;
+                case status:
+                    break;
             }
-            ClientPolicy clientPolicy = ((CapoClient) CapoApplication.getApplication()).getPolicy();
-            long maximumEntries = Long.parseLong(getAttributeValue(Attributes.maximumEntries));
-            IntegrityScanner scanner = new IntegrityScanner(new IntegrityPolicy(policyElement), path -> clientPolicy.canRead(path.toFile()), null);
-            //capo's own working files aren't part of the machine
-            File integrityDirectory = clientPolicy.getIntegrityDirectory().getCanonicalFile();
-            scanner.skip(integrityDirectory.toPath());
-            scanner.skip(new File(integrityDirectory.getParentFile(), WriteElement.BACKUPS).toPath());
-            ScanArchive snapshot = scanner.scan((entries, path) -> {}, () -> scanner.getEntries() >= maximumEntries);
-            snapshotElement.setAttribute(Attributes.entries.toString(), snapshot.entries.size() + "");
-            if ("true".equals(snapshot.info.getProperty("cancelled")))
+            ClientSnapshots.Snapshot snapshot = snapshots.get(id);
+            ClientSnapshots.Status status = snapshot == null ? ClientSnapshots.Status.unknown : snapshot.getStatus();
+            snapshotElement.setAttribute(Attributes.status.toString(), status.toString());
+            if (snapshot != null)
             {
-                snapshotElement.setAttribute(Attributes.truncated.toString(), "true");
+                snapshotElement.setAttribute(Attributes.entries.toString(), snapshot.getEntries() + "");
+                snapshotElement.setAttribute(Attributes.path.toString(), snapshot.getCurrentPath());
+                snapshotElement.setAttribute(Attributes.elapsed.toString(), snapshot.getElapsed() + "");
+                if (status == ClientSnapshots.Status.done)
+                {
+                    snapshotElement.setAttribute(Attributes.size.toString(), snapshot.getSize() + "");
+                    snapshotElement.setAttribute(Attributes.sha256.toString(), snapshot.getSha256());
+                }
+                if (status == ClientSnapshots.Status.failed)
+                {
+                    snapshotElement.setAttribute(Attributes.error.toString(), snapshot.getError());
+                }
             }
-            content.setTextContent(Base64.getEncoder().encodeToString(snapshot.toBytes()));
         }
         catch (Exception exception)
         {
@@ -98,6 +133,7 @@ public class SnapshotElement extends AbstractClientSideControl implements Client
         {
             snapshotElement.removeChild(policyElement);
         }
+        //always one child element: the server treats an answer with none as no answer at all
         snapshotElement.appendChild(content);
         return (Element) snapshotElement.cloneNode(true);
     }

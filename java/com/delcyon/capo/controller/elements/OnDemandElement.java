@@ -215,14 +215,27 @@ public class OnDemandElement extends AbstractControl
     }
 
     /**
-     * A snapshot of one path on the client, now (client:snapshot), taken with the policy given - a file, or a directory
-     * and everything under it. Returns the snapshot's zip; truncated says whether it stopped at maximumEntries.
+     * A snapshot of one path on the client, now (client:snapshot), taken in the background there: action start (with
+     * the policy to take it with), status, fetch (length bytes from offset, base64 in content), cancel or discard.
+     * Returns the client's answer. A client from before this takes the whole snapshot on start and answers it with no
+     * status - its content is the snapshot.
      */
-    public byte[] snapshot(Element policy, long maximumEntries, boolean[] truncated) throws Exception
+    public Element snapshot(String id, String action, Element policy, long offset, int length) throws Exception
     {
         Element snapshotElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:snapshot");
-        snapshotElement.setAttribute("maximumEntries", maximumEntries + "");
-        snapshotElement.appendChild(snapshotElement.getOwnerDocument().importNode(policy, true));
+        snapshotElement.setAttribute("id", id);
+        snapshotElement.setAttribute("action", action);
+        //for a client from before: no limit
+        snapshotElement.setAttribute("maximumEntries", Long.MAX_VALUE + "");
+        if (action.equals("fetch"))
+        {
+            snapshotElement.setAttribute("offset", offset + "");
+            snapshotElement.setAttribute("length", length + "");
+        }
+        if (policy != null)
+        {
+            snapshotElement.appendChild(snapshotElement.getOwnerDocument().importNode(policy, true));
+        }
         Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(snapshotElement);
         if (answer != null && "snapshot".equals(answer.getLocalName()) == false)
         {
@@ -230,18 +243,13 @@ public class OnDemandElement extends AbstractControl
         }
         if (answer == null)
         {
-            throw new Exception("The client didn't answer the snapshot");
+            throw new Exception("The client didn't answer the snapshot " + action);
         }
         if (answer.hasAttribute("refused"))
         {
             throw new SecurityException(answer.getAttribute("refused"));
         }
-        if (answer.hasAttribute("error"))
-        {
-            throw new IllegalArgumentException(answer.getAttribute("error"));
-        }
-        truncated[0] = "true".equals(answer.getAttribute("truncated"));
-        return Base64.getDecoder().decode(answer.getElementsByTagName("content").item(0).getTextContent().trim());
+        return answer;
     }
 
     /** the client's installed packages (client:packages action="list"): manager, count and the list's lines */

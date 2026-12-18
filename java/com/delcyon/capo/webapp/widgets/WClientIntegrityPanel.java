@@ -38,6 +38,7 @@ public class WClientIntegrityPanel extends WContainerWidget
     private final WPushButton startTracking = new WPushButton("Start tracking");
     private final WPushButton scanNow = new WPushButton("Scan now");
     private final WPushButton stopTracking = new WPushButton("Stop tracking");
+    private final WPushButton cancelScan = new WPushButton("Cancel the scan");
     private final WText changesHeading = new WText("", TextFormat.Plain);
     private final WTable changesTable = new WTable();
     private final WContainerWidget changeDetail = new WContainerWidget();
@@ -92,6 +93,10 @@ public class WClientIntegrityPanel extends WContainerWidget
         buttons.addWidget(startTracking);
         buttons.addWidget(scanNow);
         buttons.addWidget(stopTracking);
+        cancelScan.setMargin(5, Side.Left);
+        cancelScan.setHidden(true);
+        cancelScan.clicked().addListener(this, () -> act("cancel"));
+        buttons.addWidget(cancelScan);
         addWidget(buttons);
         //two views of the same place: what waits, and what's been approved
         WContainerWidget views = new WContainerWidget();
@@ -176,6 +181,9 @@ public class WClientIntegrityPanel extends WContainerWidget
                     service().scanNow(clientID);
                     message.setText("Scanning " + clientID + ".");
                     break;
+                case "cancel":
+                    message.setText(service().cancelScan(clientID) ? "Cancelling the scan of " + clientID + "; nothing of it is kept." : "No scan of " + clientID + " is running.");
+                    break;
                 case "stop":
                     service().stopTracking(clientID);
                     message.setText(clientID + " isn't scanned on a schedule any more; its baseline and changes stay.");
@@ -223,6 +231,8 @@ public class WClientIntegrityPanel extends WContainerWidget
             startTracking.setDisabled(running);
             scanNow.setDisabled(running);
             stopTracking.setHidden(tracked == false);
+            cancelScan.setHidden(running == false);
+            cancelScan.setDisabled(running && progress.cancelRequested);
             if (running)
             {
                 if (timer.isActive() == false)

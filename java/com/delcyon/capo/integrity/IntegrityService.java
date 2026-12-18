@@ -65,6 +65,8 @@ public class IntegrityService implements RepositoryDocuments
         public volatile String message = "";
         public volatile boolean running = true;
         public volatile boolean failed = false;
+        /** someone's asked for it to stop */
+        public volatile boolean cancelRequested = false;
         public volatile long finished;
         //while scanning, from the client
         public volatile long entries;
@@ -245,6 +247,19 @@ public class IntegrityService implements RepositoryDocuments
         return trackingDocument(clientID).getDocumentElement();
     }
 
+    /** stops the client's running scan (it keeps nothing of it); false if none is running */
+    public boolean cancelScan(String clientID)
+    {
+        Progress current = progress.get(clientID);
+        if (current == null || current.running == false)
+        {
+            return false;
+        }
+        current.cancelRequested = true;
+        current.message = "cancelling";
+        return true;
+    }
+
     /** the client's current or last scan, or null if there's been none since the server started */
     public Progress getProgress(String clientID)
     {
@@ -307,6 +322,11 @@ public class IntegrityService implements RepositoryDocuments
                     throw new TimeoutException("the scan took longer than " + MAXIMUM_SCAN_MILLIS / 3600000 + " hours");
                 }
                 Thread.sleep(POLL_MILLIS);
+                if (progress.cancelRequested)
+                {
+                    onDemandService.ask(clientID, session -> session.scan(progress.scanID, "cancel", null, 0, 0), ASK_TIMEOUT);
+                    throw new java.util.concurrent.CancellationException("cancelled");
+                }
                 try
                 {
                     answer = onDemandService.ask(clientID, session -> session.scan(progress.scanID, "status", null, 0, 0), ASK_TIMEOUT);
@@ -341,6 +361,10 @@ public class IntegrityService implements RepositoryDocuments
             ByteArrayOutputStream bytes = new ByteArrayOutputStream((int) Math.min(size, Integer.MAX_VALUE - 8));
             while (bytes.size() < size)
             {
+                if (progress.cancelRequested)
+                {
+                    throw new java.util.concurrent.CancellationException("cancelled");
+                }
                 long offset = bytes.size();
                 Element chunk = onDemandService.ask(clientID, session -> session.scan(progress.scanID, "fetch", null, offset, CHUNK), ASK_TIMEOUT);
                 check(chunk);
@@ -372,6 +396,24 @@ public class IntegrityService implements RepositoryDocuments
             progress.stage = "done";
             progress.message = result;
             CapoApplication.logger.log(Level.INFO, "Integrity scan " + progress.scanID + " of " + clientID + ": " + result);
+        }
+        catch (java.util.concurrent.CancellationException cancelled)
+        {
+            progress.failed = true;
+            progress.stage = "cancelled";
+            progress.message = "nothing of it was kept";
+            CapoApplication.logger.log(Level.INFO, "Integrity scan " + progress.scanID + " of " + clientID + " cancelled");
+            try
+            {
+                synchronized (repositoryLock)
+                {
+                    recordScan(clientID, progress.scanID, "cancelled");
+                }
+            }
+            catch (Exception recordException)
+            {
+                CapoApplication.logger.log(Level.WARNING, "Couldn't record the cancelled scan of " + clientID, recordException);
+            }
         }
         catch (Exception exception)
         {

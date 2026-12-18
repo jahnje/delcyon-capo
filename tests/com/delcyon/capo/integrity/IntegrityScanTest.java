@@ -84,6 +84,25 @@ public class IntegrityScanTest
     }
 
     @Test
+    public void skipsTheKernelsOwnFilesystems() throws Exception
+    {
+        java.io.File etc = new java.io.File(root.toFile(), "etc");
+        new java.io.File(etc, "proc").mkdirs();
+        new java.io.File(etc, "with space").mkdirs();
+        java.nio.file.Files.writeString(new java.io.File(etc, "proc/kmsg").toPath(), "never ends");
+        java.nio.file.Files.writeString(new java.io.File(etc, "with space/trace").toPath(), "never ends");
+        java.io.File mounts = java.io.File.createTempFile("mounts", "");
+        java.nio.file.Files.writeString(mounts.toPath(), "/dev/sda1 / xfs rw 0 0\nproc " + etc + "/proc proc rw 0 0\nnone " + etc + "/with\\040space tracefs rw 0 0\n/dev/sda2 " + etc + " xfs rw 0 0\n");
+        IntegrityScanner scanner = new IntegrityScanner(policy(), path -> true, null);
+        scanner.skipVirtualFilesystems(mounts.toPath());
+        ScanArchive scan = scanner.scan((entries, path) -> {}, () -> false);
+        Assert.assertTrue(scan.entries.containsKey(etc.getPath()));
+        Assert.assertFalse(scan.entries.containsKey(etc + "/proc/kmsg"));
+        Assert.assertFalse(scan.entries.containsKey(etc + "/with space/trace"));
+        mounts.delete();
+    }
+
+    @Test
     public void aScanRecordsWhatThePolicyWatches() throws Exception
     {
         ScanArchive scan = scan(null);

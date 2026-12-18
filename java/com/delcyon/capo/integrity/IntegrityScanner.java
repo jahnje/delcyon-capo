@@ -68,6 +68,42 @@ public class IntegrityScanner
         this.policy = policy;
         this.readable = readable;
         this.previous = previous;
+        skipVirtualFilesystems(Path.of("/proc/self/mounts"));
+    }
+
+    /** the kernel's own filesystems: not files at all, and reading some of them never ends */
+    private static final java.util.Set<String> VIRTUAL_FILESYSTEMS = java.util.Set.of("proc", "sysfs", "devtmpfs", "devpts", "cgroup", "cgroup2", "tracefs", "debugfs", "securityfs", "pstore", "bpf", "configfs",
+            "fusectl", "mqueue", "hugetlbfs", "autofs", "binfmt_misc", "efivarfs", "selinuxfs", "rpc_pipefs", "nsfs", "fuse.gvfsd-fuse", "fuse.portal");
+
+    /** never scans the mounts of the kernel's own filesystems (/proc, /sys, /dev...) listed in mounts, a /proc/self/mounts */
+    void skipVirtualFilesystems(Path mounts)
+    {
+        try
+        {
+            for (String line : java.nio.file.Files.readAllLines(mounts))
+            {
+                String[] fields = line.split(" ");
+                if (fields.length > 2 && VIRTUAL_FILESYSTEMS.contains(fields[2]))
+                {
+                    //spaces and the like are written as octal escapes
+                    java.util.regex.Matcher escape = java.util.regex.Pattern.compile("\\\\([0-7]{3})").matcher(fields[1]);
+                    StringBuilder mountPoint = new StringBuilder();
+                    while (escape.find())
+                    {
+                        escape.appendReplacement(mountPoint, java.util.regex.Matcher.quoteReplacement(String.valueOf((char) Integer.parseInt(escape.group(1), 8))));
+                    }
+                    escape.appendTail(mountPoint);
+                    if (mountPoint.toString().equals("/") == false)
+                    {
+                        skip(Path.of(mountPoint.toString()));
+                    }
+                }
+            }
+        }
+        catch (java.io.IOException | RuntimeException noMounts)
+        {
+            //not Linux, or no /proc: nothing to skip
+        }
     }
 
     /** paths recorded so far */

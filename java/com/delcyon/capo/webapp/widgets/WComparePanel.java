@@ -64,6 +64,12 @@ public class WComparePanel extends WContainerWidget
     private Result result;
     private List<Difference> shown = new ArrayList<Difference>();
     private String selected;
+    private final BusyButtons busy = new BusyButtons(this::notice);
+    private final WPushButton compareButton = new WPushButton("Compare");
+    private final WPushButton cancelButton = new WPushButton("Cancel");
+    /** how the running comparison's going, one line a side */
+    private final WText progressText = new WText("", TextFormat.Plain);
+    private com.delcyon.capo.compare.CompareService.Progress running;
 
     /** one side: client, source, path */
     private class SideChooser extends WContainerWidget
@@ -135,14 +141,21 @@ public class WComparePanel extends WContainerWidget
         sides.addWidget(rightChooser);
         WContainerWidget buttons = new WContainerWidget();
         buttons.setMargin(4, Side.Top);
-        WPushButton compare = new WPushButton("Compare");
+        WPushButton compare = compareButton;
         compare.addStyleClass("btn-primary");
         compare.clicked().addListener(this, this::runComparison);
+        cancelButton.setMargin(6, Side.Left);
+        cancelButton.setHidden(true);
+        cancelButton.clicked().addListener(this, this::cancelComparison);
         WPushButton swap = new WPushButton("\u21c4 Swap sides");
         swap.setMargin(6, Side.Left);
         swap.clicked().addListener(this, this::swap);
         buttons.addWidget(compare);
+        buttons.addWidget(cancelButton);
         buttons.addWidget(swap);
+        progressText.setInline(false);
+        progressText.setAttributeValue("style", "margin-top: 6px; white-space: pre-wrap; font-family: monospace; font-size: 12px;" + MUTED);
+        buttons.addWidget(progressText);
         sides.addWidget(buttons);
         addWidget(sides);
         message.setInline(false);
@@ -247,34 +260,114 @@ public class WComparePanel extends WContainerWidget
         }
     }
 
+    private void notice(String text)
+    {
+        message.setText(text);
+        message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;");
+    }
+
+    /** compares in the background - both sides at once - showing how each side's going, until it's done or cancelled */
     private void runComparison()
     {
+        if (busy.isBusy())
+        {
+            notice("Still comparing - wait for it, or Cancel it.");
+            return;
+        }
         message.setText("");
+        com.delcyon.capo.compare.CompareService.Side left;
+        com.delcyon.capo.compare.CompareService.Side right;
         try
         {
             if (rightChooser.path.getText().isBlank())
             {
                 rightChooser.path.setText(leftChooser.path.getText());
             }
-            result = server().getCompareService().compare(leftChooser.side(), rightChooser.side());
+            left = leftChooser.side();
+            right = rightChooser.side();
+        }
+        catch (IllegalArgumentException illegalArgumentException)
+        {
+            comparisonFailed(illegalArgumentException);
+            return;
+        }
+        com.delcyon.capo.compare.CompareService compareService = server().getCompareService();
+        com.delcyon.capo.compare.CompareService.Progress progress = new com.delcyon.capo.compare.CompareService.Progress();
+        running = progress;
+        cancelButton.setText("Cancel");
+        cancelButton.setDisabled(false);
+        cancelButton.setHidden(false);
+        showProgress(left, right, progress);
+        busy.run(compareButton, "Comparing", () -> compareService.compare(left, right, progress), (Result compared) -> {
+            comparisonOver();
+            result = compared;
             selected = null;
             filterPath.setText("");
             showResult();
-        }
-        catch (Exception exception)
+        }, this::comparisonFailed, () -> showProgress(left, right, progress));
+    }
+
+    private void cancelComparison()
+    {
+        if (running != null)
         {
-            if (exception instanceof IllegalArgumentException == false && exception instanceof IllegalStateException == false && exception instanceof java.util.concurrent.TimeoutException == false)
-            {
-                CapoApplication.logger.log(Level.WARNING, "Couldn't compare", exception);
-            }
-            message.setText("Couldn't compare: " + exception.getMessage());
-            message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;" + PROBLEM);
-            result = null;
-            heading.setText("");
-            filters.setHidden(true);
-            listColumn.setHidden(true);
-            detail.clear();
+            running.cancel();
+            cancelButton.setText("Cancelling...");
+            cancelButton.setDisabled(true);
         }
+    }
+
+    private void comparisonOver()
+    {
+        running = null;
+        cancelButton.setHidden(true);
+        progressText.setText("");
+    }
+
+    /** "capo.client.3 / (now): reading - 41,200 paths, at /usr/lib64/..." for each side */
+    private void showProgress(com.delcyon.capo.compare.CompareService.Side left, com.delcyon.capo.compare.CompareService.Side right, com.delcyon.capo.compare.CompareService.Progress progress)
+    {
+        progressText.setText(sideProgress(left, progress.left) + "\n" + sideProgress(right, progress.right));
+    }
+
+    private String sideProgress(com.delcyon.capo.compare.CompareService.Side side, com.delcyon.capo.compare.CompareService.SideProgress progress)
+    {
+        String stage = progress.stage.isEmpty() ? "starting" : progress.stage;
+        String text = side + ": " + stage;
+        if (stage.equals("reading"))
+        {
+            text += " - " + String.format("%,d", progress.entries) + " paths" + (progress.path.isEmpty() ? "" : ", at " + progress.path);
+        }
+        else if (stage.equals("fetching"))
+        {
+            text += String.format(" %,d paths - %.1f of %.1f MB", progress.entries, progress.fetched / 1048576.0, progress.size / 1048576.0);
+        }
+        else if (stage.equals("done") || stage.equals("comparing"))
+        {
+            text += progress.entries > 0 ? String.format(" - %,d paths", progress.entries) : "";
+        }
+        return text;
+    }
+
+    private void comparisonFailed(Exception exception)
+    {
+        comparisonOver();
+        if (exception instanceof java.util.concurrent.CancellationException)
+        {
+            notice("Cancelled; nothing was compared.");
+            return;
+        }
+        if (exception instanceof IllegalArgumentException == false && exception instanceof IllegalStateException == false && exception instanceof java.util.concurrent.TimeoutException == false)
+        {
+            CapoApplication.logger.log(Level.WARNING, "Couldn't compare", exception);
+        }
+        message.setText("Couldn't compare: " + exception.getMessage());
+        message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;" + PROBLEM);
+        result = null;
+        heading.setText("");
+        filters.setHidden(true);
+        listColumn.setHidden(true);
+        detail.clear();
     }
 
     // ===================================== the result =====================================
@@ -314,8 +407,7 @@ public class WComparePanel extends WContainerWidget
                 different++;
             }
         }
-        heading.setText(result.left + "  \u21c4  " + result.right + ": " + String.format("%,d the same, %,d only left, %,d only right, %,d different", result.same, onlyLeft, onlyRight, different)
-                + (result.truncated ? " - a side had more than " + String.format("%,d", CompareService.MAXIMUM_ENTRIES) + " paths, so it's only part; narrow the path" : ""));
+        heading.setText(result.left + "  \u21c4  " + result.right + ": " + String.format("%,d the same, %,d only left, %,d only right, %,d different", result.same, onlyLeft, onlyRight, different));
         filters.setHidden(result.differences.isEmpty());
         listColumn.setHidden(result.differences.isEmpty());
         String prefix = filterPath.getText().trim();

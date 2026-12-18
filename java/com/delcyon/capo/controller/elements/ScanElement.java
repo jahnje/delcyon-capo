@@ -22,6 +22,7 @@ import com.delcyon.capo.integrity.IntegrityPolicy;
  * &lt;client:scan id="..." action="status"/&gt;     status, entries, path, elapsed; size and sha256 once done
  * &lt;client:scan id="..." action="fetch" offset="0" length="2097152"/&gt;   a piece of the finished scan, base64
  * &lt;client:scan id="..." action="keep"/&gt;       the server has it: the client keeps only that one
+ * &lt;client:scan id="..." action="cancel"/&gt;     stops it; nothing of it is kept (status cancelled)
  * </pre>
  */
 @ControlElementProvider(name="scan")
@@ -38,7 +39,7 @@ public class ScanElement extends AbstractClientSideControl implements ClientSide
 
     public enum Action
     {
-        start, status, fetch, keep
+        start, status, fetch, keep, cancel
     }
 
     private static final String[] supportedNamespaces = {CapoApplication.CLIENT_NAMESPACE_URI};
@@ -81,6 +82,9 @@ public class ScanElement extends AbstractClientSideControl implements ClientSide
                     break;
                 case keep:
                     integrity.keepOnly(id);
+                    break;
+                case cancel:
+                    integrity.cancel(id);
                     break;
                 case status:
                     break;

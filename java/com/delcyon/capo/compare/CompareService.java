@@ -2,7 +2,14 @@ package com.delcyon.capo.compare;
 
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.logging.Level;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -29,8 +36,10 @@ public class CompareService implements RepositoryDocuments
 {
     /** what's compared between two sides */
     public static final Set<String> COMPARED = new LinkedHashSet<String>(List.of("type", "mode", "owner", "group", "size", "target", "sha256"));
-    /** the most paths a live snapshot takes */
-    public static final long MAXIMUM_ENTRIES = 60000;
+    /** how much of a snapshot is fetched at once: small, so a watched Compare's progress moves about once a second */
+    private static final int CHUNK = 512 * 1024;
+    /** the longest wait between asking a client how its snapshot's going */
+    private static final long POLL_MILLIS = 1000;
     /** the largest text file whose content a snapshot keeps (bytes) */
     private static final long CONTENT_LIMIT = 256 * 1024;
     private static final long TIMEOUT = 120000;
@@ -71,6 +80,41 @@ public class CompareService implements RepositoryDocuments
         {
             return clientID + " " + path + " (" + source.label + ")";
         }
+
+        /** relative (as a Difference has it) under this side's path */
+        public String absolute(String relative)
+        {
+            return path.equals("/") ? relative : path + relative;
+        }
+    }
+
+    /** how a comparison's going, read by whoever's watching; cancel() stops it */
+    public static class Progress
+    {
+        public final SideProgress left = new SideProgress();
+        public final SideProgress right = new SideProgress();
+        private volatile boolean cancelled;
+
+        public void cancel()
+        {
+            cancelled = true;
+        }
+
+        public boolean isCancelled()
+        {
+            return cancelled;
+        }
+    }
+
+    /** how one side's loading is going */
+    public static class SideProgress
+    {
+        /** what it's doing ("" until it starts, "done" once loaded) */
+        public volatile String stage = "";
+        public volatile long entries;
+        public volatile String path = "";
+        public volatile long size;
+        public volatile long fetched;
     }
 
     /** one path that differs */
@@ -108,15 +152,17 @@ public class CompareService implements RepositoryDocuments
         public final List<Difference> differences = new ArrayList<Difference>();
         /** paths on both sides that are the same */
         public int same;
-        /** a side's snapshot stopped at MAXIMUM_ENTRIES */
-        public boolean truncated;
+        private final CompareService compareService;
+        /** text read from a live side when it's first wanted (a directory's snapshot carries none) */
+        private final Map<String, byte[]> fetchedContent = new HashMap<String, byte[]>();
 
-        Result(Side left, Side right, ScanArchive leftArchive, ScanArchive rightArchive)
+        Result(Side left, Side right, ScanArchive leftArchive, ScanArchive rightArchive, CompareService compareService)
         {
             this.left = left;
             this.right = right;
             this.leftArchive = leftArchive;
             this.rightArchive = rightArchive;
+            this.compareService = compareService;
         }
 
         /** whether the sides are single files (not directories) */
@@ -129,22 +175,57 @@ public class CompareService implements RepositoryDocuments
 
         public ScanEntry leftEntry(String relative)
         {
-            return leftArchive.entries.get(left.path + relative);
+            return leftArchive.entries.get(left.absolute(relative));
         }
 
         public ScanEntry rightEntry(String relative)
         {
-            return rightArchive.entries.get(right.path + relative);
+            return rightArchive.entries.get(right.absolute(relative));
         }
 
+        /** the left side's text of relative: kept with it, or read from a live client now (null if it isn't text) */
         public byte[] leftContent(String relative)
         {
-            return leftArchive.content.get(left.path + relative);
+            return content(left, leftArchive, relative);
         }
 
         public byte[] rightContent(String relative)
         {
-            return rightArchive.content.get(right.path + relative);
+            return content(right, rightArchive, relative);
+        }
+
+        private byte[] content(Side side, ScanArchive archive, String relative)
+        {
+            String path = side.absolute(relative);
+            byte[] kept = archive.content.get(path);
+            ScanEntry entry = archive.entries.get(path);
+            if (kept != null || side.source != Source.live || entry == null || "file".equals(entry.type) == false || entry.size > CONTENT_LIMIT)
+            {
+                return kept;
+            }
+            String key = side.clientID + ":" + path;
+            synchronized (fetchedContent)
+            {
+                if (fetchedContent.containsKey(key))
+                {
+                    return fetchedContent.get(key);
+                }
+            }
+            byte[] content = null;
+            try
+            {
+                content = compareService.live(side.clientID, path).content.get(path);
+            }
+            catch (Exception exception)
+            {
+                CapoApplication.logger.log(Level.WARNING, "Couldn't read " + path + " from " + side.clientID, exception);
+                return null;
+            }
+            synchronized (fetchedContent)
+            {
+                fetchedContent.put(key, content);
+            }
+            return content;
         }
     }
 
@@ -160,10 +241,62 @@ public class CompareService implements RepositoryDocuments
     /** compares two sides */
     public Result compare(Side left, Side right) throws Exception
     {
-        boolean[] leftTruncated = new boolean[1];
-        boolean[] rightTruncated = new boolean[1];
-        Result result = new Result(left, right, load(left, leftTruncated), load(right, rightTruncated));
-        result.truncated = leftTruncated[0] || rightTruncated[0];
+        return compare(left, right, new Progress());
+    }
+
+    /**
+     * compares two sides, loading both at once; progress says how it's going and can cancel it (a
+     * CancellationException, the clients' snapshots stopped and thrown away)
+     */
+    public Result compare(Side left, Side right, Progress progress) throws Exception
+    {
+        CompletableFuture<ScanArchive> leftLoad = CompletableFuture.supplyAsync(() -> {
+            try
+            {
+                return load(left, false, progress.left, progress);
+            }
+            catch (Exception exception)
+            {
+                throw new java.util.concurrent.CompletionException(exception);
+            }
+        });
+        //one side failed: the other needn't go on
+        leftLoad.whenComplete((archive, failure) -> {
+            if (failure != null)
+            {
+                progress.cancel();
+            }
+        });
+        ScanArchive rightArchive;
+        ScanArchive leftArchive;
+        try
+        {
+            rightArchive = load(right, false, progress.right, progress);
+            leftArchive = leftLoad.get();
+        }
+        catch (Exception exception)
+        {
+            progress.cancel();
+            Throwable cause = exception instanceof ExecutionException ? exception.getCause() : exception;
+            //the right side stopped because the left failed: the left's is the reason
+            if (cause instanceof CancellationException && leftLoad.isCompletedExceptionally())
+            {
+                try
+                {
+                    leftLoad.get();
+                }
+                catch (ExecutionException leftFailure)
+                {
+                    cause = leftFailure.getCause();
+                }
+            }
+            while (cause instanceof java.util.concurrent.CompletionException && cause.getCause() != null)
+            {
+                cause = cause.getCause();
+            }
+            throw cause instanceof Exception ? (Exception) cause : exception;
+        }
+        Result result = new Result(left, right, leftArchive, rightArchive, this);
         TreeSet<String> relatives = new TreeSet<String>();
         for (String path : result.leftArchive.entries.keySet())
         {
@@ -234,11 +367,17 @@ public class CompareService implements RepositoryDocuments
 
     // ===================================== the sides =====================================
 
-    private ScanArchive load(Side side, boolean[] truncated) throws Exception
+    private ScanArchive load(Side side, boolean keepText, SideProgress sideProgress, Progress progress) throws Exception
     {
         try
         {
-            return loadSide(side, truncated);
+            ScanArchive archive = loadSide(side, keepText, sideProgress, progress);
+            sideProgress.stage = "done";
+            return archive;
+        }
+        catch (CancellationException cancelled)
+        {
+            throw cancelled;
         }
         catch (SecurityException refused)
         {
@@ -251,29 +390,36 @@ public class CompareService implements RepositoryDocuments
         }
     }
 
-    private ScanArchive loadSide(Side side, boolean[] truncated) throws Exception
+    private ScanArchive loadSide(Side side, boolean keepText, SideProgress sideProgress, Progress progress) throws Exception
     {
         switch (side.source)
         {
             case live:
-                return snapshot(side, truncated);
+                return snapshot(side, keepText, sideProgress, progress);
             case scan:
+                sideProgress.stage = "reading its last scan";
                 return integrityService.getArchive(side.clientID, false);
             case baseline:
+                sideProgress.stage = "reading its baseline";
                 return integrityService.getArchive(side.clientID, true);
             default:
+                sideProgress.stage = "reading the repository copy";
                 return repository(side);
         }
     }
 
-    /** one path on a client as it is now: its entry, and its text up to 256KB, as a snapshot records them */
+    /** one path on a client as it is now - only it, not what's under a directory - and its text up to 256KB */
     public ScanArchive live(String clientID, String path) throws Exception
     {
-        return load(new Side(clientID, Source.live, path), new boolean[1]);
+        return load(new Side(clientID, Source.live, path), true, new SideProgress(), new Progress());
     }
 
-    /** the path on the client, now: a snapshot with a one-off rule that compares everything and keeps text */
-    private ScanArchive snapshot(Side side, boolean[] truncated) throws Exception
+    /**
+     * the path on the client, now: a snapshot with a one-off rule that compares everything (with text, and only the
+     * path itself, when keepText). It runs in the background on the client; this asks how it's going about once a
+     * second and then fetches it in pieces, checking for a cancel in between.
+     */
+    private ScanArchive snapshot(Side side, boolean keepText, SideProgress sideProgress, Progress progress) throws Exception
     {
         Document document = CapoApplication.getDocumentBuilder().newDocument();
         Element policy = document.createElement("policy");
@@ -285,12 +431,115 @@ public class CompareService implements RepositoryDocuments
         Element rule = document.createElement("rule");
         rule.setAttribute("start", side.path);
         rule.setAttribute("criteria", "All");
-        rule.setAttribute("archive", "text");
-        rule.setAttribute("archiveLimit", CONTENT_LIMIT + "");
+        if (keepText)
+        {
+            rule.setAttribute("archive", "text");
+            rule.setAttribute("archiveLimit", CONTENT_LIMIT + "");
+            rule.setAttribute("recurse", "0");
+        }
+        else
+        {
+            //a directory's files' text is read when it's looked at, not with the snapshot
+            rule.setAttribute("archive", "none");
+        }
         policy.appendChild(rule);
         document.appendChild(policy);
-        byte[] zip = onDemandService.ask(side.clientID, session -> session.snapshot(policy, MAXIMUM_ENTRIES, truncated), TIMEOUT);
-        return new ScanArchive(zip);
+        String id = "compare-" + System.currentTimeMillis() + "-" + Long.toHexString(Double.doubleToLongBits(Math.random()));
+        String clientID = side.clientID;
+        sideProgress.stage = "asking " + clientID;
+        Element answer = onDemandService.ask(clientID, session -> session.snapshot(id, "start", policy, 0, 0), TIMEOUT);
+        boolean finished = false;
+        try
+        {
+            if (answer.hasAttribute("status") == false)
+            {
+                //a client from before: the whole snapshot, in one answer
+                if (answer.getAttribute("error").isEmpty() == false)
+                {
+                    throw new IllegalArgumentException(answer.getAttribute("error"));
+                }
+                finished = true;
+                return new ScanArchive(Base64.getDecoder().decode(answer.getElementsByTagName("content").item(0).getTextContent().trim()));
+            }
+            //wait for it: soon at first (one file's done at once), then about once a second
+            long wait = 100;
+            while ("running".equals(answer.getAttribute("status")))
+            {
+                sideProgress.stage = "reading";
+                sideProgress.entries = number(answer, "entries");
+                sideProgress.path = answer.getAttribute("path");
+                checkCancelled(progress);
+                Thread.sleep(wait);
+                wait = Math.min(wait * 2, POLL_MILLIS);
+                checkCancelled(progress);
+                answer = onDemandService.ask(clientID, session -> session.snapshot(id, "status", null, 0, 0), TIMEOUT);
+            }
+            if ("done".equals(answer.getAttribute("status")) == false)
+            {
+                throw new IllegalStateException("the snapshot " + answer.getAttribute("status") + (answer.getAttribute("error").isEmpty() ? "" : ": " + answer.getAttribute("error")));
+            }
+            //fetch it
+            long size = number(answer, "size");
+            String sha256 = answer.getAttribute("sha256");
+            sideProgress.entries = number(answer, "entries");
+            sideProgress.path = "";
+            sideProgress.size = size;
+            sideProgress.stage = "fetching";
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream((int) Math.min(size, Integer.MAX_VALUE - 8));
+            while (bytes.size() < size)
+            {
+                checkCancelled(progress);
+                long offset = bytes.size();
+                Element chunk = onDemandService.ask(clientID, session -> session.snapshot(id, "fetch", null, offset, CHUNK), TIMEOUT);
+                if (chunk.getAttribute("error").isEmpty() == false)
+                {
+                    throw new IllegalStateException(chunk.getAttribute("error"));
+                }
+                byte[] piece = Base64.getDecoder().decode(chunk.getElementsByTagName("content").item(0).getTextContent().trim());
+                if (piece.length == 0)
+                {
+                    throw new IllegalStateException("the snapshot ended at " + offset + " of " + size + " bytes");
+                }
+                bytes.write(piece);
+                sideProgress.fetched = bytes.size();
+            }
+            byte[] zip = bytes.toByteArray();
+            if (HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(zip)).equals(sha256) == false)
+            {
+                throw new IllegalStateException("the fetched snapshot doesn't match the client's SHA-256");
+            }
+            sideProgress.stage = "comparing";
+            return new ScanArchive(zip);
+        }
+        finally
+        {
+            if (finished == false)
+            {
+                //fetched, failed or cancelled: the client throws it away (stopping it if it's still running)
+                try
+                {
+                    onDemandService.ask(clientID, session -> session.snapshot(id, progress.isCancelled() ? "cancel" : "discard", null, 0, 0), TIMEOUT);
+                }
+                catch (Exception exception)
+                {
+                    CapoApplication.logger.log(Level.INFO, "Couldn't tell " + clientID + " to throw away snapshot " + id + " (it does so itself within the hour): " + exception);
+                }
+            }
+        }
+    }
+
+    private void checkCancelled(Progress progress)
+    {
+        if (progress.isCancelled())
+        {
+            throw new CancellationException("Cancelled");
+        }
+    }
+
+    private long number(Element answer, String attribute)
+    {
+        String value = answer.getAttribute(attribute);
+        return value.isEmpty() ? 0 : Long.parseLong(value);
     }
 
     /** the copy kept in the repository: clients/&lt;client&gt;/resources/&lt;path&gt; - files' size and content only */

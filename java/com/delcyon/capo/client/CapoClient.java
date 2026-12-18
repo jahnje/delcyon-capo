@@ -151,6 +151,7 @@ public class CapoClient extends CapoApplication
 	private ClientPolicy policy;
 	private ClientReleases releases;
 	private ClientIntegrity integrity;
+	private ClientSnapshots snapshots;
 	private final ClientPackages packages = new ClientPackages();
 	/** warnings and errors here, sent to the server with the next request */
 	private final ClientLog clientLog = new ClientLog();
@@ -222,6 +223,7 @@ public class CapoClient extends CapoApplication
 		policy = new ClientPolicy();
 		releases = new ClientReleases(policy.getReleasesDirectory());
 		integrity = new ClientIntegrity(policy.getIntegrityDirectory(), policy);
+		snapshots = new ClientSnapshots(policy.getIntegrityDirectory(), policy);
 		CapoApplication.logger.log(Level.INFO, "Running release: "+(releases.getRunningRelease().isEmpty() ? "none (not started from a release)" : releases.getRunningRelease()));
 		
 		runStartupScript(getConfiguration().getValue(PREFERENCE.STARTUP_SCRIPT));
@@ -410,6 +412,12 @@ public class CapoClient extends CapoApplication
 		}, "restart");
 		restartThread.setDaemon(false);
 		restartThread.start();
+	}
+
+	/** the live snapshots the server has asked for */
+	public ClientSnapshots getSnapshots()
+	{
+		return snapshots;
 	}
 
 	/** this client's warnings and errors, waiting to go to the server */
