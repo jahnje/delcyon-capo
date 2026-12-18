@@ -6,7 +6,9 @@
         <menu name="Groups"/>
         <menu name="Scripts"/>
     </menu>
-    <menu name="Documentation"/>
+    <menu name="Documentation">
+        <menu name="Installing a client" path="/documentation/install" method="getInstallDocumentation"/>
+    </menu>
     <menu name="Chores"/>
     <menu name="Reports"/>
     <menu name="Admin">

@@ -171,6 +171,7 @@ public class ControllerClientRequestProcessor  extends AbstractClientRequestProc
 		    
 		    loadClientRequestVariables(clientControllerRequest);
 		    logClientLog(documentElement, clientID);
+		    recordOS(clientID);
 		    
 
 		    loadIdentityVariables(clientID);
@@ -269,6 +270,23 @@ public class ControllerClientRequestProcessor  extends AbstractClientRequestProc
 	            level = Level.WARNING;
 	        }
 	        CapoServer.logger.log(level, "CLIENT " + who + " " + logElement.getAttribute("level") + " at " + logElement.getAttribute("time") + " in " + logElement.getAttribute("source") + ": " + logElement.getTextContent());
+	    }
+	}
+
+	/** the client's OS, as it said (client.os.*): its OS tag */
+	private void recordOS(String clientID)
+	{
+	    if (clientID == null || clientID.isEmpty() || requestHashMap.containsKey("client.os.id") == false || CapoApplication.getApplication() instanceof CapoServer == false)
+	    {
+	        return;
+	    }
+	    try
+	    {
+	        ((CapoServer) CapoApplication.getApplication()).getReleaseService().recordOS(clientID, requestHashMap.get("client.os.id"), requestHashMap.getOrDefault("client.os.idLike", ""), requestHashMap.getOrDefault("client.os.versionID", ""));
+	    }
+	    catch (Exception exception)
+	    {
+	        CapoServer.logger.log(Level.WARNING, "Couldn't record " + clientID + "'s OS", exception);
 	    }
 	}
 

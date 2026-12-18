@@ -72,6 +72,11 @@ public class ControllerRequest extends XMLRequest
 			setVariable("client.failedRelease", ((CapoClient)CapoApplication.getApplication()).getReleases().getFailedRelease());
 		}
 		setVariable("client.capoVersion", CapoApplication.getApplication().getVersion());
+		// its OS, from /etc/os-release: the server tags it by this (el9, el10...)
+		java.util.Map<String, String> osRelease = osRelease();
+		setVariable("client.os.id", osRelease.getOrDefault("ID", ""));
+		setVariable("client.os.idLike", osRelease.getOrDefault("ID_LIKE", ""));
+		setVariable("client.os.versionID", osRelease.getOrDefault("VERSION_ID", ""));
 		// its warnings and errors since the last request: the server logs them
 		for (com.delcyon.capo.client.ClientLog.Entry entry : ((CapoClient)CapoApplication.getApplication()).getClientLog().take())
 		{
@@ -125,6 +130,33 @@ public class ControllerRequest extends XMLRequest
 			rootElement.appendChild(variableElement);
 			CapoClient.logger.log(Level.FINEST, "Storing " + variableElement.getAttribute(Attributes.name.toString()) + " ==> " + variableElement.getAttribute(Attributes.value.toString()));
 		}
+	}
+
+	/** /etc/os-release's NAME=value lines (quotes taken off); empty where there's none */
+	private java.util.Map<String, String> osRelease()
+	{
+		java.util.Map<String, String> values = new java.util.HashMap<String, String>();
+		java.io.File file = new java.io.File("/etc/os-release");
+		if (file.isFile() == false)
+		{
+			file = new java.io.File("/usr/lib/os-release");
+		}
+		try
+		{
+			for (String line : java.nio.file.Files.readAllLines(file.toPath()))
+			{
+				int equals = line.indexOf('=');
+				if (equals > 0 && line.startsWith("#") == false)
+				{
+					values.put(line.substring(0, equals).trim(), line.substring(equals + 1).trim().replaceAll("^[\"']|[\"']$", ""));
+				}
+			}
+		}
+		catch (Exception exception)
+		{
+			//no os-release: no OS tag
+		}
+		return values;
 	}
 
 	/** adds a variable the server's script can use as ${name} */

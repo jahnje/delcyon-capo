@@ -112,7 +112,9 @@ public class WClientReleasePanel extends WContainerWidget
             row(1, "Running", update == null ? "(hasn't checked its release yet)" : update.getAttribute("running").isEmpty() ? "(none - not started from a release)" : update.getAttribute("running"));
             row(2, "Capo build", update == null ? "" : update.getAttribute("capoVersion"));
             row(3, "Last update", update == null ? "" : when(update.getAttribute("time")) + " - " + update.getAttribute("result"));
-            tags.setText(String.join(", ", releaseService.getTags(clientID)));
+            List<String> osTags = releaseService.getOSTags(clientID);
+            row(4, "OS tag", osTags.isEmpty() ? "(none yet - it's set from the client's /etc/os-release when it checks in)" : String.join(", ", osTags) + " (from its /etc/os-release; it has it as well as the tags below)");
+            tags.setText(String.join(", ", releaseService.getGivenTags(clientID)));
             List<String> releases = releaseService.listReleases();
             pinned.clear();
             pinned.addItem(NONE);

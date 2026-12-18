@@ -264,13 +264,39 @@ public class ReleaseService implements RepositoryDocuments
         return clients;
     }
 
+    /** a client's tags: the ones it's given, and the one from its OS (el9, el10...) */
     public List<String> getTags(String clientID) throws Exception
+    {
+        List<String> tags = getGivenTags(clientID);
+        for (String tag : getOSTags(clientID))
+        {
+            if (tags.contains(tag) == false)
+            {
+                tags.add(tag);
+            }
+        }
+        return tags;
+    }
+
+    /** the tags someone gave the client (its Release tab) */
+    public List<String> getGivenTags(String clientID) throws Exception
+    {
+        return tagList(clientID, "tags");
+    }
+
+    /** the tags the client has from its OS, as it last said at check-in - kept apart, so editing the given ones leaves them */
+    public List<String> getOSTags(String clientID) throws Exception
+    {
+        return tagList(clientID, "osTags");
+    }
+
+    private List<String> tagList(String clientID, String attribute) throws Exception
     {
         Document settings = readDocument(clientNode(clientID) + "/" + CLIENT_RELEASE);
         List<String> tags = new ArrayList<String>();
         if (settings != null)
         {
-            for (String tag : settings.getDocumentElement().getAttribute("tags").split(","))
+            for (String tag : settings.getDocumentElement().getAttribute(attribute).split(","))
             {
                 if (tag.trim().isEmpty() == false)
                 {
@@ -279,6 +305,46 @@ public class ReleaseService implements RepositoryDocuments
             }
         }
         return tags;
+    }
+
+    /**
+     * The tag for an OS, from /etc/os-release's ID, ID_LIKE and VERSION_ID: el + the major version for Red Hat and its
+     * rebuilds (rhel, centos, rocky, almalinux, ol... - el9, el10), otherwise the ID and the major version (fedora43,
+     * ubuntu24, debian12); "" when there's no ID.
+     */
+    public String osTag(String id, String idLike, String versionID)
+    {
+        String cleanID = id == null ? "" : id.trim().toLowerCase();
+        if (cleanID.isEmpty())
+        {
+            return "";
+        }
+        String major = versionID == null ? "" : versionID.trim().replaceAll("[^0-9.].*$", "");
+        major = major.contains(".") ? major.substring(0, major.indexOf('.')) : major;
+        List<String> like = Arrays.asList((idLike == null ? "" : idLike.toLowerCase()).trim().split("\\s+"));
+        boolean redHat = List.of("rhel", "centos", "rocky", "almalinux", "ol", "eurolinux", "circle", "navy").contains(cleanID) || like.contains("rhel") || like.contains("centos");
+        String tag = (redHat ? "el" : cleanID) + major;
+        tag = tag.replaceAll("[^A-Za-z0-9._-]", "_");
+        return tag.matches(NAME_PATTERN) ? tag : "";
+    }
+
+    /** the OS tags last recorded, by client: saves reading the repository at every check-in */
+    private final java.util.concurrent.ConcurrentHashMap<String, String> recordedOSTags = new java.util.concurrent.ConcurrentHashMap<String, String>();
+
+    /** what the client said of its OS at check-in: its OS tag, written when it's changed */
+    public synchronized void recordOS(String clientID, String id, String idLike, String versionID) throws Exception
+    {
+        String tag = osTag(id, idLike, versionID);
+        if (tag.equals(recordedOSTags.get(clientID)))
+        {
+            return;
+        }
+        if (String.join(",", getOSTags(clientID)).equals(tag) == false)
+        {
+            writeClientRelease(clientID, getGivenTags(clientID), tag.isEmpty() ? List.of() : List.of(tag), getPinnedRelease(clientID));
+            CapoApplication.logger.log(Level.INFO, clientID + "'s OS tag is now " + (tag.isEmpty() ? "none" : tag) + " (" + id + " " + versionID + ")");
+        }
+        recordedOSTags.put(clientID, tag);
     }
 
     /** "" when the client isn't pinned */
@@ -307,9 +373,15 @@ public class ReleaseService implements RepositoryDocuments
         {
             throw new IllegalArgumentException("There's no release " + pinnedRelease);
         }
+        writeClientRelease(clientID, new ArrayList<String>(cleanTags), getOSTags(clientID), pinnedRelease);
+    }
+
+    private void writeClientRelease(String clientID, List<String> givenTags, List<String> osTags, String pinnedRelease) throws Exception
+    {
         Document document = CapoApplication.getDocumentBuilder().newDocument();
         Element client = document.createElement("client");
-        client.setAttribute("tags", String.join(",", cleanTags));
+        client.setAttribute("tags", String.join(",", givenTags));
+        client.setAttribute("osTags", String.join(",", osTags));
         client.setAttribute("pinned", pinnedRelease == null ? "" : pinnedRelease);
         document.appendChild(client);
         writeDocument(clientNode(clientID) + "/" + CLIENT_RELEASE, document);

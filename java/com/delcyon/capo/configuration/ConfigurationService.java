@@ -176,6 +176,51 @@ public class ConfigurationService implements RepositoryDocuments
         return name.isEmpty() ? "file" : name;
     }
 
+    /**
+     * the library name for the variant of a path for one audience (a tag or a client; "" for every client):
+     * etc/redhat-release@el9, etc/hosts
+     */
+    public String suggestLibraryName(String path, String audience)
+    {
+        return suggestLibraryName(path) + (audience == null || audience.isEmpty() ? "" : "@" + audience.replaceAll("[^A-Za-z0-9._+-]", "_"));
+    }
+
+    /** the rule name for the variant of a path for one audience: redhat-release-el9, hosts */
+    public String suggestRuleName(String path, String audience)
+    {
+        String base = path.substring(path.lastIndexOf('/') + 1).replaceAll("[^A-Za-z0-9._-]", "_");
+        base = base.isEmpty() ? "file" : base;
+        return audience == null || audience.isEmpty() ? base : base + "-" + audience.replaceAll("[^A-Za-z0-9._-]", "_");
+    }
+
+    /** the rules that use a library file */
+    public List<Rule> rulesUsing(String file) throws Exception
+    {
+        List<Rule> using = new ArrayList<Rule>();
+        for (Rule rule : getRules())
+        {
+            if (rule.file.equals(file))
+            {
+                using.add(rule);
+            }
+        }
+        return using;
+    }
+
+    /** every rule that puts a file at path - its variants, for whoever each is for */
+    public List<Rule> rulesForPath(String path) throws Exception
+    {
+        List<Rule> variants = new ArrayList<Rule>();
+        for (Rule rule : getRules())
+        {
+            if (rule.path.equals(path))
+            {
+                variants.add(rule);
+            }
+        }
+        return variants;
+    }
+
     // ===================================== rules =====================================
 
     /** a copy rule: a library file, where it goes, and who it's for */
@@ -190,6 +235,33 @@ public class ConfigurationService implements RepositoryDocuments
         public boolean all;
         public final Set<String> tags = new LinkedHashSet<String>();
         public final Set<String> clients = new LinkedHashSet<String>();
+
+        /** the client itself */
+        public static final int CLIENT = 3;
+        /** a tag the client has */
+        public static final int TAG = 2;
+        /** every client */
+        public static final int EVERY_CLIENT = 1;
+
+        /**
+         * how closely it's aimed at a client: CLIENT, TAG, EVERY_CLIENT, or 0 when it isn't. Where several rules put a
+         * file at one path on a client, the closest wins.
+         */
+        public int level(String clientID, List<String> clientTags)
+        {
+            if (clients.contains(clientID))
+            {
+                return CLIENT;
+            }
+            for (String tag : clientTags)
+            {
+                if (tags.contains(tag))
+                {
+                    return TAG;
+                }
+            }
+            return all ? EVERY_CLIENT : 0;
+        }
 
         public boolean appliesTo(String clientID, List<String> clientTags)
         {
@@ -277,17 +349,71 @@ public class ConfigurationService implements RepositoryDocuments
         throw new IllegalArgumentException("There's no copy rule " + name);
     }
 
-    /** the rules that apply to a client, in the document's order */
+    /** the rule a client gets for one path, and the others for that path it would have had */
+    public static class Applied
+    {
+        public final Rule rule;
+        /** less closely aimed at the client (every client, when this is for its tag or itself) */
+        public final List<Rule> overridden = new ArrayList<Rule>();
+        /** as closely aimed (two tags it has): they fight - change one */
+        public final List<Rule> tied = new ArrayList<Rule>();
+
+        Applied(Rule rule)
+        {
+            this.rule = rule;
+        }
+    }
+
+    /**
+     * the rules for a client, one a path: where several put a file at one path, the one aimed most closely at it - the
+     * client itself, then a tag it has, then every client. In the document's order.
+     */
+    public List<Applied> appliedFor(String clientID) throws Exception
+    {
+        return appliedFor(clientID, releaseService.getTags(clientID), getRules());
+    }
+
+    List<Applied> appliedFor(String clientID, List<String> tags, List<Rule> rules)
+    {
+        Map<String, List<Rule>> byPath = new java.util.LinkedHashMap<String, List<Rule>>();
+        for (Rule rule : rules)
+        {
+            if (rule.level(clientID, tags) > 0)
+            {
+                byPath.computeIfAbsent(rule.path, path -> new ArrayList<Rule>()).add(rule);
+            }
+        }
+        List<Applied> applied = new ArrayList<Applied>();
+        for (List<Rule> variants : byPath.values())
+        {
+            Rule winner = variants.get(0);
+            for (Rule variant : variants)
+            {
+                if (variant.level(clientID, tags) > winner.level(clientID, tags))
+                {
+                    winner = variant;
+                }
+            }
+            Applied one = new Applied(winner);
+            for (Rule variant : variants)
+            {
+                if (variant != winner)
+                {
+                    (variant.level(clientID, tags) == winner.level(clientID, tags) ? one.tied : one.overridden).add(variant);
+                }
+            }
+            applied.add(one);
+        }
+        return applied;
+    }
+
+    /** the rules a client gets - one a path, the most closely aimed (appliedFor) - in the document's order */
     public List<Rule> rulesFor(String clientID) throws Exception
     {
-        List<String> tags = releaseService.getTags(clientID);
         List<Rule> rules = new ArrayList<Rule>();
-        for (Rule rule : getRules())
+        for (Applied applied : appliedFor(clientID))
         {
-            if (rule.appliesTo(clientID, tags))
-            {
-                rules.add(rule);
-            }
+            rules.add(applied.rule);
         }
         return rules;
     }
@@ -350,17 +476,22 @@ public class ConfigurationService implements RepositoryDocuments
         setIfThere(element, "tags", String.join(",", rule.tags));
         setIfThere(element, "clients", String.join(",", rule.clients));
         saveDocument(document);
-        //two rules writing one file for the same client would fight
+        //a rule for a client's tag overrides one for every client, and one for the client itself both; two as closely
+        //aimed at a client (for two tags it has) would fight
         for (String clientID : releaseService.listClients())
         {
-            List<String> paths = new ArrayList<String>();
-            for (Rule applied : rulesFor(clientID))
+            for (Applied applied : appliedFor(clientID))
             {
-                if (paths.contains(applied.path))
+                if (applied.tied.isEmpty() == false)
                 {
-                    throw new IllegalArgumentException("Saved, but two rules put " + applied.path + " on " + clientID + " - change one of them");
+                    List<String> names = new ArrayList<String>();
+                    names.add(applied.rule.name + " (" + applied.rule.appliesTo() + ")");
+                    for (Rule tied : applied.tied)
+                    {
+                        names.add(tied.name + " (" + tied.appliesTo() + ")");
+                    }
+                    throw new IllegalArgumentException("Saved, but " + String.join(" and ", names) + " both put " + applied.rule.path + " on " + clientID + " - aim one at it more closely, or change one");
                 }
-                paths.add(applied.path);
             }
         }
     }

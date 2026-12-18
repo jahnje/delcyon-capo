@@ -114,6 +114,12 @@ public class CapoWebApplication extends WApplication {
     	return capoResourceExplorer;
 	}
 
+	/** Documentation > Installing a client */
+	private com.delcyon.capo.webapp.widgets.WInstallDocumentation getInstallDocumentation()
+	{
+		return new com.delcyon.capo.webapp.widgets.WInstallDocumentation();
+	}
+
 	private WConsoleWidget getConsoleWidget()
 	{
 	    if(consoleWidget == null)

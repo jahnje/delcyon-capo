@@ -36,11 +36,14 @@ public class WConfigurationPanel extends WContainerWidget
     {
         final Rule rule;
         final String clientID;
+        /** the variants for its path this rule wins over (or ties with) on the client */
+        final ConfigurationService.Applied applied;
         Status status;
 
-        Pair(Rule rule, String clientID)
+        Pair(ConfigurationService.Applied applied, String clientID)
         {
-            this.rule = rule;
+            this.rule = applied.rule;
+            this.applied = applied;
             this.clientID = clientID;
         }
 
@@ -151,27 +154,17 @@ public class WConfigurationPanel extends WContainerWidget
         pairs.clear();
         try
         {
-            if (clientID != null)
+            //each client gets one rule a path: the one aimed most closely at it
+            List<String> clients = clientID != null ? List.of(clientID) : ((CapoServer) CapoApplication.getApplication()).getReleaseService().listClients();
+            for (String client : clients)
             {
-                for (Rule rule : service().rulesFor(clientID))
+                for (ConfigurationService.Applied applied : service().appliedFor(client))
                 {
-                    pairs.add(new Pair(rule, clientID));
+                    pairs.add(new Pair(applied, client));
                 }
             }
-            else
-            {
-                com.delcyon.capo.server.ReleaseService releases = ((CapoServer) CapoApplication.getApplication()).getReleaseService();
-                for (Rule rule : service().getRules())
-                {
-                    for (String client : releases.listClients())
-                    {
-                        if (rule.appliesTo(client, releases.getTags(client)))
-                        {
-                            pairs.add(new Pair(rule, client));
-                        }
-                    }
-                }
-            }
+            //a path's variants together
+            pairs.sort(java.util.Comparator.comparing((Pair pair) -> pair.rule.path).thenComparing(pair -> pair.rule.name).thenComparing(pair -> pair.clientID));
         }
         catch (Exception exception)
         {
@@ -423,7 +416,7 @@ public class WConfigurationPanel extends WContainerWidget
     private void showTable()
     {
         table.clear();
-        String[] headers = clientID == null ? new String[] { "", "Rule", "Client", "Path", "Library file", "Owner, mode", "Status" } : new String[] { "", "Rule", "Path", "Library file", "Owner, mode", "Status" };
+        String[] headers = clientID == null ? new String[] { "", "Path", "Client", "Rule", "For", "Library file", "Owner, mode", "Status" } : new String[] { "", "Path", "Rule", "For", "Library file", "Owner, mode", "Status" };
         for (int column = 0; column < headers.length; column++)
         {
             table.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
@@ -453,12 +446,13 @@ public class WConfigurationPanel extends WContainerWidget
             check.checked().addListener(this, toggled);
             check.unChecked().addListener(this, toggled);
             List<String> texts = new ArrayList<String>();
-            texts.add(pair.rule.name);
+            texts.add(pair.rule.path);
             if (clientID == null)
             {
                 texts.add(pair.clientID);
             }
-            texts.add(pair.rule.path);
+            texts.add(pair.rule.name);
+            texts.add(pair.rule.appliesTo() + (pair.applied.tied.isEmpty() ? "" : " \u26a0 ties with " + pair.applied.tied.get(0).name));
             texts.add(pair.rule.file);
             texts.add(pair.rule.ownership().isEmpty() ? "as it is" : pair.rule.ownership());
             texts.add(pair.status == null ? "not checked" : pair.status.state.label + (pair.status.state == Status.State.details ? " (" + String.join(", ", pair.status.differences) + ")" : ""));
@@ -535,6 +529,41 @@ public class WConfigurationPanel extends WContainerWidget
         heading.setAttributeValue("style", "font-weight: bold; font-size: 15px; font-family: monospace;");
         detail.addWidget(heading);
         detail.addWidget(line("For " + rule.appliesTo() + (rule.ownership().isEmpty() ? "" : "; " + rule.ownership()), "color: #6c757d;"));
+        if (pair.applied.tied.isEmpty() == false)
+        {
+            List<String> tied = new ArrayList<String>();
+            for (Rule other : pair.applied.tied)
+            {
+                tied.add(other.name + " (" + other.appliesTo() + ")");
+            }
+            detail.addWidget(line("\u26a0 " + String.join(", ", tied) + " also puts " + rule.path + " on " + pair.clientID + ", aimed at it as closely - the two fight. Aim one more closely (at the client itself), or change one.", "font-weight: bold; color: #a94442;"));
+        }
+        if (pair.applied.overridden.isEmpty() == false)
+        {
+            List<String> overridden = new ArrayList<String>();
+            for (Rule other : pair.applied.overridden)
+            {
+                overridden.add(other.name + " (" + other.file + ", for " + other.appliesTo() + ")");
+            }
+            detail.addWidget(line("On " + pair.clientID + " this overrides " + String.join(", ", overridden) + ".", "color: #31708f;"));
+        }
+        try
+        {
+            List<Rule> variants = service().rulesForPath(rule.path);
+            if (variants.size() > 1)
+            {
+                List<String> others = new ArrayList<String>();
+                for (Rule variant : variants)
+                {
+                    others.add(variant.name + ": " + variant.file + " for " + variant.appliesTo());
+                }
+                detail.addWidget(line("Variants of " + rule.path + " (the one aimed most closely at a client wins): " + String.join("; ", others), "color: #6c757d; font-size: 12px;"));
+            }
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.WARNING, "Couldn't list the variants of " + rule.path, exception);
+        }
         if (status == null)
         {
             detail.addWidget(line("Not checked yet.", "color: #6c757d;"));

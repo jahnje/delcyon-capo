@@ -19,6 +19,62 @@ public class ConfigurationServiceTest
 {
     private final ConfigurationService service = new ConfigurationService(new OnDemandService(), null, null, null);
 
+    private Rule rule(String name, String path, String file, boolean all, List<String> tags, List<String> clients)
+    {
+        Rule rule = new Rule();
+        rule.name = name;
+        rule.path = path;
+        rule.file = file;
+        rule.all = all;
+        rule.tags.addAll(tags);
+        rule.clients.addAll(clients);
+        return rule;
+    }
+
+    @Test
+    public void theRuleAimedMostCloselyAtAClientWins()
+    {
+        Rule hosts = rule("hosts", "/etc/hosts", "etc/hosts", true, List.of(), List.of());
+        Rule hostsWeb = rule("hosts-web", "/etc/hosts", "etc/hosts@web", false, List.of("web"), List.of());
+        Rule release = rule("redhat-release", "/etc/redhat-release", "etc/redhat-release", true, List.of(), List.of());
+        Rule release9 = rule("redhat-release-el9", "/etc/redhat-release", "etc/redhat-release@el9", false, List.of("el9"), List.of());
+        Rule release10 = rule("redhat-release-el10", "/etc/redhat-release", "etc/redhat-release@el10", false, List.of("el10"), List.of());
+        Rule hostsClient3 = rule("hosts-capo.client.3", "/etc/hosts", "etc/hosts@capo.client.3", false, List.of(), List.of("capo.client.3"));
+        List<Rule> rules = List.of(hosts, hostsWeb, release, release9, release10, hostsClient3);
+        //el9 and web: its tag's hosts over everyone's, the el9 redhat-release over everyone's
+        List<ConfigurationService.Applied> applied = service.appliedFor("capo.client.4", List.of("el9", "web"), rules);
+        Assert.assertEquals(2, applied.size());
+        Assert.assertSame(hostsWeb, applied.get(0).rule);
+        Assert.assertEquals(List.of(hosts), applied.get(0).overridden);
+        Assert.assertSame(release9, applied.get(1).rule);
+        Assert.assertEquals(List.of(release), applied.get(1).overridden);
+        Assert.assertTrue(applied.get(1).tied.isEmpty());
+        //the client's own beats its tag's and everyone's
+        applied = service.appliedFor("capo.client.3", List.of("el10", "web"), rules);
+        Assert.assertSame(hostsClient3, applied.get(0).rule);
+        Assert.assertEquals(List.of(hosts, hostsWeb), applied.get(0).overridden);
+        Assert.assertSame(release10, applied.get(1).rule);
+        //no tag of its: everyone's
+        applied = service.appliedFor("capo.client.5", List.of(), rules);
+        Assert.assertSame(hosts, applied.get(0).rule);
+        Assert.assertSame(release, applied.get(1).rule);
+        //two tags it has, as closely aimed: a tie
+        applied = service.appliedFor("capo.client.6", List.of("el9", "el10"), rules);
+        Assert.assertSame(release9, applied.get(1).rule);
+        Assert.assertEquals(List.of(release10), applied.get(1).tied);
+        Assert.assertEquals(List.of(release), applied.get(1).overridden);
+    }
+
+    @Test
+    public void variantNamesCarryWhomTheyreFor()
+    {
+        Assert.assertEquals("etc/redhat-release@el9", service.suggestLibraryName("/etc/redhat-release", "el9"));
+        Assert.assertEquals("etc/hosts", service.suggestLibraryName("/etc/hosts", ""));
+        Assert.assertEquals("redhat-release-el9", service.suggestRuleName("/etc/redhat-release", "el9"));
+        Assert.assertEquals("hosts-capo.client.3", service.suggestRuleName("/etc/hosts", "capo.client.3"));
+        Assert.assertEquals("hosts", service.suggestRuleName("/etc/hosts", ""));
+    }
+
     @Test
     public void placeholdersAreFilledAndMissingOnesReported()
     {

@@ -1,0 +1,76 @@
+package com.delcyon.capo.webapp.widgets;
+
+import eu.webtoolkit.jwt.TextFormat;
+import eu.webtoolkit.jwt.WApplication;
+import eu.webtoolkit.jwt.WContainerWidget;
+import eu.webtoolkit.jwt.WEnvironment;
+import eu.webtoolkit.jwt.WText;
+
+/**
+ * Documentation > Installing a client: the command that downloads and installs a client from this server, with this
+ * server's address (as the browser reached it) filled in, and what its options do.
+ */
+public class WInstallDocumentation extends WContainerWidget
+{
+    public WInstallDocumentation()
+    {
+        setMargin(14);
+        WEnvironment environment = WApplication.getInstance().getEnvironment();
+        String host = environment.getHostName();
+        String webURL = environment.getUrlScheme() + "://" + (host.endsWith(":443") ? host.substring(0, host.length() - 4) : host);
+        heading("Installing a client", "font-size: 20px;");
+        paragraph("Run this as root on the machine to bring in. It downloads the install script from this server, which installs Java 21 if it's missing (from the server's own packages), the server's default release of the client, and the capo-client service, and starts it. The client registers with the one-time password, then shows up under clients.");
+        command("wget -qO- --no-check-certificate " + webURL + "/install/client.sh | sh -s -- --otp '<one-time password>'");
+        paragraph("Without wget:");
+        command("curl -sk " + webURL + "/install/client.sh | sh -s -- --otp '<one-time password>'");
+        if (host.startsWith("localhost") || host.startsWith("127.") || host.startsWith("[::1]"))
+        {
+            paragraph("You're browsing this server as " + host + ": on another machine, use the address it reaches this server by instead.", "color: #8a6d3b; font-weight: bold;");
+        }
+        heading("Options", "font-size: 15px; margin-top: 14px;");
+        option("--otp <password>", "the server's client verification password (its CLIENT_VERIFICATION_PASSWORD), used once to register the machine");
+        option("--dir <directory>", "where to install (default /opt/capo/client)");
+        option("--no-service", "install only: no service set up or started (and root isn't needed if Java 21 is there); start it with <dir>/bin/capo-client.sh");
+        heading("Notes", "font-size: 15px; margin-top: 14px;");
+        paragraph("Works on systemd machines (Alma, Rocky, RHEL 7 and later, Debian) and on RHEL 6. The server's certificate is self-signed, which is why the download doesn't check it; the client itself trusts the server by the key it gets when it registers.");
+        paragraph("Once it's in, it takes its release from the server (Release tab), and its OS tag (el9, el10...) from its /etc/os-release.");
+    }
+
+    private void heading(String text, String style)
+    {
+        WText heading = new WText(text, TextFormat.Plain);
+        heading.setInline(false);
+        heading.setAttributeValue("style", "font-weight: bold; margin-bottom: 6px; " + style);
+        addWidget(heading);
+    }
+
+    private void paragraph(String text)
+    {
+        paragraph(text, "");
+    }
+
+    private void paragraph(String text, String style)
+    {
+        WText paragraph = new WText(text, TextFormat.Plain);
+        paragraph.setInline(false);
+        paragraph.setAttributeValue("style", "margin: 6px 0; max-width: 900px; " + style);
+        addWidget(paragraph);
+    }
+
+    private void command(String text)
+    {
+        WText command = new WText(text, TextFormat.Plain);
+        command.setInline(false);
+        command.setAttributeValue("style", "font-family: monospace; background: #f4f6f8; border: 1px solid #ddd; padding: 8px 10px; margin: 4px 0 10px 0; white-space: pre-wrap; word-break: break-all; user-select: all;");
+        command.setToolTip("Click to select it all");
+        addWidget(command);
+    }
+
+    private void option(String name, String text)
+    {
+        WText option = new WText(name + "  -  " + text, TextFormat.Plain);
+        option.setInline(false);
+        option.setAttributeValue("style", "margin: 3px 0 3px 12px; font-family: monospace; font-size: 13px;");
+        addWidget(option);
+    }
+}
