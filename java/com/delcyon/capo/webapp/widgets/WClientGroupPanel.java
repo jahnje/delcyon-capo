@@ -174,6 +174,12 @@ public class WClientGroupPanel extends WContainerWidget
         }
     }
 
+    /** the clients aren't a tag's (the reference is then chosen by the first one's OS tag) */
+    public void setTagless()
+    {
+        this.tag = null;
+    }
+
     /** any clients: heading says who they are */
     public void setClients(List<String> clients, String title)
     {

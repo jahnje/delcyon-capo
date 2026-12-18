@@ -141,6 +141,19 @@ public class WCapoResourceExplorer extends WCompositeWidget
            final Object selectedItem =  modelIndex.getInternalPointer();           
            getResourceEditor().setModel((ResourceDescriptor) selectedItem); //TODO add some sort of event/Signal listener to process this so that we don't have to know so much about models and events           
        }
+       else
+       {
+           //several: the clients among them (and the clients of any tags) together
+           java.util.List<ResourceDescriptor> selected = new java.util.ArrayList<ResourceDescriptor>();
+           for (WModelIndex modelIndex : selectedIndexes)
+           {
+               if (modelIndex.getInternalPointer() instanceof ResourceDescriptor)
+               {
+                   selected.add((ResourceDescriptor) modelIndex.getInternalPointer());
+               }
+           }
+           getResourceEditor().showGroup(selected);
+       }
        refresh();
    }
    

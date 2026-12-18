@@ -43,7 +43,8 @@ public class WCapoResourceTreeView extends CapoWTreeView
         setLayoutSizeAware(true);
         setColumnResizeEnabled(false);        
         setWidth(new WLength(250));
-        setSelectionMode(SelectionMode.Single);
+        //Ctrl and Shift pick several: several clients (or tags) open together on a Group page
+        setSelectionMode(SelectionMode.Extended);
         setSelectionBehavior(SelectionBehavior.Items);
         setSelectable(true);
         setAlternatingRowColors(true);

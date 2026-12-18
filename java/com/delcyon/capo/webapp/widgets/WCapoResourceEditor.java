@@ -209,6 +209,8 @@ public class WCapoResourceEditor extends WTabWidget
             
             contentLayout.addWidget(new WImage(new WLink(wResourceDescriptor.generateUrl()), "Content"), 1);
         }
+        //a group of clients (showGroup) hides everything else: one node always has its details
+        setTabHidden(getIndexOf(getDetailsContainerWidget()), false);
         setTabHidden(getIndexOf(contentContainerWidget), contentLayout.getCount() == 0);
         setTabHidden(getIndexOf(editContainerWidget), pendingEditWidget == null);
         setTabHidden(getIndexOf(rawContainerWidget), schemaEditor == null);
@@ -443,6 +445,48 @@ public class WCapoResourceEditor extends WTabWidget
         }
     }
 
+    /**
+     * Several nodes picked in the tree: the clients among them - a client's node, a client under a tag, or a tag (all its
+     * clients) - on the Group page together; nothing else is shown. Nodes that aren't clients are left out.
+     */
+    /** several clients are on the Group page (showGroup), not the model */
+    private boolean showingGroup;
+
+    public void showGroup(java.util.List<ResourceDescriptor> nodes)
+    {
+        java.util.LinkedHashSet<String> clients = new java.util.LinkedHashSet<String>();
+        java.util.List<String> tags = new java.util.ArrayList<String>();
+        for (ResourceDescriptor node : nodes)
+        {
+            String clientID = clientIDOf(node);
+            Matcher tagNode = TAG_NODE.matcher(node.getResourceURI().getResourceURIString());
+            if (clientID != null)
+            {
+                clients.add(clientID);
+            }
+            else if (tagNode.matches())
+            {
+                tags.add(tagNode.group(1));
+                try
+                {
+                    clients.addAll(((com.delcyon.capo.server.CapoServer) CapoApplication.getApplication()).getReleaseService().clientsTagged(tagNode.group(1)));
+                }
+                catch (Exception exception)
+                {
+                    CapoWebApplication.exception(Level.WARNING, "Couldn't read the clients tagged " + tagNode.group(1), exception);
+                }
+            }
+        }
+        for (int index = 0; index < getCount(); index++)
+        {
+            setTabHidden(index, index != getIndexOf(groupPanel));
+        }
+        showingGroup = true;
+        groupPanel.setTagless();
+        groupPanel.setClients(new java.util.ArrayList<String>(clients), clients.isEmpty() ? "No clients among the nodes picked - pick clients or tags" : tags.isEmpty() ? "Clients picked" : "Clients picked (tagged " + String.join(", ", tags) + ", and any picked)");
+        setCurrentIndex(getIndexOf(groupPanel));
+    }
+
     /** the client id when the model is a client's own node in the repository (clients/<client>), otherwise null */
     private String clientIDOf(Object model)
     {
@@ -657,7 +701,9 @@ public class WCapoResourceEditor extends WTabWidget
      */
     public void setModel(ResourceDescriptor model)
     {
-        boolean differentNode = this.model != model;
+        //back from a group: whatever it is, it's shown afresh
+        boolean differentNode = this.model != model || showingGroup;
+        showingGroup = false;
         this.model = model;
 
         // keep all of our variable as nulls, so we don't get weird on each model reset
@@ -1205,7 +1251,8 @@ public class WCapoResourceEditor extends WTabWidget
     {
         try
         {
-        	if(model != null)
+        	//a group of clients is showing: the last single node isn't
+        	if(model != null && showingGroup == false)
         	{
         		model.getResourceMetaData(null).refresh();
         		model.advanceState(State.CLOSED, null);
