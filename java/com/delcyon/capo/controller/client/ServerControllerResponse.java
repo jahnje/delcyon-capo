@@ -132,6 +132,8 @@ public class ServerControllerResponse implements XMLServerResponseProcessor
 				return null; //it writes only where the policy's allowWrite says, and checks that itself
 			case "packages":
 				return null; //listing is inventory (a fixed, read-only query); changing them checks the packages permission itself
+			case "reboot":
+				return null; //asking whether it's needed only reads; rebooting checks the reboot permission itself
 			case "task":
 				needed = ClientPolicy.Permission.tasks;
 				break;

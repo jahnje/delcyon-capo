@@ -57,4 +57,7 @@ Change this file and restart the client to apply.
          make this machine's packages match another's; on when this element is left out. Reading the package list is
          always allowed. -->
     <packages enabled="true"/>
+    <!-- the server rebooting this machine (after updates, say); on when this element is left out. Asking whether it
+         needs a reboot is always allowed. -->
+    <reboot enabled="true"/>
 </policy>

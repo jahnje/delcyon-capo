@@ -301,6 +301,31 @@ public class OnDemandElement extends AbstractControl
         return answer;
     }
 
+    /** the machine: whether it needs a reboot (action "check"), or reboot it ("now"); the client's answer */
+    public Element reboot(String action) throws Exception
+    {
+        Element rebootElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:reboot");
+        rebootElement.setAttribute("action", action);
+        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(rebootElement);
+        if (answer != null && "reboot".equals(answer.getLocalName()) == false)
+        {
+            answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "reboot").item(0);
+        }
+        if (answer == null)
+        {
+            throw new Exception("The client didn't answer the reboot " + action);
+        }
+        if (answer.hasAttribute("refused"))
+        {
+            throw new SecurityException(answer.getAttribute("refused"));
+        }
+        if (answer.hasAttribute("error"))
+        {
+            throw new IllegalArgumentException(answer.getAttribute("error"));
+        }
+        return answer;
+    }
+
     /** what the client's repositories offer (client:packages action="available"): by name, or by what it provides */
     public Element availablePackages(String term, boolean provides) throws Exception
     {

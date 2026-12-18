@@ -56,6 +56,16 @@ public class WPackagesPanel extends WContainerWidget
     private final WPushButton matchHere = new WPushButton("");
     private final WContainerWidget planBox = new WContainerWidget();
     private final eu.webtoolkit.jwt.WTimer jobTimer = new eu.webtoolkit.jwt.WTimer();
+    //the job shown, and its parts, kept between refreshes
+    private WContainerWidget shownJobBox;
+    private PackageService.PackageJob shownJob;
+    private WText jobState;
+    private WText jobOutput;
+    private eu.webtoolkit.jwt.WMemoryResource jobLog;
+    private eu.webtoolkit.jwt.WAnchor jobSave;
+    //the machine: whether it needs a reboot, and rebooting it
+    private final WPushButton reboot = new WPushButton("Reboot\u2026");
+    private final WText rebootState = new WText("", TextFormat.Plain);
     private PackageService.PackagePlan plan;
     //this client on its own: remove what's installed, find what to install
     private final Set<String> checkedInstalled = new LinkedHashSet<String>();
@@ -103,7 +113,13 @@ public class WPackagesPanel extends WContainerWidget
         checkForUpdates.setToolTip("Ask " + "the client's repositories for newer versions of what's installed");
         checkForUpdates.clicked().addListener(this, this::checkUpdates);
         statusBar.addWidget(checkForUpdates);
+        reboot.setMargin(6, Side.Left);
+        reboot.setToolTip("Reboot the machine (not just the capo client); it checks in again when it's back");
+        reboot.clicked().addListener(this, this::reboot);
+        statusBar.addWidget(reboot);
         addWidget(statusBar);
+        rebootState.setInline(false);
+        addWidget(rebootState);
 
         WContainerWidget compareBar = new WContainerWidget();
         compareBar.setMargin(8, Side.Top);
@@ -262,6 +278,9 @@ public class WPackagesPanel extends WContainerWidget
             differences = null;
             checked.clear();
             message.setText("");
+            rebootState.setText("");
+            reboot.setText("Reboot\u2026");
+            reboot.removeStyleClass("btn-danger");
         }
         this.clientID = clientID;
     }
@@ -583,8 +602,9 @@ public class WPackagesPanel extends WContainerWidget
         PackageList mine = packages;
         busy.run(checkForUpdates, "Checking " + client + " for updates", () -> {
             List<InstalledPackage> newer = service().updates(client);
-            return new Object[] { newer, mine != null ? mine : service().latestOrRead(client) };
+            return new Object[] { newer, mine != null ? mine : service().latestOrRead(client), rebootNeeded(client) };
         }, (Object[] answer) -> {
+            showRebootNeeded((String[]) answer[2]);
             updates = (List<InstalledPackage>) answer[0];
             packages = (PackageList) answer[1];
             viewUpdates = true;
@@ -592,6 +612,55 @@ public class WPackagesPanel extends WContainerWidget
             checkedUpdates.clear();
             showPackages();
         }, exception -> fail("Couldn't check for updates", exception));
+    }
+
+    // ===================================== reboot =====================================
+
+    /** whether it needs a reboot; null when the client can't say (an older release) */
+    private String[] rebootNeeded(String client)
+    {
+        try
+        {
+            return service().rebootNeeded(client);
+        }
+        catch (Exception exception)
+        {
+            return null;
+        }
+    }
+
+    private void showRebootNeeded(String[] needed)
+    {
+        if (needed == null || needed[0].equals("unknown"))
+        {
+            rebootState.setText("");
+            return;
+        }
+        rebootState.setText(needed[0].equals("true") ? clientID + " needs a reboot" + (needed[1].isEmpty() ? "" : ": " + needed[1]) : clientID + " doesn't need a reboot.");
+        rebootState.setAttributeValue("style", "margin-top: 4px; white-space: pre-wrap; " + (needed[0].equals("true") ? "font-weight: bold; color: #8a6d3b;" : "color: #6c757d;"));
+    }
+
+    private void reboot()
+    {
+        if (reboot.getText().toString().startsWith("Reboot\u2026"))
+        {
+            reboot.setText("Really reboot " + clientID + " now?");
+            reboot.addStyleClass("btn-danger");
+            return;
+        }
+        reboot.removeStyleClass("btn-danger");
+        String client = clientID;
+        busy.run(reboot, "Asking " + client + " to reboot", () -> {
+            service().reboot(client);
+            return client;
+        }, (String rebooting) -> {
+            reboot.setText("Reboot\u2026");
+            rebootState.setText(rebooting + " is rebooting (in 5 seconds). It checks in again when it's back - Read now or Check for updates then.");
+            rebootState.setAttributeValue("style", "margin-top: 4px; font-weight: bold; color: #3c763d;");
+        }, exception -> {
+            reboot.setText("Reboot\u2026");
+            fail("Couldn't reboot " + client, exception);
+        });
     }
 
     /** the update versions (name-version-release.arch) of the keys given */
@@ -801,34 +870,52 @@ public class WPackagesPanel extends WContainerWidget
         {
             return;
         }
-        jobBox.clear();
         PackageService.PackageJob job = service().getJob(plan.target);
         if (job == null || job.plan != plan)
         {
+            jobBox.clear();
             jobTimer.stop();
             return;
         }
-        WText state = new WText(job.running ? (job.preview ? "Asking " : "Changing packages on ") + plan.target + " - " + (System.currentTimeMillis() - job.started) / 1000 + " s" : job.summary, TextFormat.Plain);
-        state.setInline(false);
-        state.setAttributeValue("style", "font-weight: bold; margin-top: 8px;" + (job.running ? "" : job.failed ? " color: #a94442;" : " color: #3c763d;"));
-        jobBox.addWidget(state);
+        //made once per job and box, then only their text changes: the output keeps its scroll
+        if (jobBox != shownJobBox || job != shownJob)
+        {
+            jobBox.clear();
+            shownJobBox = jobBox;
+            shownJob = job;
+            jobState = new WText("", TextFormat.Plain);
+            jobState.setInline(false);
+            jobBox.addWidget(jobState);
+            jobOutput = new WText("", TextFormat.Plain);
+            jobOutput.setInline(false);
+            jobOutput.setAttributeValue("style", "white-space: pre; font-family: monospace; font-size: 12px; overflow: auto; max-height: 420px; border: 1px solid #ddd; background: #fff; padding: 6px; margin-top: 4px;");
+            jobOutput.setHidden(true);
+            jobBox.addWidget(jobOutput);
+            //follows the end unless someone's scrolled up to read
+            jobOutput.doJavaScript("var e = " + jobOutput.getJsRef() + "; e.onscroll = function() { e.dataset.follow = (e.scrollHeight - e.scrollTop - e.clientHeight < 40) ? 'yes' : 'no'; };");
+            jobLog = new eu.webtoolkit.jwt.WMemoryResource("text/plain; charset=UTF-8");
+            jobLog.suggestFileName(plan.target + "-packages-" + new SimpleDateFormat("yyyyMMdd-HHmmss").format(new java.util.Date(job.started)) + (job.preview ? "-preview" : "") + ".log");
+            jobSave = new eu.webtoolkit.jwt.WAnchor(new eu.webtoolkit.jwt.WLink(jobLog), "Save output");
+            jobSave.addStyleClass("btn btn-default");
+            jobSave.setToolTip("Download what the package manager wrote, as a text file");
+            jobSave.setAttributeValue("style", "margin-top: 6px;");
+            jobSave.setHidden(true);
+            jobBox.addWidget(jobSave);
+        }
+        jobState.setText(job.running ? (job.preview ? "Asking " : "Changing packages on ") + plan.target + " - " + (System.currentTimeMillis() - job.started) / 1000 + " s" : job.summary);
+        jobState.setAttributeValue("style", "font-weight: bold; margin-top: 8px;" + (job.running ? "" : job.failed ? " color: #a94442;" : " color: #3c763d;"));
         if (job.output.isEmpty() == false)
         {
-            WText output = new WText(job.output, TextFormat.Plain);
-            output.setInline(false);
-            output.setAttributeValue("style", "white-space: pre; font-family: monospace; font-size: 12px; overflow: auto; max-height: 420px; border: 1px solid #ddd; background: #fff; padding: 6px; margin-top: 4px;");
-            jobBox.addWidget(output);
+            if (job.output.equals(jobOutput.getText().toString()) == false)
+            {
+                jobOutput.setText(job.output);
+                jobOutput.doJavaScript("var e = " + jobOutput.getJsRef() + "; if (e.dataset.follow !== 'no') { e.scrollTop = e.scrollHeight; }");
+            }
+            jobOutput.setHidden(false);
             //what it wrote, as a file - so far, while it's running
             String started = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new java.util.Date(job.started));
-            String log = (job.preview ? "Preview" : "Package change") + " on " + plan.target + ", started " + started + "\n" + (job.running ? "(still running when saved)" : job.summary) + "\n\n" + job.output;
-            eu.webtoolkit.jwt.WMemoryResource logFile = new eu.webtoolkit.jwt.WMemoryResource("text/plain; charset=UTF-8");
-            logFile.setData(log.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            logFile.suggestFileName(plan.target + "-packages-" + new SimpleDateFormat("yyyyMMdd-HHmmss").format(new java.util.Date(job.started)) + (job.preview ? "-preview" : "") + ".log");
-            eu.webtoolkit.jwt.WAnchor save = new eu.webtoolkit.jwt.WAnchor(new eu.webtoolkit.jwt.WLink(logFile), "Save output");
-            save.addStyleClass("btn btn-default");
-            save.setToolTip("Download what the package manager wrote, as a text file");
-            save.setAttributeValue("style", "margin-top: 6px;");
-            jobBox.addWidget(save);
+            jobLog.setData(((job.preview ? "Preview" : "Package change") + " on " + plan.target + ", started " + started + "\n" + (job.running ? "(still running when saved)" : job.summary) + "\n\n" + job.output).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            jobSave.setHidden(false);
         }
         if (job.running == false)
         {

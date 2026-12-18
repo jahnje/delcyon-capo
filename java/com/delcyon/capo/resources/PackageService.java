@@ -262,6 +262,19 @@ public class PackageService implements RepositoryDocuments
         return query(clientID, session -> session.packageUpdates());
     }
 
+    /** whether a client's machine needs a reboot: "true", "false" or "unknown", then why */
+    public String[] rebootNeeded(String clientID) throws Exception
+    {
+        Element answer = onDemandService.ask(clientID, session -> session.reboot("check"), TIMEOUT);
+        return new String[] { answer.getAttribute("needed"), answer.getAttribute("reason") };
+    }
+
+    /** reboots a client's machine (a few seconds after it answers); it checks in again when it's back */
+    public void reboot(String clientID) throws Exception
+    {
+        onDemandService.ask(clientID, session -> session.reboot("now"), TIMEOUT);
+    }
+
     /** a plan for one client: update these to the version given (name-version-release.arch) */
     public PackagePlan planUpdates(String clientID, java.util.Collection<String> upgrade)
     {

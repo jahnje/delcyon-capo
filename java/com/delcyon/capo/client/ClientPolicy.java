@@ -35,7 +35,7 @@ public class ClientPolicy
     /** the switches in policy.xml, each an element with an enabled attribute */
     public enum Permission
     {
-        commands, tasks, selfUpdate, otherResources, environment, onDemand, packages
+        commands, tasks, selfUpdate, otherResources, environment, onDemand, packages, reboot
     }
 
     private final List<PathRule> neverRead = new ArrayList<PathRule>();
@@ -90,7 +90,7 @@ public class ClientPolicy
         {
             NodeList elements = root.getElementsByTagName(permission.toString());
             //anything not in the file is off, except staying available (the point of a client) and package changes
-            boolean enabled = permission == Permission.onDemand || permission == Permission.packages;
+            boolean enabled = permission == Permission.onDemand || permission == Permission.packages || permission == Permission.reboot;
             if (elements.getLength() > 0)
             {
                 enabled = Boolean.parseBoolean(((Element) elements.item(0)).getAttribute("enabled"));
