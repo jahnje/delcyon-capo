@@ -1,8 +1,5 @@
 package com.delcyon.capo.client;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
@@ -26,6 +23,35 @@ public class ClientPackages
     private static final long COMMAND_TIMEOUT_MINUTES = 30;
     /** the most output kept (characters): the end of it */
     private static final int MAXIMUM_OUTPUT = 400000;
+    /** how long a question waits for a person's answer before it's answered no */
+    public static final long QUESTION_WAIT_MINUTES = 15;
+
+    /** what a change's command is asking, waiting for answerChange: its id, the question and the lines before it */
+    private volatile String questionID;
+    private volatile String question;
+    private volatile String questionDetail;
+    private final java.util.concurrent.BlockingQueue<String> answers = new java.util.concurrent.LinkedBlockingQueue<String>();
+
+    /** a query's process that asked something, held (its output so far with it) until the server answers it */
+    public static class HeldQuery
+    {
+        public final PromptingProcess process;
+        public final StringBuffer output;
+        public final StringBuffer errors;
+        /** the request it was answering (its action, term...), to answer again once it's done */
+        public final org.w3c.dom.Element request;
+        final long since = System.currentTimeMillis();
+
+        public HeldQuery(PromptingProcess process, StringBuffer output, StringBuffer errors, org.w3c.dom.Element request)
+        {
+            this.process = process;
+            this.output = output;
+            this.errors = errors;
+            this.request = request;
+        }
+    }
+
+    private final java.util.Map<String, HeldQuery> heldQueries = new java.util.concurrent.ConcurrentHashMap<String, HeldQuery>();
 
     private String changeID;
     private volatile Status status = Status.unknown;
@@ -84,30 +110,122 @@ public class ClientPackages
      */
     public int run(List<String> command, StringBuffer output) throws Exception
     {
-        //nothing on stdin: a question (import this repository's key?) is answered no at once rather than waited on for good
-        ProcessBuilder processBuilder = new ProcessBuilder(command).redirectErrorStream(true).redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")));
-        processBuilder.environment().put("LANG", "C");
-        processBuilder.environment().put("DEBIAN_FRONTEND", "noninteractive");
-        Process process = processBuilder.start();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8)))
+        PromptingProcess process = new PromptingProcess(command, output, output, MAXIMUM_OUTPUT);
+        long until = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(COMMAND_TIMEOUT_MINUTES);
+        while (true)
         {
-            String line;
-            while ((line = reader.readLine()) != null)
+            PromptingProcess.Outcome outcome;
+            try
             {
-                output.append(line).append('\n');
-                if (output.length() > MAXIMUM_OUTPUT)
-                {
-                    output.delete(0, output.length() - MAXIMUM_OUTPUT);
-                }
+                outcome = process.await(Math.max(1000, until - System.currentTimeMillis()));
             }
+            catch (java.util.concurrent.TimeoutException timeoutException)
+            {
+                output.append("(stopped: it took longer than ").append(COMMAND_TIMEOUT_MINUTES).append(" minutes)\n");
+                return -1;
+            }
+            if (outcome.finished)
+            {
+                return outcome.exit;
+            }
+            //it's asking: the server sees the question in the change's status, and a person answers it (answerChange)
+            answers.clear();
+            questionDetail = outcome.detail;
+            question = outcome.question;
+            questionID = java.util.UUID.randomUUID().toString();
+            String reply;
+            try
+            {
+                reply = answers.poll(QUESTION_WAIT_MINUTES, TimeUnit.MINUTES);
+            }
+            finally
+            {
+                questionID = null;
+                question = null;
+                questionDetail = null;
+            }
+            if (reply == null)
+            {
+                reply = "n";
+                output.append("\n(no answer in ").append(QUESTION_WAIT_MINUTES).append(" minutes: answered n)\n");
+            }
+            else
+            {
+                output.append(reply).append('\n');
+            }
+            process.answer(reply);
         }
-        if (process.waitFor(COMMAND_TIMEOUT_MINUTES, TimeUnit.MINUTES) == false)
+    }
+
+    /** the question a change is asking now (null when it isn't): id, question, the lines before it */
+    public String[] getQuestion()
+    {
+        String id = questionID;
+        return id == null ? null : new String[] { id, question, questionDetail };
+    }
+
+    /** answers the change's question with this id */
+    public void answerChange(String id, String reply)
+    {
+        if (id.equals(questionID) == false)
         {
-            process.destroyForcibly();
-            output.append("(stopped: it took longer than ").append(COMMAND_TIMEOUT_MINUTES).append(" minutes)\n");
-            return -1;
+            throw new IllegalStateException("that question isn't being asked any more");
         }
-        return process.exitValue();
+        answers.offer(reply);
+    }
+
+    /** holds a query that's asking something, for the server's answer; returns the id to answer it by */
+    public String hold(HeldQuery query)
+    {
+        //a question nobody answered: answered no, and the query let go
+        heldQueries.entrySet().removeIf(each -> {
+            if (System.currentTimeMillis() - each.getValue().since > TimeUnit.MINUTES.toMillis(QUESTION_WAIT_MINUTES))
+            {
+                try
+                {
+                    each.getValue().process.answer("n");
+                }
+                catch (Exception exception)
+                {
+                    each.getValue().process.stop();
+                }
+                return true;
+            }
+            return false;
+        });
+        String id = java.util.UUID.randomUUID().toString();
+        heldQueries.put(id, query);
+        return id;
+    }
+
+    /**
+     * Answers no to the queries of this package manager (executable) still held for an answer, and lets them go: a new
+     * one is starting, and a package manager left asking holds its lock, so the new one would only wait behind it.
+     */
+    public void letHeldGo(String executable)
+    {
+        heldQueries.entrySet().removeIf(each -> {
+            if (each.getValue().process.getCommand().get(0).equals(executable) == false)
+            {
+                return false;
+            }
+            CapoApplication.logger.log(Level.INFO, "A package query is starting; the one still asking '" + String.join(" ", each.getValue().process.getCommand()) + "' is answered no");
+            try
+            {
+                each.getValue().process.answer("n");
+            }
+            catch (Exception exception)
+            {
+                each.getValue().process.stop();
+            }
+            return true;
+        });
+    }
+
+    /** the query held with this id, taken out (null if there isn't one) */
+    public HeldQuery takeHeld(String id)
+    {
+        return heldQueries.remove(id);
     }
 
     /** how a change is going: unknown for one this client isn't running and hasn't just run (it restarted since, say) */

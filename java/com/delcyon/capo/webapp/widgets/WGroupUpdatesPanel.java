@@ -46,6 +46,8 @@ public class WGroupUpdatesPanel extends WContainerWidget
     private final WText message = new WText("", TextFormat.Plain);
     /** what the last updates did, a line a host */
     private final WResultLines results = new WResultLines();
+    /** the package managers' questions, put to whoever's on the page */
+    private final WPackageQuestions questions;
     private final WTable status = new WTable();
     private final WText checkedSummary = new WText("", TextFormat.Plain);
     private final WContainerWidget updatesBox = new WContainerWidget();
@@ -70,6 +72,7 @@ public class WGroupUpdatesPanel extends WContainerWidget
     {
         this.label = label;
         this.ticked = ticked;
+        this.questions = new WPackageQuestions(label);
         setMargin(6, Side.Top);
         WContainerWidget buttons = new WContainerWidget();
         check.addStyleClass("btn-primary");
@@ -93,6 +96,7 @@ public class WGroupUpdatesPanel extends WContainerWidget
         message.setInline(false);
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;");
         addWidget(message);
+        addWidget(questions);
         addWidget(results);
         status.setAttributeValue("style", "border-collapse: collapse; font-size: 13px; margin-top: 8px;");
         addWidget(status);
@@ -183,7 +187,7 @@ public class WGroupUpdatesPanel extends WContainerWidget
         Map<String, String> reboots = new ConcurrentHashMap<String, String>();
         busy.run(check, "Checking for updates", () -> {
             eachAtOnce(clients, clientID -> {
-                found.put(clientID, packages().updates(clientID));
+                found.put(clientID, packages().updates(clientID, questions));
                 String[] needed = packages().rebootNeeded(clientID);
                 reboots.put(clientID, needed[0]);
                 states.put(clientID, found.get(clientID).size() + " update" + (found.get(clientID).size() == 1 ? "" : "s") + ("true".equals(needed[0]) ? "; needs a reboot (" + needed[1] + ")" : ""));
@@ -343,7 +347,9 @@ public class WGroupUpdatesPanel extends WContainerWidget
             }
             try
             {
-                jobs.put(clientID, packages().apply(packages().planUpdates(clientID, nevras), false));
+                PackageJob job = packages().apply(packages().planUpdates(clientID, nevras), false);
+                job.questions = questions;
+                jobs.put(clientID, job);
                 states.put(clientID, "updating " + nevras.size() + " package" + (nevras.size() == 1 ? "" : "s"));
             }
             catch (Exception exception)

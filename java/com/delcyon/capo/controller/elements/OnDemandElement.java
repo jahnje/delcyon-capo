@@ -352,6 +352,19 @@ public class OnDemandElement extends AbstractControl
         return packageQuery("kernels", null, false);
     }
 
+    /**
+     * answers the question a package query or change asked (its questionId): a query's answer is the query's, or its
+     * next question; a change's just says it was answered
+     */
+    public Element packageAnswer(String questionId, String reply) throws Exception
+    {
+        Element packagesElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:packages");
+        packagesElement.setAttribute("action", "answer");
+        packagesElement.setAttribute("id", questionId);
+        packagesElement.setAttribute("reply", reply);
+        return checkedPackagesAnswer(getControllerClientRequestProcessor().sendServerSideClientElement(packagesElement));
+    }
+
     private Element packageQuery(String action, String term, boolean provides) throws Exception
     {
         Element packagesElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:packages");
@@ -361,7 +374,12 @@ public class OnDemandElement extends AbstractControl
             packagesElement.setAttribute("term", term);
             packagesElement.setAttribute("by", provides ? "provides" : "name");
         }
-        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(packagesElement);
+        return checkedPackagesAnswer(getControllerClientRequestProcessor().sendServerSideClientElement(packagesElement));
+    }
+
+    /** the client's client:packages answer, or what it refused or failed at as an exception */
+    private Element checkedPackagesAnswer(Element answer) throws Exception
+    {
         if (answer != null && "packages".equals(answer.getLocalName()) == false)
         {
             answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "packages").item(0);

@@ -273,16 +273,55 @@ public class PackageService implements RepositoryDocuments
         }
     }
 
+    /**
+     * Puts a question a client's package manager asks (import this repository's key? [y/N]) to a person, and gives
+     * their answer. It waits for them - it's called from the work waiting for the answer, not the page.
+     */
+    public interface Questions
+    {
+        /** clientID's package manager asks question (detail: what it wrote before it); the answer to write it */
+        String ask(String clientID, String question, String detail) throws Exception;
+    }
+
     /** packages a client's repositories offer: by name (part of one, or a glob), or by a file or capability they provide */
     public List<InstalledPackage> search(String clientID, String term, boolean provides) throws Exception
     {
-        return query(clientID, session -> session.availablePackages(term, provides), REPOSITORY_TIMEOUT);
+        return search(clientID, term, provides, null);
+    }
+
+    /** a search whose package manager's questions are put to questions (null: answered no) */
+    public List<InstalledPackage> search(String clientID, String term, boolean provides, Questions questions) throws Exception
+    {
+        return query(clientID, session -> session.availablePackages(term, provides), REPOSITORY_TIMEOUT, questions);
     }
 
     /** the newer versions a client's repositories have of its installed packages: one per package (the newest) */
     public List<InstalledPackage> updates(String clientID) throws Exception
     {
-        return query(clientID, session -> session.packageUpdates(), REPOSITORY_TIMEOUT);
+        return updates(clientID, null);
+    }
+
+    /** what updates there are, the package manager's questions put to questions (null: answered no) */
+    public List<InstalledPackage> updates(String clientID, Questions questions) throws Exception
+    {
+        return query(clientID, session -> session.packageUpdates(), REPOSITORY_TIMEOUT, questions);
+    }
+
+    /**
+     * Asks a client, and while its package manager asks something back, puts that to questions and sends the answer:
+     * the answer the client ends with. With no questions, a question is answered n.
+     */
+    private Element askAnswering(String clientID, OnDemandService.ClientWork<Element> work, long timeoutMillis, Questions questions) throws Exception
+    {
+        Element answer = onDemandService.ask(clientID, work, timeoutMillis);
+        while (answer.hasAttribute("questionId"))
+        {
+            String id = answer.getAttribute("questionId");
+            String reply = questions == null ? "n" : questions.ask(clientID, answer.getAttribute("question"), answer.getAttribute("questionDetail"));
+            CapoApplication.logger.log(java.util.logging.Level.INFO, clientID + "'s package manager asked '" + answer.getAttribute("question") + "'; answered '" + reply + "'");
+            answer = onDemandService.ask(clientID, session -> session.packageAnswer(id, reply), timeoutMillis);
+        }
+        return answer;
     }
 
     /** whether a client's machine needs a reboot: "true", "false" or "unknown", then why */
@@ -311,7 +350,13 @@ public class PackageService implements RepositoryDocuments
     /** the old kernels a client has installed (dnf repoquery --installonly --latest-limit=-1) */
     public OldKernels oldKernels(String clientID) throws Exception
     {
-        Element answer = onDemandService.ask(clientID, session -> session.oldKernels(), TIMEOUT);
+        return oldKernels(clientID, null);
+    }
+
+    /** the old kernels, the package manager's questions put to questions (null: answered no) */
+    public OldKernels oldKernels(String clientID, Questions questions) throws Exception
+    {
+        Element answer = askAnswering(clientID, session -> session.oldKernels(), REPOSITORY_TIMEOUT, questions);
         String text = new String(Base64.getDecoder().decode(answer.getElementsByTagName("content").item(0).getTextContent().trim()), StandardCharsets.UTF_8);
         List<String> packages = new ArrayList<String>();
         for (String line : text.split("\n"))
@@ -368,9 +413,9 @@ public class PackageService implements RepositoryDocuments
         return plan;
     }
 
-    private List<InstalledPackage> query(String clientID, OnDemandService.ClientWork<Element> work, long timeoutMillis) throws Exception
+    private List<InstalledPackage> query(String clientID, OnDemandService.ClientWork<Element> work, long timeoutMillis, Questions questions) throws Exception
     {
-        Element answer = onDemandService.ask(clientID, work, timeoutMillis);
+        Element answer = askAnswering(clientID, work, timeoutMillis, questions);
         String text = new String(Base64.getDecoder().decode(answer.getElementsByTagName("content").item(0).getTextContent().trim()), StandardCharsets.UTF_8);
         List<InstalledPackage> found = new ArrayList<InstalledPackage>();
         for (String line : text.split("\n"))
@@ -558,6 +603,13 @@ public class PackageService implements RepositoryDocuments
         public volatile boolean changed;
         public volatile String output = "";
         public volatile String summary = "";
+        /**
+         * who's asked when the package manager asks something (set it once apply has given the job); without one the
+         * client answers no itself after a while
+         */
+        public volatile Questions questions;
+        /** the question last put to questions, so it isn't asked twice */
+        private volatile String askedID;
 
         PackageJob(PackagePlan plan, boolean preview)
         {
@@ -609,6 +661,16 @@ public class PackageService implements RepositoryDocuments
                     if ("done".equals(answer.getAttribute("status")))
                     {
                         break;
+                    }
+                    //its package manager is asking something: put to whoever's following the job, and answered
+                    String questionID = answer.getAttribute("questionId");
+                    Questions questions = job.questions;
+                    if (questionID.isEmpty() == false && questionID.equals(job.askedID) == false && questions != null)
+                    {
+                        job.askedID = questionID;
+                        String reply = questions.ask(plan.target, answer.getAttribute("question"), answer.getAttribute("questionDetail"));
+                        CapoApplication.logger.log(java.util.logging.Level.INFO, plan.target + "'s package manager asked '" + answer.getAttribute("question") + "' during a change; answered '" + reply + "'");
+                        onDemandService.ask(plan.target, session -> session.packageAnswer(questionID, reply), TIMEOUT);
                     }
                     if (System.currentTimeMillis() - job.started > CHANGE_TIMEOUT)
                     {

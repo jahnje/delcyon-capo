@@ -47,7 +47,36 @@ public class PackagesElement extends AbstractClientSideControl implements Client
 
     public enum Attributes
     {
-        action, manager, count, error, preview, refused, exit, term, by, truncated, id, status, javaReplaced, running, runningOld
+        action, manager, count, error, preview, refused, exit, term, by, truncated, id, status, javaReplaced, running, runningOld,
+        /** the package manager is asking something: the question, the lines before it, and the id to answer it by */
+        question, questionDetail, questionId,
+        /** action="answer": what to answer the question with this id */
+        reply
+    }
+
+    /** a query's process held for an answer, picked up again by run once it's answered */
+    private com.delcyon.capo.client.ClientPackages.HeldQuery resumed;
+
+    /** the package manager is asking something; the query is held (by id) and the server is told the question */
+    private class Asking extends Exception
+    {
+        private static final long serialVersionUID = 1L;
+        final String id;
+        final String question;
+        final String detail;
+
+        Asking(String id, String question, String detail)
+        {
+            super(question);
+            this.id = id;
+            this.question = question;
+            this.detail = detail;
+        }
+    }
+
+    private com.delcyon.capo.client.ClientPackages clientPackages()
+    {
+        return ((com.delcyon.capo.client.CapoClient) CapoApplication.getApplication()).getPackages();
     }
 
     private static final String[] supportedNamespaces = {CapoApplication.CLIENT_NAMESPACE_URI};
@@ -84,9 +113,41 @@ public class PackagesElement extends AbstractClientSideControl implements Client
                 removeRequests(packagesElement);
                 return (Element) packagesElement.cloneNode(true);
             }
+            if ("answer".equals(getAttributeValue(Attributes.action)))
+            {
+                String id = packagesElement.getAttribute(Attributes.id.toString());
+                String reply = packagesElement.getAttribute(Attributes.reply.toString());
+                com.delcyon.capo.client.ClientPackages.HeldQuery held = clientPackages().takeHeld(id);
+                if (held == null)
+                {
+                    //a change's question: its command is waiting for it
+                    clientPackages().answerChange(id, reply);
+                    packagesElement.setAttribute(Attributes.status.toString(), "answered");
+                    packagesElement.appendChild(content);
+                    return (Element) packagesElement.cloneNode(true);
+                }
+                //a query's: answered, and the query it was part of carried on - answered as that query
+                held.process.answer(reply);
+                resumed = held;
+                packagesElement.removeAttribute(Attributes.id.toString());
+                packagesElement.removeAttribute(Attributes.reply.toString());
+                org.w3c.dom.NamedNodeMap attributes = held.request.getAttributes();
+                for (int index = 0; index < attributes.getLength(); index++)
+                {
+                    packagesElement.setAttribute(attributes.item(index).getNodeName(), attributes.item(index).getNodeValue());
+                }
+                return processClientSideElement();
+            }
             if ("status".equals(getAttributeValue(Attributes.action)))
             {
                 com.delcyon.capo.client.ClientPackages changes = ((com.delcyon.capo.client.CapoClient) CapoApplication.getApplication()).getPackages();
+                String[] asking = changes.getQuestion();
+                if (asking != null)
+                {
+                    packagesElement.setAttribute(Attributes.questionId.toString(), asking[0]);
+                    packagesElement.setAttribute(Attributes.question.toString(), asking[1]);
+                    packagesElement.setAttribute(Attributes.questionDetail.toString(), asking[2] == null ? "" : asking[2]);
+                }
                 packagesElement.setAttribute(Attributes.status.toString(), changes.getStatus(packagesElement.getAttribute(Attributes.id.toString())).toString());
                 packagesElement.setAttribute(Attributes.exit.toString(), changes.getExit() + "");
                 packagesElement.setAttribute(Attributes.manager.toString(), changes.getManager());
@@ -156,6 +217,16 @@ public class PackagesElement extends AbstractClientSideControl implements Client
             }
             packagesElement.setAttribute(Attributes.count.toString(), count + "");
             content.setTextContent(Base64.getEncoder().encodeToString(lines.toString().getBytes(StandardCharsets.UTF_8)));
+        }
+        catch (Asking asking)
+        {
+            //no content yet: the server puts the question to a person and answers it (action="answer", the id)
+            packagesElement.setAttribute(Attributes.questionId.toString(), asking.id);
+            packagesElement.setAttribute(Attributes.question.toString(), asking.question);
+            packagesElement.setAttribute(Attributes.questionDetail.toString(), asking.detail == null ? "" : asking.detail);
+            //an empty content: the server takes an answer with nothing in it as no answer
+            packagesElement.appendChild(content);
+            return (Element) packagesElement.cloneNode(true);
         }
         catch (Exception exception)
         {
@@ -368,13 +439,7 @@ public class PackagesElement extends AbstractClientSideControl implements Client
         {
             //check-update ends 100 when there are updates, which isn't a failure
             packagesElement.setAttribute(Attributes.manager.toString(), "yum");
-            StringBuffer output = new StringBuffer();
-            int exit = ((com.delcyon.capo.client.CapoClient) CapoApplication.getApplication()).getPackages().run(List.of(yum, "-q", "check-update"), output);
-            if (exit != 0 && exit != 100)
-            {
-                throw new IllegalStateException("yum check-update failed (" + exit + "): " + output);
-            }
-            for (String line : output.toString().split("\n"))
+            for (String line : run(List.of(yum, "-q", "check-update"), 100).split("\n"))
             {
                 String[] columns = line.trim().split("\\s+");
                 if (columns.length == 3 && columns[0].contains(".") && columns[1].contains("-"))
@@ -470,39 +535,51 @@ public class PackagesElement extends AbstractClientSideControl implements Client
     }
 
     /**
-     * a query leaves out a repository it can't use (its key not imported, its mirror down) rather than failing - or,
-     * before stdin was closed, waiting for good for someone to say whether to import its key
+     * a query leaves out a repository it can't use (its key not imported - the person asked said no - or its mirror
+     * down) rather than failing
      */
     private static final String SKIP_UNUSABLE_REPOSITORIES = "--setopt=skip_if_unavailable=True";
 
     /**
-     * Runs a fixed command, its output as text; a failure says what it wrote to stderr. It has nothing on stdin, so a
-     * question (import this key?) is answered no at once instead of waiting; its output goes to files while it runs, so
-     * it can't fill a pipe and stop, and it's stopped once it's taken TIMEOUT_SECONDS.
+     * Runs a fixed command, its output as text; a failure says what it wrote to stderr (an exit in alsoFine isn't one).
+     * If it asks something (import this repository's key?) the query is held and the server told the question
+     * (Asking); once it's answered the query runs again, and this picks the same process up where it was.
      */
-    private String run(List<String> command) throws Exception
+    private String run(List<String> command, int... alsoFine) throws Exception
     {
-        File output = File.createTempFile("capo-packages", ".out");
-        File errors = File.createTempFile("capo-packages", ".err");
-        try
+        com.delcyon.capo.client.PromptingProcess process;
+        StringBuffer output;
+        StringBuffer errors;
+        if (resumed != null && resumed.process.getCommand().equals(command))
         {
-            Process process = new ProcessBuilder(command).redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null"))).redirectOutput(output).redirectError(errors).start();
-            if (process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS) == false)
-            {
-                process.destroyForcibly();
-                throw new IllegalStateException(command.get(0) + " took longer than " + TIMEOUT_SECONDS + " s");
-            }
-            if (process.exitValue() != 0)
-            {
-                throw new IllegalStateException(command.get(0) + " failed (" + process.exitValue() + "): " + java.nio.file.Files.readString(errors.toPath(), StandardCharsets.UTF_8).trim());
-            }
-            return java.nio.file.Files.readString(output.toPath(), StandardCharsets.UTF_8);
+            process = resumed.process;
+            output = resumed.output;
+            errors = resumed.errors;
+            resumed = null;
         }
-        finally
+        else
         {
-            output.delete();
-            errors.delete();
+            output = new StringBuffer();
+            errors = new StringBuffer();
+            clientPackages().letHeldGo(command.get(0));
+            process = new com.delcyon.capo.client.PromptingProcess(command, output, errors, 0);
         }
+        com.delcyon.capo.client.PromptingProcess.Outcome outcome = process.await(TIMEOUT_SECONDS * 1000);
+        if (outcome.finished == false)
+        {
+            String id = clientPackages().hold(new com.delcyon.capo.client.ClientPackages.HeldQuery(process, output, errors, (Element) getControlElementDeclaration().cloneNode(true)));
+            throw new Asking(id, outcome.question, outcome.detail);
+        }
+        boolean fine = outcome.exit == 0;
+        for (int exit : alsoFine)
+        {
+            fine = fine || outcome.exit == exit;
+        }
+        if (fine == false)
+        {
+            throw new IllegalStateException(command.get(0) + " failed (" + outcome.exit + "): " + errors.toString().trim());
+        }
+        return output.toString();
     }
 
     @Override

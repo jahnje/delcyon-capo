@@ -73,6 +73,8 @@ public class WClientGroupPanel extends WContainerWidget
     private final WText message = new WText("", TextFormat.Plain);
     /** what the last copy or package change did, a line a host */
     private final WResultLines results = new WResultLines();
+    /** the package managers' questions while packages are made to match, put to whoever's on the page */
+    private final WPackageQuestions questions = new WPackageQuestions(this::label);
     /** comparing again after a change: the row to open again, and the change's results kept */
     private String reselect;
     private boolean keepResults;
@@ -191,6 +193,7 @@ public class WClientGroupPanel extends WContainerWidget
         message.setInline(false);
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;");
         compareTab.addWidget(message);
+        compareTab.addWidget(questions);
         compareTab.addWidget(results);
         summary.setInline(false);
         summary.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;");
@@ -1129,7 +1132,9 @@ public class WClientGroupPanel extends WContainerWidget
         {
             try
             {
-                jobs.put(plan.target, server().getPackageService().apply(plan, false));
+                PackageService.PackageJob job = server().getPackageService().apply(plan, false);
+                job.questions = questions;
+                jobs.put(plan.target, job);
             }
             catch (Exception exception)
             {

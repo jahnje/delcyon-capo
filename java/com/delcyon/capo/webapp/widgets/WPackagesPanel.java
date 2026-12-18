@@ -102,6 +102,9 @@ public class WPackagesPanel extends WContainerWidget
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; color: #8a6d3b;");
     });
 
+    /** the package manager's questions, put to whoever's on the page */
+    private final WPackageQuestions questions = new WPackageQuestions(null);
+
     public WPackagesPanel()
     {
         setMargin(10);
@@ -170,6 +173,7 @@ public class WPackagesPanel extends WContainerWidget
         message.setInline(false);
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;");
         addWidget(message);
+        addWidget(questions);
         heading.setInline(false);
         heading.setAttributeValue("style", "font-weight: bold; margin-top: 12px; font-size: 15px;");
         checkedText.setInline(false);
@@ -618,7 +622,7 @@ public class WPackagesPanel extends WContainerWidget
         String client = clientID;
         PackageList mine = packages;
         busy.run(checkForUpdates, "Checking " + client + " for updates", () -> {
-            List<InstalledPackage> newer = service().updates(client);
+            List<InstalledPackage> newer = service().updates(client, questions);
             return new Object[] { newer, mine != null ? mine : service().latestOrRead(client), rebootNeeded(client), oldKernels(client) };
         }, (Object[] answer) -> {
             showRebootNeeded((String[]) answer[2]);
@@ -652,7 +656,7 @@ public class WPackagesPanel extends WContainerWidget
     {
         try
         {
-            return service().oldKernels(client);
+            return service().oldKernels(client, questions);
         }
         catch (Exception exception)
         {
@@ -846,7 +850,7 @@ public class WPackagesPanel extends WContainerWidget
         String client = clientID;
         boolean provides = searchBy.getCurrentIndex() == 1;
         searchStatus.setText("");
-        busy.run(searchButton, "Searching", () -> service().search(client, term, provides), (List<InstalledPackage> answer) -> {
+        busy.run(searchButton, "Searching", () -> service().search(client, term, provides, questions), (List<InstalledPackage> answer) -> {
             found = answer;
             searchStatus.setText(found.isEmpty() ? "Nothing in " + client + "'s repositories matches." : found.size() + " in " + client + "'s repositories" + (found.size() >= 500 ? " (the first 500 - narrow it)" : "") + ":");
             searchStatus.setAttributeValue("style", "margin: 4px 0;");
@@ -928,7 +932,7 @@ public class WPackagesPanel extends WContainerWidget
     {
         try
         {
-            service().apply(plan, forReal == false);
+            service().apply(plan, forReal == false).questions = questions;
             //running: its progress takes the buttons' place
             if (planButtons != null)
             {
