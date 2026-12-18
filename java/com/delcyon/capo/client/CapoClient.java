@@ -152,6 +152,8 @@ public class CapoClient extends CapoApplication
 	private ClientReleases releases;
 	private ClientIntegrity integrity;
 	private final ClientPackages packages = new ClientPackages();
+	/** warnings and errors here, sent to the server with the next request */
+	private final ClientLog clientLog = new ClientLog();
    
 	
 	public CapoClient() throws Exception
@@ -199,6 +201,12 @@ public class CapoClient extends CapoApplication
 	        System.setProperty("jdk.lang.Process.launchMechanism", "FORK");
 	    }
 	    setApplicationState(ApplicationState.INITIALIZING);
+	    //the server hears about this client's warnings and errors, uncaught ones in any thread included
+	    if (CapoApplication.logger != null)
+	    {
+	        CapoApplication.logger.addHandler(clientLog);
+	    }
+	    Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> CapoApplication.logger.log(Level.SEVERE, "Uncaught in thread " + thread.getName(), throwable));
 		setConfiguration(new Configuration(programArgs));
 		if (getConfiguration().hasOption(PREFERENCE.HELP))
 		{
@@ -402,6 +410,12 @@ public class CapoClient extends CapoApplication
 		}, "restart");
 		restartThread.setDaemon(false);
 		restartThread.start();
+	}
+
+	/** this client's warnings and errors, waiting to go to the server */
+	public ClientLog getClientLog()
+	{
+		return clientLog;
 	}
 
 	/** this client's package changes, run in the background */

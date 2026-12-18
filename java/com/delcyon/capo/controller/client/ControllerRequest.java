@@ -72,6 +72,16 @@ public class ControllerRequest extends XMLRequest
 			setVariable("client.failedRelease", ((CapoClient)CapoApplication.getApplication()).getReleases().getFailedRelease());
 		}
 		setVariable("client.capoVersion", CapoApplication.getApplication().getVersion());
+		// its warnings and errors since the last request: the server logs them
+		for (com.delcyon.capo.client.ClientLog.Entry entry : ((CapoClient)CapoApplication.getApplication()).getClientLog().take())
+		{
+			Element logElement = getRequestDocument().createElement("clientLog");
+			logElement.setAttribute("level", entry.level);
+			logElement.setAttribute("time", entry.time);
+			logElement.setAttribute("source", entry.source);
+			logElement.setTextContent(entry.text);
+			controllerRequestElement.appendChild(logElement);
+		}
 		// load environment - only if this client's policy allows: environment variables can hold secrets
 		Set<Entry<String, String>> envEntrySet = System.getenv().entrySet();
 		if (((CapoClient)CapoApplication.getApplication()).getPolicy() != null && ((CapoClient)CapoApplication.getApplication()).getPolicy().isAllowed(ClientPolicy.Permission.environment) == false)

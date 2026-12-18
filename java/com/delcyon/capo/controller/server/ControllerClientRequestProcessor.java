@@ -170,6 +170,7 @@ public class ControllerClientRequestProcessor  extends AbstractClientRequestProc
 		    }
 		    
 		    loadClientRequestVariables(clientControllerRequest);
+		    logClientLog(documentElement, clientID);
 		    
 
 		    loadIdentityVariables(clientID);
@@ -242,6 +243,35 @@ public class ControllerClientRequestProcessor  extends AbstractClientRequestProc
 	
 	
 	
+	/**
+	 * The client's warnings and errors it sent with this request (clientLog elements): logged here under its name, then
+	 * taken out of the request.
+	 */
+	private void logClientLog(Element documentElement, String clientID)
+	{
+	    String who = clientID != null && clientID.isEmpty() == false ? clientID : requestHashMap.getOrDefault("client.hostname", "a client");
+	    NodeList found = documentElement.getElementsByTagName("clientLog");
+	    java.util.List<Element> logElements = new java.util.ArrayList<Element>();
+	    for (int index = 0; index < found.getLength(); index++)
+	    {
+	        logElements.add((Element) found.item(index));
+	    }
+	    for (Element logElement : logElements)
+	    {
+	        logElement.getParentNode().removeChild(logElement);
+	        Level level;
+	        try
+	        {
+	            level = Level.parse(logElement.getAttribute("level"));
+	        }
+	        catch (IllegalArgumentException illegalArgumentException)
+	        {
+	            level = Level.WARNING;
+	        }
+	        CapoServer.logger.log(level, "CLIENT " + who + " " + logElement.getAttribute("level") + " at " + logElement.getAttribute("time") + " in " + logElement.getAttribute("source") + ": " + logElement.getTextContent());
+	    }
+	}
+
 	private void loadIdentityVariables(String clientID) throws Exception
     {
 	    //make sure we are authenticated
@@ -349,7 +379,22 @@ public class ControllerClientRequestProcessor  extends AbstractClientRequestProc
 		
 
 		//send the the response, and wait for the returned RequestDocument
-		Document replyDocument = readNextDocument();		
+		String clientID = sessionHashMap == null ? null : sessionHashMap.get("clientID");
+		Document rawReply = clientRequestXMLProcessor.readNextDocument();
+		if (rawReply == null)
+		{
+			//no answer at all: the connection ended (the client stopped, restarted or failed) - its log says why
+			String message = (clientID == null ? "The client" : clientID) + " ended the connection without answering the server's " + clientElement.getLocalName() + " - see what it logged (CLIENT " + clientID + " lines, once it's back)";
+			CapoServer.logger.log(Level.WARNING, message);
+			throw new java.io.IOException(message);
+		}
+		Document replyDocument = XPath.unwrapDocument(rawReply, true);
+		//what went wrong on the client, when it says
+		NodeList clientErrors = replyDocument.getElementsByTagName("clientError");
+		if (clientErrors.getLength() > 0)
+		{
+			CapoServer.logger.log(Level.SEVERE, "CLIENT " + clientID + " failed the server's " + clientElement.getLocalName() + ":\n" + clientErrors.item(0).getTextContent());
+		}
 		//import the returned root element into the original clientElements document
 		NodeList nodeList = replyDocument.getDocumentElement().getElementsByTagName("*");
 		if (nodeList.getLength() > 0)

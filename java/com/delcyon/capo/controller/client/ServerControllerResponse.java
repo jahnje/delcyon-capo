@@ -86,8 +86,23 @@ public class ServerControllerResponse implements XMLServerResponseProcessor
 			{
 				Group group = new Group(null, null, null, null);
 				group.setVariableHashMap(sessionHashMap);
-				clientSideControl.init(getControlElementDeclaration(), null, group, this);
-				resultElement = clientSideControl.processClientSideElement();
+				try
+				{
+					clientSideControl.init(getControlElementDeclaration(), null, group, this);
+					resultElement = clientSideControl.processClientSideElement();
+				}
+				catch (Throwable throwable)
+				{
+					//answer with what went wrong, so the server isn't left without one (and logs it), and log it here too
+					CapoApplication.logger.log(Level.SEVERE, "The server's " + controlElement.getLocalName() + " failed here", throwable);
+					resultElement = (Element) controlElement.cloneNode(true);
+					resultElement.setAttribute("error", throwable.getMessage() == null ? throwable.toString() : throwable.getMessage());
+					java.io.StringWriter trace = new java.io.StringWriter();
+					throwable.printStackTrace(new java.io.PrintWriter(trace));
+					Element traceElement = resultElement.getOwnerDocument().createElement("clientError");
+					traceElement.setTextContent(trace.toString());
+					resultElement.appendChild(traceElement);
+				}
 				if (resultElement != null)
 				{
 				    
