@@ -79,6 +79,34 @@ public class ClientPolicyTest
     }
 
     @Test
+    public void theDefaultPolicyReadsPostgresConfigAndLogsButNotItsData() throws Exception
+    {
+        Document document;
+        try (java.io.InputStream defaults = new java.io.FileInputStream("resources/defaults/client_policy.xml"))
+        {
+            document = DocumentBuilderFactory.newDefaultInstance().newDocumentBuilder().parse(defaults);
+        }
+        ClientPolicy policy = new ClientPolicy(document, "/opt/capo");
+        Assert.assertTrue(policy.canRead(new File("/var/lib/pgsql/18/data/postgresql.conf")));
+        Assert.assertTrue(policy.canRead(new File("/var/lib/pgsql/18/data/pg_hba.conf")));
+        Assert.assertTrue(policy.canRead(new File("/var/lib/pgsql/18/data/log/postgresql-Thu.log")));
+        Assert.assertTrue(policy.canRead(new File("/var/lib/pgsql/18/data/PG_VERSION")));
+        Assert.assertTrue(policy.canRead(new File("/var/lib/pgsql/data/postgresql.conf")));
+        Assert.assertTrue(policy.canRead(new File("/var/lib/pgsql/18/initdb.log")));
+        Assert.assertFalse(policy.canRead(new File("/var/lib/pgsql/18/data/base/16384/1259")));
+        Assert.assertFalse(policy.canRead(new File("/var/lib/pgsql/18/data/global/pg_control")));
+        Assert.assertFalse(policy.canRead(new File("/var/lib/pgsql/.pgpass")));
+        Assert.assertFalse(policy.canRead(new File("/var/lib/pgsql/18/data")));
+        //the way down can be listed, to get there; somewhere else in it can't
+        Assert.assertTrue(policy.canList(new File("/var/lib/pgsql")));
+        Assert.assertTrue(policy.canList(new File("/var/lib/pgsql/18")));
+        Assert.assertTrue(policy.canList(new File("/var/lib/pgsql/18/data")));
+        Assert.assertTrue(policy.canList(new File("/var/lib/pgsql/18/data/log")));
+        Assert.assertFalse(policy.canList(new File("/var/lib/pgsql/18/data/base")));
+        Assert.assertFalse(policy.canList(new File("/var/lib/mysql")));
+    }
+
+    @Test
     public void switchesDefaultOffExceptOnDemandPackagesAndReboot() throws Exception
     {
         ClientPolicy empty = policy("", "/opt/capo");

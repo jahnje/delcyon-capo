@@ -40,6 +40,8 @@ public class ClientPolicy
 
     private final List<PathRule> neverRead = new ArrayList<PathRule>();
     private final List<PathRule> allowWrite = new ArrayList<PathRule>();
+    /** exceptions to neverRead: a database's config and logs inside its never-read data directory, say */
+    private final List<PathRule> allowRead = new ArrayList<PathRule>();
     private final EnumMap<Permission, Boolean> permissions = new EnumMap<Permission, Boolean>(Permission.class);
     private final File policyFile;
     private String capoDir;
@@ -81,6 +83,11 @@ public class ClientPolicy
         {
             neverRead.add(new PathRule(((Element) neverReadElements.item(index)).getAttribute("path"), capoDir));
         }
+        NodeList allowReadElements = root.getElementsByTagName("allowRead");
+        for (int index = 0; index < allowReadElements.getLength(); index++)
+        {
+            allowRead.add(new PathRule(((Element) allowReadElements.item(index)).getAttribute("path"), capoDir));
+        }
         NodeList allowWriteElements = root.getElementsByTagName("allowWrite");
         for (int index = 0; index < allowWriteElements.getLength(); index++)
         {
@@ -109,10 +116,20 @@ public class ClientPolicy
         return Boolean.TRUE.equals(permissions.get(permission));
     }
 
-    /** false for anything on the never-read list - the file itself, or anything inside a never-read directory */
+    /**
+     * false for anything on the never-read list - the file itself, or anything inside a never-read directory - unless
+     * an allowRead rule names it
+     */
     public boolean canRead(File file)
     {
         Path path = realPath(file);
+        for (PathRule rule : allowRead)
+        {
+            if (rule.matches(path))
+            {
+                return true;
+            }
+        }
         for (PathRule rule : neverRead)
         {
             if (rule.matches(path))
@@ -121,6 +138,27 @@ public class ClientPolicy
             }
         }
         return true;
+    }
+
+    /**
+     * whether a directory can be listed: one it can read, or one on the way down to an allowRead path inside a
+     * never-read directory (its names are listed; what it holds is still read only where allowed)
+     */
+    public boolean canList(File directory)
+    {
+        if (canRead(directory))
+        {
+            return true;
+        }
+        Path path = realPath(directory);
+        for (PathRule rule : allowRead)
+        {
+            if (rule.isAbove(path))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -208,9 +246,13 @@ public class ClientPolicy
         private final PathMatcher matcher;
         private final PathMatcher directoryMatcher;
 
+        /** the glob, one entry per path segment, for isAbove */
+        private final String[] segments;
+
         PathRule(String pattern, String capoDir)
         {
             String glob = pattern.replace(CAPO_DIR_TOKEN, capoDir);
+            segments = glob.replaceAll("^/+", "").split("/+");
             matcher = FileSystems.getDefault().getPathMatcher("glob:" + glob);
             directoryMatcher = glob.endsWith("/**") ? FileSystems.getDefault().getPathMatcher("glob:" + glob.substring(0, glob.length() - 3)) : null;
         }
@@ -218,6 +260,28 @@ public class ClientPolicy
         boolean matches(Path path)
         {
             return matcher.matches(path) || (directoryMatcher != null && directoryMatcher.matches(path));
+        }
+
+        /** whether path is a directory above what this rule names: each of its names matches the rule's, in order */
+        boolean isAbove(Path path)
+        {
+            int count = path.getNameCount();
+            for (int index = 0; index < count; index++)
+            {
+                if (index >= segments.length)
+                {
+                    return false;
+                }
+                if (segments[index].contains("**"))
+                {
+                    return true;
+                }
+                if (FileSystems.getDefault().getPathMatcher("glob:" + segments[index]).matches(path.getName(index)) == false)
+                {
+                    return false;
+                }
+            }
+            return count < segments.length;
         }
     }
 }

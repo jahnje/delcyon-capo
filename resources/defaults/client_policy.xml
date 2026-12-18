@@ -38,6 +38,17 @@ Change this file and restart the client to apply.
     <neverRead path="**/id_ed25519"/>
     <neverRead path="${capo.dir}/config/keystore"/>
 
+    <!-- exceptions to the never-read paths: read even inside them. PostgreSQL's config and logs (PGDG's
+         /var/lib/pgsql/<version>/data, the distribution's /var/lib/pgsql/data) - its data and .pgpass stay unread -->
+    <allowRead path="/var/lib/pgsql/*/data/*.conf"/>
+    <allowRead path="/var/lib/pgsql/*/data/log/**"/>
+    <allowRead path="/var/lib/pgsql/*/data/PG_VERSION"/>
+    <allowRead path="/var/lib/pgsql/data/*.conf"/>
+    <allowRead path="/var/lib/pgsql/data/log/**"/>
+    <allowRead path="/var/lib/pgsql/data/PG_VERSION"/>
+    <allowRead path="/var/lib/pgsql/*.log"/>
+    <allowRead path="/var/lib/pgsql/*/*.log"/>
+
     <!-- where the server may write - pushing managed files, copying a file from another client, restoring a kept
          copy (the old copy is always kept under ${capo.dir}/backups). Anywhere by default, except the never-read
          paths above, which are never written either. To lock it down, replace this with the places it may write,

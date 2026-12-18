@@ -39,6 +39,9 @@
                 <xsd:element name="neverRead" type="path">
                     <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>Never read, listed into, reported on or written: secrets (/etc/shadow, /root/.ssh/**, **/*.key). It wins over allowWrite.</xsd:documentation></xsd:annotation>
                 </xsd:element>
+                <xsd:element name="allowRead" type="path">
+                    <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>An exception to neverRead: read (and listed down to) even inside a never-read directory - a database's config and logs in its data directory, /var/lib/pgsql/*/data/log/**, say. It's then written like any other path (allowWrite).</xsd:documentation></xsd:annotation>
+                </xsd:element>
                 <xsd:element name="allowWrite" type="path">
                     <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>Where the server may write: pushing managed files, copying a file from another client, restoring a kept copy (the old copy is kept under ${capo.dir}/backups). /** is anywhere but the never-read paths; with none, the server writes nothing (but its releases, when selfUpdate is on).</xsd:documentation></xsd:annotation>
                 </xsd:element>

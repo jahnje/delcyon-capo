@@ -82,7 +82,7 @@ public class ListElement extends AbstractClientSideControl implements ClientSide
         File file = new File(getAttributeValue(Attributes.path));
         Path path = policy.realPath(file);
         listElement.setAttribute(Attributes.path.toString(), file.getAbsolutePath());
-        if (policy.canRead(file) == false)
+        if (policy.canList(file) == false)
         {
             listElement.setAttribute(Attributes.refused.toString(), "this client's policy never reads " + path);
             return listElement;
@@ -139,7 +139,8 @@ public class ListElement extends AbstractClientSideControl implements ClientSide
             element.setAttribute(Attributes.type.toString(), type.toString());
             element.setAttribute(Attributes.size.toString(), attributes.size() + "");
             element.setAttribute(Attributes.lastModified.toString(), attributes.lastModifiedTime().toMillis() + "");
-            boolean allowed = policy.canRead(path.toFile());
+            //a directory on the way down to an allowRead path inside a never-read one can be opened, to get there
+            boolean allowed = type == Type.directory ? policy.canList(path.toFile()) : policy.canRead(path.toFile());
             element.setAttribute(Attributes.readable.toString(), (allowed && Files.isReadable(path)) + "");
             if (allowed == false)
             {
