@@ -348,6 +348,20 @@ public class CompareService implements RepositoryDocuments
 
     // ===================================== groups =====================================
 
+    /**
+     * Copies a file from one client to another, at the same path: what's on the first machine now, written on the second
+     * (where its policy allows, its old copy kept) and taken into its integrity baseline. Says what happened.
+     */
+    public String copy(String fromClient, String path, String toClient, long timeoutMillis) throws Exception
+    {
+        byte[] content = onDemandService.read(fromClient, path, OnDemandService.MAXIMUM_PUSH_BYTES, timeoutMillis);
+        Element answer = onDemandService.write(toClient, path, content, timeoutMillis);
+        ScanEntry written = new ScanEntry(answer.getAttribute("entry"));
+        String baselined = integrityService.recordPush(toClient, written, content);
+        return toClient + ": written (" + content.length + " bytes)" + (answer.getAttribute("backup").isEmpty() ? "" : ", the old copy at " + answer.getAttribute("backup")) + (baselined.isEmpty() ? "" : "; " + baselined);
+    }
+
+
     /** how a group's comparison is going: the reference (left), and each client by its id; cancel() stops it */
     public static class GroupProgress extends Progress
     {

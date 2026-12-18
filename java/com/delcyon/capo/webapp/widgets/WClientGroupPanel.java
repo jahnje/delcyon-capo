@@ -2,8 +2,10 @@ package com.delcyon.capo.webapp.widgets;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.logging.Level;
 
@@ -14,7 +16,9 @@ import com.delcyon.capo.compare.CompareService;
 import com.delcyon.capo.compare.CompareService.Difference;
 import com.delcyon.capo.compare.CompareService.GroupProgress;
 import com.delcyon.capo.compare.CompareService.GroupResult;
+import com.delcyon.capo.compare.CompareService.Result;
 import com.delcyon.capo.integrity.ScanEntry;
+import com.delcyon.capo.resourcemanager.ResourceDescriptor;
 import com.delcyon.capo.resources.PackageService;
 import com.delcyon.capo.resources.PackageService.InstalledPackage;
 import com.delcyon.capo.resources.PackageService.PackageDifference;
@@ -34,16 +38,26 @@ import eu.webtoolkit.jwt.WTableCell;
 import eu.webtoolkit.jwt.WText;
 
 /**
- * Several clients at once - a tag's, from the tree's by-tag node: who they are (hostname, tags, release), and each
- * compared with one reference client (a clean copy, by default), files or packages, one column a client.
+ * Several clients at once - a tag's, from the tree's by-tag node, or several picked: who they are (hostname, tags,
+ * release), and - one column a host, the reference first - compared with a reference client (a clean copy, by
+ * default), files under one or more directories or packages; their configuration and integrity; and their updates and
+ * control.
  */
 public class WClientGroupPanel extends WContainerWidget
 {
     /** the tag clients are given to make them a reference for the others */
     public static final String CLEAN = "clean";
-    /** the most rows a comparison shows (the filter narrows them) */
+    /** the most rows a comparison shows (the filters narrow them) */
     private static final int MAXIMUM_ROWS = 400;
+    private static final long TIMEOUT = 30000;
     private static final String MUTED = " color: #6c757d;";
+    /** a row's background, as a diff colors it: not there (removed), only there (added), different (changed) */
+    private static final String NOT_THERE = "#f2dede";
+    private static final String ONLY_THERE = "#dff0d8";
+    private static final String DIFFERENT = "#fcf8e3";
+    private static final String SELECTED = "#d9edf7";
+    private static final String NOT_THERE_TEXT = "not there";
+    private static final String ONLY_THERE_TEXT = "only there";
 
     private final WText heading = new WText("", TextFormat.Plain);
     private final WTable members = new WTable();
@@ -51,7 +65,7 @@ public class WClientGroupPanel extends WContainerWidget
     private final WComboBox reference = new WComboBox();
     private final List<String> referenceClients = new ArrayList<String>();
     private final WComboBox what = new WComboBox();
-    private final WLineEdit path = new WLineEdit("/etc");
+    private final WLineEdit paths = new WLineEdit("/etc");
     private final WComboBox source = new WComboBox();
     private final WPushButton compareButton = new WPushButton("Compare the ticked clients");
     private final WPushButton cancelButton = new WPushButton("Cancel");
@@ -59,7 +73,12 @@ public class WClientGroupPanel extends WContainerWidget
     private final WText message = new WText("", TextFormat.Plain);
     private final WText summary = new WText("", TextFormat.Plain);
     private final WContainerWidget filters = new WContainerWidget();
+    private final WText filterLabel = new WText("Show paths under ", TextFormat.Plain);
     private final WLineEdit filter = new WLineEdit();
+    private final WCheckBox showNotThere = new WCheckBox("not there");
+    private final WCheckBox showOnlyThere = new WCheckBox("only there");
+    private final WCheckBox showDifferent = new WCheckBox("different");
+    private final WContainerWidget byDirectory = new WContainerWidget();
     private final WContainerWidget matrixBox = new WContainerWidget();
     private final WTable matrix = new WTable();
     private final WContainerWidget detail = new WContainerWidget();
@@ -67,16 +86,38 @@ public class WClientGroupPanel extends WContainerWidget
 
     private List<String> clients = new ArrayList<String>();
     private String tag;
-    private GroupProgress running;
-    /** the last comparison's rows: key -> client -> how it differs */
-    private TreeMap<String, Map<String, String>> rows = new TreeMap<String, Map<String, String>>();
-    /** key -> client -> what it has there (for the detail) */
-    private Map<String, Map<String, String>> details = new LinkedHashMap<String, Map<String, String>>();
-    private List<String> compared = new ArrayList<String>();
-    private String referenceCompared = "";
+    /** the comparison running now (one a directory) and whether it was cancelled */
+    private volatile GroupProgress running;
+    private volatile boolean cancelled;
+    /** the last comparison: its hosts (the reference first), their column labels, and its rows by key */
+    private List<String> hosts = new ArrayList<String>();
+    private final Map<String, String> labels = new LinkedHashMap<String, String>();
+    private TreeMap<String, Row> rows = new TreeMap<String, Row>();
+    /** a file comparison's results, one a directory; empty for packages */
+    private List<GroupResult> fileGroups = new ArrayList<GroupResult>();
+    private boolean comparingFiles = true;
     private String selected;
-    /** what the rows are: Path or Package */
-    private String keyHeader = "Path";
+    /** the detail's two sides and the host whose copy its actions use */
+    private String leftHost;
+    private String rightHost;
+    private String actingHost;
+    /** the path whose copy action is waiting for its second click */
+    private String confirmingCopy;
+
+    /** one path (or package) and how each host has it */
+    private static class Row
+    {
+        final String key;
+        /** host -> what its cell says */
+        final Map<String, String> cells = new LinkedHashMap<String, String>();
+        /** what its clients' differences are: not there, only there, different */
+        final Set<String> kinds = new LinkedHashSet<String>();
+
+        Row(String key)
+        {
+            this.key = key;
+        }
+    }
 
     public WClientGroupPanel()
     {
@@ -86,31 +127,33 @@ public class WClientGroupPanel extends WContainerWidget
         addWidget(heading);
         members.setAttributeValue("style", "border-collapse: collapse; font-size: 13px; margin-top: 6px;");
         addWidget(members);
-        //what's done with the ticked clients: compared with a reference, or updated and controlled together
         eu.webtoolkit.jwt.WTabWidget tabs = new eu.webtoolkit.jwt.WTabWidget();
         tabs.setMargin(10, Side.Top);
         WContainerWidget compareTab = new WContainerWidget();
         compareTab.setMargin(6, Side.Top);
         tabs.addTab(compareTab, "Compare", eu.webtoolkit.jwt.ContentLoading.Eager);
+        tabs.addTab(new WGroupConfigurationPanel(this::allTicked, this::label), "Configuration", eu.webtoolkit.jwt.ContentLoading.Eager);
+        tabs.addTab(new WGroupIntegrityPanel(this::allTicked, this::label), "Integrity", eu.webtoolkit.jwt.ContentLoading.Eager);
         tabs.addTab(new WGroupUpdatesPanel(this::allTicked), "Updates and control", eu.webtoolkit.jwt.ContentLoading.Eager);
         addWidget(tabs);
 
         WContainerWidget compareRow = new WContainerWidget();
-        compareRow.setMargin(12, Side.Top);
         compareRow.addWidget(new WText("Compare with ", TextFormat.Plain));
         compareRow.addWidget(reference);
-        what.addItem("files at");
+        what.addItem("files under");
         what.addItem("installed packages");
         what.setMargin(8, Side.Left);
         what.changed().addListener(this, () -> {
-            path.setHidden(what.getCurrentIndex() != 0);
+            paths.setHidden(what.getCurrentIndex() != 0);
             source.setHidden(what.getCurrentIndex() != 0);
         });
         compareRow.addWidget(what);
-        path.setMargin(6, Side.Left);
-        path.setAttributeValue("style", "width: 220px; display: inline-block;");
-        path.enterPressed().addListener(this, this::runComparison);
-        compareRow.addWidget(path);
+        paths.setMargin(6, Side.Left);
+        paths.setPlaceholderText("/etc, /usr/lib/systemd");
+        paths.setToolTip("One directory or file, or several separated by commas");
+        paths.setAttributeValue("style", "width: 320px; display: inline-block;");
+        paths.enterPressed().addListener(this, this::runComparison);
+        compareRow.addWidget(paths);
         for (CompareService.Source each : List.of(CompareService.Source.live, CompareService.Source.scan, CompareService.Source.baseline))
         {
             source.addItem(each.label);
@@ -136,28 +179,69 @@ public class WClientGroupPanel extends WContainerWidget
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;");
         compareTab.addWidget(message);
         summary.setInline(false);
-        summary.setAttributeValue("style", "margin-top: 8px; white-space: pre-wrap;");
+        summary.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;");
         compareTab.addWidget(summary);
+
+        //as Compare filters: by where, and by how they differ
         filters.setMargin(6, Side.Top);
-        filters.addWidget(new WText("Show only rows containing ", TextFormat.Plain));
+        filters.addWidget(filterLabel);
         filter.setAttributeValue("style", "width: 240px; display: inline-block;");
         filter.enterPressed().addListener(this, this::showRows);
         filter.keyWentUp().addListener(this, () -> showRows());
         filters.addWidget(filter);
+        for (WCheckBox show : List.of(showNotThere, showOnlyThere, showDifferent))
+        {
+            show.setChecked(true);
+            show.setMargin(10, Side.Left);
+            show.checked().addListener(this, this::showRows);
+            show.unChecked().addListener(this, this::showRows);
+            filters.addWidget(show);
+        }
+        showNotThere.setToolTip("Rows where a host hasn't what the reference has");
+        showOnlyThere.setToolTip("Rows where a host has what the reference hasn't");
+        showDifferent.setToolTip("Rows where a host has it, but not the same");
+        byDirectory.setMargin(4, Side.Top);
+        byDirectory.setAttributeValue("style", "font-size: 12px;");
+        filters.addWidget(byDirectory);
         filters.setHidden(true);
         compareTab.addWidget(filters);
-        matrixBox.setAttributeValue("style", "max-height: 560px; overflow: auto; border: 1px solid #ddd; margin-top: 6px;");
+        matrixBox.setAttributeValue("style", "max-height: 520px; overflow: auto; border: 1px solid #ddd; margin-top: 6px;");
         matrix.setAttributeValue("style", "border-collapse: collapse; font-size: 13px; width: 100%;");
         matrixBox.addWidget(matrix);
         matrixBox.setHidden(true);
         compareTab.addWidget(matrixBox);
-        detail.setMargin(8, Side.Top);
+        detail.setMargin(10, Side.Top);
         compareTab.addWidget(detail);
     }
 
     private CapoServer server()
     {
         return (CapoServer) CapoApplication.getApplication();
+    }
+
+    /** a client as the page shows it: its hostname (its id when it has none, or shares it) */
+    public String label(String clientID)
+    {
+        String hostname = server().getReleaseService().getHostname(clientID);
+        if (hostname.isEmpty())
+        {
+            return clientID;
+        }
+        try
+        {
+            for (String other : server().getReleaseService().listClients())
+            {
+                if (other.equals(clientID) == false && hostname.equals(server().getReleaseService().getHostname(other)))
+                {
+                    return hostname + " (" + clientID + ")";
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            //its hostname, then
+        }
+        return hostname;
     }
 
     /** the clients with a tag */
@@ -180,15 +264,14 @@ public class WClientGroupPanel extends WContainerWidget
         this.tag = null;
     }
 
-    /** any clients: heading says who they are */
+    /** any clients: title says who they are */
     public void setClients(List<String> clients, String title)
     {
         if (busy.isBusy() == false)
         {
             this.clients = new ArrayList<String>(clients);
             rows.clear();
-            details.clear();
-            compared.clear();
+            fileGroups.clear();
             message.setText("");
             summary.setText("");
             filters.setHidden(true);
@@ -205,7 +288,7 @@ public class WClientGroupPanel extends WContainerWidget
         ReleaseService releases = server().getReleaseService();
         members.clear();
         ticks.clear();
-        String[] headers = { "", "Client", "Hostname", "Tags", "Running", "Last update" };
+        String[] headers = { "", "Host", "Client", "Tags", "Running", "Last update" };
         for (int column = 0; column < headers.length; column++)
         {
             members.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
@@ -220,7 +303,6 @@ public class WClientGroupPanel extends WContainerWidget
         int row = 1;
         for (String clientID : clients)
         {
-            String hostname = releases.getHostname(clientID);
             String tags = "";
             String runs = "";
             String updated = "";
@@ -239,7 +321,8 @@ public class WClientGroupPanel extends WContainerWidget
             tick.setChecked(true);
             ticks.put(clientID, tick);
             String background = row % 2 == 0 ? "#f4f6f8" : "#ffffff";
-            String[] cells = { "", clientID, hostname, tags, runs, updated };
+            String hostname = releases.getHostname(clientID);
+            String[] cells = { "", hostname.isEmpty() ? "-" : hostname, clientID, tags, runs, updated };
             for (int column = 0; column < cells.length; column++)
             {
                 WTableCell cell = members.getElementAt(row, column);
@@ -275,8 +358,8 @@ public class WClientGroupPanel extends WContainerWidget
     }
 
     /**
-     * every client can be the reference; the first choice is a clean copy sharing the group's tag (or, for any clients,
-     * an OS tag of the first of them), else a clean one, else the first client
+     * every client can be the reference; the first choice is a clean copy sharing the group's tag (or, for clients
+     * picked, an OS tag of the first of them), else a clean one, else the first client
      */
     private void chooseReference()
     {
@@ -301,8 +384,8 @@ public class WClientGroupPanel extends WContainerWidget
             {
                 List<String> tags = releases.getTags(clientID);
                 referenceClients.add(clientID);
-                String hostname = releases.getHostname(clientID);
-                reference.addItem(clientID + (hostname.isEmpty() ? "" : " (" + hostname + ")") + (tags.contains(CLEAN) ? " - clean" + (tags.isEmpty() ? "" : " " + String.join(",", releases.getOSTags(clientID))) : ""));
+                String label = label(clientID);
+                reference.addItem(label + (label.contains(clientID) ? "" : " (" + clientID + ")") + (tags.contains(CLEAN) ? " - clean " + String.join(",", releases.getOSTags(clientID)) : ""));
                 if (tags.contains(CLEAN))
                 {
                     anyClean = anyClean == null ? clientID : anyClean;
@@ -318,7 +401,7 @@ public class WClientGroupPanel extends WContainerWidget
             notice("Couldn't list the clients: " + exception.getMessage());
         }
         String chosen = previous != null && referenceClients.contains(previous) ? previous : best != null ? best : anyClean != null ? anyClean : clients.isEmpty() ? null : clients.get(0);
-        reference.setCurrentIndex(chosen == null ? 0 : referenceClients.indexOf(chosen));
+        reference.setCurrentIndex(chosen == null ? 0 : Math.max(0, referenceClients.indexOf(chosen)));
     }
 
     private String referenceClient()
@@ -340,23 +423,32 @@ public class WClientGroupPanel extends WContainerWidget
         return all;
     }
 
-    /** the ticked clients, less the reference */
-    private List<String> tickedClients(String referenceID)
-    {
-        List<String> ticked = new ArrayList<String>();
-        ticks.forEach((clientID, tick) -> {
-            if (tick.isChecked() && clientID.equals(referenceID) == false)
-            {
-                ticked.add(clientID);
-            }
-        });
-        return ticked;
-    }
-
     private void notice(String text)
     {
         message.setText(text);
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap; color: #a94442;");
+    }
+
+    private void say(String text)
+    {
+        message.setText(text);
+        message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap; color: #3c763d;");
+    }
+
+    // ===================================== comparing =====================================
+
+    /** the directories asked for: comma separated */
+    private List<String> pathsAsked()
+    {
+        List<String> asked = new ArrayList<String>();
+        for (String each : paths.getText().split(","))
+        {
+            if (each.isBlank() == false && asked.contains(each.trim()) == false)
+            {
+                asked.add(each.trim());
+            }
+        }
+        return asked;
     }
 
     private void runComparison()
@@ -368,23 +460,31 @@ public class WClientGroupPanel extends WContainerWidget
         }
         message.setText("");
         String referenceID = referenceClient();
-        List<String> ticked = tickedClients(referenceID);
+        List<String> ticked = allTicked();
+        ticked.remove(referenceID);
         if (referenceID == null || ticked.isEmpty())
         {
             notice("Tick at least one client other than the reference.");
             return;
         }
-        GroupProgress progress = new GroupProgress();
-        running = progress;
+        cancelled = false;
         cancelButton.setText("Cancel");
         cancelButton.setDisabled(false);
         cancelButton.setHidden(false);
         if (what.getCurrentIndex() == 0)
         {
-            CompareService.Side side;
+            CompareService.Source chosenSource = List.of(CompareService.Source.live, CompareService.Source.scan, CompareService.Source.baseline).get(source.getCurrentIndex());
+            List<CompareService.Side> sides = new ArrayList<CompareService.Side>();
             try
             {
-                side = new CompareService.Side(referenceID, List.of(CompareService.Source.live, CompareService.Source.scan, CompareService.Source.baseline).get(source.getCurrentIndex()), path.getText().trim());
+                for (String path : pathsAsked())
+                {
+                    sides.add(new CompareService.Side(referenceID, chosenSource, path));
+                }
+                if (sides.isEmpty())
+                {
+                    throw new IllegalArgumentException("Give a directory (or several, separated by commas)");
+                }
             }
             catch (IllegalArgumentException badPath)
             {
@@ -392,53 +492,80 @@ public class WClientGroupPanel extends WContainerWidget
                 notice(badPath.getMessage());
                 return;
             }
-            busy.run(compareButton, "Comparing", () -> server().getCompareService().compareGroup(side, ticked, progress), (GroupResult group) -> {
+            String[] doing = { "" };
+            busy.run(compareButton, "Comparing", () -> {
+                List<GroupResult> groups = new ArrayList<GroupResult>();
+                for (CompareService.Side side : sides)
+                {
+                    if (cancelled)
+                    {
+                        throw new java.util.concurrent.CancellationException("Cancelled");
+                    }
+                    doing[0] = sides.size() == 1 ? "" : side.path + " (" + (groups.size() + 1) + " of " + sides.size() + ")";
+                    running = new GroupProgress();
+                    groups.add(server().getCompareService().compareGroup(side, ticked, running));
+                }
+                return groups;
+            }, (List<GroupResult> groups) -> {
                 comparisonOver();
-                showFiles(group);
-            }, this::comparisonFailed, () -> showProgress(referenceID, ticked, progress));
+                showFiles(referenceID, ticked, groups);
+            }, this::comparisonFailed, () -> showProgress(doing[0], referenceID, ticked));
         }
         else
         {
             PackageService packages = server().getPackageService();
             busy.run(compareButton, "Reading package lists", () -> {
-                PackageList referenceList = packages.latestOrRead(referenceID);
-                List<PackageList> lists = new ArrayList<PackageList>();
+                Map<String, PackageList> lists = new LinkedHashMap<String, PackageList>();
                 Map<String, String> failed = new LinkedHashMap<String, String>();
-                for (String clientID : ticked)
+                for (String clientID : prepend(referenceID, ticked))
                 {
-                    if (progress.isCancelled())
+                    if (cancelled)
                     {
                         throw new java.util.concurrent.CancellationException("Cancelled");
                     }
                     try
                     {
-                        lists.add(packages.latestOrRead(clientID));
+                        lists.put(clientID, packages.latestOrRead(clientID));
                     }
                     catch (Exception exception)
                     {
+                        if (clientID.equals(referenceID))
+                        {
+                            throw exception;
+                        }
                         failed.put(clientID, exception.getMessage() == null ? exception.toString() : exception.getMessage());
                     }
                 }
-                return new Object[] { referenceList, lists, failed };
+                return new Object[] { lists, failed };
             }, (Object[] read) -> {
                 comparisonOver();
                 @SuppressWarnings("unchecked")
-                List<PackageList> lists = (List<PackageList>) read[1];
+                Map<String, PackageList> lists = (Map<String, PackageList>) read[0];
                 @SuppressWarnings("unchecked")
-                Map<String, String> failed = (Map<String, String>) read[2];
-                showPackages((PackageList) read[0], lists, failed);
+                Map<String, String> failed = (Map<String, String>) read[1];
+                showPackages(referenceID, lists, failed);
             }, this::comparisonFailed, null);
         }
     }
 
+    private List<String> prepend(String first, List<String> rest)
+    {
+        List<String> all = new ArrayList<String>();
+        all.add(first);
+        all.addAll(rest);
+        return all;
+    }
+
     private void cancelComparison()
     {
-        if (running != null)
+        cancelled = true;
+        GroupProgress progress = running;
+        if (progress != null)
         {
-            running.cancel();
-            cancelButton.setText("Cancelling...");
-            cancelButton.setDisabled(true);
+            progress.cancel();
         }
+        cancelButton.setText("Cancelling...");
+        cancelButton.setDisabled(true);
     }
 
     private void comparisonOver()
@@ -458,13 +585,19 @@ public class WClientGroupPanel extends WContainerWidget
         }
     }
 
-    private void showProgress(String referenceID, List<String> ticked, GroupProgress progress)
+    private void showProgress(String doing, String referenceID, List<String> ticked)
     {
-        StringBuilder text = new StringBuilder(line(referenceID + " (reference)", progress.left));
+        GroupProgress progress = running;
+        if (progress == null)
+        {
+            return;
+        }
+        StringBuilder text = new StringBuilder(doing.isEmpty() ? "" : doing + "\n");
+        text.append(line(label(referenceID) + " (reference)", progress.left));
         for (String clientID : ticked)
         {
             CompareService.SideProgress side = progress.clients.get(clientID);
-            text.append("\n").append(side == null ? clientID + ": waiting" : line(clientID, side));
+            text.append("\n").append(side == null ? label(clientID) + ": waiting" : line(label(clientID), side));
         }
         progressText.setText(text.toString());
     }
@@ -475,84 +608,164 @@ public class WClientGroupPanel extends WContainerWidget
         return who + ": " + stage + (side.entries > 0 ? String.format(" - %,d paths", side.entries) : "") + (side.size > 0 ? String.format(", %,d of %,d bytes", side.fetched, side.size) : "");
     }
 
+    private void setHosts(String referenceID, List<String> others)
+    {
+        hosts = prepend(referenceID, others);
+        labels.clear();
+        hosts.forEach(clientID -> labels.put(clientID, label(clientID)));
+    }
+
     // ===================================== files =====================================
 
-    private void showFiles(GroupResult group)
+    private void showFiles(String referenceID, List<String> ticked, List<GroupResult> groups)
     {
-        referenceCompared = group.reference.clientID;
-        keyHeader = "Path";
-        compared = new ArrayList<String>(group.results.keySet());
-        rows = new TreeMap<String, Map<String, String>>();
-        details = new LinkedHashMap<String, Map<String, String>>();
-        StringBuilder text = new StringBuilder(group.reference.path + " (" + group.reference.source.label + ") on each, compared with " + group.reference.clientID + ":");
-        group.results.forEach((clientID, result) -> text.append(String.format("\n  %s: %,d the same, %,d differ", clientID, result.same, result.differences.size())));
-        group.failed.forEach((clientID, why) -> text.append("\n  " + clientID + ": couldn't be read - " + why));
-        int common = (int) group.rows.values().stream().filter(row -> row.size() == group.results.size()).count();
-        text.append(String.format("\n%,d paths differ on at least one client; %,d of them on every one.", group.rows.size(), common));
-        summary.setText(text.toString());
-        for (Map.Entry<String, Map<String, Difference>> row : group.rows.entrySet())
+        comparingFiles = true;
+        fileGroups = groups;
+        List<String> compared = new ArrayList<String>();
+        for (String clientID : ticked)
         {
-            Map<String, String> cells = new LinkedHashMap<String, String>();
-            Map<String, String> has = new LinkedHashMap<String, String>();
-            for (Map.Entry<String, Difference> client : row.getValue().entrySet())
+            if (groups.stream().anyMatch(group -> group.results.containsKey(clientID)))
             {
-                Difference difference = client.getValue();
-                cells.put(client.getKey(), difference.kind == Difference.Kind.onlyLeft ? "missing" : difference.kind == Difference.Kind.onlyRight ? "extra" : String.join(", ", difference.attributes));
-                if (has.isEmpty() && difference.left != null)
-                {
-                    has.put(referenceCompared + " (reference)", entry(difference.left));
-                }
-                has.put(client.getKey(), difference.right == null ? "(not there)" : entry(difference.right));
+                compared.add(clientID);
             }
-            rows.put(row.getKey().isEmpty() ? "(the path itself)" : row.getKey(), cells);
-            details.put(row.getKey().isEmpty() ? "(the path itself)" : row.getKey(), has);
         }
+        setHosts(referenceID, compared);
+        rows = new TreeMap<String, Row>();
+        StringBuilder text = new StringBuilder();
+        for (GroupResult group : groups)
+        {
+            text.append(text.length() == 0 ? "" : "\n").append(group.reference.path).append(" (").append(group.reference.source.label).append(") compared with ").append(labels.get(referenceID)).append(":");
+            group.results.forEach((clientID, result) -> text.append(String.format("  %s %,d the same, %,d differ;", labels.get(clientID), result.same, result.differences.size())));
+            group.failed.forEach((clientID, why) -> text.append("  " + label(clientID) + " couldn't be read - " + why + ";"));
+            for (Map.Entry<String, Map<String, Difference>> differing : group.rows.entrySet())
+            {
+                String absolute = group.reference.absolute(differing.getKey());
+                Row row = new Row(absolute.isEmpty() ? group.reference.path : absolute);
+                row.cells.put(referenceID, entryOf(referenceID, row.key) != null ? "there" : NOT_THERE_TEXT);
+                for (String clientID : compared)
+                {
+                    Difference difference = differing.getValue().get(clientID);
+                    String cell = group.results.containsKey(clientID) == false ? "(not read)" : difference == null ? "same" : difference.kind == Difference.Kind.onlyLeft ? NOT_THERE_TEXT : difference.kind == Difference.Kind.onlyRight ? ONLY_THERE_TEXT : String.join(", ", difference.attributes);
+                    row.cells.put(clientID, cell);
+                    if (difference != null)
+                    {
+                        row.kinds.add(difference.kind == Difference.Kind.onlyLeft ? NOT_THERE_TEXT : difference.kind == Difference.Kind.onlyRight ? ONLY_THERE_TEXT : "different");
+                    }
+                }
+                rows.put(row.key, row);
+            }
+        }
+        summary.setText(text.toString() + String.format("\n%,d paths differ on at least one host.", rows.size()));
+        filterLabel.setText("Show paths under ");
+        filter.setPlaceholderText("(e.g. /etc/ssh)");
         selected = null;
         showRows();
     }
 
-    private String entry(ScanEntry entry)
+    /** the comparison of the directory a path is in */
+    private GroupResult groupFor(String absolute)
     {
-        return entry.type + " " + entry.mode + " " + entry.owner + ":" + entry.group + (entry.type.equals("file") ? " " + String.format("%,d", entry.size) + " bytes" + (entry.sha256.isEmpty() ? "" : " sha256 " + entry.sha256.substring(0, Math.min(12, entry.sha256.length()))) : "") + (entry.target.isEmpty() ? "" : " -> " + entry.target);
+        GroupResult best = null;
+        for (GroupResult group : fileGroups)
+        {
+            String root = group.reference.path;
+            if (absolute.equals(root) || root.equals("/") || absolute.startsWith(root + "/"))
+            {
+                if (best == null || root.length() > best.reference.path.length())
+                {
+                    best = group;
+                }
+            }
+        }
+        return best;
+    }
+
+    private String relative(GroupResult group, String absolute)
+    {
+        return group.reference.path.equals("/") ? absolute : absolute.substring(group.reference.path.length());
+    }
+
+    /** a host's entry for a path in the last comparison; null when it hasn't it */
+    private ScanEntry entryOf(String host, String absolute)
+    {
+        GroupResult group = groupFor(absolute);
+        if (group == null)
+        {
+            return null;
+        }
+        if (host.equals(group.reference.clientID))
+        {
+            Result any = group.results.values().stream().findFirst().orElse(null);
+            return any == null ? null : any.leftEntry(relative(group, absolute));
+        }
+        Result result = group.results.get(host);
+        return result == null ? null : result.rightEntry(relative(group, absolute));
+    }
+
+    /** a host's text for a path (read from it when first wanted, if it's live); null when there's none */
+    private byte[] contentOf(String host, String absolute)
+    {
+        GroupResult group = groupFor(absolute);
+        if (group == null)
+        {
+            return null;
+        }
+        if (host.equals(group.reference.clientID))
+        {
+            Result any = group.results.values().stream().findFirst().orElse(null);
+            return any == null ? null : any.leftContent(relative(group, absolute));
+        }
+        Result result = group.results.get(host);
+        return result == null ? null : result.rightContent(relative(group, absolute));
     }
 
     // ===================================== packages =====================================
 
-    private void showPackages(PackageList referenceList, List<PackageList> lists, Map<String, String> failed)
+    private void showPackages(String referenceID, Map<String, PackageList> lists, Map<String, String> failed)
     {
-        referenceCompared = referenceList.clientID;
-        keyHeader = "Package";
-        compared = new ArrayList<String>();
-        lists.forEach(list -> compared.add(list.clientID));
-        TreeMap<String, Map<String, PackageDifference>> differing = server().getPackageService().compareGroup(referenceList, lists);
-        rows = new TreeMap<String, Map<String, String>>();
-        details = new LinkedHashMap<String, Map<String, String>>();
-        Map<String, List<InstalledPackage>> referenceByKey = referenceList.byKey();
-        for (Map.Entry<String, Map<String, PackageDifference>> row : differing.entrySet())
-        {
-            Map<String, String> cells = new LinkedHashMap<String, String>();
-            Map<String, String> has = new LinkedHashMap<String, String>();
-            List<InstalledPackage> mine = referenceByKey.get(row.getKey());
-            has.put(referenceCompared + " (reference)", versions(mine));
-            for (Map.Entry<String, PackageDifference> client : row.getValue().entrySet())
+        comparingFiles = false;
+        fileGroups = new ArrayList<GroupResult>();
+        PackageList referenceList = lists.get(referenceID);
+        List<PackageList> others = new ArrayList<PackageList>();
+        lists.forEach((clientID, list) -> {
+            if (clientID.equals(referenceID) == false)
             {
-                PackageDifference difference = client.getValue();
-                cells.put(client.getKey(), difference.kind == PackageDifference.Kind.onlyLeft ? "missing" : difference.kind == PackageDifference.Kind.onlyRight ? "extra " + versions(difference.right) : versions(difference.right));
-                has.put(client.getKey(), versions(difference.right));
+                others.add(list);
             }
-            rows.put(row.getKey(), cells);
-            details.put(row.getKey(), has);
+        });
+        List<String> compared = new ArrayList<String>();
+        others.forEach(list -> compared.add(list.clientID));
+        setHosts(referenceID, compared);
+        TreeMap<String, Map<String, PackageDifference>> differing = server().getPackageService().compareGroup(referenceList, others);
+        Map<String, List<InstalledPackage>> referenceByKey = referenceList.byKey();
+        rows = new TreeMap<String, Row>();
+        for (Map.Entry<String, Map<String, PackageDifference>> each : differing.entrySet())
+        {
+            Row row = new Row(each.getKey());
+            row.cells.put(referenceID, referenceByKey.containsKey(each.getKey()) ? versions(referenceByKey.get(each.getKey())) : NOT_THERE_TEXT);
+            for (String clientID : compared)
+            {
+                PackageDifference difference = each.getValue().get(clientID);
+                row.cells.put(clientID, difference == null ? "same" : difference.kind == PackageDifference.Kind.onlyLeft ? NOT_THERE_TEXT : versions(difference.right));
+                if (difference != null)
+                {
+                    row.kinds.add(difference.kind == PackageDifference.Kind.onlyLeft ? NOT_THERE_TEXT : difference.kind == PackageDifference.Kind.onlyRight ? ONLY_THERE_TEXT : "different");
+                }
+            }
+            rows.put(row.key, row);
         }
         long common = referenceByKey.keySet().stream().filter(key -> differing.containsKey(key) == false).count();
-        StringBuilder text = new StringBuilder("Installed packages compared with " + referenceCompared + "'s (" + referenceByKey.size() + "):");
-        for (PackageList list : lists)
+        StringBuilder text = new StringBuilder("Installed packages compared with " + labels.get(referenceID) + "'s (" + referenceByKey.size() + "):");
+        for (PackageList list : others)
         {
             long differ = differing.values().stream().filter(row -> row.containsKey(list.clientID)).count();
-            text.append(String.format("\n  %s: %,d packages, %,d differ", list.clientID, list.packages.size(), differ));
+            text.append(String.format("  %s %,d packages, %,d differ;", labels.get(list.clientID), list.packages.size(), differ));
         }
-        failed.forEach((clientID, why) -> text.append("\n  " + clientID + ": couldn't be read - " + why));
-        text.append(String.format("\n%,d of the reference's packages are the same on every client; %,d differ somewhere.", common, differing.size()));
+        failed.forEach((clientID, why) -> text.append("  " + label(clientID) + " couldn't be read - " + why + ";"));
+        text.append(String.format("\n%,d of the reference's packages are the same on every host; %,d differ somewhere.", common, differing.size()));
         summary.setText(text.toString());
+        filterLabel.setText("Show packages containing ");
+        filter.setPlaceholderText("(e.g. kernel)");
         selected = null;
         showRows();
     }
@@ -561,14 +774,49 @@ public class WClientGroupPanel extends WContainerWidget
     {
         if (packages == null || packages.isEmpty())
         {
-            return "(not installed)";
+            return NOT_THERE_TEXT;
         }
         List<String> versions = new ArrayList<String>();
         packages.forEach(installed -> versions.add(installed.evr()));
         return String.join(" ", versions);
     }
 
-    // ===================================== the matrix =====================================
+    // ===================================== the rows =====================================
+
+    private boolean shown(Row row)
+    {
+        String wanted = filter.getText().trim();
+        if (wanted.isEmpty() == false)
+        {
+            if (comparingFiles)
+            {
+                String under = wanted.endsWith("/") && wanted.length() > 1 ? wanted.substring(0, wanted.length() - 1) : wanted;
+                if (row.key.equals(under) == false && row.key.startsWith(under.endsWith("/") ? under : under + "/") == false)
+                {
+                    return false;
+                }
+            }
+            else if (row.key.toLowerCase().contains(wanted.toLowerCase()) == false)
+            {
+                return false;
+            }
+        }
+        return (row.kinds.contains(NOT_THERE_TEXT) && showNotThere.isChecked()) || (row.kinds.contains(ONLY_THERE_TEXT) && showOnlyThere.isChecked()) || (row.kinds.contains("different") && showDifferent.isChecked());
+    }
+
+    /** a row's color, as a diff's: all not there, all only there, or changed */
+    private String background(Row row)
+    {
+        if (row.kinds.size() == 1 && row.kinds.contains(NOT_THERE_TEXT))
+        {
+            return NOT_THERE;
+        }
+        if (row.kinds.size() == 1 && row.kinds.contains(ONLY_THERE_TEXT))
+        {
+            return ONLY_THERE;
+        }
+        return DIFFERENT;
+    }
 
     private void showRows()
     {
@@ -576,100 +824,315 @@ public class WClientGroupPanel extends WContainerWidget
         filters.setHidden(any == false);
         matrixBox.setHidden(any == false);
         matrix.clear();
+        byDirectory.clear();
         if (any == false)
         {
             detail.clear();
             return;
         }
+        List<Row> matching = new ArrayList<Row>();
+        Map<String, Integer> directories = new TreeMap<String, Integer>();
+        for (Row row : rows.values())
+        {
+            if (shown(row))
+            {
+                matching.add(row);
+                if (comparingFiles)
+                {
+                    String[] parts = row.key.split("/");
+                    directories.merge(parts.length > 3 ? "/" + parts[1] + "/" + parts[2] : parts.length > 2 ? "/" + parts[1] : "/", 1, Integer::sum);
+                }
+            }
+        }
+        if (comparingFiles && directories.size() > 1)
+        {
+            byDirectory.addWidget(new WText("By directory: ", TextFormat.Plain));
+            directories.entrySet().stream().sorted((first, second) -> second.getValue() - first.getValue()).limit(16).forEach(entry -> {
+                WText chip = new WText(entry.getKey() + " " + String.format("%,d", entry.getValue()), TextFormat.Plain);
+                chip.setAttributeValue("style", "display: inline-block; border: 1px solid #ccc; border-radius: 10px; padding: 0 8px; margin: 2px; cursor: pointer; color: #0b62a4;");
+                chip.clicked().addListener(this, () -> {
+                    filter.setText(entry.getKey());
+                    showRows();
+                });
+                byDirectory.addWidget(chip);
+            });
+        }
         List<String> headers = new ArrayList<String>();
-        headers.add(keyHeader);
-        headers.add("on");
-        headers.addAll(compared);
+        headers.add(comparingFiles ? "Path" : "Package");
+        for (String host : hosts)
+        {
+            headers.add(labels.get(host) + (host.equals(hosts.get(0)) ? " (reference)" : ""));
+        }
         for (int column = 0; column < headers.size(); column++)
         {
-            matrix.getElementAt(0, column).addWidget(new WText(headers.get(column), TextFormat.Plain));
+            WText header = new WText(headers.get(column), TextFormat.Plain);
+            if (column > 0)
+            {
+                header.setToolTip(hosts.get(column - 1));
+            }
+            matrix.getElementAt(0, column).addWidget(header);
             matrix.getElementAt(0, column).setAttributeValue("style", "font-weight: bold; padding: 5px 8px; border-bottom: 2px solid #bbb; background: #f5f5f5; position: sticky; top: 0; text-align: left; white-space: nowrap;");
         }
-        String contains = filter.getText().trim().toLowerCase();
-        int row = 1;
-        int matching = 0;
-        for (Map.Entry<String, Map<String, String>> each : rows.entrySet())
+        if ((selected == null || rows.containsKey(selected) == false) && matching.isEmpty() == false)
         {
-            if (contains.isEmpty() == false && (each.getKey() + " " + String.join(" ", each.getValue().values())).toLowerCase().contains(contains) == false)
-            {
-                continue;
-            }
-            matching++;
-            if (row > MAXIMUM_ROWS)
-            {
-                continue;
-            }
-            String key = each.getKey();
-            String background = key.equals(selected) ? "#d9edf7" : row % 2 == 0 ? "#f4f6f8" : "#ffffff";
+            selected = matching.get(0).key;
+        }
+        int rowIndex = 1;
+        for (Row row : matching.subList(0, Math.min(matching.size(), MAXIMUM_ROWS)))
+        {
+            String background = row.key.equals(selected) ? SELECTED : background(row);
             List<String> cells = new ArrayList<String>();
-            cells.add(key);
-            cells.add(each.getValue().size() == compared.size() ? "all" : each.getValue().size() + " of " + compared.size());
-            for (String clientID : compared)
-            {
-                cells.add(each.getValue().getOrDefault(clientID, "same"));
-            }
+            cells.add(row.key);
+            hosts.forEach(host -> cells.add(row.cells.getOrDefault(host, "")));
             for (int column = 0; column < cells.size(); column++)
             {
-                WTableCell cell = matrix.getElementAt(row, column);
+                WTableCell cell = matrix.getElementAt(rowIndex, column);
                 cell.addWidget(new WText(cells.get(column), TextFormat.Plain));
-                String color = column < 2 ? "" : cells.get(column).equals("same") ? " color: #9aa5b1;" : cells.get(column).equals("missing") ? " color: #a94442;" : cells.get(column).startsWith("extra") ? " color: #8a6d3b;" : " color: #31708f;";
-                cell.setAttributeValue("style", "padding: 3px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + ";" + color + (column == 0 ? " word-break: break-all;" : " white-space: nowrap;"));
+                String value = cells.get(column);
+                String color = column == 0 ? "" : value.equals("same") || value.equals("there") ? " color: #8a949e;" : value.equals(NOT_THERE_TEXT) ? " color: #a94442; font-weight: bold;" : value.equals(ONLY_THERE_TEXT) ? " color: #3c763d; font-weight: bold;" : " color: #8a6d3b;";
+                cell.setAttributeValue("style", "padding: 3px 8px; cursor: pointer; border-bottom: 1px solid #fff; background: " + background + ";" + color + (column == 0 ? " word-break: break-all; font-family: monospace;" : " white-space: nowrap;"));
                 cell.clicked().addListener(this, () -> {
-                    selected = key;
+                    selected = row.key;
+                    leftHost = null;
+                    rightHost = null;
+                    confirmingCopy = null;
                     showRows();
                 });
             }
-            row++;
+            rowIndex++;
         }
-        if (matching > MAXIMUM_ROWS)
+        if (matching.size() > MAXIMUM_ROWS)
         {
-            WTableCell more = matrix.getElementAt(row, 0);
+            WTableCell more = matrix.getElementAt(rowIndex, 0);
             more.setColumnSpan(headers.size());
-            more.addWidget(new WText(String.format("... and %,d more - type above to narrow them", matching - MAXIMUM_ROWS), TextFormat.Plain));
+            more.addWidget(new WText(String.format("... and %,d more - narrow them with the filters", matching.size() - MAXIMUM_ROWS), TextFormat.Plain));
             more.setAttributeValue("style", "padding: 4px 8px;" + MUTED);
+        }
+        else if (matching.isEmpty())
+        {
+            WTableCell none = matrix.getElementAt(rowIndex, 0);
+            none.setColumnSpan(headers.size());
+            none.addWidget(new WText("None shown - the filters leave nothing", TextFormat.Plain));
+            none.setAttributeValue("style", "padding: 4px 8px;" + MUTED);
         }
         showDetail();
     }
 
+    // ===================================== the detail =====================================
+
     private void showDetail()
     {
         detail.clear();
-        if (selected == null || details.containsKey(selected) == false)
+        Row row = selected == null ? null : rows.get(selected);
+        if (row == null)
         {
             return;
         }
-        WText title = new WText(selected, TextFormat.Plain);
+        WContainerWidget box = new WContainerWidget();
+        box.setAttributeValue("style", "border: 1px solid #ddd; padding: 10px 14px;");
+        WText title = new WText(row.key, TextFormat.Plain);
         title.setInline(false);
-        title.setAttributeValue("style", "font-weight: bold;");
-        detail.addWidget(title);
-        WTable table = new WTable();
-        table.setAttributeValue("style", "border-collapse: collapse; font-size: 13px; margin-top: 4px;");
-        int row = 0;
-        Map<String, String> has = details.get(selected);
-        for (Map.Entry<String, String> each : has.entrySet())
+        title.setAttributeValue("style", "font-family: monospace; font-weight: bold; font-size: 15px; word-break: break-all;");
+        box.addWidget(title);
+        //the two sides: the reference and the first host that differs, at first
+        if (leftHost == null || hosts.contains(leftHost) == false)
         {
-            table.getElementAt(row, 0).addWidget(new WText(each.getKey(), TextFormat.Plain));
-            table.getElementAt(row, 1).addWidget(new WText(each.getValue(), TextFormat.Plain));
-            table.getElementAt(row, 0).setAttributeValue("style", "padding: 2px 10px 2px 0; font-weight: bold; white-space: nowrap;");
-            table.getElementAt(row, 1).setAttributeValue("style", "padding: 2px 0; font-family: monospace;");
-            row++;
+            leftHost = hosts.get(0);
         }
-        for (String clientID : compared)
+        if (rightHost == null || hosts.contains(rightHost) == false)
         {
-            if (has.containsKey(clientID) == false)
+            rightHost = hosts.stream().skip(1).filter(host -> "same".equals(row.cells.get(host)) == false).findFirst().orElse(hosts.size() > 1 ? hosts.get(1) : hosts.get(0));
+        }
+        if (comparingFiles)
+        {
+            box.addWidget(actions(row));
+        }
+        WContainerWidget choose = new WContainerWidget();
+        choose.setMargin(10, Side.Top);
+        choose.addWidget(new WText(comparingFiles ? "Diff " : "Versions - ", TextFormat.Plain));
+        if (comparingFiles)
+        {
+            choose.addWidget(hostChooser(leftHost, host -> {
+                leftHost = host;
+                confirmingCopy = null;
+                showDetail();
+            }));
+            choose.addWidget(new WText("  \u21c4  ", TextFormat.Plain));
+            choose.addWidget(hostChooser(rightHost, host -> {
+                rightHost = host;
+                confirmingCopy = null;
+                showDetail();
+            }));
+        }
+        box.addWidget(choose);
+        if (comparingFiles)
+        {
+            box.addWidget(new WEntryDiff(labels.get(leftHost), entryOf(leftHost, row.key), contentOf(leftHost, row.key), labels.get(rightHost), entryOf(rightHost, row.key), contentOf(rightHost, row.key)));
+        }
+        else
+        {
+            box.addWidget(packageVersions(row));
+        }
+        detail.addWidget(box);
+    }
+
+    private WComboBox hostChooser(String chosen, java.util.function.Consumer<String> picked)
+    {
+        WComboBox chooser = new WComboBox();
+        hosts.forEach(host -> chooser.addItem(labels.get(host) + (host.equals(hosts.get(0)) ? " (reference)" : "")));
+        chooser.setCurrentIndex(Math.max(0, hosts.indexOf(chosen)));
+        chooser.changed().addListener(this, () -> picked.accept(hosts.get(chooser.getCurrentIndex())));
+        return chooser;
+    }
+
+    /** every host's version of a package, the reference's first */
+    private WTable packageVersions(Row row)
+    {
+        WTable table = new WTable();
+        table.setAttributeValue("style", "border-collapse: collapse; font-size: 13px; margin-top: 8px;");
+        int index = 0;
+        for (String host : hosts)
+        {
+            String value = row.cells.get(host);
+            if ("same".equals(value))
             {
-                table.getElementAt(row, 0).addWidget(new WText(clientID, TextFormat.Plain));
-                table.getElementAt(row, 1).addWidget(new WText("the same as the reference", TextFormat.Plain));
-                table.getElementAt(row, 0).setAttributeValue("style", "padding: 2px 10px 2px 0; font-weight: bold; white-space: nowrap;");
-                table.getElementAt(row, 1).setAttributeValue("style", "padding: 2px 0;" + MUTED);
-                row++;
+                value = row.cells.get(hosts.get(0)) + " (as the reference)";
+            }
+            table.getElementAt(index, 0).addWidget(new WText(labels.get(host) + (index == 0 ? " (reference)" : ""), TextFormat.Plain));
+            table.getElementAt(index, 1).addWidget(new WText(value, TextFormat.Plain));
+            table.getElementAt(index, 0).setAttributeValue("style", "padding: 2px 12px 2px 0; font-weight: bold; white-space: nowrap;");
+            table.getElementAt(index, 1).setAttributeValue("style", "padding: 2px 0; font-family: monospace;");
+            index++;
+        }
+        return table;
+    }
+
+    /**
+     * what's done with one host's copy of the path: add it to the configuration library (to manage it - on that host, a
+     * tag's clients or every client), keep it as that host's client copy, or copy it to the other hosts that differ
+     */
+    private WContainerWidget actions(Row row)
+    {
+        WContainerWidget actions = new WContainerWidget();
+        actions.setAttributeValue("style", "margin-top: 8px; padding: 8px 10px; background: #f8f9fa; border: 1px solid #e3e6ea;");
+        if (actingHost == null || hosts.contains(actingHost) == false)
+        {
+            actingHost = hosts.get(0);
+        }
+        String host = actingHost;
+        ScanEntry entry = entryOf(host, row.key);
+        WContainerWidget bar = new WContainerWidget();
+        bar.addWidget(new WText("Take ", TextFormat.Plain));
+        bar.addWidget(hostChooser(host, picked -> {
+            actingHost = picked;
+            confirmingCopy = null;
+            showDetail();
+        }));
+        bar.addWidget(new WText("'s copy: ", TextFormat.Plain));
+        actions.addWidget(bar);
+        boolean file = entry != null && "file".equals(entry.type);
+        if (file == false)
+        {
+            bar.addWidget(new WText(entry == null ? "it hasn't " + row.key + " - pick a host that has it" : "it's a " + entry.type + " - only files are added, kept or copied", TextFormat.Plain));
+            return actions;
+        }
+        WText feedback = new WText("", TextFormat.Plain);
+        feedback.setInline(false);
+        WContainerWidget libraryForm = new WContainerWidget();
+        WPushButton library = small("Add to library\u2026", "Keep this host's " + row.key + " in the configuration library, with a copy rule for this host, a tag's clients or every client");
+        library.clicked().addListener(this, () -> {
+            libraryForm.clear();
+            libraryForm.addWidget(new WAddToLibraryForm(host, row.key));
+        });
+        bar.addWidget(library);
+        WPushButton keep = small("Keep a client copy", "Keep " + row.key + " in the repository as " + host + "'s, versioned, to push back to it");
+        keep.clicked().addListener(this, () -> act(feedback, () -> {
+            ResourceDescriptor clientNode = CapoApplication.getDataManager().getResourceDescriptor(null, "repo:/clients/" + host);
+            ResourceDescriptor stored = server().getOnDemandService().importFile(host, row.key, clientNode, TIMEOUT);
+            return "Kept as " + stored.getResourceURI().getResourceURIString();
+        }));
+        bar.addWidget(keep);
+        //the hosts whose copy isn't the same as this one's
+        List<String> targets = new ArrayList<String>();
+        for (String other : hosts)
+        {
+            ScanEntry theirs = entryOf(other, row.key);
+            if (other.equals(host) == false && (theirs == null || entry.sha256.isEmpty() || entry.sha256.equals(theirs.sha256) == false || entry.mode.equals(theirs.mode) == false))
+            {
+                targets.add(other);
             }
         }
-        detail.addWidget(table);
+        if (targets.isEmpty() == false)
+        {
+            List<String> names = new ArrayList<String>();
+            targets.forEach(target -> names.add(labels.get(target)));
+            boolean confirming = row.key.equals(confirmingCopy);
+            WPushButton copy = small(confirming ? "Really write it on " + String.join(", ", names) + "?" : "Copy to the " + targets.size() + " that differ", "Write what " + labels.get(host) + " has now at " + row.key + " on " + String.join(", ", names) + " (each keeps its old copy; where its policy allows)");
+            if (confirming)
+            {
+                copy.addStyleClass("btn-danger");
+            }
+            copy.clicked().addListener(this, () -> {
+                if (row.key.equals(confirmingCopy) == false)
+                {
+                    confirmingCopy = row.key;
+                    showDetail();
+                    return;
+                }
+                confirmingCopy = null;
+                copyTo(host, row.key, targets, copy);
+            });
+            bar.addWidget(copy);
+        }
+        actions.addWidget(feedback);
+        actions.addWidget(libraryForm);
+        return actions;
+    }
+
+    /** writes the host's file on each target, one after another, saying how each went */
+    private void copyTo(String host, String path, List<String> targets, WPushButton button)
+    {
+        CapoApplication.logger.log(Level.INFO, "Copying " + host + ":" + path + " to " + String.join(", ", targets) + " from the web pages");
+        busy.run(button, "Copying", () -> {
+            List<String> results = new ArrayList<String>();
+            for (String target : targets)
+            {
+                try
+                {
+                    results.add(server().getCompareService().copy(host, path, target, TIMEOUT).replaceFirst("^" + java.util.regex.Pattern.quote(target), java.util.regex.Matcher.quoteReplacement(label(target))));
+                }
+                catch (Exception exception)
+                {
+                    results.add(label(target) + ": couldn't - " + exception.getMessage());
+                }
+            }
+            return results;
+        }, (List<String> results) -> {
+            showDetail();
+            say(String.join("\n", results) + "\nCompare again to see them as they are now.");
+        }, exception -> notice("Couldn't copy: " + exception.getMessage()));
+    }
+
+    private void act(WText feedback, java.util.concurrent.Callable<String> action)
+    {
+        try
+        {
+            feedback.setText(action.call());
+            feedback.setAttributeValue("style", "color: #3c763d; font-weight: bold; white-space: pre-wrap; margin-top: 4px;");
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.WARNING, "Group action failed", exception);
+            feedback.setText("Couldn't: " + exception.getMessage());
+            feedback.setAttributeValue("style", "color: #a94442; font-weight: bold; white-space: pre-wrap; margin-top: 4px;");
+        }
+    }
+
+    private WPushButton small(String label, String toolTip)
+    {
+        WPushButton button = new WPushButton(label);
+        button.setToolTip(toolTip);
+        button.setMargin(6, Side.Left);
+        return button;
     }
 }

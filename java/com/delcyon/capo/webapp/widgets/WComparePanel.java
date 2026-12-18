@@ -1,9 +1,6 @@
 package com.delcyon.capo.webapp.widgets;
 
-import java.io.ByteArrayInputStream;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -20,8 +17,6 @@ import com.delcyon.capo.integrity.ScanEntry;
 import com.delcyon.capo.resourcemanager.ResourceDescriptor;
 import com.delcyon.capo.server.CapoServer;
 import com.delcyon.capo.server.OnDemandService;
-import com.delcyon.capo.util.diff.Diff;
-import com.delcyon.capo.util.diff.InputStreamTokenizer.TokenList;
 
 import eu.webtoolkit.jwt.Side;
 import eu.webtoolkit.jwt.TextFormat;
@@ -509,10 +504,7 @@ public class WComparePanel extends WContainerWidget
         feedback.setInline(false);
         box.addWidget(actions(result.left, leftPath, left, result.leftContent(relative), result.right, rightPath, right, feedback));
         box.addWidget(feedback);
-        box.addWidget(section("Settings"));
-        box.addWidget(settings(left, right));
-        box.addWidget(section("Contents"));
-        box.addWidget(contents(left, right, result.leftContent(relative), result.rightContent(relative)));
+        box.addWidget(new WEntryDiff("Left (" + result.left.clientID + ")", left, result.leftContent(relative), "Right (" + result.right.clientID + ")", right, result.rightContent(relative)));
         detail.addWidget(box);
     }
 
@@ -610,95 +602,6 @@ public class WComparePanel extends WContainerWidget
             feedback.setText((exception instanceof SecurityException ? "Refused: " : "Couldn't: ") + exception.getMessage());
             feedback.setAttributeValue("style", "font-weight: bold; white-space: pre-wrap;" + PROBLEM);
         }
-    }
-
-    /** both sides' settings next to each other, differences marked; times and inodes shown but not compared */
-    private WTable settings(ScanEntry left, ScanEntry right)
-    {
-        WTable table = new WTable();
-        table.setAttributeValue("style", "width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 4px;");
-        String[] headers = { "", "Left (" + result.left.clientID + ")", "Right (" + result.right.clientID + ")" };
-        for (int column = 0; column < headers.length; column++)
-        {
-            table.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
-            table.getElementAt(0, column).setAttributeValue("style", "font-weight: bold; padding: 3px 6px; border-bottom: 2px solid #bbb; text-align: left;");
-        }
-        int row = 1;
-        for (String attribute : IntegrityPolicy.ATTRIBUTES)
-        {
-            boolean compared = CompareService.COMPARED.contains(attribute) && left != null && right != null && left.attributes.contains(attribute) && right.attributes.contains(attribute);
-            String leftValue = left == null ? "(not there)" : display(attribute, left.value(attribute), left.attributes.contains(attribute));
-            String rightValue = right == null ? "(not there)" : display(attribute, right.value(attribute), right.attributes.contains(attribute));
-            boolean differs = compared && leftValue.equals(rightValue) == false && (attribute.equals("sha256") == false || (left.sha256.isEmpty() == false && right.sha256.isEmpty() == false));
-            String background = differs ? "#fcf8e3" : row % 2 == 0 ? "#f4f6f8" : "#ffffff";
-            String[] cells = { attribute, leftValue, rightValue };
-            for (int column = 0; column < cells.length; column++)
-            {
-                table.getElementAt(row, column).addWidget(new WText(cells[column], TextFormat.Plain));
-                table.getElementAt(row, column).setAttributeValue("style", "padding: 3px 6px; border-bottom: 1px solid #eee; background: " + background + "; word-break: break-all;" + (column == 0 ? " white-space: nowrap; font-weight: bold;" + (CompareService.COMPARED.contains(attribute) ? "" : " color: #999; font-weight: normal;") : ""));
-            }
-            row++;
-        }
-        return table;
-    }
-
-    private String display(String attribute, String value, boolean known)
-    {
-        if (known == false && value.isEmpty() || (known == false && (attribute.equals("mode") || attribute.equals("owner") || attribute.equals("group"))))
-        {
-            return "-";
-        }
-        if (attribute.equals("mtime") || attribute.equals("ctime"))
-        {
-            return value.equals("0") ? "-" : new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date(Long.parseLong(value)));
-        }
-        if (attribute.equals("size"))
-        {
-            return String.format("%,d", Long.parseLong(value));
-        }
-        return value;
-    }
-
-    /** the two sides' text as a diff, or what there is */
-    private WContainerWidget contents(ScanEntry left, ScanEntry right, byte[] leftContent, byte[] rightContent)
-    {
-        WContainerWidget contents = new WContainerWidget();
-        boolean secret = (left != null && left.secret) || (right != null && right.secret);
-        if (secret)
-        {
-            contents.addWidget(line("It's a secret on a side: never read, so there's no content to show.", MUTED));
-            return contents;
-        }
-        if (leftContent != null && rightContent != null)
-        {
-            if (java.util.Arrays.equals(leftContent, rightContent))
-            {
-                contents.addWidget(line("The same on both sides.", MUTED));
-                contents.addWidget(text(new String(leftContent, java.nio.charset.StandardCharsets.UTF_8)));
-                return contents;
-            }
-            try
-            {
-                WDiffWidget diff = new WDiffWidget();
-                diff.setHeaders("Left (" + result.left.clientID + ")", "Right (" + result.right.clientID + ")");
-                diff.setDiff(new Diff(new ByteArrayInputStream(leftContent), new ByteArrayInputStream(rightContent), TokenList.NEW_LINE).getDifferences(), WDiffWidget.DiffFormat.CAPO);
-                contents.addWidget(diff);
-            }
-            catch (Exception exception)
-            {
-                contents.addWidget(line("Couldn't compare them: " + exception.getMessage(), PROBLEM));
-            }
-        }
-        else if (leftContent != null || rightContent != null)
-        {
-            contents.addWidget(line("Only the " + (leftContent != null ? "left" : "right") + " side's text was kept:", MUTED));
-            contents.addWidget(text(new String(leftContent != null ? leftContent : rightContent, java.nio.charset.StandardCharsets.UTF_8)));
-        }
-        else if ((left != null && "file".equals(left.type)) || (right != null && "file".equals(right.type)))
-        {
-            contents.addWidget(line("No text to show (not text, over 256 KB, or not kept by this source).", MUTED));
-        }
-        return contents;
     }
 
     private WText text(String content)
