@@ -110,19 +110,22 @@ public class WAddToLibraryForm extends WContainerWidget
         result.setInline(false);
         result.setMargin(6, Side.Top);
         addWidget(result);
-        //owner, group and mode as the file has them now
-        busy.run(add, "Reading its owner and mode", () -> configuration.live(clientID, path), (ScanEntry entry) -> {
-            if (entry != null && "symlink".equals(entry.type))
-            {
-                //a link's own owner and mode (0777) aren't the file's: a push with them would put a world-writable file
-                //in the link's place
-                say(path + " is a symlink to " + entry.target + ": its text is the file it points to, and owner, group and mode are left as they are. To manage that file itself, add " + entry.target + " instead.");
-            }
-            else if (entry != null)
+        //owner, group and mode as the file has them now - through a symlink, the file it leads to (which the rule keeps)
+        busy.run(add, "Reading its owner and mode", () -> {
+            String target = configuration.resolve(clientID, path);
+            return new Object[] { target, configuration.live(clientID, target) };
+        }, (Object[] found) -> {
+            String target = (String) found[0];
+            ScanEntry entry = (ScanEntry) found[1];
+            if (entry != null)
             {
                 owner.setText(entry.owner);
                 group.setText(entry.group);
                 mode.setText(entry.mode);
+            }
+            if (target.equals(path) == false)
+            {
+                say(path + " is a symlink to " + target + ": the rule follows it - it checks and writes the file the link leads to on each client (" + target + " here), and the link stays. Owner, group and mode are " + target + "'s.");
             }
         }, exception -> say("Couldn't read its owner and mode (left as they are, then): " + exception.getMessage()));
     }

@@ -32,6 +32,15 @@ public class ConfigurationServiceTest
     }
 
     @Test
+    public void aLinksTargetIsTakenFromItsOwnDirectory()
+    {
+        Assert.assertEquals("/etc/almalinux-release", service.followLink("/etc/redhat-release", "almalinux-release"));
+        Assert.assertEquals("/usr/lib/os-release", service.followLink("/etc/os-release", "../usr/lib/os-release"));
+        Assert.assertEquals("/opt/x/y", service.followLink("/etc/a/b", "/opt/x/./y"));
+        Assert.assertEquals("/b", service.followLink("/a", "b"));
+    }
+
+    @Test
     public void theRuleAimedMostCloselyAtAClientWins()
     {
         Rule hosts = rule("hosts", "/etc/hosts", "etc/hosts", true, List.of(), List.of());

@@ -554,6 +554,10 @@ public class WConfigurationPanel extends WContainerWidget
         {
             detail.addWidget(line(status.state.label + (status.problem.isEmpty() ? "" : " - " + status.problem) + (status.differences.isEmpty() ? "" : " - " + String.join(", ", status.differences)), "font-weight: bold; color: " + color(status) + ";"));
         }
+        if (status != null && status.followed.isEmpty() == false)
+        {
+            detail.addWidget(line(rule.path + " is a symlink on " + pair.clientID + ": the rule follows it to " + status.followed + ", which is what's checked and written (the link stays).", "color: #31708f;"));
+        }
         WText feedback = new WText("", TextFormat.Plain);
         feedback.setInline(false);
         WContainerWidget buttons = new WContainerWidget();

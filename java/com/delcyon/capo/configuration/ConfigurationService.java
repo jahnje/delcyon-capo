@@ -676,6 +676,8 @@ public class ConfigurationService implements RepositoryDocuments
         public ScanEntry onClient;
         /** its text, when the snapshot kept it */
         public byte[] clientContent;
+        /** where the rule's path leads on the client when it's a symlink (the file checked and written); "" when it isn't one */
+        public String followed = "";
         /** owner, group, mode: what differs from the rule */
         public final List<String> differences = new ArrayList<String>();
         public String problem = "";
@@ -692,6 +694,36 @@ public class ConfigurationService implements RepositoryDocuments
         return compareService.live(clientID, path).entries.get(path);
     }
 
+    /** the most symlinks followed from one path (more is a loop, or near enough) */
+    private static final int MAXIMUM_LINKS = 8;
+
+    /**
+     * where path leads on the client: itself, or - through each symlink, a relative target taken from the link's own
+     * directory - the file at the end (which may not be there yet). Refused for a loop.
+     */
+    public String resolve(String clientID, String path) throws Exception
+    {
+        String current = path;
+        for (int links = 0; links < MAXIMUM_LINKS; links++)
+        {
+            ScanEntry entry = live(clientID, current);
+            if (entry == null || "symlink".equals(entry.type) == false || entry.target.isEmpty())
+            {
+                return current;
+            }
+            current = followLink(current, entry.target);
+        }
+        throw new IllegalArgumentException(path + " leads through more than " + MAXIMUM_LINKS + " symlinks on " + clientID + " - a loop?");
+    }
+
+    /** a link's target as an absolute path: /etc/redhat-release -> almalinux-release is /etc/almalinux-release */
+    public String followLink(String link, String target)
+    {
+        java.nio.file.Path linkPath = java.nio.file.Path.of(link);
+        java.nio.file.Path resolved = target.startsWith("/") ? java.nio.file.Path.of(target) : (linkPath.getParent() == null ? java.nio.file.Path.of("/") : linkPath.getParent()).resolve(target);
+        return resolved.normalize().toString();
+    }
+
     /** a rule's file on a client now: the filled-in library file against the client's copy */
     public Status status(String clientID, Rule rule)
     {
@@ -704,9 +736,12 @@ public class ConfigurationService implements RepositoryDocuments
                 status.state = Status.State.unfilled;
                 status.problem = "no value for " + String.join(", ", status.filled.missing) + " on " + clientID;
             }
-            ScanArchive now = compareService.live(clientID, rule.path);
-            status.onClient = now.entries.get(rule.path);
-            status.clientContent = now.content.get(rule.path);
+            //a symlink is followed: the file it leads to is what's kept
+            String path = resolve(clientID, rule.path);
+            status.followed = path.equals(rule.path) ? "" : path;
+            ScanArchive now = compareService.live(clientID, path);
+            status.onClient = now.entries.get(path);
+            status.clientContent = now.content.get(path);
             if (status.onClient == null)
             {
                 if (status.state != Status.State.unfilled)
@@ -718,7 +753,7 @@ public class ConfigurationService implements RepositoryDocuments
             if (status.onClient.type.equals("file") == false)
             {
                 status.state = Status.State.differs;
-                status.problem = rule.path + " is a " + status.onClient.type + " on " + clientID;
+                status.problem = path + " is a " + status.onClient.type + " on " + clientID;
                 return status;
             }
             if (rule.owner.isEmpty() == false && rule.owner.equals(status.onClient.owner) == false)
@@ -761,10 +796,12 @@ public class ConfigurationService implements RepositoryDocuments
             throw new IllegalArgumentException("Not pushed: no value for " + String.join(", ", filled.missing) + " on " + clientID + " - add it under <values> in configuration.xml");
         }
         String group = rule.group.isEmpty() ? rule.owner : rule.group;
-        Element answer = onDemandService.write(clientID, rule.path, filled.content, rule.owner, group, rule.mode, TIMEOUT);
+        //through a symlink to the file it leads to: the link stays
+        String path = resolve(clientID, rule.path);
+        Element answer = onDemandService.write(clientID, path, filled.content, rule.owner, group, rule.mode, TIMEOUT);
         ScanEntry written = new ScanEntry(answer.getAttribute("entry"));
         String baselined = integrityService.recordPush(clientID, written, filled.content);
-        return "Wrote " + rule.path + " on " + clientID + " (" + filled.content.length + " bytes, " + written.mode + " " + written.owner + ":" + written.group + ")"
+        return "Wrote " + (path.equals(rule.path) ? rule.path : path + " (where " + rule.path + " leads)") + " on " + clientID + " (" + filled.content.length + " bytes, " + written.mode + " " + written.owner + ":" + written.group + ")"
                 + (answer.getAttribute("backup").isEmpty() ? " - it's new there" : " - the old copy is at " + answer.getAttribute("backup")) + (baselined.isEmpty() ? "" : "; " + baselined) + ".";
     }
 
