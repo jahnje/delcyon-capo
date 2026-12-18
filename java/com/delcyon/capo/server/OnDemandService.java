@@ -103,11 +103,17 @@ public class OnDemandService
      */
     public Element write(String clientID, String path, byte[] content, long timeoutMillis) throws Exception
     {
+        return write(clientID, path, content, "", "", "", timeoutMillis);
+    }
+
+    /** as write, giving the file this owner, group and mode (octal); "" leaves each as the file had it */
+    public Element write(String clientID, String path, byte[] content, String owner, String group, String mode, long timeoutMillis) throws Exception
+    {
         if (content.length > MAXIMUM_PUSH_BYTES)
         {
             throw new IllegalArgumentException("It's " + content.length + " bytes; a push takes up to " + MAXIMUM_PUSH_BYTES);
         }
-        return ask(clientID, session -> session.write(path, content), timeoutMillis);
+        return ask(clientID, session -> session.write(path, content, owner, group, mode), timeoutMillis);
     }
 
     /** the largest file import takes (bytes) */

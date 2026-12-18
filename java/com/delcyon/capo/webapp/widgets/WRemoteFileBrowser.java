@@ -206,8 +206,18 @@ public class WRemoteFileBrowser extends WContainerWidget
                 WText importResult = new WText();
                 importResult.setMargin(10, eu.webtoolkit.jwt.Side.Left);
                 importButton.clicked().addListener(this, () -> importFile(path, importResult));
+                WPushButton libraryButton = new WPushButton("Add to library\u2026");
+                libraryButton.setMargin(6, eu.webtoolkit.jwt.Side.Left);
+                libraryButton.setToolTip("Keep it once on the server (the configuration library) and copy it to this or other clients with a copy rule");
+                WContainerWidget libraryForm = new WContainerWidget();
+                libraryButton.clicked().addListener(this, () -> {
+                    libraryForm.clear();
+                    libraryForm.addWidget(new WAddToLibraryForm(clientID, path));
+                });
                 previewContainer.addWidget(importButton);
+                previewContainer.addWidget(libraryButton);
                 previewContainer.addWidget(importResult);
+                previewContainer.addWidget(libraryForm);
                 WText text = new WText(new String(content, StandardCharsets.UTF_8), TextFormat.Plain);
                 text.setInline(false);
                 text.setAttributeValue("style", "white-space: pre; font-family: monospace; overflow: auto; max-height: 500px; border: 1px solid #ddd; padding: 5px; margin-top: 5px;");

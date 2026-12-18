@@ -482,6 +482,11 @@ public class WClientIntegrityPanel extends WContainerWidget
 
         WText feedback = new WText("", TextFormat.Plain);
         feedback.setInline(false);
+        WContainerWidget managed = copyRuleSection(path, change, feedback);
+        if (managed != null)
+        {
+            changeDetail.addWidget(managed);
+        }
         changeDetail.addWidget(approveSection(path, change, feedback));
         changeDetail.addWidget(policyActions(path, feedback));
         changeDetail.addWidget(feedback);
@@ -493,6 +498,48 @@ public class WClientIntegrityPanel extends WContainerWidget
             changeDetail.addWidget(section("Contents"));
             changeDetail.addWidget(contents(path, detail));
         }
+    }
+
+    /**
+     * A file a copy rule puts here: a change to it is drift from the library. Put the library's version back, or take
+     * the client's into the library (and approve it). Null when no rule manages the path.
+     */
+    private WContainerWidget copyRuleSection(String path, Element change, WText feedback)
+    {
+        com.delcyon.capo.configuration.ConfigurationService configuration = ((CapoServer) CapoApplication.getApplication()).getConfigurationService();
+        com.delcyon.capo.configuration.ConfigurationService.Rule rule;
+        try
+        {
+            rule = configuration.ruleForPath(clientID, path);
+        }
+        catch (Exception exception)
+        {
+            return null;
+        }
+        if (rule == null)
+        {
+            return null;
+        }
+        WContainerWidget box = new WContainerWidget();
+        box.setAttributeValue("style", "margin-top: 8px; padding: 6px 10px; border-left: 4px solid #f0ad4e; background: #fcf8e3;");
+        box.addWidget(line("Managed by copy rule " + rule.name + " (library file " + rule.file + ")" + (change != null ? " - this change is drift from the library." : "."), "font-weight: bold;"));
+        WPushButton pushBack = new WPushButton("Put the library's version back");
+        pushBack.setToolTip("Write the library file (filled in for " + clientID + ") to " + path + " again, and approve it");
+        pushBack.clicked().addListener(this, () -> act(feedback, () -> configuration.push(clientID, rule)));
+        WPushButton takeIn = new WPushButton("Take this into the library");
+        takeIn.setMargin(6, Side.Left);
+        takeIn.setToolTip("Make " + clientID + "'s copy the library's new version of " + rule.file + " (every client the rule applies to gets it on its next push), and approve it here");
+        takeIn.clicked().addListener(this, () -> act(feedback, () -> {
+            configuration.takeIntoLibrary(clientID, rule);
+            String approved = change != null ? "; " + service().approve(clientID, List.of(path), java.util.Set.of(), "taken into the library (copy rule " + rule.name + ")") : "";
+            return "Took " + clientID + "'s " + path + " into the library as " + rule.file + approved;
+        }));
+        WContainerWidget buttons = new WContainerWidget();
+        buttons.setMargin(4, Side.Top);
+        buttons.addWidget(pushBack);
+        buttons.addWidget(takeIn);
+        box.addWidget(buttons);
+        return box;
     }
 
     /**

@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Capo configuration (repo:/configuration/configuration.xml): copy rules - a library file, where it goes on a client and
+    who it's for - and the values @@NAME@@ placeholders in library files are filled in with. A client's Configuration tab
+    shows the rules that apply to it, whether each file is in place, and pushes it.
+-->
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:ui="http://www.delcyon.com/capo/ui"
+    xmlns:vc="http://www.w3.org/2007/XMLSchema-versioning" vc:minVersion="1.1" elementFormDefault="unqualified">
+
+    <xsd:simpleType name="absolutePath">
+        <xsd:annotation><xsd:documentation>An absolute path on the client, e.g. /etc/ssh/sshd_config.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:pattern value="/[^*?]*[^/*?]"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:simpleType name="name">
+        <xsd:annotation><xsd:documentation>Letters, digits, '.', '-' and '_'.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:pattern value="[A-Za-z0-9._\-]+"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:simpleType name="libraryFile">
+        <xsd:annotation><xsd:documentation>A file in the library (repo:/configuration/library), by its path there: ssh/sshd_config.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:pattern value="[A-Za-z0-9._@+\-]+(/[A-Za-z0-9._@+\-]+)*"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:simpleType name="names">
+        <xsd:annotation><xsd:documentation>Names, separated by commas or spaces.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:pattern value="[A-Za-z0-9._\-, ]*"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:simpleType name="valueName">
+        <xsd:annotation><xsd:documentation>Capitals, digits and '_': NTP_SERVER. A library file uses it as @@NTP_SERVER@@.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:pattern value="[A-Z][A-Z0-9_]*"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:complexType name="value">
+        <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>A value for @@NAME@@ placeholders.</xsd:documentation></xsd:annotation>
+        <xsd:attribute name="name" type="valueName" use="required">
+            <xsd:annotation><xsd:documentation>The placeholder's name, without the @@.</xsd:documentation><xsd:appinfo><ui:attribute order="1"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="value" type="xsd:string" use="required">
+            <xsd:annotation><xsd:documentation>What it's replaced with.</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+    </xsd:complexType>
+
+    <xsd:element name="configuration">
+        <xsd:annotation><xsd:documentation>Copy rules and the values their files are filled in with.</xsd:documentation></xsd:annotation>
+        <xsd:complexType>
+            <xsd:sequence>
+                <xsd:element name="rule" minOccurs="0" maxOccurs="unbounded">
+                    <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A copy rule: this library file goes to this path, with this owner, group and permissions, on these clients. Placeholders (@@NAME@@) in it are filled in per client.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:attribute name="name" type="name" use="required">
+                            <xsd:annotation><xsd:documentation>The rule's name: sshd-config.</xsd:documentation><xsd:appinfo><ui:attribute order="1"/></xsd:appinfo></xsd:annotation>
+                        </xsd:attribute>
+                        <xsd:attribute name="file" type="libraryFile" use="required">
+                            <xsd:annotation><xsd:documentation>The library file it copies.</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation>
+                        </xsd:attribute>
+                        <xsd:attribute name="path" type="absolutePath" use="required">
+                            <xsd:annotation><xsd:documentation>Where it goes on the client. Its directory must be there already.</xsd:documentation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation>
+                        </xsd:attribute>
+                        <xsd:attribute name="owner" type="xsd:string">
+                            <xsd:annotation><xsd:documentation>Its owning user (root). Left out: an existing file keeps its own; a new one is the client's user's.</xsd:documentation><xsd:appinfo><ui:attribute order="4" group="Ownership" placeholder="root"/></xsd:appinfo></xsd:annotation>
+                        </xsd:attribute>
+                        <xsd:attribute name="group" type="xsd:string">
+                            <xsd:annotation><xsd:documentation>Its owning group. Left out: as owner.</xsd:documentation><xsd:appinfo><ui:attribute order="5" group="Ownership" placeholder="root"/></xsd:appinfo></xsd:annotation>
+                        </xsd:attribute>
+                        <xsd:attribute name="mode">
+                            <xsd:annotation><xsd:documentation>Its permissions, octal (0644, 0600). Left out: an existing file keeps its own.</xsd:documentation><xsd:appinfo><ui:attribute order="6" group="Ownership" placeholder="0644"/></xsd:appinfo></xsd:annotation>
+                            <xsd:simpleType>
+                                <xsd:restriction base="xsd:string">
+                                    <xsd:pattern value="0?[0-7]{3}"/>
+                                </xsd:restriction>
+                            </xsd:simpleType>
+                        </xsd:attribute>
+                        <xsd:attribute name="all" type="xsd:boolean" default="false">
+                            <xsd:annotation><xsd:documentation>Every client.</xsd:documentation><xsd:appinfo><ui:attribute order="7" group="Applies to"/></xsd:appinfo></xsd:annotation>
+                        </xsd:attribute>
+                        <xsd:attribute name="tags" type="names">
+                            <xsd:annotation><xsd:documentation>Clients with any of these tags (set on a client's Release tab).</xsd:documentation><xsd:appinfo><ui:attribute order="8" group="Applies to"/></xsd:appinfo></xsd:annotation>
+                        </xsd:attribute>
+                        <xsd:attribute name="clients" type="names">
+                            <xsd:annotation><xsd:documentation>These clients, by id (capo.client.3).</xsd:documentation><xsd:appinfo><ui:attribute order="9" group="Applies to"/></xsd:appinfo></xsd:annotation>
+                        </xsd:attribute>
+                        <xsd:assert test="string(@all) = ('true', '1') or normalize-space(string(@tags)) != '' or normalize-space(string(@clients)) != ''">
+                            <xsd:annotation><xsd:documentation>A rule needs someone to apply to: all, tags or clients.</xsd:documentation></xsd:annotation>
+                        </xsd:assert>
+                    </xsd:complexType>
+                </xsd:element>
+                <xsd:element name="values" minOccurs="0">
+                    <xsd:annotation><xsd:documentation>The values @@NAME@@ placeholders are filled in with: everyone's, then a client's tags' (in its tag order), then the client's own - the later wins. Always there: CLIENT (its id), HOSTNAME, SHORT_HOSTNAME and MAC.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:sequence>
+                            <xsd:element name="value" type="value" minOccurs="0" maxOccurs="unbounded"/>
+                            <xsd:element name="tag" minOccurs="0" maxOccurs="unbounded">
+                                <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A tag's clients' values.</xsd:documentation></xsd:annotation>
+                                <xsd:complexType>
+                                    <xsd:sequence>
+                                        <xsd:element name="value" type="value" minOccurs="0" maxOccurs="unbounded"/>
+                                    </xsd:sequence>
+                                    <xsd:attribute name="name" type="name" use="required"/>
+                                </xsd:complexType>
+                            </xsd:element>
+                            <xsd:element name="client" minOccurs="0" maxOccurs="unbounded">
+                                <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>One client's own values.</xsd:documentation></xsd:annotation>
+                                <xsd:complexType>
+                                    <xsd:sequence>
+                                        <xsd:element name="value" type="value" minOccurs="0" maxOccurs="unbounded"/>
+                                    </xsd:sequence>
+                                    <xsd:attribute name="name" type="name" use="required"/>
+                                </xsd:complexType>
+                            </xsd:element>
+                        </xsd:sequence>
+                    </xsd:complexType>
+                </xsd:element>
+            </xsd:sequence>
+        </xsd:complexType>
+    </xsd:element>
+</xsd:schema>

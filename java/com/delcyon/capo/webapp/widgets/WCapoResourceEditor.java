@@ -106,6 +106,10 @@ public class WCapoResourceEditor extends WTabWidget
     private final WClientCopyPanel clientCopyPanel = new WClientCopyPanel();
     private final WComparePanel comparePanel = new WComparePanel();
     private final WPackagesPanel packagesPanel = new WPackagesPanel();
+    private final WConfigurationPanel configurationPanel = new WConfigurationPanel();
+    /** repo:/configuration: every copy rule on every client */
+    private static final Pattern CONFIGURATION_NODE = Pattern.compile("repo:/+configuration/?$");
+    private static final Pattern CONFIGURATION_FILE = Pattern.compile("repo:/+configuration/+configuration\\.xml$");
     /** a client's file kept in the repository: repo:/clients/<client>/resources/<path on the client> */
     private static final Pattern CLIENT_FILE = Pattern.compile("repo:/+clients/+([^/]+)/+resources(/.+)$");
     /** a client's kept package lists: repo:/clients/<client>/packages - opens as its Packages tab */
@@ -233,6 +237,12 @@ public class WCapoResourceEditor extends WTabWidget
         Matcher packagesNode = this.model instanceof ResourceDescriptor ? CLIENT_PACKAGES.matcher(((ResourceDescriptor) this.model).getResourceURI().getResourceURIString()) : null;
         boolean isPackagesNode = packagesNode != null && packagesNode.matches();
         setTabHidden(getIndexOf(packagesPanel), clientID == null && isPackagesNode == false);
+        boolean isConfigurationNode = this.model instanceof ResourceDescriptor && CONFIGURATION_NODE.matcher(((ResourceDescriptor) this.model).getResourceURI().getResourceURIString()).matches();
+        setTabHidden(getIndexOf(configurationPanel), clientID == null && isConfigurationNode == false);
+        if (isConfigurationNode)
+        {
+            configurationPanel.setClient(null);
+        }
         if (isPackagesNode)
         {
             packagesPanel.setClient(packagesNode.group(1));
@@ -242,6 +252,7 @@ public class WCapoResourceEditor extends WTabWidget
             remoteFileBrowser.setClient(clientID, (ResourceDescriptor) this.model);
             comparePanel.setClient(clientID);
             packagesPanel.setClient(clientID);
+            configurationPanel.setClient(clientID);
             remoteFileBrowser.setCompareWith(path -> {
                 setCurrentIndex(getIndexOf(comparePanel));
                 comparePanel.compareFrom(clientID, path);
@@ -270,12 +281,16 @@ public class WCapoResourceEditor extends WTabWidget
             //the packages node is its client's packages
             setCurrentIndex(getIndexOf(packagesPanel));
         }
+        else if (isConfigurationNode && getCurrentIndex() != getIndexOf(configurationPanel))
+        {
+            setCurrentIndex(getIndexOf(configurationPanel));
+        }
         else if (isTabHidden(getCurrentIndex()))
         {
             showFirstTab();
         }
         //a panel that's already the current tab gets no tab change to load it
-        else if (getCurrentIndex() == getIndexOf(releasesPanel) || getCurrentIndex() == getIndexOf(integrityPanel) || getCurrentIndex() == getIndexOf(clientIntegrityPanel) || getCurrentIndex() == getIndexOf(clientReleasePanel) || getCurrentIndex() == getIndexOf(packagesPanel))
+        else if (getCurrentIndex() == getIndexOf(releasesPanel) || getCurrentIndex() == getIndexOf(integrityPanel) || getCurrentIndex() == getIndexOf(clientIntegrityPanel) || getCurrentIndex() == getIndexOf(clientReleasePanel) || getCurrentIndex() == getIndexOf(packagesPanel) || getCurrentIndex() == getIndexOf(configurationPanel))
         {
             showPendingWidget(getCurrentIndex());
         }
@@ -330,6 +345,7 @@ public class WCapoResourceEditor extends WTabWidget
         this.addTab(comparePanel, "Compare");
         //its installed packages: read, compared, and (next) made to match another client's
         this.addTab(packagesPanel, "Packages");
+        this.addTab(configurationPanel, "Configuration");
         //a client's file kept here: push it back, compare it
         this.addTab(clientCopyPanel, "Client copy");
         // this might be able to be removed, but was put there when we we're using a background image
@@ -389,6 +405,10 @@ public class WCapoResourceEditor extends WTabWidget
         {
             packagesPanel.load();
         }
+        else if (index == getIndexOf(configurationPanel))
+        {
+            configurationPanel.load();
+        }
         else if (index == getIndexOf(clientIntegrityPanel))
         {
             clientIntegrityPanel.load();
@@ -433,6 +453,17 @@ public class WCapoResourceEditor extends WTabWidget
             catch (Exception exception)
             {
                 CapoWebApplication.exception(Level.WARNING, "Couldn't load the integrity policy schema", exception);
+            }
+        }
+        if (CONFIGURATION_FILE.matcher(uri).matches())
+        {
+            try
+            {
+                return ((com.delcyon.capo.server.CapoServer) CapoApplication.getApplication()).getConfigurationService().getSchema();
+            }
+            catch (Exception exception)
+            {
+                CapoWebApplication.exception(Level.WARNING, "Couldn't load the configuration schema", exception);
             }
         }
         return null;

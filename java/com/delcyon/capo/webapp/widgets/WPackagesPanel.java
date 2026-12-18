@@ -79,20 +79,11 @@ public class WPackagesPanel extends WContainerWidget
     private final WPushButton checkForUpdates = new WPushButton("Check for updates");
     private final WPushButton compare = new WPushButton("Compare");
     private final WPushButton searchButton = new WPushButton("Search");
-    //slow work (asking the client) runs off the request; its button says it's going, a timer picks up the answer
-    private final java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newCachedThreadPool(runnable -> {
-        Thread thread = new Thread(runnable, "packages panel");
-        thread.setDaemon(true);
-        return thread;
+    //slow work (asking the client) runs off the request; its button says it's going
+    private final BusyButtons busy = new BusyButtons(text -> {
+        message.setText(text);
+        message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; color: #8a6d3b;");
     });
-    private final eu.webtoolkit.jwt.WTimer busyTimer = new eu.webtoolkit.jwt.WTimer();
-    private java.util.concurrent.Future<Object> busyWork;
-    private java.util.function.Consumer<Object> busyDone;
-    private java.util.function.Consumer<Exception> busyFailed;
-    private WPushButton busyButton;
-    private eu.webtoolkit.jwt.WString busyLabel;
-    private String busyDoing;
-    private long busyStarted;
 
     public WPackagesPanel()
     {
@@ -244,8 +235,6 @@ public class WPackagesPanel extends WContainerWidget
         addWidget(planBox);
         jobTimer.setInterval(java.time.Duration.ofSeconds(2));
         jobTimer.timeout().addListener(this, this::showJob);
-        busyTimer.setInterval(java.time.Duration.ofMillis(700));
-        busyTimer.timeout().addListener(this, this::busyTick);
         //the list, with what acts on it right above it
         addWidget(heading);
         addWidget(filterBar);
@@ -313,7 +302,7 @@ public class WPackagesPanel extends WContainerWidget
     private void readNow()
     {
         String client = clientID;
-        busy(read, "Reading " + client, () -> service().refresh(client), (PackageList read) -> {
+        busy.run(read, "Reading " + client, () -> service().refresh(client), (PackageList read) -> {
             packages = read;
             if (differences != null && otherPackages != null)
             {
@@ -323,71 +312,12 @@ public class WPackagesPanel extends WContainerWidget
         }, exception -> fail("Couldn't read " + client + "'s packages", exception));
     }
 
-    // ===================================== slow work =====================================
-
-    /**
-     * Runs work (asking a client, which can take a while) off this request: the button is disabled and says what's going
-     * on, with the seconds so far, until the answer comes; then done gets it here, or failed the exception. One at a time.
-     */
-    @SuppressWarnings("unchecked")
-    private <T> void busy(WPushButton button, String doing, java.util.concurrent.Callable<T> work, java.util.function.Consumer<T> done, java.util.function.Consumer<Exception> failed)
-    {
-        if (busyWork != null)
-        {
-            message.setText("Still " + busyDoing.substring(0, 1).toLowerCase() + busyDoing.substring(1) + " - wait for that first.");
-            message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; color: #8a6d3b;");
-            return;
-        }
-        message.setText("");
-        busyButton = button;
-        busyLabel = button.getText();
-        busyDoing = doing;
-        busyStarted = System.currentTimeMillis();
-        busyDone = value -> done.accept((T) value);
-        busyFailed = failed;
-        button.setDisabled(true);
-        button.setText(doing + "...");
-        busyWork = worker.submit(() -> (Object) work.call());
-        busyTimer.start();
-    }
-
-    private void busyTick()
-    {
-        if (busyWork == null)
-        {
-            busyTimer.stop();
-            return;
-        }
-        if (busyWork.isDone() == false)
-        {
-            busyButton.setText(busyDoing + "... " + (System.currentTimeMillis() - busyStarted) / 1000 + " s");
-            return;
-        }
-        busyTimer.stop();
-        java.util.concurrent.Future<Object> work = busyWork;
-        busyWork = null;
-        busyButton.setDisabled(false);
-        busyButton.setText(busyLabel);
-        try
-        {
-            busyDone.accept(work.get());
-        }
-        catch (java.util.concurrent.ExecutionException exception)
-        {
-            busyFailed.accept(exception.getCause() instanceof Exception ? (Exception) exception.getCause() : exception);
-        }
-        catch (Exception exception)
-        {
-            busyFailed.accept(exception);
-        }
-    }
-
     private void compare()
     {
         String client = clientID;
         PackageList mine = packages;
         String other = otherClient.getCurrentText().toString();
-        busy(compare, "Reading " + other + (mine == null ? " and " + client : ""), () -> {
+        busy.run(compare, "Reading " + other + (mine == null ? " and " + client : ""), () -> {
             //the other side as it is now
             return new PackageList[] { mine != null ? mine : service().refresh(client), service().refresh(other) };
         }, (PackageList[] both) -> {
@@ -651,7 +581,7 @@ public class WPackagesPanel extends WContainerWidget
     {
         String client = clientID;
         PackageList mine = packages;
-        busy(checkForUpdates, "Checking " + client + " for updates", () -> {
+        busy.run(checkForUpdates, "Checking " + client + " for updates", () -> {
             List<InstalledPackage> newer = service().updates(client);
             return new Object[] { newer, mine != null ? mine : service().latestOrRead(client) };
         }, (Object[] answer) -> {
@@ -766,7 +696,7 @@ public class WPackagesPanel extends WContainerWidget
         String client = clientID;
         boolean provides = searchBy.getCurrentIndex() == 1;
         searchStatus.setText("");
-        busy(searchButton, "Searching", () -> service().search(client, term, provides), (List<InstalledPackage> answer) -> {
+        busy.run(searchButton, "Searching", () -> service().search(client, term, provides), (List<InstalledPackage> answer) -> {
             found = answer;
             searchStatus.setText(found.isEmpty() ? "Nothing in " + client + "'s repositories matches." : found.size() + " in " + client + "'s repositories" + (found.size() >= 500 ? " (the first 500 - narrow it)" : "") + ":");
             searchStatus.setAttributeValue("style", "margin: 4px 0;");

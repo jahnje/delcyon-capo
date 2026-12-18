@@ -266,6 +266,12 @@ public class CompareService implements RepositoryDocuments
         }
     }
 
+    /** one path on a client as it is now: its entry, and its text up to 256KB, as a snapshot records them */
+    public ScanArchive live(String clientID, String path) throws Exception
+    {
+        return load(new Side(clientID, Source.live, path), new boolean[1]);
+    }
+
     /** the path on the client, now: a snapshot with a one-off rule that compares everything and keeps text */
     private ScanArchive snapshot(Side side, boolean[] truncated) throws Exception
     {

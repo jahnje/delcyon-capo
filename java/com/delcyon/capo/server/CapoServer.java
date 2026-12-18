@@ -201,6 +201,7 @@ public class CapoServer extends CapoApplication
 	private final com.delcyon.capo.integrity.IntegrityService integrityService = new com.delcyon.capo.integrity.IntegrityService(integrityPolicyService, onDemandService);
 	private final com.delcyon.capo.compare.CompareService compareService = new com.delcyon.capo.compare.CompareService(onDemandService, integrityService);
 	private final com.delcyon.capo.resources.PackageService packageService = new com.delcyon.capo.resources.PackageService(onDemandService);
+	private final com.delcyon.capo.configuration.ConfigurationService configurationService = new com.delcyon.capo.configuration.ConfigurationService(onDemandService, releaseService, integrityService, compareService);
 	private CapoJcrServer capoJcrServer;
 
 	/** file integrity policies: bases, tags' and clients' modifications, and each client's effective policy */
@@ -250,6 +251,12 @@ public class CapoServer extends CapoApplication
 	public com.delcyon.capo.resources.PackageService getPackageService()
 	{
 		return packageService;
+	}
+
+	/** the file library and the copy rules that put its files on clients */
+	public com.delcyon.capo.configuration.ConfigurationService getConfigurationService()
+	{
+		return configurationService;
 	}
 
 	/** comparing files and directories between clients, scans, baselines and kept copies */
@@ -372,6 +379,7 @@ public class CapoServer extends CapoApplication
 		{
 		    releaseService.ensureReleasesNode();
 		    integrityPolicyService.ensureIntegrityNode();
+		    configurationService.ensureConfigurationNode();
 		    integrityService.start();
 		}
 		//change over to using the repo by default once were up and running

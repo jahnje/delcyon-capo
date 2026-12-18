@@ -161,10 +161,23 @@ public class OnDemandElement extends AbstractControl
      * Writes a file on the client (client:write): only where its policy allows, the old copy kept. Returns the client's
      * answer: entry (the file as it now is, a scan line) and backup, or refused / error.
      */
-    public Element write(String path, byte[] content) throws Exception
+    public Element write(String path, byte[] content, String owner, String group, String mode) throws Exception
     {
         Element writeElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:write");
         writeElement.setAttribute("path", path);
+        //only when given: an older client refuses attributes it doesn't know
+        if (owner.isEmpty() == false)
+        {
+            writeElement.setAttribute("owner", owner);
+        }
+        if (group.isEmpty() == false)
+        {
+            writeElement.setAttribute("group", group);
+        }
+        if (mode.isEmpty() == false)
+        {
+            writeElement.setAttribute("mode", mode);
+        }
         writeElement.setAttribute("sha256", java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content)));
         Element contentElement = writeElement.getOwnerDocument().createElement("content");
         contentElement.setTextContent(Base64.getEncoder().encodeToString(content));

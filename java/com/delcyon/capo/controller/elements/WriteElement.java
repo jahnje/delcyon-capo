@@ -28,7 +28,9 @@ import com.delcyon.capo.integrity.ScanEntry;
  * (allowWrite). The old copy is kept under ${capo.dir}/backups/&lt;time&gt;/&lt;path&gt;, the new one goes in by an atomic
  * rename beside it, and an existing file's owner and permissions are kept. Answers with the file as it now is (as a
  * scan would describe it) and where the backup went.
- * <pre>&lt;client:write path="/home/jeremiah/.zshrc" sha256="..."&gt;&lt;content&gt;base64&lt;/content&gt;&lt;/client:write&gt;</pre>
+ * owner, group and mode (octal), when given, are set on it (owner and group only as root); otherwise an existing
+ * file's are kept.
+ * <pre>&lt;client:write path="/home/jeremiah/.zshrc" sha256="..." [owner="root" group="root" mode="0600"]&gt;&lt;content&gt;base64&lt;/content&gt;&lt;/client:write&gt;</pre>
  */
 @ControlElementProvider(name="write")
 public class WriteElement extends AbstractClientSideControl implements ClientSideControl
@@ -38,7 +40,7 @@ public class WriteElement extends AbstractClientSideControl implements ClientSid
 
     public enum Attributes
     {
-        path, sha256, refused, error, backup, entry
+        path, sha256, refused, error, backup, entry, owner, group, mode
     }
 
     private static final String[] supportedNamespaces = {CapoApplication.CLIENT_NAMESPACE_URI};
@@ -147,6 +149,38 @@ public class WriteElement extends AbstractClientSideControl implements ClientSid
                     //only root can give a file away; it keeps this client's user then
                 }
             }
+            //what the server asks for: a failure here leaves the old file as it was
+            String mode = getAttributeValue(Attributes.mode);
+            if (mode != null && mode.isEmpty() == false && view != null)
+            {
+                if (mode.matches("0?[0-7]{3}") == false)
+                {
+                    throw new IllegalArgumentException("not a mode: " + mode);
+                }
+                view.setPermissions(java.nio.file.attribute.PosixFilePermissions.fromString(permissions(Integer.parseInt(mode, 8))));
+            }
+            java.nio.file.attribute.UserPrincipalLookupService lookup = target.getFileSystem().getUserPrincipalLookupService();
+            String owner = getAttributeValue(Attributes.owner);
+            String group = getAttributeValue(Attributes.group);
+            try
+            {
+                if (owner != null && owner.isEmpty() == false && view != null)
+                {
+                    view.setOwner(lookup.lookupPrincipalByName(owner));
+                }
+                if (group != null && group.isEmpty() == false && view != null)
+                {
+                    view.setGroup(lookup.lookupPrincipalByGroupName(group));
+                }
+            }
+            catch (java.nio.file.attribute.UserPrincipalNotFoundException unknown)
+            {
+                throw new IllegalArgumentException("there's no " + unknown.getName() + " on this client");
+            }
+            catch (java.nio.file.FileSystemException notRoot)
+            {
+                throw new IllegalArgumentException("can't give it to " + owner + ":" + group + " - the client isn't running as root");
+            }
             try
             {
                 Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -161,6 +195,18 @@ public class WriteElement extends AbstractClientSideControl implements ClientSid
             Files.deleteIfExists(temporary);
         }
         writeElement.setAttribute(Attributes.entry.toString(), new ScanEntry(target, true).toLine());
+    }
+
+    /** rwxr-x--- for 0750 */
+    private String permissions(int mode)
+    {
+        StringBuilder text = new StringBuilder();
+        for (int shift = 6; shift >= 0; shift -= 3)
+        {
+            int bits = (mode >> shift) & 7;
+            text.append((bits & 4) != 0 ? 'r' : '-').append((bits & 2) != 0 ? 'w' : '-').append((bits & 1) != 0 ? 'x' : '-');
+        }
+        return text.toString();
     }
 
     @Override
