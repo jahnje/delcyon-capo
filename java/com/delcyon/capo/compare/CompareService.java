@@ -296,6 +296,12 @@ public class CompareService implements RepositoryDocuments
             }
             throw cause instanceof Exception ? (Exception) cause : exception;
         }
+        return diff(left, leftArchive, right, rightArchive);
+    }
+
+    /** what differs between two sides already loaded */
+    public Result diff(Side left, ScanArchive leftArchive, Side right, ScanArchive rightArchive)
+    {
         Result result = new Result(left, right, leftArchive, rightArchive, this);
         TreeSet<String> relatives = new TreeSet<String>();
         for (String path : result.leftArchive.entries.keySet())
@@ -338,6 +344,91 @@ public class CompareService implements RepositoryDocuments
             }
         }
         return result;
+    }
+
+    // ===================================== groups =====================================
+
+    /** how a group's comparison is going: the reference (left), and each client by its id; cancel() stops it */
+    public static class GroupProgress extends Progress
+    {
+        public final Map<String, SideProgress> clients = new java.util.concurrent.ConcurrentHashMap<String, SideProgress>();
+    }
+
+    /** several clients each compared with one reference */
+    public static class GroupResult
+    {
+        public final Side reference;
+        public final List<String> clients;
+        /** client -> its comparison with the reference */
+        public final Map<String, Result> results = new java.util.LinkedHashMap<String, Result>();
+        /** client -> why it couldn't be compared */
+        public final Map<String, String> failed = new java.util.LinkedHashMap<String, String>();
+        /** path (relative to the path compared) -> client -> how it differs from the reference; a client not there has it the same */
+        public final java.util.TreeMap<String, Map<String, Difference>> rows = new java.util.TreeMap<String, Map<String, Difference>>();
+
+        GroupResult(Side reference, List<String> clients)
+        {
+            this.reference = reference;
+            this.clients = clients;
+        }
+
+    }
+
+    /** the most clients read at once in a group's comparison */
+    private static final int GROUP_READS = 4;
+
+    /**
+     * Compares each client's path with the reference's, the same source on each (now, last scan...): the reference is
+     * read once, the clients a few at a time. A client that can't be read is in failed; the rest go on.
+     */
+    public GroupResult compareGroup(Side reference, List<String> clients, GroupProgress progress) throws Exception
+    {
+        GroupResult group = new GroupResult(reference, new ArrayList<String>(clients));
+        ScanArchive referenceArchive = load(reference, false, progress.left, progress);
+        java.util.concurrent.ExecutorService readers = java.util.concurrent.Executors.newFixedThreadPool(Math.max(1, Math.min(GROUP_READS, clients.size())));
+        try
+        {
+            Map<String, java.util.concurrent.Future<Result>> pending = new java.util.LinkedHashMap<String, java.util.concurrent.Future<Result>>();
+            for (String clientID : clients)
+            {
+                SideProgress sideProgress = new SideProgress();
+                progress.clients.put(clientID, sideProgress);
+                Side side = new Side(clientID, reference.source, reference.path);
+                pending.put(clientID, readers.submit(() -> diff(reference, referenceArchive, side, load(side, false, sideProgress, progress))));
+            }
+            for (Map.Entry<String, java.util.concurrent.Future<Result>> client : pending.entrySet())
+            {
+                try
+                {
+                    group.results.put(client.getKey(), client.getValue().get());
+                }
+                catch (ExecutionException failure)
+                {
+                    if (progress.isCancelled())
+                    {
+                        throw new CancellationException("Cancelled");
+                    }
+                    Throwable cause = failure.getCause();
+                    group.failed.put(client.getKey(), cause.getMessage() == null ? cause.toString() : cause.getMessage());
+                }
+            }
+        }
+        finally
+        {
+            readers.shutdownNow();
+        }
+        if (progress.isCancelled())
+        {
+            throw new CancellationException("Cancelled");
+        }
+        for (Map.Entry<String, Result> client : group.results.entrySet())
+        {
+            for (Difference difference : client.getValue().differences)
+            {
+                group.rows.computeIfAbsent(difference.relative, relative -> new java.util.LinkedHashMap<String, Difference>()).put(client.getKey(), difference);
+            }
+        }
+        return group;
     }
 
     /** what differs between two entries, by what both of them compare */

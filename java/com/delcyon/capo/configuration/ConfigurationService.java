@@ -538,7 +538,7 @@ public class ConfigurationService implements RepositoryDocuments
     {
         Map<String, String> values = new LinkedHashMap<String, String>();
         values.put("CLIENT", clientID);
-        Map<String, String> identity = identity(clientID);
+        Map<String, String> identity = releaseService.getIdentity(clientID);
         String hostname = identity.getOrDefault("hostname", "");
         if (hostname.isEmpty() == false)
         {
@@ -581,27 +581,6 @@ public class ConfigurationService implements RepositoryDocuments
         {
             values.put(value.getAttribute("name"), value.getAttribute("value"));
         }
-    }
-
-    /** what the client's identity.xml records (hostname, MAC) */
-    private Map<String, String> identity(String clientID) throws Exception
-    {
-        Map<String, String> identity = new LinkedHashMap<String, String>();
-        Document document = readDocument("repo:/clients/" + clientID + "/identity.xml");
-        if (document != null)
-        {
-            NodeList elements = document.getElementsByTagName("*");
-            for (int index = 0; index < elements.getLength(); index++)
-            {
-                Element element = (Element) elements.item(index);
-                String localName = element.getLocalName() != null ? element.getLocalName() : element.getNodeName().replaceFirst(".*:", "");
-                if (localName.equals("id"))
-                {
-                    identity.put(element.getAttribute("name"), element.getAttribute("value"));
-                }
-            }
-        }
-        return identity;
     }
 
     /** a library file filled in for one client */

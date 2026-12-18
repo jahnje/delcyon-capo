@@ -231,7 +231,8 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 	        else
 	        {
 
-	            return ((ResourceDescriptor)index.getInternalPointer()).getLocalName();
+	            ResourceDescriptor node = (ResourceDescriptor)index.getInternalPointer();
+	            return label(node);
 	        }
 	    }
 	    else if (role.getValue() == ItemDataRole.MimeType.getValue())
@@ -261,6 +262,26 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 	    }
 	    return null;
 
+	}
+
+	/** a client's node (clients/<client>, or clients/by-tag/<tag>/<client>) */
+	private static final java.util.regex.Pattern CLIENT_NODE = java.util.regex.Pattern.compile("repo:/+clients/+(?:by-tag/+[^/]+/+)?([^/]+)/?$");
+
+	/** a node's name - a client's with its hostname: capo.client.3  alma9.example.com */
+	private String label(ResourceDescriptor node)
+	{
+	    String name = node.getLocalName();
+	    if (node.getResourceURI() == null || name == null || name.startsWith("by-") || com.delcyon.capo.CapoApplication.getApplication() instanceof com.delcyon.capo.server.CapoServer == false)
+	    {
+	        return name;
+	    }
+	    java.util.regex.Matcher client = CLIENT_NODE.matcher(node.getResourceURI().getResourceURIString());
+	    if (client.matches() == false)
+	    {
+	        return name;
+	    }
+	    String hostname = ((com.delcyon.capo.server.CapoServer) com.delcyon.capo.CapoApplication.getApplication()).getReleaseService().getHostname(client.group(1));
+	    return hostname.isEmpty() || hostname.equals(name) ? name : name + "  \u2014 " + hostname;
 	}
 
 	/**

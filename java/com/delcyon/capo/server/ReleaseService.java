@@ -67,6 +67,108 @@ public class ReleaseService implements RepositoryDocuments
     public void ensureReleasesNode() throws Exception
     {
         node(RELEASES);
+        writeTagNodes();
+    }
+
+    // ===================================== clients by tag =====================================
+
+    /** repo:/clients/by-tag/<tag>/<client>: the clients under each of their tags, for the tree */
+    public static final String BY_TAG = "repo:/clients/by-tag";
+
+    /**
+     * Makes repo:/clients/by-tag match the clients' tags: a node for each tag a client has, holding a node for each of
+     * its clients; tags no client has any more, and clients that lost a tag, are taken away.
+     */
+    public synchronized void writeTagNodes() throws Exception
+    {
+        Map<String, TreeSet<String>> wanted = new TreeMap<String, TreeSet<String>>();
+        for (String clientID : listClients())
+        {
+            for (String tag : getTags(clientID))
+            {
+                wanted.computeIfAbsent(tag, name -> new TreeSet<String>()).add(clientID);
+            }
+        }
+        for (String tag : childNames(BY_TAG))
+        {
+            if (wanted.containsKey(tag) == false)
+            {
+                delete(BY_TAG + "/" + tag);
+                continue;
+            }
+            for (String clientID : childNames(BY_TAG + "/" + tag))
+            {
+                if (wanted.get(tag).contains(clientID) == false)
+                {
+                    delete(BY_TAG + "/" + tag + "/" + clientID);
+                }
+            }
+        }
+        for (Map.Entry<String, TreeSet<String>> tag : wanted.entrySet())
+        {
+            for (String clientID : tag.getValue())
+            {
+                if (exists(BY_TAG + "/" + tag.getKey() + "/" + clientID) == false)
+                {
+                    node(BY_TAG + "/" + tag.getKey() + "/" + clientID);
+                }
+            }
+        }
+    }
+
+    /** the clients with a tag */
+    public List<String> clientsTagged(String tag) throws Exception
+    {
+        List<String> clients = new ArrayList<String>();
+        for (String clientID : listClients())
+        {
+            if (getTags(clientID).contains(tag))
+            {
+                clients.add(clientID);
+            }
+        }
+        return clients;
+    }
+
+    // ===================================== identity =====================================
+
+    /** what a client's identity.xml records (hostname, MAC...) */
+    public Map<String, String> getIdentity(String clientID) throws Exception
+    {
+        Map<String, String> identity = new LinkedHashMap<String, String>();
+        Document document = readDocument(clientNode(clientID) + "/identity.xml");
+        if (document != null)
+        {
+            NodeList elements = document.getElementsByTagName("*");
+            for (int index = 0; index < elements.getLength(); index++)
+            {
+                Element element = (Element) elements.item(index);
+                String localName = element.getLocalName() != null ? element.getLocalName() : element.getNodeName().replaceFirst(".*:", "");
+                if (localName.equals("id"))
+                {
+                    identity.put(element.getAttribute("name"), element.getAttribute("value"));
+                }
+            }
+        }
+        return identity;
+    }
+
+    /** hostnames read, by client: the tree asks for them at every paint; forgotten at each check-in */
+    private final java.util.concurrent.ConcurrentHashMap<String, String> hostnames = new java.util.concurrent.ConcurrentHashMap<String, String>();
+
+    /** the client's hostname, as its identity.xml has it ("" if it has none) */
+    public String getHostname(String clientID)
+    {
+        return hostnames.computeIfAbsent(clientID, id -> {
+            try
+            {
+                return getIdentity(id).getOrDefault("hostname", "");
+            }
+            catch (Exception exception)
+            {
+                return "";
+            }
+        });
     }
 
     // ===================================== releases =====================================
@@ -334,6 +436,8 @@ public class ReleaseService implements RepositoryDocuments
     /** what the client said of its OS at check-in: its OS tag, written when it's changed */
     public synchronized void recordOS(String clientID, String id, String idLike, String versionID) throws Exception
     {
+        //its identity (and hostname) may have just been written
+        hostnames.remove(clientID);
         String tag = osTag(id, idLike, versionID);
         if (tag.equals(recordedOSTags.get(clientID)))
         {
@@ -385,6 +489,7 @@ public class ReleaseService implements RepositoryDocuments
         client.setAttribute("pinned", pinnedRelease == null ? "" : pinnedRelease);
         document.appendChild(client);
         writeDocument(clientNode(clientID) + "/" + CLIENT_RELEASE, document);
+        writeTagNodes();
     }
 
     /** every tag any client has, and every tag with a release */

@@ -5,6 +5,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -199,6 +200,23 @@ public class PackageService implements RepositoryDocuments
             }
         }
         return differences;
+    }
+
+    /**
+     * several lists each compared with a reference's: package key -> client -> how it differs (onlyLeft: the client
+     * hasn't it; onlyRight: only the client has it); a client not in a key's row has it as the reference does
+     */
+    public TreeMap<String, Map<String, PackageDifference>> compareGroup(PackageList reference, List<PackageList> lists)
+    {
+        TreeMap<String, Map<String, PackageDifference>> rows = new TreeMap<String, Map<String, PackageDifference>>();
+        for (PackageList list : lists)
+        {
+            for (PackageDifference difference : compare(reference, list))
+            {
+                rows.computeIfAbsent(difference.key, key -> new LinkedHashMap<String, PackageDifference>()).put(list.clientID, difference);
+            }
+        }
+        return rows;
     }
 
     // ===================================== making one client's packages match another's =====================================

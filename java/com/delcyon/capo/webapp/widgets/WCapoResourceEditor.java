@@ -107,6 +107,12 @@ public class WCapoResourceEditor extends WTabWidget
     private final WComparePanel comparePanel = new WComparePanel();
     private final WPackagesPanel packagesPanel = new WPackagesPanel();
     private final WConfigurationPanel configurationPanel = new WConfigurationPanel();
+    /** several clients: a tag's (clients/by-tag/<tag>) */
+    private final WClientGroupPanel groupPanel = new WClientGroupPanel();
+    /** a tag's node, its clients under it: repo:/clients/by-tag/<tag> */
+    private static final Pattern TAG_NODE = Pattern.compile(".*/clients/by-tag/([^/]+)/?$");
+    /** a client under a tag: repo:/clients/by-tag/<tag>/<client> - it opens as the client */
+    private static final Pattern TAGGED_CLIENT = Pattern.compile(".*/clients/by-tag/[^/]+/([^/]+)/?$");
     /** repo:/configuration: every copy rule on every client */
     private static final Pattern CONFIGURATION_NODE = Pattern.compile("repo:/+configuration/?$");
     private static final Pattern CONFIGURATION_FILE = Pattern.compile("repo:/+configuration/+configuration\\.xml$");
@@ -264,6 +270,13 @@ public class WCapoResourceEditor extends WTabWidget
             clientReleasePanel.setClient(clientID);
             clientIntegrityPanel.setClient(clientID);
         }
+        Matcher tagNode = this.model instanceof ResourceDescriptor ? TAG_NODE.matcher(((ResourceDescriptor) this.model).getResourceURI().getResourceURIString()) : null;
+        boolean isTagNode = tagNode != null && tagNode.matches();
+        setTabHidden(getIndexOf(groupPanel), isTagNode == false);
+        if (isTagNode)
+        {
+            groupPanel.setTag(tagNode.group(1));
+        }
         setTabHidden(getIndexOf(releasesPanel), isReleasesNode(this.model) == false);
         setTabHidden(getIndexOf(integrityPanel), isIntegrityNode(this.model) == false);
         //a client's file in the repository can go back to the client
@@ -280,6 +293,10 @@ public class WCapoResourceEditor extends WTabWidget
         {
             //the packages node is its client's packages
             setCurrentIndex(getIndexOf(packagesPanel));
+        }
+        else if (isTagNode && getCurrentIndex() != getIndexOf(groupPanel))
+        {
+            setCurrentIndex(getIndexOf(groupPanel));
         }
         else if (isConfigurationNode && getCurrentIndex() != getIndexOf(configurationPanel))
         {
@@ -348,6 +365,8 @@ public class WCapoResourceEditor extends WTabWidget
         this.addTab(configurationPanel, "Configuration");
         //a client's file kept here: push it back, compare it
         this.addTab(clientCopyPanel, "Client copy");
+        //a tag's clients together
+        this.addTab(groupPanel, "Group");
         // this might be able to be removed, but was put there when we we're using a background image
         contentContainerWidget.setAttributeValue("style", "background-color: rgba(255, 255, 255, 0.55);");
         currentChanged().addListener(this, (Integer index) -> showPendingWidget(index));
@@ -431,8 +450,15 @@ public class WCapoResourceEditor extends WTabWidget
         {
             return null;
         }
-        Matcher matcher = CLIENT_NODE.matcher(((ResourceDescriptor) model).getResourceURI().getResourceURIString());
-        return matcher.matches() ? matcher.group(1) : null;
+        String uri = ((ResourceDescriptor) model).getResourceURI().getResourceURIString();
+        Matcher tagged = TAGGED_CLIENT.matcher(uri);
+        if (tagged.matches())
+        {
+            return tagged.group(1);
+        }
+        Matcher matcher = CLIENT_NODE.matcher(uri);
+        //by-tag, by-MAC, by-hostname are ways to the clients, not clients
+        return matcher.matches() && matcher.group(1).startsWith("by-") == false ? matcher.group(1) : null;
     }
 
     /** the repository's /releases node */

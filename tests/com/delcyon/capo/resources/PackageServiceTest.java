@@ -52,6 +52,25 @@ public class PackageServiceTest
     }
 
     @Test
+    public void aGroupIsComparedWithItsReference() throws Exception
+    {
+        String bash = "bash\t\t5.1.8\t9.el9\tx86_64\tAlmaLinux\t1700000000\tshell";
+        String vim = "vim-minimal\t2\t8.2.2637\t21.el9\tx86_64\tAlmaLinux\t1700000000\tvi";
+        PackageList clean = list("clean", bash, vim);
+        PackageList one = list("one", bash, vim, "htop\t\t3.3.0\t1.el9\tx86_64\tFedora Project\t1700000000\tviewer");
+        PackageList two = list("two", bash, "vim-minimal\t2\t8.2.2637\t22.el9\tx86_64\tAlmaLinux\t1700000000\tvi", "htop\t\t3.3.0\t1.el9\tx86_64\tFedora Project\t1700000000\tviewer");
+        PackageList three = list("three", vim);
+        java.util.TreeMap<String, java.util.Map<String, PackageDifference>> rows = new PackageService(null).compareGroup(clean, List.of(one, two, three));
+        Assert.assertFalse("bash: the same where it's there", rows.get("bash.x86_64").containsKey("one"));
+        Assert.assertEquals("bash: missing on three only", java.util.Set.of("three"), rows.get("bash.x86_64").keySet());
+        Assert.assertEquals(PackageDifference.Kind.onlyLeft, rows.get("bash.x86_64").get("three").kind);
+        Assert.assertEquals("htop: extra on one and two", java.util.Set.of("one", "two"), rows.get("htop.x86_64").keySet());
+        Assert.assertEquals(PackageDifference.Kind.onlyRight, rows.get("htop.x86_64").get("one").kind);
+        Assert.assertEquals("vim: another version on two", java.util.Set.of("two"), rows.get("vim-minimal.x86_64").keySet());
+        Assert.assertEquals(3, rows.size());
+    }
+
+    @Test
     public void versionsCompareAsRpmDoes() throws Exception
     {
         PackageService service = new PackageService(null);

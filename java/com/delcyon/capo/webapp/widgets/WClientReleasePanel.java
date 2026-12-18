@@ -34,6 +34,8 @@ public class WClientReleasePanel extends WContainerWidget
     private final WText message = new WText();
     private final WTable statusTable = new WTable();
     private final WLineEdit tags = new WLineEdit();
+    /** the clean tag, as a tick: a clean copy is the reference others are compared with */
+    private final eu.webtoolkit.jwt.WCheckBox clean = new eu.webtoolkit.jwt.WCheckBox("Clean copy - the reference other clients are compared with (it's tagged " + WClientGroupPanel.CLEAN + ")");
     private final WComboBox pinned = new WComboBox();
 
     public WClientReleasePanel()
@@ -49,6 +51,25 @@ public class WClientReleasePanel extends WContainerWidget
         tags.setWidth(new eu.webtoolkit.jwt.WLength(300));
         tagBar.addWidget(tags);
         addWidget(tagBar);
+        clean.setInline(false);
+        clean.setMargin(5, Side.Top);
+        //the tick and the tags field say the same thing
+        clean.changed().addListener(this, () -> {
+            java.util.List<String> given = new java.util.ArrayList<String>();
+            for (String tag : tags.getText().split(","))
+            {
+                if (tag.trim().isEmpty() == false && tag.trim().equals(WClientGroupPanel.CLEAN) == false)
+                {
+                    given.add(tag.trim());
+                }
+            }
+            if (clean.isChecked())
+            {
+                given.add(WClientGroupPanel.CLEAN);
+            }
+            tags.setText(String.join(", ", given));
+        });
+        addWidget(clean);
         WContainerWidget pinBar = new WContainerWidget();
         pinBar.setMargin(5, Side.Top);
         pinBar.addWidget(new WText("Pinned to release (beats its tags and the default): "));
@@ -115,6 +136,7 @@ public class WClientReleasePanel extends WContainerWidget
             List<String> osTags = releaseService.getOSTags(clientID);
             row(4, "OS tag", osTags.isEmpty() ? "(none yet - it's set from the client's /etc/os-release when it checks in)" : String.join(", ", osTags) + " (from its /etc/os-release; it has it as well as the tags below)");
             tags.setText(String.join(", ", releaseService.getGivenTags(clientID)));
+            clean.setChecked(releaseService.getGivenTags(clientID).contains(WClientGroupPanel.CLEAN));
             List<String> releases = releaseService.listReleases();
             pinned.clear();
             pinned.addItem(NONE);
