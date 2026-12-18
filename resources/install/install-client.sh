@@ -14,8 +14,9 @@
 # Before installing it checks it can reach the server's client port; after starting the service it follows the
 # client's log until it has registered and checked in, and says how that went (exit 3 if it hasn't by then).
 #
-# A new client's policy (config/policy.xml) lets the server write anywhere but the never-read paths (secrets), for
-# managing its files; lock it down there later. A policy already there is kept as it is.
+# The client's policy (config/policy.xml) lets the server write anywhere but the never-read paths (secrets), for
+# managing its files: a new client gets the server's default, and a policy already there gets <allowWrite path="/**"/>
+# added if it hasn't got it (the rest kept, the old one saved as policy.xml.before-install). Lock it down there later.
 #
 # Works on systemd machines (Alma/Rocky/RHEL 7+, Debian) and on RHEL 6 (SysV init). Java 21 comes from the server's
 # packages if it isn't installed: BellSoft Liberica 21 needs only glibc 2.9, so it runs on RHEL 6 as well.
@@ -198,25 +199,29 @@ done < "$TEMPORARY/manifest"
 echo "$RELEASE" > "$DIR/releases/current"
 say "release $RELEASE: $COUNT jars in $LIB"
 
-# the client's policy: one already here is kept; a new client gets the server's default (the server may write anywhere
-# but secrets) - from the server, not the release, so an older release doesn't bring an older default
-if [ -f "$DIR/config/policy.xml" ]
+# the client's policy: the server may write anywhere but the never-read paths (secrets), so its files can be managed.
+# A new client gets the server's default (from the server, not the release, so an older release doesn't bring an older
+# one); one already here keeps everything it has, and gets <allowWrite path="/**"/> if it hasn't got it
+POLICY="$DIR/config/policy.xml"
+if [ -f "$POLICY" ]
 then
     # lines that start with the element, so not the examples in its comments
-    if grep -qE '^[[:space:]]*<allowWrite path="/\*\*"' "$DIR/config/policy.xml"
+    if grep -qE '^[[:space:]]*<allowWrite path="/\*\*"' "$POLICY"
     then
-        say "policy: kept $DIR/config/policy.xml - the server may write anywhere but the never-read paths"
-    elif grep -qE '^[[:space:]]*<allowWrite' "$DIR/config/policy.xml"
-    then
-        say "policy: kept $DIR/config/policy.xml - the server may write only where its allowWrite lines say"
+        say "policy: kept $POLICY - the server may write anywhere but the never-read paths"
     else
-        say "policy: kept $DIR/config/policy.xml - the server may write NOTHING (pushes, copies and restores are refused)."
-        say "  To let it manage files: add <allowWrite path=\"/**\"/> to it (or narrower paths) and restart the client"
+        cp -p "$POLICY" "$POLICY.before-install"
+        sed -e 's#^\([[:space:]]*\)</policy>#    <!-- added by the install script: the server may write anywhere but the never-read paths -->\
+    <allowWrite path="/**"/>\
+\1</policy>#' "$POLICY.before-install" > "$POLICY"
+        grep -qE '^[[:space:]]*<allowWrite path="/\*\*"' "$POLICY" || fail "couldn't add the write rule to $POLICY (it's as it was in $POLICY.before-install)"
+        say "policy: added <allowWrite path=\"/**\"/> to $POLICY - the server may write anywhere but the never-read paths"
+        say "  (the rest kept; the old one is $POLICY.before-install)"
     fi
 else
-    fetch "$WEB_URL/install/client-policy.xml" "$DIR/config/policy.xml" || fail "couldn't fetch the client policy"
-    chmod 644 "$DIR/config/policy.xml"
-    say "policy: new - the server may write anywhere but the never-read paths (lock it down in $DIR/config/policy.xml)"
+    fetch "$WEB_URL/install/client-policy.xml" "$POLICY" || fail "couldn't fetch the client policy"
+    chmod 644 "$POLICY"
+    say "policy: new - the server may write anywhere but the never-read paths (lock it down in $POLICY)"
 fi
 
 fetch "$WEB_URL/install/capo-client-launcher.sh" "$DIR/bin/capo-client-launcher.sh"

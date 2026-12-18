@@ -41,7 +41,7 @@ public class WInstallDocumentation extends WContainerWidget
         heading("Notes", "font-size: 15px; margin-top: 14px;");
         paragraph("Works on systemd machines (Alma, Rocky, RHEL 7 and later, Debian) and on RHEL 6. The server's certificate is self-signed, which is why the download doesn't check it; the client itself trusts the server by the key it gets when it registers.");
         paragraph("It checks it can reach this server's client port first (the web port can work while a firewall blocks that one, and it says so), and after starting the client follows its log until it has registered and checked in: connected, the one-time password refused, or not connected (exit 3, with the log's last lines).");
-        paragraph("A new client's policy (<dir>/config/policy.xml) lets the server write anywhere but the never-read paths (secrets), so its files can be managed; lock it down there, or in a copy kept in the library. A policy already there is kept, and the script says what it allows.");
+        paragraph("A new client's policy (<dir>/config/policy.xml) lets the server write anywhere but the never-read paths (secrets), so its files can be managed; lock it down there, or in a copy kept in the library. A policy already there (a reinstall) keeps everything it has and gets that write rule added if it hasn't got it; the old one is saved as policy.xml.before-install.");
         paragraph("Once it's in, it takes its release from the server (Release tab), and its OS tag (el9, el10...) from its /etc/os-release.");
     }
 
