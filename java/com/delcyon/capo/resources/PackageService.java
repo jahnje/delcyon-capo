@@ -28,6 +28,11 @@ public class PackageService implements RepositoryDocuments
     public static final String PACKAGES = "packages";
     private static final int KEPT = 10;
     private static final long TIMEOUT = 180000;
+    /**
+     * how long a query of a client's repositories may take (a search, or what updates there are): the package manager
+     * may refresh their metadata first, which takes minutes on a slow mirror or a big repository
+     */
+    private static final long REPOSITORY_TIMEOUT = 15 * 60 * 1000L;
     /** how long a package change may take */
     private static final long CHANGE_TIMEOUT = 2 * 60 * 60 * 1000L;
 
@@ -271,13 +276,13 @@ public class PackageService implements RepositoryDocuments
     /** packages a client's repositories offer: by name (part of one, or a glob), or by a file or capability they provide */
     public List<InstalledPackage> search(String clientID, String term, boolean provides) throws Exception
     {
-        return query(clientID, session -> session.availablePackages(term, provides));
+        return query(clientID, session -> session.availablePackages(term, provides), REPOSITORY_TIMEOUT);
     }
 
     /** the newer versions a client's repositories have of its installed packages: one per package (the newest) */
     public List<InstalledPackage> updates(String clientID) throws Exception
     {
-        return query(clientID, session -> session.packageUpdates());
+        return query(clientID, session -> session.packageUpdates(), REPOSITORY_TIMEOUT);
     }
 
     /** whether a client's machine needs a reboot: "true", "false" or "unknown", then why */
@@ -363,9 +368,9 @@ public class PackageService implements RepositoryDocuments
         return plan;
     }
 
-    private List<InstalledPackage> query(String clientID, OnDemandService.ClientWork<Element> work) throws Exception
+    private List<InstalledPackage> query(String clientID, OnDemandService.ClientWork<Element> work, long timeoutMillis) throws Exception
     {
-        Element answer = onDemandService.ask(clientID, work, TIMEOUT);
+        Element answer = onDemandService.ask(clientID, work, timeoutMillis);
         String text = new String(Base64.getDecoder().decode(answer.getElementsByTagName("content").item(0).getTextContent().trim()), StandardCharsets.UTF_8);
         List<InstalledPackage> found = new ArrayList<InstalledPackage>();
         for (String line : text.split("\n"))

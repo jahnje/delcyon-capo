@@ -84,7 +84,8 @@ public class ClientPackages
      */
     public int run(List<String> command, StringBuffer output) throws Exception
     {
-        ProcessBuilder processBuilder = new ProcessBuilder(command).redirectErrorStream(true);
+        //nothing on stdin: a question (import this repository's key?) is answered no at once rather than waited on for good
+        ProcessBuilder processBuilder = new ProcessBuilder(command).redirectErrorStream(true).redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")));
         processBuilder.environment().put("LANG", "C");
         processBuilder.environment().put("DEBIAN_FRONTEND", "noninteractive");
         Process process = processBuilder.start();

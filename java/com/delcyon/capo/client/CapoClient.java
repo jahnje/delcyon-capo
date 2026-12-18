@@ -148,6 +148,12 @@ public class CapoClient extends CapoApplication
 	private static final long MAX_SHUTDOWN_WAIT_TIME = 10000; //10 seconds
 	
 	private HashMap<String, String> idHashMap = new HashMap<String, String>();
+	/**
+	 * The server's requests this client is working on right now (ServerControllerResponse). While there are any, a
+	 * connection waiting for the server is really waiting on this client - the server's waiting for its answer - so
+	 * its read timeout doesn't end it (CapoConnection).
+	 */
+	private final java.util.concurrent.atomic.AtomicInteger serverWork = new java.util.concurrent.atomic.AtomicInteger();
 	private ClientPolicy policy;
 	private ClientReleases releases;
 	private ClientIntegrity integrity;
@@ -372,6 +378,22 @@ public class CapoClient extends CapoApplication
 		{
 		    capoConnection.setReadTimeout(0);
 		}
+	}
+
+	public void startedServerWork()
+	{
+		serverWork.incrementAndGet();
+	}
+
+	public void finishedServerWork()
+	{
+		serverWork.decrementAndGet();
+	}
+
+	/** whether this client is working on something the server asked for */
+	public boolean isWorkingForServer()
+	{
+		return serverWork.get() > 0;
 	}
 
 	/** the releases this client keeps, and the one it's running */

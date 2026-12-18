@@ -61,8 +61,32 @@ public class ServerControllerResponse implements XMLServerResponseProcessor
 	    return false;
 	}
 	
+	/**
+	 * Does what the server asked, counted as this client's work for the server while it runs, so the connection the
+	 * answer goes back on doesn't give up waiting for the server meanwhile (a long package query, say).
+	 */
 	@Override
 	public void process() throws Exception
+	{
+		com.delcyon.capo.client.CapoClient client = CapoApplication.getApplication() instanceof com.delcyon.capo.client.CapoClient ? (com.delcyon.capo.client.CapoClient) CapoApplication.getApplication() : null;
+		if (client != null)
+		{
+			client.startedServerWork();
+		}
+		try
+		{
+			processControl();
+		}
+		finally
+		{
+			if (client != null)
+			{
+				client.finishedServerWork();
+			}
+		}
+	}
+
+	private void processControl() throws Exception
 	{
 		Element controlElement = getControlElementDeclaration();
 		if (controlElement != null)

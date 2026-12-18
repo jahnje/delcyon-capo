@@ -143,7 +143,7 @@ public class CapoConnection implements StreamEventListener
 				((StreamEventFilterInputStream) tempInputStream).addStreamEventListener(this);		    
 			}
 
-			this.inputStream = new BufferedInputStream(tempInputStream);
+			this.inputStream = new BufferedInputStream(new PatientInputStream(tempInputStream));
 
 			if (CapoApplication.getKeyStore() != null && CapoApplication.getSslSocketFactory() != null)
 			{
@@ -263,6 +263,61 @@ public class CapoConnection implements StreamEventListener
 		return this.outputStream;
 	}
 
+
+	/**
+	 * The socket's input, but a read that times out while this client is still working on something the server asked
+	 * for (a dnf query that takes minutes, say) waits again: the server is waiting for this client's answer, so nothing
+	 * is coming from it until then. Otherwise a timeout ends the read as before (the server's gone).
+	 */
+	private class PatientInputStream extends java.io.FilterInputStream
+	{
+		PatientInputStream(InputStream inputStream)
+		{
+			super(inputStream);
+		}
+
+		@Override
+		public int read() throws IOException
+		{
+			while (true)
+			{
+				try
+				{
+					return super.read();
+				}
+				catch (java.net.SocketTimeoutException socketTimeoutException)
+				{
+					waitAgainOrThrow(socketTimeoutException);
+				}
+			}
+		}
+
+		@Override
+		public int read(byte[] buffer, int offset, int length) throws IOException
+		{
+			while (true)
+			{
+				try
+				{
+					return super.read(buffer, offset, length);
+				}
+				catch (java.net.SocketTimeoutException socketTimeoutException)
+				{
+					waitAgainOrThrow(socketTimeoutException);
+				}
+			}
+		}
+
+		private void waitAgainOrThrow(java.net.SocketTimeoutException socketTimeoutException) throws java.net.SocketTimeoutException
+		{
+			if (CapoApplication.getApplication() instanceof CapoClient && ((CapoClient) CapoApplication.getApplication()).isWorkingForServer())
+			{
+				CapoApplication.logger.log(Level.FINE, "Still working on the server's request; waiting for the server again");
+				return;
+			}
+			throw socketTimeoutException;
+		}
+	}
 
 	/** ms a read waits for the server before failing; 0 waits for good */
 	public void setReadTimeout(int milliseconds) throws java.net.SocketException

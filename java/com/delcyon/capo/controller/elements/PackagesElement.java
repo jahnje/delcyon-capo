@@ -43,7 +43,7 @@ public class PackagesElement extends AbstractClientSideControl implements Client
     /** what rpm writes for each package: the columns above */
     private static final String RPM_FORMAT = "%{NAME}\\t%{EPOCH}\\t%{VERSION}\\t%{RELEASE}\\t%{ARCH}\\t%{VENDOR}\\t%{INSTALLTIME}\\t%{SUMMARY}\\n";
     private static final String DPKG_FORMAT = "${Package}\\t${Version}\\t${Architecture}\\t${db:Status-Abbrev}\\t${binary:Summary}\\n";
-    private static final long TIMEOUT_SECONDS = 120;
+    private static final long TIMEOUT_SECONDS = 600;
 
     public enum Attributes
     {
@@ -280,7 +280,7 @@ public class PackagesElement extends AbstractClientSideControl implements Client
             List<String> command = new java.util.ArrayList<String>();
             if (dnf != null)
             {
-                command.addAll(List.of(dnf, "-q", "repoquery", "--available", "--latest-limit=1", "--qf", format));
+                command.addAll(List.of(dnf, "-q", SKIP_UNUSABLE_REPOSITORIES, "repoquery", "--available", "--latest-limit=1", "--qf", format));
             }
             else
             {
@@ -356,7 +356,7 @@ public class PackagesElement extends AbstractClientSideControl implements Client
         if (dnf != null)
         {
             packagesElement.setAttribute(Attributes.manager.toString(), "dnf");
-            for (String line : run(List.of(dnf, "-q", "repoquery", "--upgrades", "--latest-limit=1", "--qf", "%{name}\t%{epoch}\t%{version}\t%{release}\t%{arch}\t%{repoid}\t%{summary}\n")).split("\n"))
+            for (String line : run(List.of(dnf, "-q", SKIP_UNUSABLE_REPOSITORIES, "repoquery", "--upgrades", "--latest-limit=1", "--qf", "%{name}\t%{epoch}\t%{version}\t%{release}\t%{arch}\t%{repoid}\t%{summary}\n")).split("\n"))
             {
                 if (line.isBlank() == false && line.contains("\t"))
                 {
@@ -425,7 +425,7 @@ public class PackagesElement extends AbstractClientSideControl implements Client
         packagesElement.setAttribute(Attributes.running.toString(), running);
         List<String> old = new java.util.ArrayList<String>();
         boolean runningOld = false;
-        for (String line : run(List.of(dnf, "-q", "repoquery", "--installonly", "--latest-limit=-1")).split("\n"))
+        for (String line : run(List.of(dnf, "-q", SKIP_UNUSABLE_REPOSITORIES, "repoquery", "--installonly", "--latest-limit=-1")).split("\n"))
         {
             line = line.trim();
             if (line.isEmpty() || PACKAGE.matcher(line).matches() == false)
@@ -469,26 +469,40 @@ public class PackagesElement extends AbstractClientSideControl implements Client
         return null;
     }
 
-    /** runs a fixed command, its output as text; a failure says what it wrote to stderr */
+    /**
+     * a query leaves out a repository it can't use (its key not imported, its mirror down) rather than failing - or,
+     * before stdin was closed, waiting for good for someone to say whether to import its key
+     */
+    private static final String SKIP_UNUSABLE_REPOSITORIES = "--setopt=skip_if_unavailable=True";
+
+    /**
+     * Runs a fixed command, its output as text; a failure says what it wrote to stderr. It has nothing on stdin, so a
+     * question (import this key?) is answered no at once instead of waiting; its output goes to files while it runs, so
+     * it can't fill a pipe and stop, and it's stopped once it's taken TIMEOUT_SECONDS.
+     */
     private String run(List<String> command) throws Exception
     {
-        Process process = new ProcessBuilder(command).redirectErrorStream(false).start();
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        try (InputStream inputStream = process.getInputStream())
+        File output = File.createTempFile("capo-packages", ".out");
+        File errors = File.createTempFile("capo-packages", ".err");
+        try
         {
-            inputStream.transferTo(output);
+            Process process = new ProcessBuilder(command).redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null"))).redirectOutput(output).redirectError(errors).start();
+            if (process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS) == false)
+            {
+                process.destroyForcibly();
+                throw new IllegalStateException(command.get(0) + " took longer than " + TIMEOUT_SECONDS + " s");
+            }
+            if (process.exitValue() != 0)
+            {
+                throw new IllegalStateException(command.get(0) + " failed (" + process.exitValue() + "): " + java.nio.file.Files.readString(errors.toPath(), StandardCharsets.UTF_8).trim());
+            }
+            return java.nio.file.Files.readString(output.toPath(), StandardCharsets.UTF_8);
         }
-        if (process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS) == false)
+        finally
         {
-            process.destroyForcibly();
-            throw new IllegalStateException(command.get(0) + " took longer than " + TIMEOUT_SECONDS + " s");
+            output.delete();
+            errors.delete();
         }
-        if (process.exitValue() != 0)
-        {
-            String error = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8).trim();
-            throw new IllegalStateException(command.get(0) + " failed (" + process.exitValue() + "): " + error);
-        }
-        return output.toString(StandardCharsets.UTF_8);
     }
 
     @Override
