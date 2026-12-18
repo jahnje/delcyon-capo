@@ -9,6 +9,13 @@
 #   --otp <password>   the server's client verification password, used once to register this machine
 #   --dir <directory>  where to install (default /opt/capo/client)
 #   --no-service       install only - no service set up or started (and root isn't needed if Java 21 is there)
+#   --wait <seconds>   how long to wait for the client to register and check in with the server (default 120)
+#
+# Before installing it checks it can reach the server's client port; after starting the service it follows the
+# client's log until it has registered and checked in, and says how that went (exit 3 if it hasn't by then).
+#
+# A new client's policy (config/policy.xml) lets the server write anywhere but the never-read paths (secrets), for
+# managing its files; lock it down there later. A policy already there is kept as it is.
 #
 # Works on systemd machines (Alma/Rocky/RHEL 7+, Debian) and on RHEL 6 (SysV init). Java 21 comes from the server's
 # packages if it isn't installed: BellSoft Liberica 21 needs only glibc 2.9, so it runs on RHEL 6 as well.
@@ -23,12 +30,14 @@ RELEASE='@@RELEASE@@'
 DIR=/opt/capo/client
 OTP=''
 SERVICE=yes
+WAIT=120
 while [ $# -gt 0 ]
 do
     case "$1" in
         --otp) OTP="$2"; shift 2;;
         --dir) DIR="$2"; shift 2;;
         --no-service) SERVICE=no; shift;;
+        --wait) WAIT="$2"; shift 2;;
         *) echo "Unknown option: $1" >&2; exit 2;;
     esac
 done
@@ -53,6 +62,41 @@ fetch()
         curl -fsSk -o "$2" "$1"
     fi
 }
+
+# can_connect <host> <port> - 0 if a TCP connection opens, 1 if it doesn't, 2 if there's nothing here to try it with
+can_connect()
+{
+    if command -v bash >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1
+    then
+        timeout 5 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null && return 0
+        return 1
+    elif command -v nc >/dev/null 2>&1
+    then
+        nc -z -w 5 "$1" "$2" 2>/dev/null && return 0
+        return 1
+    fi
+    return 2
+}
+
+# ---------------------------------------------------------------- the server -------------------------------------------
+# this script came from its web port; the client talks to it on its client port
+SERVER_HOST=$(echo "$SERVER" | sed -e 's/[, ].*$//')
+REACHABLE=unknown
+if can_connect "$SERVER_HOST" "$CLIENT_PORT"
+then
+    REACHABLE=yes
+    say "server: $SERVER_HOST port $CLIENT_PORT is reachable"
+else
+    if [ $? -eq 1 ]
+    then
+        REACHABLE=no
+        say "WARNING: can't connect to $SERVER_HOST port $CLIENT_PORT (the client's port) - the web port works, so it's"
+        say "  probably a firewall: on the server, firewall-cmd --permanent --add-port=$CLIENT_PORT/tcp && firewall-cmd --reload"
+        say "  (or one between here and there). Installing anyway; the client keeps trying until it can connect."
+    else
+        say "server: couldn't check port $CLIENT_PORT (no bash or nc here); the client's log will say"
+    fi
+fi
 
 TEMPORARY=$(mktemp -d)
 trap 'rm -rf "$TEMPORARY"' EXIT
@@ -154,6 +198,27 @@ done < "$TEMPORARY/manifest"
 echo "$RELEASE" > "$DIR/releases/current"
 say "release $RELEASE: $COUNT jars in $LIB"
 
+# the client's policy: one already here is kept; a new client gets the server's default (the server may write anywhere
+# but secrets) - from the server, not the release, so an older release doesn't bring an older default
+if [ -f "$DIR/config/policy.xml" ]
+then
+    # lines that start with the element, so not the examples in its comments
+    if grep -qE '^[[:space:]]*<allowWrite path="/\*\*"' "$DIR/config/policy.xml"
+    then
+        say "policy: kept $DIR/config/policy.xml - the server may write anywhere but the never-read paths"
+    elif grep -qE '^[[:space:]]*<allowWrite' "$DIR/config/policy.xml"
+    then
+        say "policy: kept $DIR/config/policy.xml - the server may write only where its allowWrite lines say"
+    else
+        say "policy: kept $DIR/config/policy.xml - the server may write NOTHING (pushes, copies and restores are refused)."
+        say "  To let it manage files: add <allowWrite path=\"/**\"/> to it (or narrower paths) and restart the client"
+    fi
+else
+    fetch "$WEB_URL/install/client-policy.xml" "$DIR/config/policy.xml" || fail "couldn't fetch the client policy"
+    chmod 644 "$DIR/config/policy.xml"
+    say "policy: new - the server may write anywhere but the never-read paths (lock it down in $DIR/config/policy.xml)"
+fi
+
 fetch "$WEB_URL/install/capo-client-launcher.sh" "$DIR/bin/capo-client-launcher.sh"
 chmod 755 "$DIR/bin/capo-client-launcher.sh"
 
@@ -170,6 +235,68 @@ export JAVA='$JAVA'
 exec '$DIR/bin/capo-client-launcher.sh' '$DIR' '$LIB/*' $ARGUMENTS
 START
 chmod 700 "$DIR/bin/capo-client.sh"
+
+# wait_for_client - follows the client's log (client.log in its directory) from where it was before it was started,
+# until it has registered and checked in, it fails, or $WAIT seconds go by; says which
+LOG="$DIR/client.log"
+LOG_START=$( (wc -c < "$LOG") 2>/dev/null || echo 0)
+# its log is client.log - or client.log.1 when another client still holds client.log's lock - so it reads every
+# client.log* written since this mark
+MARK="$TEMPORARY/started"
+touch "$MARK"
+sleep 1
+
+# new_log - what the client has logged since it was started
+new_log()
+{
+    for FILE in $(find "$DIR" -maxdepth 1 -name 'client.log*' ! -name '*.lck' -newer "$MARK" 2>/dev/null)
+    do
+        if [ "$FILE" = "$LOG" ]
+        then
+            tail -c +$((LOG_START + 1)) "$FILE" 2>/dev/null
+        else
+            cat "$FILE"
+        fi
+    done
+}
+wait_for_client()
+{
+    say "waiting up to $WAIT seconds for the client to check in with $SERVER_HOST..."
+    WAITED=0
+    while [ "$WAITED" -lt "$WAIT" ]
+    do
+        sleep 2
+        WAITED=$((WAITED + 2))
+        NEW=$(new_log)
+        [ -n "$NEW" ] || continue
+        if echo "$NEW" | grep -q "Wrong Password"
+        then
+            say "FAILED: the server refused the one-time password - check it under Admin > Client registration (or"
+            say "  Documentation > Installing a client) and run this again with --otp '<password>'"
+            return 1
+        fi
+        # logged only once it has registered (if it had to), identified itself and had its first request answered
+        if echo "$NEW" | grep -q "Running CapoClient as a service"
+        then
+            CLIENT_ID=$(sed -n -e 's/.*key="CLIENT_ID" value="\([^"]*\)".*/\1/p' "$DIR/config/config.xml" 2>/dev/null | head -1)
+            say "connected: registered as ${CLIENT_ID:-(id not found)} and checked in with $SERVER_HOST:$CLIENT_PORT after $WAITED seconds"
+            say "  it shows under clients in the server's tree (by its hostname, $(hostname))"
+            return 0
+        fi
+        PROBLEM=$(echo "$NEW" | grep -E "SEVERE|Connection refused|No route to host|UnknownHost|connect timed out|SSLHandshake" | grep -v "^SEVERE: *$" | tail -1)
+        if [ -n "$PROBLEM" ] && [ -z "$REPORTED" ]
+        then
+            REPORTED=yes
+            say "the client reports: $PROBLEM"
+            say "  (still waiting - it retries)"
+        fi
+    done
+    say "NOT CONNECTED after $WAIT seconds."
+    [ "$REACHABLE" = no ] && say "  $SERVER_HOST port $CLIENT_PORT wasn't reachable from here - see the firewall note above"
+    say "  The client keeps trying; its log is $LOG"
+    new_log | tail -n 15 | sed -e 's/^/    /'
+    return 3
+}
 
 if [ "$SERVICE" = no ]
 then
@@ -198,7 +325,7 @@ UNIT
     systemctl daemon-reload
     systemctl enable capo-client.service
     systemctl restart capo-client.service
-    say "capo-client is running; see: systemctl status capo-client, journalctl -u capo-client"
+    say "capo-client is running; see: systemctl status capo-client, journalctl -u capo-client, $LOG"
 else
     # no systemd (RHEL 6): a SysV init script; the launcher already restarts the client into new releases
     cat > /etc/init.d/capo-client <<INIT
@@ -267,5 +394,10 @@ INIT
         update-rc.d capo-client defaults
     fi
     /etc/init.d/capo-client restart
-    say "capo-client is running; see: service capo-client status, /var/log/capo-client.log"
+    say "capo-client is running; see: service capo-client status, /var/log/capo-client.log, $LOG"
 fi
+
+# set -e would stop at a failed wait before saying why; it says, and the exit code tells a script
+STATUS=0
+wait_for_client || STATUS=$?
+exit $STATUS

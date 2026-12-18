@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    A capo client's policy (config/policy.xml): what the client lets its server do. The client enforces it, whatever
+    the server sends. Capo's editor checks a policy.xml in the configuration library against this and shows its
+    documentation as help; the client reads it when it starts.
+-->
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:ui="http://www.delcyon.com/capo/ui"
+    xmlns:vc="http://www.w3.org/2007/XMLSchema-versioning" vc:minVersion="1.1" elementFormDefault="unqualified">
+
+    <!-- ===================================== types ===================================== -->
+
+    <xsd:simpleType name="pathGlob">
+        <xsd:annotation><xsd:documentation>An absolute path or glob, matched against a file's real path (symlinks followed): * matches within one name, ** across directories, and a pattern ending in /** also covers the directory itself. ${capo.dir} is the client's capo directory; **/ starts a glob anywhere (**/*.key). A library file's @@NAME@@ values are filled in before it's pushed.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:pattern value="(/|\*\*|\$\{capo\.dir\}|@@).*"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:complexType name="path">
+        <xsd:attribute name="path" type="pathGlob" use="required">
+            <xsd:annotation><xsd:documentation>The path or glob.</xsd:documentation>
+                <xsd:appinfo><ui:attribute order="1" placeholder="/etc/sysconfig/**"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+    </xsd:complexType>
+
+    <xsd:complexType name="switch">
+        <xsd:attribute name="enabled" type="xsd:boolean" use="required">
+            <xsd:annotation><xsd:documentation>On (true) or off (false).</xsd:documentation>
+                <xsd:appinfo><ui:attribute order="1"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+    </xsd:complexType>
+
+    <!-- ===================================== the policy ===================================== -->
+
+    <xsd:element name="policy">
+        <xsd:annotation><xsd:documentation>What this client lets its server do. Change it and restart the client to apply it. A switch left out is off, except onDemand, packages and reboot, which are on.</xsd:documentation></xsd:annotation>
+        <xsd:complexType>
+            <xsd:choice minOccurs="0" maxOccurs="unbounded">
+                <xsd:element name="neverRead" type="path">
+                    <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>Never read, listed into, reported on or written: secrets (/etc/shadow, /root/.ssh/**, **/*.key). It wins over allowWrite.</xsd:documentation></xsd:annotation>
+                </xsd:element>
+                <xsd:element name="allowWrite" type="path">
+                    <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>Where the server may write: pushing managed files, copying a file from another client, restoring a kept copy (the old copy is kept under ${capo.dir}/backups). /** is anywhere but the never-read paths; with none, the server writes nothing (but its releases, when selfUpdate is on).</xsd:documentation></xsd:annotation>
+                </xsd:element>
+                <xsd:element name="commands" type="switch">
+                    <xsd:annotation><xsd:documentation>Running commands on this machine: client:command, shell: resources, remote groups, client-side diffs and snapshots.</xsd:documentation></xsd:annotation>
+                </xsd:element>
+                <xsd:element name="tasks" type="switch">
+                    <xsd:annotation><xsd:documentation>Scheduled tasks sent by the server.</xsd:documentation></xsd:annotation>
+                </xsd:element>
+                <xsd:element name="selfUpdate" type="switch">
+                    <xsd:annotation><xsd:documentation>The server sending this client a new release (into ${capo.dir}/releases, the one place it may always write when this is on) and the client switching to it and restarting itself.</xsd:documentation></xsd:annotation>
+                </xsd:element>
+                <xsd:element name="otherResources" type="switch">
+                    <xsd:annotation><xsd:documentation>Resources other than files (jdbc:, http:, repo: and the like) opened on this machine for the server.</xsd:documentation></xsd:annotation>
+                </xsd:element>
+                <xsd:element name="environment" type="switch">
+                    <xsd:annotation><xsd:documentation>Sending this machine's environment variables with each request (they can hold secrets).</xsd:documentation></xsd:annotation>
+                </xsd:element>
+                <xsd:element name="onDemand" type="switch">
+                    <xsd:annotation><xsd:documentation>Staying connected so the server can ask for things at any time, not just when this client checks in. On when left out.</xsd:documentation></xsd:annotation>
+                </xsd:element>
+                <xsd:element name="packages" type="switch">
+                    <xsd:annotation><xsd:documentation>The server installing, removing, upgrading or downgrading packages (dnf, yum or apt-get, as root). Reading the package list is always allowed. On when left out.</xsd:documentation></xsd:annotation>
+                </xsd:element>
+                <xsd:element name="reboot" type="switch">
+                    <xsd:annotation><xsd:documentation>The server rebooting this machine (after updates, say). Asking whether it needs a reboot is always allowed. On when left out.</xsd:documentation></xsd:annotation>
+                </xsd:element>
+            </xsd:choice>
+            <xsd:assert test="every $name in ('commands', 'tasks', 'selfUpdate', 'otherResources', 'environment', 'onDemand', 'packages', 'reboot') satisfies count(*[local-name() = $name]) le 1">
+                <xsd:annotation><xsd:documentation>Each switch (commands, tasks, selfUpdate, otherResources, environment, onDemand, packages, reboot) can only be given once.</xsd:documentation></xsd:annotation>
+            </xsd:assert>
+        </xsd:complexType>
+    </xsd:element>
+</xsd:schema>

@@ -38,7 +38,11 @@ Change this file and restart the client to apply.
     <neverRead path="**/id_ed25519"/>
     <neverRead path="${capo.dir}/config/keystore"/>
 
-    <!-- the only places the server may write; none by default. For example: <allowWrite path="/etc/motd"/> -->
+    <!-- where the server may write - pushing managed files, copying a file from another client, restoring a kept
+         copy (the old copy is always kept under ${capo.dir}/backups). Anywhere by default, except the never-read
+         paths above, which are never written either. To lock it down, replace this with the places it may write,
+         for example <allowWrite path="/etc/motd"/> and <allowWrite path="/etc/sysconfig/**"/>, or remove it. -->
+    <allowWrite path="/**"/>
 
     <!-- running commands on this machine: client:command, shell: resources, remote groups, client-side diffs and snapshots -->
     <commands enabled="false"/>

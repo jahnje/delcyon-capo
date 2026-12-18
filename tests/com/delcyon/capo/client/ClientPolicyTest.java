@@ -59,13 +59,32 @@ public class ClientPolicyTest
         Assert.assertFalse("never-read wins", policy.canWrite(new File("/etc/shadow")));
     }
 
+    /** the policy a new client starts with: the server writes anywhere (configuration management) but the secrets */
     @Test
-    public void switchesDefaultOffExceptOnDemand() throws Exception
+    public void theDefaultPolicyWritesAnywhereButTheNeverReadPaths() throws Exception
+    {
+        Document document;
+        try (java.io.InputStream defaults = new java.io.FileInputStream("resources/defaults/client_policy.xml"))
+        {
+            document = DocumentBuilderFactory.newDefaultInstance().newDocumentBuilder().parse(defaults);
+        }
+        ClientPolicy policy = new ClientPolicy(document, "/opt/capo");
+        Assert.assertTrue(policy.canWrite(new File("/etc/hosts")));
+        Assert.assertTrue(policy.canWrite(new File("/etc/ssh/sshd_config")));
+        Assert.assertTrue(policy.canWrite(new File("/home/someone/.zshrc")));
+        Assert.assertFalse(policy.canWrite(new File("/etc/shadow")));
+        Assert.assertFalse(policy.canWrite(new File("/etc/ssh/ssh_host_ed25519_key")));
+        Assert.assertFalse(policy.canWrite(new File("/root/.ssh/authorized_keys")));
+        Assert.assertFalse(policy.canWrite(new File("/opt/capo/config/keystore")));
+    }
+
+    @Test
+    public void switchesDefaultOffExceptOnDemandPackagesAndReboot() throws Exception
     {
         ClientPolicy empty = policy("", "/opt/capo");
         for (ClientPolicy.Permission permission : ClientPolicy.Permission.values())
         {
-            Assert.assertEquals(permission.toString(), permission == ClientPolicy.Permission.onDemand, empty.isAllowed(permission));
+            Assert.assertEquals(permission.toString(), permission == ClientPolicy.Permission.onDemand || permission == ClientPolicy.Permission.packages || permission == ClientPolicy.Permission.reboot, empty.isAllowed(permission));
         }
         ClientPolicy set = policy("<commands enabled=\"true\"/><onDemand enabled=\"false\"/>", "/opt/capo");
         Assert.assertTrue(set.isAllowed(ClientPolicy.Permission.commands));

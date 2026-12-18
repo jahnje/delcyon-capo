@@ -116,6 +116,8 @@ public class WCapoResourceEditor extends WTabWidget
     /** repo:/configuration: every copy rule on every client */
     private static final Pattern CONFIGURATION_NODE = Pattern.compile("repo:/+configuration/?$");
     private static final Pattern CONFIGURATION_FILE = Pattern.compile("repo:/+configuration/+configuration\\.xml$");
+    /** a client's policy kept in the library (any variant): .../config/policy.xml, policy.xml@el10 */
+    private static final Pattern CLIENT_POLICY_FILE = Pattern.compile("repo:/+configuration/+library/.*/config/+policy\\.xml(@[^/]*)?$");
     /** a client's file kept in the repository: repo:/clients/<client>/resources/<path on the client> */
     private static final Pattern CLIENT_FILE = Pattern.compile("repo:/+clients/+([^/]+)/+resources(/.+)$");
     /** a client's kept package lists: repo:/clients/<client>/packages - opens as its Packages tab */
@@ -534,6 +536,17 @@ public class WCapoResourceEditor extends WTabWidget
             catch (Exception exception)
             {
                 CapoWebApplication.exception(Level.WARNING, "Couldn't load the configuration schema", exception);
+            }
+        }
+        if (CLIENT_POLICY_FILE.matcher(uri).matches())
+        {
+            try
+            {
+                return ((com.delcyon.capo.server.CapoServer) CapoApplication.getApplication()).getConfigurationService().getClientPolicySchema();
+            }
+            catch (Exception exception)
+            {
+                CapoWebApplication.exception(Level.WARNING, "Couldn't load the client policy schema", exception);
             }
         }
         return null;

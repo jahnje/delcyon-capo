@@ -24,6 +24,8 @@ import com.delcyon.capo.server.ReleaseService;
  * <li>/install/manifest - the default release's jars, one "md5 name" line each</li>
  * <li>/install/release/&lt;release&gt;/&lt;jar&gt; - one of a release's jars</li>
  * <li>/install/capo-client-launcher.sh - the launcher that runs the client and restarts it into new releases</li>
+ * <li>/install/client-policy.xml - the policy a new client starts with (this server's default, whatever release it
+ * installs)</li>
  * <li>/install/packages - the packages in the server's packages/ directory (Java, and anything else a client needs), one
  * "md5 name" line each; /install/packages/&lt;name&gt; - one of them</li>
  * </ul>
@@ -34,6 +36,7 @@ public class InstallServlet extends HttpServlet
     private static final long serialVersionUID = 1L;
     private static final String SCRIPT = "install/install-client.sh";
     private static final String LAUNCHER = "install/capo-client-launcher.sh";
+    private static final String CLIENT_POLICY = "defaults/client_policy.xml";
     /** the server's directory of packages for new clients (the BellSoft Java rpm and the like) */
     public static final String PACKAGES = "packages";
     private static final Map<String, String> md5s = new java.util.concurrent.ConcurrentHashMap<String, String>();
@@ -105,6 +108,10 @@ public class InstallServlet extends HttpServlet
             else if (path.equals("/capo-client-launcher.sh"))
             {
                 send(response, "text/x-shellscript", resource(LAUNCHER).getBytes(StandardCharsets.UTF_8));
+            }
+            else if (path.equals("/client-policy.xml"))
+            {
+                send(response, "application/xml", resource(CLIENT_POLICY).getBytes(StandardCharsets.UTF_8));
             }
             else
             {

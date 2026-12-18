@@ -47,6 +47,8 @@ public class ConfigurationService implements RepositoryDocuments
     public static final String LIBRARY = CONFIGURATION + "/library";
     public static final String DOCUMENT = CONFIGURATION + "/configuration.xml";
     public static final String SCHEMA = "defaults/configuration/configuration.xsd";
+    /** the schema a client's policy (config/policy.xml) follows, for a copy of it kept in the library */
+    public static final String CLIENT_POLICY_SCHEMA = "defaults/client_policy.xsd";
     /** @@NAME@@ */
     private static final Pattern PLACEHOLDER = Pattern.compile("@@([A-Z][A-Z0-9_]*)@@");
     private static final Pattern LIBRARY_NAME = Pattern.compile("[A-Za-z0-9._@+-]+(/[A-Za-z0-9._@+-]+)*");
@@ -57,6 +59,7 @@ public class ConfigurationService implements RepositoryDocuments
     private final IntegrityService integrityService;
     private final CompareService compareService;
     private com.delcyon.capo.schema.SchemaModel schema;
+    private com.delcyon.capo.schema.SchemaModel clientPolicySchema;
 
     public ConfigurationService(OnDemandService onDemandService, ReleaseService releaseService, IntegrityService integrityService, CompareService compareService)
     {
@@ -77,6 +80,23 @@ public class ConfigurationService implements RepositoryDocuments
                     + "     Values fill @@NAME@@ placeholders in library files: everyone's, then a client's tags', then its own. -->\n"
                     + "<configuration>\n    <values/>\n</configuration>\n").getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    /** the client policy's schema, for editing a policy.xml in the library */
+    public synchronized com.delcyon.capo.schema.SchemaModel getClientPolicySchema() throws Exception
+    {
+        if (clientPolicySchema == null)
+        {
+            try (InputStream inputStream = ConfigurationService.class.getClassLoader().getResourceAsStream(CLIENT_POLICY_SCHEMA))
+            {
+                if (inputStream == null)
+                {
+                    throw new java.io.IOException(CLIENT_POLICY_SCHEMA + " isn't in this build");
+                }
+                clientPolicySchema = new com.delcyon.capo.schema.SchemaModel(inputStream.readAllBytes());
+            }
+        }
+        return clientPolicySchema;
     }
 
     public synchronized com.delcyon.capo.schema.SchemaModel getSchema() throws Exception
