@@ -191,11 +191,36 @@ public class ClientRequestXMLProcessor implements XMLProcessor
 	        }
 	    } catch (Exception exception)
 	    {
-	        CapoApplication.logger.log(Level.SEVERE, "Exception in  session:"+sessionId,exception);
+	        if (isConnectionGone(exception))
+	        {
+	            //the client went away (it restarted, rebooted, or dropped off the network): nothing went wrong here
+	            CapoApplication.logger.log(Level.INFO, "Session " + sessionId + " ended: the client closed the connection (" + exception.getMessage() + ")");
+	        }
+	        else
+	        {
+	            CapoApplication.logger.log(Level.SEVERE, "Exception in  session:"+sessionId,exception);
+	        }
 	        xmlStreamProcessor.throwException(exception);
 	    }
 	}
 
+
+	/** whether throwable (or what caused it) is the other end having closed or dropped the connection */
+	private boolean isConnectionGone(Throwable throwable)
+	{
+	    for (Throwable cause = throwable; cause != null; cause = cause.getCause())
+	    {
+	        if (cause instanceof java.net.SocketException || cause instanceof java.io.EOFException || cause instanceof javax.net.ssl.SSLException && String.valueOf(cause.getMessage()).contains("closed"))
+	        {
+	            return true;
+	        }
+	        if (cause.getCause() == cause)
+	        {
+	            break;
+	        }
+	    }
+	    return false;
+	}
 
 	public XMLResponse createResponse() throws Exception
 	{
