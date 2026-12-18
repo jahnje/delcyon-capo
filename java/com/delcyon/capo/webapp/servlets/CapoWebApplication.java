@@ -209,7 +209,15 @@ public class CapoWebApplication extends WApplication {
     	ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
     	PrintStream printStream = new PrintStream(byteArrayOutputStream);
     	exception.printStackTrace(printStream);
-    	WMessageBox.show(message,"<pre class='error_message'>"+new String(byteArrayOutputStream.toByteArray())+"</pre>", EnumSet.of(StandardButton.Ok));
+    	//shown, not waited on: WMessageBox.show waits for the click in the request, and a page still being made (or a
+    	//request that isn't the browser's) never gets one - the session hung there, every request after it waiting too
+    	if (WApplication.getInstance() == null)
+    	{
+    	    return;
+    	}
+    	WMessageBox box = new WMessageBox(message, "<pre class='error_message'>"+eu.webtoolkit.jwt.WWebWidget.escapeText(new String(byteArrayOutputStream.toByteArray()), true)+"</pre>", eu.webtoolkit.jwt.Icon.Critical, EnumSet.of(StandardButton.Ok));
+    	box.buttonClicked().addListener(box, (StandardButton button) -> box.remove());
+    	box.show();
         
     }
     
