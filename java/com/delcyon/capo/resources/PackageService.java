@@ -136,10 +136,25 @@ public class PackageService implements RepositoryDocuments
     }
 
     private final OnDemandService onDemandService;
+    /** told each client's updates when they're asked for, and each list of installed packages read */
+    private final List<Watcher> watchers = new java.util.concurrent.CopyOnWriteArrayList<Watcher>();
+
+    /** what the client status keeps up to date from */
+    public interface Watcher
+    {
+        void updatesFound(String clientID, List<InstalledPackage> updates);
+
+        void packagesRead(PackageList packages);
+    }
 
     public PackageService(OnDemandService onDemandService)
     {
         this.onDemandService = onDemandService;
+    }
+
+    public void watch(Watcher watcher)
+    {
+        watchers.add(watcher);
     }
 
     /** reads a client's packages now, keeps the list, and returns it */
@@ -155,7 +170,12 @@ public class PackageService implements RepositoryDocuments
         {
             delete(clientURI(clientID) + "/" + kept.get(index));
         }
-        return new PackageList(clientID, id, manager, parse(text));
+        PackageList read = new PackageList(clientID, id, manager, parse(text));
+        for (Watcher watcher : watchers)
+        {
+            watcher.packagesRead(read);
+        }
+        return read;
     }
 
     /** the client's last list read, or null if none has been */
@@ -304,7 +324,12 @@ public class PackageService implements RepositoryDocuments
     /** what updates there are, the package manager's questions put to questions (null: answered no) */
     public List<InstalledPackage> updates(String clientID, Questions questions) throws Exception
     {
-        return query(clientID, session -> session.packageUpdates(), REPOSITORY_TIMEOUT, questions);
+        List<InstalledPackage> updates = query(clientID, session -> session.packageUpdates(), REPOSITORY_TIMEOUT, questions);
+        for (Watcher watcher : watchers)
+        {
+            watcher.updatesFound(clientID, updates);
+        }
+        return updates;
     }
 
     /**

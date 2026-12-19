@@ -1,0 +1,456 @@
+package com.delcyon.capo.server;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.logging.Level;
+
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+
+import com.delcyon.capo.CapoApplication;
+import com.delcyon.capo.configuration.ConfigurationService;
+import com.delcyon.capo.integrity.IntegrityService;
+import com.delcyon.capo.resources.PackageService;
+import com.delcyon.capo.resources.PackageService.InstalledPackage;
+import com.delcyon.capo.resources.PackageService.PackageList;
+
+/**
+ * How each client is doing, at a glance: the updates it's waiting for, the changes since its integrity baseline not
+ * approved yet, and how many of its configuration files are in place (its conformance). Kept under
+ * clients/&lt;id&gt;/health: updates.xml from the last updates check, configuration.xml from the last check of each
+ * file. Both are recorded whenever anyone checks (a page, a group page) and by a daily check of every client standing
+ * by, which only reads: the package manager's list of updates (questions answered no) and the configured files.
+ */
+public class ClientStatusService implements RepositoryDocuments
+{
+    public static final String HEALTH = "health";
+    public static final String UPDATES = "updates.xml";
+    public static final String CONFIGURATION = "configuration.xml";
+    /** a client never checked waits this long after the server starts, so a restart doesn't set every client checking */
+    private static final long FIRST_CHECK_DELAY_MILLIS = 60 * 60 * 1000L;
+    private static final int SCHEDULE_CHECK_MINUTES = 10;
+
+    /** what a page shows for a client */
+    public static class Summary
+    {
+        public final String clientID;
+        public String hostname = "";
+        public boolean standingBy;
+        /** updates waiting, -1 when it's never been checked or couldn't be */
+        public int updates = -1;
+        public long updatesChecked;
+        public String updatesProblem = "";
+        public boolean tracked;
+        /** changes since the baseline waiting for approval, -1 when it isn't tracked */
+        public int changes = -1;
+        public long lastScan;
+        /** its configuration rules (one a path) */
+        public int rules;
+        /** of them, the ones whose last check found them in place */
+        public int inPlace;
+        /** of them, the ones checked at all (a check that couldn't ask doesn't count) */
+        public int checked;
+        public long configurationChecked;
+
+        Summary(String clientID)
+        {
+            this.clientID = clientID;
+        }
+
+        /** in place of the files checked, as a percentage; -1 when none has been checked */
+        public int conformance()
+        {
+            return checked == 0 ? -1 : (int) Math.floor(inPlace * 100.0 / checked);
+        }
+
+        /** the tree's short form: ⬆12 Δ3 96% - only what's known */
+        public String chips()
+        {
+            List<String> chips = new ArrayList<String>();
+            if (updates > 0)
+            {
+                chips.add("\u2b06" + String.format("%,d", updates));
+            }
+            if (changes > 0)
+            {
+                chips.add("\u0394" + String.format("%,d", changes));
+            }
+            if (conformance() >= 0 && conformance() < 100)
+            {
+                chips.add(conformance() + "%");
+            }
+            if (chips.isEmpty() && (updates == 0 || changes == 0 || conformance() == 100))
+            {
+                chips.add("\u2713");
+            }
+            return String.join(" ", chips);
+        }
+
+        /** the chips in words */
+        public String describe()
+        {
+            List<String> lines = new ArrayList<String>();
+            lines.add(updates < 0 ? "Updates: not checked yet" + (updatesProblem.isEmpty() ? "" : " (" + updatesProblem + ")") : updates + (updates == 1 ? " update" : " updates") + " waiting");
+            lines.add(tracked == false ? "Integrity: not tracked" : changes + (changes == 1 ? " change" : " changes") + " since the baseline to approve");
+            lines.add(rules == 0 ? "Configuration: no files" : checked == 0 ? "Configuration: " + rules + " files, not checked yet" : "Configuration: " + inPlace + " of " + checked + " files in place (" + conformance() + "%)" + (checked < rules ? ", " + (rules - checked) + " not checked" : ""));
+            return String.join("\n", lines);
+        }
+    }
+
+    private final ReleaseService releaseService;
+    private final PackageService packageService;
+    private final ConfigurationService configurationService;
+    private final IntegrityService integrityService;
+    private final OnDemandService onDemandService;
+    private final Map<String, Summary> summaries = new ConcurrentHashMap<String, Summary>();
+    /** when a client's configuration files were last checked, kept here so a check that finds nothing new writes nothing */
+    private final Map<String, Long> configurationChecked = new ConcurrentHashMap<String, Long>();
+    private final long started = System.currentTimeMillis();
+    private final ScheduledExecutorService schedule = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "client status");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    public ClientStatusService(ReleaseService releaseService, PackageService packageService, ConfigurationService configurationService, IntegrityService integrityService, OnDemandService onDemandService)
+    {
+        this.releaseService = releaseService;
+        this.packageService = packageService;
+        this.configurationService = configurationService;
+        this.integrityService = integrityService;
+        this.onDemandService = onDemandService;
+        packageService.watch(new PackageService.Watcher()
+        {
+            @Override
+            public void updatesFound(String clientID, List<InstalledPackage> updates)
+            {
+                recordUpdates(clientID, updates, "");
+            }
+
+            @Override
+            public void packagesRead(PackageList packages)
+            {
+                dropInstalled(packages);
+            }
+        });
+        configurationService.watchStatus(this::recordFile);
+    }
+
+    /** the daily checks start; summaries are read again when what they're made from changes */
+    public void start(RepositoryChanges repositoryChanges)
+    {
+        repositoryChanges.subscribe(changes -> {
+            if (changes.touches("/configuration"))
+            {
+                summaries.clear();
+            }
+            else
+            {
+                changes.getClients().forEach(summaries::remove);
+            }
+        });
+        schedule.scheduleWithFixedDelay(this::checkDueClients, SCHEDULE_CHECK_MINUTES, SCHEDULE_CHECK_MINUTES, TimeUnit.MINUTES);
+    }
+
+    // ===================================== summaries =====================================
+
+    public Summary summary(String clientID)
+    {
+        Summary summary = summaries.computeIfAbsent(clientID, this::read);
+        summary.standingBy = onDemandService.isStandingBy(clientID);
+        return summary;
+    }
+
+    public List<Summary> summaries(List<String> clientIDs)
+    {
+        List<Summary> list = new ArrayList<Summary>();
+        for (String clientID : clientIDs)
+        {
+            list.add(summary(clientID));
+        }
+        return list;
+    }
+
+    /**
+     * several clients' summaries as one: the updates and changes added up (of the clients they're known for), the
+     * files in place of all the files checked
+     */
+    public Summary combined(String name, List<String> clientIDs)
+    {
+        Summary all = new Summary(name);
+        for (Summary one : summaries(clientIDs))
+        {
+            if (one.updates >= 0)
+            {
+                all.updates = Math.max(all.updates, 0) + one.updates;
+            }
+            if (one.tracked)
+            {
+                all.tracked = true;
+                all.changes = Math.max(all.changes, 0) + one.changes;
+            }
+            all.rules += one.rules;
+            all.checked += one.checked;
+            all.inPlace += one.inPlace;
+        }
+        return all;
+    }
+
+    private Summary read(String clientID)
+    {
+        Summary summary = new Summary(clientID);
+        try
+        {
+            summary.hostname = releaseService.getHostname(clientID);
+            Document updates = readDocument(healthURI(clientID) + "/" + UPDATES);
+            if (updates != null)
+            {
+                Element root = updates.getDocumentElement();
+                summary.updates = Integer.parseInt(root.getAttribute("count").isEmpty() ? "-1" : root.getAttribute("count"));
+                summary.updatesChecked = number(root.getAttribute("time"));
+                summary.updatesProblem = root.getAttribute("problem");
+            }
+            summary.tracked = integrityService.isTracked(clientID);
+            if (summary.tracked)
+            {
+                summary.changes = integrityService.getPendingCount(clientID);
+                summary.lastScan = number(integrityService.getTracking(clientID).getAttribute("lastScanTime"));
+            }
+            Map<String, String> states = fileStates(clientID);
+            for (ConfigurationService.Applied applied : configurationService.appliedFor(clientID))
+            {
+                summary.rules++;
+                String state = states.get(applied.rule.name);
+                if (state != null && state.equals(ConfigurationService.Status.State.unknown.name()) == false)
+                {
+                    summary.checked++;
+                    if (state.equals(ConfigurationService.Status.State.same.name()))
+                    {
+                        summary.inPlace++;
+                    }
+                }
+            }
+            Long checked = configurationChecked.get(clientID);
+            Document configuration = readDocument(healthURI(clientID) + "/" + CONFIGURATION);
+            summary.configurationChecked = checked != null ? checked : configuration == null ? 0 : number(configuration.getDocumentElement().getAttribute("time"));
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.WARNING, "Couldn't read " + clientID + "'s status", exception);
+        }
+        return summary;
+    }
+
+    private long number(String text)
+    {
+        return text == null || text.isEmpty() ? 0 : Long.parseLong(text);
+    }
+
+    // ===================================== recording =====================================
+
+    /** the updates a client's waiting for, as just found (problem: why they couldn't be, when they couldn't) */
+    public synchronized void recordUpdates(String clientID, List<InstalledPackage> updates, String problem)
+    {
+        try
+        {
+            Document document = CapoApplication.getDocumentBuilder().newDocument();
+            Element root = document.createElement("updates");
+            document.appendChild(root);
+            root.setAttribute("time", System.currentTimeMillis() + "");
+            root.setAttribute("count", updates == null ? "-1" : updates.size() + "");
+            if (problem.isEmpty() == false)
+            {
+                root.setAttribute("problem", problem);
+            }
+            for (InstalledPackage update : updates == null ? List.<InstalledPackage> of() : updates)
+            {
+                Element element = document.createElement("package");
+                element.setAttribute("key", update.key());
+                element.setAttribute("name", update.name);
+                element.setAttribute("arch", update.arch);
+                element.setAttribute("evr", update.evr());
+                root.appendChild(element);
+            }
+            writeDocument(healthURI(clientID) + "/" + UPDATES, document);
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.WARNING, "Couldn't record " + clientID + "'s updates", exception);
+        }
+    }
+
+    /**
+     * a list of what's installed was read: updates it now has at (or past) the version waited for are no longer
+     * waiting - so applying them shows at once, without checking for updates again
+     */
+    private synchronized void dropInstalled(PackageList packages)
+    {
+        try
+        {
+            Document document = readDocument(healthURI(packages.clientID) + "/" + UPDATES);
+            if (document == null)
+            {
+                return;
+            }
+            Map<String, List<InstalledPackage>> installed = packages.byKey();
+            NodeList elements = document.getDocumentElement().getElementsByTagName("package");
+            List<Element> done = new ArrayList<Element>();
+            for (int index = 0; index < elements.getLength(); index++)
+            {
+                Element element = (Element) elements.item(index);
+                List<InstalledPackage> versions = installed.get(element.getAttribute("key"));
+                if (versions != null && versions.stream().anyMatch(version -> packageService.compareVersionStrings(version.evr(), element.getAttribute("evr")) >= 0))
+                {
+                    done.add(element);
+                }
+            }
+            if (done.isEmpty())
+            {
+                return;
+            }
+            for (Element element : done)
+            {
+                element.getParentNode().removeChild(element);
+            }
+            document.getDocumentElement().setAttribute("count", document.getDocumentElement().getElementsByTagName("package").getLength() + "");
+            writeDocument(healthURI(packages.clientID) + "/" + UPDATES, document);
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.WARNING, "Couldn't update " + packages.clientID + "'s updates from its packages", exception);
+        }
+    }
+
+    /** a configuration file was checked: written when its state changed, the time kept either way */
+    private synchronized void recordFile(String clientID, ConfigurationService.Status status)
+    {
+        try
+        {
+            configurationChecked.put(clientID, System.currentTimeMillis());
+            if (status.state == ConfigurationService.Status.State.unknown)
+            {
+                //couldn't ask: what was known stays
+                summaries.remove(clientID);
+                return;
+            }
+            Map<String, String> states = fileStates(clientID);
+            if (status.state.name().equals(states.get(status.rule.name)))
+            {
+                summaries.remove(clientID);
+                return;
+            }
+            states.put(status.rule.name, status.state.name());
+            Document document = CapoApplication.getDocumentBuilder().newDocument();
+            Element root = document.createElement("configuration");
+            document.appendChild(root);
+            root.setAttribute("time", System.currentTimeMillis() + "");
+            for (Map.Entry<String, String> state : states.entrySet())
+            {
+                Element element = document.createElement("file");
+                element.setAttribute("rule", state.getKey());
+                element.setAttribute("state", state.getValue());
+                root.appendChild(element);
+            }
+            writeDocument(healthURI(clientID) + "/" + CONFIGURATION, document);
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.WARNING, "Couldn't record " + clientID + "'s configuration status", exception);
+        }
+    }
+
+    /** rule name -> its last state on the client */
+    private Map<String, String> fileStates(String clientID) throws Exception
+    {
+        Map<String, String> states = new java.util.TreeMap<String, String>();
+        Document document = readDocument(healthURI(clientID) + "/" + CONFIGURATION);
+        if (document != null)
+        {
+            NodeList files = document.getDocumentElement().getElementsByTagName("file");
+            for (int index = 0; index < files.getLength(); index++)
+            {
+                Element file = (Element) files.item(index);
+                states.put(file.getAttribute("rule"), file.getAttribute("state"));
+            }
+        }
+        return states;
+    }
+
+    // ===================================== checking =====================================
+
+    /** hours between a client's checks; 0 turns the daily check off */
+    public int getCheckHours()
+    {
+        return CapoApplication.getConfiguration().getIntValue(CapoServer.Preferences.STATUS_CHECK_HOURS);
+    }
+
+    /** checks a client now - its updates, then its configuration files - only reading; returns its summary */
+    public Summary checkNow(String clientID)
+    {
+        try
+        {
+            packageService.updates(clientID);
+        }
+        catch (Exception exception)
+        {
+            recordUpdates(clientID, null, exception.getMessage() == null ? exception.toString() : exception.getMessage());
+        }
+        try
+        {
+            for (ConfigurationService.Rule rule : configurationService.rulesFor(clientID))
+            {
+                configurationService.status(clientID, rule);
+            }
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.WARNING, "Couldn't check " + clientID + "'s configuration", exception);
+        }
+        summaries.remove(clientID);
+        return summary(clientID);
+    }
+
+    private void checkDueClients()
+    {
+        int hours = getCheckHours();
+        if (hours <= 0)
+        {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        for (String clientID : new ArrayList<String>(onDemandService.getStandingByClientIDs()))
+        {
+            try
+            {
+                long last = summary(clientID).updatesChecked;
+                boolean due = last == 0 ? now - started > FIRST_CHECK_DELAY_MILLIS : now - last > hours * 3600 * 1000L;
+                if (due)
+                {
+                    CapoApplication.logger.log(Level.INFO, "Checking " + clientID + "'s updates and configuration (every " + hours + " hours)");
+                    checkNow(clientID);
+                }
+            }
+            catch (Exception exception)
+            {
+                CapoApplication.logger.log(Level.WARNING, "Couldn't check " + clientID, exception);
+            }
+        }
+    }
+
+    // ===================================== repository =====================================
+
+    private String healthURI(String clientID)
+    {
+        if (clientID == null || clientID.matches("[A-Za-z0-9._-]+") == false)
+        {
+            throw new IllegalArgumentException("Not a client id: " + clientID);
+        }
+        return "repo:/clients/" + clientID + "/" + HEALTH;
+    }
+}

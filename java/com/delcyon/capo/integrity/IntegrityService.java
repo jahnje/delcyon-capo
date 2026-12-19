@@ -267,6 +267,18 @@ public class IntegrityService implements RepositoryDocuments
     }
 
     /** the changes waiting for approval, from the last scan: &lt;change path kind attributes severity firstSeen .../&gt; */
+    /** how many changes since the baseline wait to be approved - from the count kept with them, not reading them all */
+    public int getPendingCount(String clientID) throws Exception
+    {
+        Document document = readDocument(clientURI(clientID) + "/" + CHANGES);
+        if (document == null)
+        {
+            return 0;
+        }
+        String pending = document.getDocumentElement().getAttribute("pending");
+        return pending.isEmpty() ? getPendingChanges(clientID).size() : Integer.parseInt(pending);
+    }
+
     public List<Element> getPendingChanges(String clientID) throws Exception
     {
         List<Element> changes = new ArrayList<Element>();

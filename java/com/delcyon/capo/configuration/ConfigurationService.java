@@ -724,7 +724,25 @@ public class ConfigurationService implements RepositoryDocuments
     }
 
     /** a rule's file on a client now: the filled-in library file against the client's copy */
+    /** told each file checked on a client: what the client status keeps its conformance from */
+    private final List<java.util.function.BiConsumer<String, Status>> statusWatchers = new java.util.concurrent.CopyOnWriteArrayList<java.util.function.BiConsumer<String, Status>>();
+
+    public void watchStatus(java.util.function.BiConsumer<String, Status> watcher)
+    {
+        statusWatchers.add(watcher);
+    }
+
     public Status status(String clientID, Rule rule)
+    {
+        Status status = checkStatus(clientID, rule);
+        for (java.util.function.BiConsumer<String, Status> watcher : statusWatchers)
+        {
+            watcher.accept(clientID, status);
+        }
+        return status;
+    }
+
+    private Status checkStatus(String clientID, Rule rule)
     {
         Status status = new Status(rule);
         try

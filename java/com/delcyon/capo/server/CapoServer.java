@@ -110,6 +110,8 @@ public class CapoServer extends CapoApplication
 	public enum Preferences implements Preference
 	{
 		
+		@PreferenceInfo(arguments={"hours"}, defaultValue="24", description="Hours between checks of each client's updates and configuration files (only reading them); 0 turns the check off", longOption="STATUS_CHECK_HOURS", option="STATUS_CHECK_HOURS")
+		STATUS_CHECK_HOURS,
 		@PreferenceInfo(arguments={"sec"}, defaultValue="15", description="The number of seconds to tell a client to wait before attempting to connect again", longOption="INITIAL_CLIENT_RETRY_TIME", option="INITIAL_CLIENT_RETRY_TIME")
 		INITIAL_CLIENT_RETRY_TIME,
 		@PreferenceInfo(arguments={"ms"}, defaultValue="60000", description="The number of ms to keep an idle thread alive", longOption="THREAD_IDLE_TIME", option="THREAD_IDLE_TIME")
@@ -248,6 +250,13 @@ public class CapoServer extends CapoApplication
 	}
 
 	/** clients' installed packages: read, kept and compared */
+	private final ClientStatusService clientStatusService = new ClientStatusService(releaseService, packageService, configurationService, integrityService, onDemandService);
+
+	public ClientStatusService getClientStatusService()
+	{
+		return clientStatusService;
+	}
+
 	public com.delcyon.capo.resources.PackageService getPackageService()
 	{
 		return packageService;
@@ -389,6 +398,7 @@ public class CapoServer extends CapoApplication
 		    integrityPolicyService.ensureIntegrityNode();
 		    configurationService.ensureConfigurationNode();
 		    integrityService.start();
+		    clientStatusService.start(repositoryChanges);
 		}
 		//change over to using the repo by default once were up and running
 		//getDataManager().setDefaultResourceTypeScheme("repo");

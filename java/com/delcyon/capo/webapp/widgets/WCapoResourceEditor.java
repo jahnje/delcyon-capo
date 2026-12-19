@@ -107,6 +107,10 @@ public class WCapoResourceEditor extends WTabWidget
     private final WComparePanel comparePanel = new WComparePanel();
     private final WPackagesPanel packagesPanel = new WPackagesPanel();
     private final WConfigurationPanel configurationPanel = new WConfigurationPanel();
+    /** how clients are doing: every client's (the root, clients, by-tag), a tag's, or one client's */
+    private final WStatusPanel statusPanel = new WStatusPanel();
+    /** the nodes that show every client's status */
+    private static final Pattern ALL_CLIENTS_NODE = Pattern.compile("repo:/*(clients/*(by-tag/*)?)?$");
     /** several clients: a tag's (clients/by-tag/<tag>) */
     private final WClientGroupPanel groupPanel = new WClientGroupPanel();
     /** a tag's node, its clients under it: repo:/clients/by-tag/<tag> */
@@ -277,6 +281,21 @@ public class WCapoResourceEditor extends WTabWidget
         Matcher tagNode = this.model instanceof ResourceDescriptor ? TAG_NODE.matcher(((ResourceDescriptor) this.model).getResourceURI().getResourceURIString()) : null;
         boolean isTagNode = tagNode != null && tagNode.matches();
         setTabHidden(getIndexOf(groupPanel), isTagNode == false);
+        boolean isAllClientsNode = this.model instanceof ResourceDescriptor && ALL_CLIENTS_NODE.matcher(((ResourceDescriptor) this.model).getResourceURI().getResourceURIString()).matches();
+        boolean showsStatus = isAllClientsNode || isTagNode || clientID != null;
+        setTabHidden(getIndexOf(statusPanel), showsStatus == false);
+        if (isAllClientsNode)
+        {
+            statusPanel.showAll();
+        }
+        else if (isTagNode)
+        {
+            statusPanel.showTag(tagNode.group(1));
+        }
+        else if (clientID != null)
+        {
+            statusPanel.showClient(clientID);
+        }
         if (isTagNode)
         {
             groupPanel.setTag(tagNode.group(1));
@@ -298,9 +317,15 @@ public class WCapoResourceEditor extends WTabWidget
             //the packages node is its client's packages
             setCurrentIndex(getIndexOf(packagesPanel));
         }
-        else if (isTagNode && getCurrentIndex() != getIndexOf(groupPanel))
+        else if ((isTagNode || isAllClientsNode) && getCurrentIndex() != getIndexOf(statusPanel) && getCurrentIndex() != getIndexOf(groupPanel))
         {
-            setCurrentIndex(getIndexOf(groupPanel));
+            //clients, by-tag and a tag open on how their clients are doing
+            setCurrentIndex(getIndexOf(statusPanel));
+        }
+        else if (clientID != null && getCurrentIndex() == getIndexOf(getDetailsContainerWidget()))
+        {
+            //a client opens on how it's doing, rather than its node's details
+            setCurrentIndex(getIndexOf(statusPanel));
         }
         else if (isConfigurationNode && getCurrentIndex() != getIndexOf(configurationPanel))
         {
@@ -328,6 +353,7 @@ public class WCapoResourceEditor extends WTabWidget
             return;
         }
         // the editors sit in a box layout so they fill the tab, as they did when they were the tabs themselves
+        this.addTab(statusPanel, "Status");
         //the releases node opens on its own panel
         this.addTab(releasesPanel, "Releases");
         //and /integrity on its own

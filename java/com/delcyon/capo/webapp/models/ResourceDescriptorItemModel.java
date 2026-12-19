@@ -242,6 +242,11 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 	            return label(node);
 	        }
 	    }
+	    else if (role.getValue() == ItemDataRole.ToolTip.getValue() && domUse != DomUse.ATTRIBUTES)
+	    {
+	        com.delcyon.capo.server.ClientStatusService.Summary summary = summary((ResourceDescriptor) index.getInternalPointer());
+	        return summary == null ? null : summary.describe();
+	    }
 	    else if (role.getValue() == ItemDataRole.MimeType.getValue())
 	    {
 	        if (domUse == DomUse.ATTRIBUTES)
@@ -421,7 +426,7 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 	        {
 	            java.util.regex.Matcher client = CLIENT_NODE.matcher(children.get(row));
 	            ResourceDescriptor node = descriptors.get(children.get(row));
-	            if (node != null && client.matches() && client.group(1).equals(clientID))
+	            if (node != null && ((client.matches() && client.group(1).equals(clientID)) || CLIENTS_NODE.matcher(children.get(row)).matches()))
 	            {
 	                WModelIndex index = createIndex(row, 0, node);
 	                dataChanged().trigger(index, index);
@@ -433,21 +438,60 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 	/** a client's node (clients/<client>, or clients/by-tag/<tag>/<client>) */
 	private static final java.util.regex.Pattern CLIENT_NODE = java.util.regex.Pattern.compile("repo:/+clients/+(?:by-tag/+[^/]+/+)?([^/]+)/?$");
 
-	/** a node's name - a client's with its hostname: capo.client.3  alma9.example.com */
+	/** the clients node, and a tag's: they show their clients' status put together */
+	private static final java.util.regex.Pattern CLIENTS_NODE = java.util.regex.Pattern.compile("repo:/+clients(?:/+by-tag/+([^/]+))?/?$");
+
+	/**
+	 * a node's name - a client's with its status chips and hostname: capo.client.3 ⬆12 Δ3 96% — alma9.example.com; the
+	 * clients node and a tag's with their clients' chips together
+	 */
 	private String label(ResourceDescriptor node)
+	{
+	    String name = node.getLocalName();
+	    com.delcyon.capo.server.ClientStatusService.Summary summary = summary(node);
+	    if (summary == null)
+	    {
+	        return name;
+	    }
+	    String chips = summary.chips();
+	    String labelled = chips.isEmpty() ? name : name + "  " + chips;
+	    if (summary.clientID.equals(name) == false)
+	    {
+	        return labelled;
+	    }
+	    String hostname = summary.hostname;
+	    return hostname.isEmpty() || hostname.equals(name) ? labelled : labelled + "  \u2014 " + hostname;
+	}
+
+	/** a client's node's status, or its clients' together for the clients node and a tag's; null for any other node */
+	private com.delcyon.capo.server.ClientStatusService.Summary summary(ResourceDescriptor node)
 	{
 	    String name = node.getLocalName();
 	    if (node.getResourceURI() == null || name == null || name.startsWith("by-") || com.delcyon.capo.CapoApplication.getApplication() instanceof com.delcyon.capo.server.CapoServer == false)
 	    {
-	        return name;
+	        return null;
 	    }
-	    java.util.regex.Matcher client = CLIENT_NODE.matcher(node.getResourceURI().getResourceURIString());
-	    if (client.matches() == false)
+	    com.delcyon.capo.server.CapoServer server = (com.delcyon.capo.server.CapoServer) com.delcyon.capo.CapoApplication.getApplication();
+	    String uri = node.getResourceURI().getResourceURIString();
+	    try
 	    {
-	        return name;
+	        java.util.regex.Matcher client = CLIENT_NODE.matcher(uri);
+	        if (client.matches())
+	        {
+	            return server.getClientStatusService().summary(client.group(1));
+	        }
+	        java.util.regex.Matcher clients = CLIENTS_NODE.matcher(uri);
+	        if (clients.matches())
+	        {
+	            List<String> ids = clients.group(1) == null ? server.getReleaseService().listClients() : server.getReleaseService().clientsTagged(clients.group(1));
+	            return server.getClientStatusService().combined(name, ids);
+	        }
 	    }
-	    String hostname = ((com.delcyon.capo.server.CapoServer) com.delcyon.capo.CapoApplication.getApplication()).getReleaseService().getHostname(client.group(1));
-	    return hostname.isEmpty() || hostname.equals(name) ? name : name + "  \u2014 " + hostname;
+	    catch (Exception exception)
+	    {
+	        //no chips
+	    }
+	    return null;
 	}
 
 	/**
