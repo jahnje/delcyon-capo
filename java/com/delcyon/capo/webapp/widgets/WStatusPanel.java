@@ -59,7 +59,7 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
         message.setAttributeValue("style", "margin-left: 10px;");
         actions.addWidget(message);
         addWidget(actions);
-        checkAll.setToolTip("Asks each client standing by for its updates and checks its configuration files now - only reading, nothing's changed");
+        checkAll.setToolTip("Asks each connected client for its updates and checks its configuration files now - only reading, nothing's changed");
         checkAll.clicked().addListener(this, () -> check(standingBy(), checkAll));
         table.addStyleClass("table table-condensed table-striped");
         table.setHeaderCount(1);
@@ -160,7 +160,7 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
         tile(html, "Changes to approve", tracked == 0 ? "\u2014" : String.format("%,d", changes), tracked == 0 ? "none tracked for integrity" : "since the baselines of " + tracked + " of " + plural(count, "client"), null);
         int percent = checked == 0 ? -1 : (int) Math.floor(inPlace * 100.0 / checked);
         tile(html, "Configuration in place", percent < 0 ? "\u2014" : percent + "%", rules == 0 ? "no configuration files" : checked == 0 ? plural(rules, "file") + ", not checked yet" : inPlace + " of " + plural(checked, "file") + " checked" + (checked < rules ? " (" + (rules - checked) + " not yet)" : ""), percent < 0 ? null : meter(percent, 200));
-        tile(html, "Standing by", standingBy + " of " + count, standingBy == count ? "every one connected" : (count - standingBy) + " not connected now", null);
+        tile(html, "Connected", standingBy + " of " + count, standingBy == count ? "every one connected" : (count - standingBy) + " not connected now", null);
         html.append("</div>");
         tiles.setText(html.toString());
     }
@@ -200,7 +200,7 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
             WText name = new WText(summary.hostname.isEmpty() || summary.hostname.equals(summary.clientID) ? summary.clientID : summary.clientID + " \u2014 " + summary.hostname, TextFormat.Plain);
             name.setToolTip(summary.describe());
             table.getElementAt(row, 0).addWidget(name);
-            table.getElementAt(row, 1).addWidget(html(summary.standingBy ? dot(GOOD) + " standing by" : dot("#c2c2c2") + " <span style='color: " + MUTED + ";'>not connected</span>"));
+            table.getElementAt(row, 1).addWidget(html(summary.standingBy ? dot(GOOD) + " connected" : dot("#c2c2c2") + " <span style='color: " + MUTED + ";'>not connected</span>"));
             table.getElementAt(row, 2).addWidget(html(summary.updates < 0
                     ? muted(summary.updatesProblem.isEmpty() ? "not checked" : "couldn't check", summary.updatesProblem)
                     : bar(summary.updates, maximumUpdates, plural(summary.updates, "update") + " waiting, checked " + ago(summary.updatesChecked)) + " " + muted(ago(summary.updatesChecked), "")));
@@ -251,16 +251,11 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
     {
         if (ids.isEmpty())
         {
-            message.setText("No client here is standing by to check.");
+            message.setText("No client here is connected to check.");
             return;
         }
         busy.run(button, "Checking " + (ids.size() == 1 ? ids.get(0) : plural(ids.size(), "client")), () -> {
-            List<Summary> checked = new ArrayList<Summary>();
-            for (String id : ids)
-            {
-                checked.add(service().checkNow(id));
-            }
-            return checked;
+            return service().checkNow(ids);
         }, (List<Summary> checked) -> {
             message.setText("Checked " + (checked.size() == 1 ? checked.get(0).clientID : plural(checked.size(), "client")) + ".");
             load();

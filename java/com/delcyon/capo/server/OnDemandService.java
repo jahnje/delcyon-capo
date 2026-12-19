@@ -230,6 +230,30 @@ public class OnDemandService
         return standingBy.containsKey(clientID);
     }
 
+    /** how long after its last standby session a client still counts as connected: it's between sessions, not gone */
+    public static final long BETWEEN_SESSIONS_MILLIS = 2 * 60 * 1000L;
+
+    /** standing by now, or was a moment ago and will be again (work for it waits for its next session) */
+    public boolean isConnected(String clientID)
+    {
+        Long last = lastStandby.get(clientID);
+        return isStandingBy(clientID) || (last != null && System.currentTimeMillis() - last < BETWEEN_SESSIONS_MILLIS);
+    }
+
+    /** the clients connected (isConnected) */
+    public Set<String> getConnectedClientIDs()
+    {
+        TreeSet<String> connected = new TreeSet<String>(standingBy.keySet());
+        for (String clientID : lastStandby.keySet())
+        {
+            if (isConnected(clientID))
+            {
+                connected.add(clientID);
+            }
+        }
+        return connected;
+    }
+
     /** the clients standing by right now */
     public Set<String> getStandingByClientIDs()
     {

@@ -163,7 +163,7 @@ public class ClientStatusService implements RepositoryDocuments
     public Summary summary(String clientID)
     {
         Summary summary = summaries.computeIfAbsent(clientID, this::read);
-        summary.standingBy = onDemandService.isStandingBy(clientID);
+        summary.standingBy = onDemandService.isConnected(clientID);
         return summary;
     }
 
@@ -424,7 +424,7 @@ public class ClientStatusService implements RepositoryDocuments
             return;
         }
         long now = System.currentTimeMillis();
-        for (String clientID : new ArrayList<String>(onDemandService.getStandingByClientIDs()))
+        for (String clientID : onDemandService.getConnectedClientIDs())
         {
             try
             {
@@ -440,6 +440,30 @@ public class ClientStatusService implements RepositoryDocuments
             {
                 CapoApplication.logger.log(Level.WARNING, "Couldn't check " + clientID, exception);
             }
+        }
+    }
+
+    /** checks several clients at once (each waits on its own client), returning their summaries in the order given */
+    public List<Summary> checkNow(List<String> clientIDs) throws Exception
+    {
+        java.util.concurrent.ExecutorService pool = Executors.newFixedThreadPool(Math.max(1, Math.min(8, clientIDs.size())));
+        try
+        {
+            List<java.util.concurrent.Future<Summary>> futures = new ArrayList<java.util.concurrent.Future<Summary>>();
+            for (String clientID : clientIDs)
+            {
+                futures.add(pool.submit(() -> checkNow(clientID)));
+            }
+            List<Summary> checked = new ArrayList<Summary>();
+            for (java.util.concurrent.Future<Summary> future : futures)
+            {
+                checked.add(future.get());
+            }
+            return checked;
+        }
+        finally
+        {
+            pool.shutdown();
         }
     }
 
