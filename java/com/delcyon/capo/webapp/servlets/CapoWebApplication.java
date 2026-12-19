@@ -50,6 +50,8 @@ public class CapoWebApplication extends WApplication {
     private WXmlNavigationBar navigation;
     private WConsoleWidget consoleWidget;
     private Listener<String> consoleListener;
+    /** stops this page hearing about repository changes */
+    private Runnable stopHearingChanges;
     
 	public CapoWebApplication(WEnvironment env, boolean embedded) {
         super(env);
@@ -63,7 +65,10 @@ public class CapoWebApplication extends WApplication {
         try
         {
             jcrSession = CapoJcrServer.createSession();
+            //this page's own saves are tagged with its session: it doesn't tell itself something changed elsewhere
+            jcrSession.getWorkspace().getObservationManager().setUserData(getSessionId());
             createUI();
+            hearChanges();
         }
         catch (Exception exception)
         {        
@@ -221,12 +226,41 @@ public class CapoWebApplication extends WApplication {
         
     }
     
+    /** what others change in the repository shows on this page by itself: the tree and the panel showing it catch up */
+    private void hearChanges()
+    {
+        if (CapoApplication.getApplication() instanceof CapoServer == false)
+        {
+            return;
+        }
+        stopHearingChanges = ((CapoServer) CapoApplication.getApplication()).getRepositoryChanges().subscribe(changes -> {
+            UpdateLock lock = getUpdateLock();
+            if (lock == null)
+            {
+                return; //the page has gone
+            }
+            try
+            {
+                getCapoResourceExplorer().changed(changes);
+                triggerUpdate();
+            }
+            finally
+            {
+                lock.release();
+            }
+        });
+    }
+
     /* (non-Javadoc)
      * @see eu.webtoolkit.jwt.WApplication#destroy()
      */
     @Override
     public void destroy()
     {  
+        if (stopHearingChanges != null)
+        {
+            stopHearingChanges.run();
+        }
         //a web session that ends (timed out or closed) has no running application here, so only clean up what it made:
         //getConsoleWidget() would build a new widget, which threw, and the JCR session below was then never closed
         if (consoleWidget != null)

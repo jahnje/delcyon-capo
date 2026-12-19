@@ -29,8 +29,41 @@ import eu.webtoolkit.jwt.WText;
  * applies to (the configuration node). Each row is a rule on a client - its status checked by reading the client's
  * copy now - and selecting one shows the difference, the values filled in, and Push / Take into the library.
  */
-public class WConfigurationPanel extends WContainerWidget
+public class WConfigurationPanel extends WContainerWidget implements QuietRefresh
 {
+    /**
+     * Rules, library files or tags changed: the rules read again, keeping what's been found and ticked - except for the
+     * files whose library copy changed, which are checked again (on one client's page) or shown as not checked.
+     * Nothing's reloaded under a check or push that's running; it catches up with the next change.
+     */
+    @Override
+    public void changed(com.delcyon.capo.server.RepositoryChanges.Changes changes)
+    {
+        boolean clientsChanged = clientID == null ? changes.touches("/clients") : changes.touchesClient(clientID);
+        if ((changes.touches("/configuration") == false && clientsChanged == false) || busy.isBusy() || isVisible() == false)
+        {
+            return;
+        }
+        loadRules();
+        List<Pair> stale = new ArrayList<Pair>();
+        for (Pair pair : pairs)
+        {
+            if (pair.status != null && changes.touches("/configuration/library/" + pair.rule.file))
+            {
+                pair.status = null;
+                stale.add(pair);
+            }
+        }
+        if (stale.isEmpty() == false)
+        {
+            showTable();
+            if (clientID != null)
+            {
+                check(stale, "");
+            }
+        }
+    }
+
     /** a rule on a client, and what was found there */
     private static class Pair
     {

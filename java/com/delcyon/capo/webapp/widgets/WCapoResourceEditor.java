@@ -712,8 +712,69 @@ public class WCapoResourceEditor extends WTabWidget
      * @param model
      *            , can be either a resource descriptor or DOM element.
      */
+    /** tells you a repository node being edited changed on the server, rather than reloading over the edit */
+    private WChangedNotice changedNotice;
+
+    /**
+     * Brings the showing tab up to date with the repository: a panel keeps up by itself (QuietRefresh); a repository
+     * node's own tabs reload it when someone else changed it - Content, Details and History quietly, Raw, Edit and
+     * Structure (where it may be being edited) by a notice with Reload.
+     */
+    public void changed(com.delcyon.capo.server.RepositoryChanges.Changes changes)
+    {
+        eu.webtoolkit.jwt.WWidget showing = getCurrentIndex() < 0 ? null : getWidget(getCurrentIndex());
+        if (showingGroup)
+        {
+            if (groupPanel instanceof QuietRefresh)
+            {
+                ((QuietRefresh) groupPanel).changed(changes);
+            }
+            return;
+        }
+        if (showing instanceof QuietRefresh)
+        {
+            ((QuietRefresh) showing).changed(changes);
+            return;
+        }
+        if (model == null || model.getResourceURI() == null)
+        {
+            return;
+        }
+        String path = model.getResourceURI().getResourceURIString().replaceFirst("^[a-z]+:", "").replaceAll("/+", "/");
+        if (path.length() > 1 && path.endsWith("/"))
+        {
+            path = path.substring(0, path.length() - 1);
+        }
+        if (changes.changedElsewhere(path, eu.webtoolkit.jwt.WApplication.getInstance().getSessionId()) == false)
+        {
+            return;
+        }
+        ResourceDescriptor changedModel = model;
+        if (showing == rawContainerWidget || showing == editContainerWidget || showing == structureContainerWidget)
+        {
+            if (changedNotice == null)
+            {
+                changedNotice = new WChangedNotice();
+            }
+            changedNotice.show(model.getLocalName() + " changed on the server", () -> {
+                if (model == changedModel)
+                {
+                    setModel(changedModel);
+                }
+            });
+        }
+        else
+        {
+            setModel(changedModel);
+        }
+    }
+
     public void setModel(ResourceDescriptor model)
     {
+        if (changedNotice != null)
+        {
+            changedNotice.dismiss();
+        }
         //back from a group: whatever it is, it's shown afresh
         boolean differentNode = this.model != model || showingGroup;
         showingGroup = false;

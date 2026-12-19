@@ -31,8 +31,22 @@ import eu.webtoolkit.jwt.WPushButton;
  * @author jeremiah
  *
  */
-public class WCapoResourceExplorer extends WCompositeWidget
+public class WCapoResourceExplorer extends WCompositeWidget implements QuietRefresh
 {
+    /** the tree's rows and labels, then the editor's showing tab, brought up to date with the repository */
+    @Override
+    public void changed(com.delcyon.capo.server.RepositoryChanges.Changes changes)
+    {
+        if (capoResourceTreeView != null && capoResourceTreeView.getModel() instanceof ResourceDescriptorItemModel)
+        {
+            ((ResourceDescriptorItemModel) capoResourceTreeView.getModel()).changed(changes);
+        }
+        if (capoResourceEditor != null)
+        {
+            capoResourceEditor.changed(changes);
+        }
+    }
+
     private ResourceType resourceType = new JcrResourceType();
     private WContainerWidget container = new WContainerWidget();
     private WGridLayout contentPaneLayout;

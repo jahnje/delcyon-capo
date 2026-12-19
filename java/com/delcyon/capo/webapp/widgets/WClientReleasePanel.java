@@ -26,8 +26,21 @@ import eu.webtoolkit.jwt.WText;
  * One client's release, on its node: its tags and pin (editable), the release it should run and why, the one it's
  * running, and its last update.
  */
-public class WClientReleasePanel extends WContainerWidget
+public class WClientReleasePanel extends WContainerWidget implements QuietRefresh
 {
+    /** someone has changed the tags, the clean tick or the pin and not saved: reading again leaves them be */
+    private boolean editing;
+
+    /** its release, update record or tags changed: read again, leaving what's being edited */
+    @Override
+    public void changed(com.delcyon.capo.server.RepositoryChanges.Changes changes)
+    {
+        if (clientID != null && (changes.touchesClient(clientID) || changes.touches("/releases")))
+        {
+            load();
+        }
+    }
+
     private static final String NONE = "(none)";
 
     private String clientID;
@@ -66,7 +79,10 @@ public class WClientReleasePanel extends WContainerWidget
         clean.setInline(false);
         clean.setMargin(5, Side.Top);
         //the tick and the tags field say the same thing
+        tags.textInput().addListener(this, () -> editing = true);
+        pinned.changed().addListener(this, () -> editing = true);
         clean.changed().addListener(this, () -> {
+            editing = true;
             java.util.List<String> given = new java.util.ArrayList<String>();
             for (String tag : tags.getText().split(","))
             {
@@ -171,6 +187,7 @@ public class WClientReleasePanel extends WContainerWidget
         if (clientID.equals(this.clientID) == false)
         {
             message.setText("");
+            editing = false;
             watch.stop();
             updatingSince = 0;
         }
@@ -200,9 +217,13 @@ public class WClientReleasePanel extends WContainerWidget
             updateNow.setHidden(behind == null || updatingSince != 0);
             List<String> osTags = releaseService.getOSTags(clientID);
             row(4, "OS tag", osTags.isEmpty() ? "(none yet - it's set from the client's /etc/os-release when it checks in)" : String.join(", ", osTags) + " (from its /etc/os-release; it has it as well as the tags below)");
+            List<String> releases = releaseService.listReleases();
+            if (editing)
+            {
+                return;
+            }
             tags.setText(String.join(", ", releaseService.getGivenTags(clientID)));
             clean.setChecked(releaseService.getGivenTags(clientID).contains(WClientGroupPanel.CLEAN));
-            List<String> releases = releaseService.listReleases();
             pinned.clear();
             pinned.addItem(NONE);
             for (String release : releases)
@@ -225,6 +246,7 @@ public class WClientReleasePanel extends WContainerWidget
         {
             String pin = pinned.getCurrentText().toString();
             releaseService().setClientRelease(clientID, Arrays.asList(tags.getText().split(",")), NONE.equals(pin) ? "" : pin);
+            editing = false;
             message.setText("Saved. " + clientID + " picks it up at its next check-in.");
         }
         catch (Exception exception)

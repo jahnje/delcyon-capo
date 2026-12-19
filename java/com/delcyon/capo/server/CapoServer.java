@@ -277,6 +277,14 @@ public class CapoServer extends CapoApplication
 		return releaseService;
 	}
 
+	private final RepositoryChanges repositoryChanges = new RepositoryChanges();
+
+	/** what changed in the repository, for the open pages to keep up with */
+	public RepositoryChanges getRepositoryChanges()
+	{
+		return repositoryChanges;
+	}
+
 	/** asks clients for things now, while they stand by between check-ins */
 	public OnDemandService getOnDemandService()
 	{

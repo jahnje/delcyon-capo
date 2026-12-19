@@ -139,7 +139,14 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 			    {
 			        return 0;
 			    }
-                return parentNode.getResourceMetaData(null).getContainedResources().size();
+			    String key = uriOf(parentNode);
+			    if (telling.containsKey(key))
+			    {
+			        return telling.get(key).size();
+			    }
+			    List<String> children = childURIs(parentNode);
+			    told.put(key, children);
+			    return children.size();
             }
             catch (Exception e)
             {
@@ -264,6 +271,165 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 
 	}
 
+	// ===================================== keeping up with the repository =====================================
+
+	/** each parent's children (their URIs) as the view was last told them */
+	private final java.util.Map<String, List<String>> told = new java.util.HashMap<String, List<String>>();
+	/** a parent's children while the view is being told what was added or removed, one change at a time */
+	private final java.util.Map<String, List<String>> telling = new java.util.HashMap<String, List<String>>();
+
+	private String uriOf(ResourceDescriptor node)
+	{
+	    return node.getResourceURI() == null ? "" : node.getResourceURI().getResourceURIString();
+	}
+
+	private List<String> childURIs(ResourceDescriptor parent) throws Exception
+	{
+	    List<String> uris = new java.util.ArrayList<String>();
+	    for (ContentMetaData child : parent.getResourceMetaData(null).getContainedResources())
+	    {
+	        uris.add(child.getResourceURI().getResourceURIString());
+	    }
+	    return uris;
+	}
+
+	/** a tree URI (repo:/clients/capo.client.6) as the repository's path (/clients/capo.client.6) */
+	private String repositoryPath(String uri)
+	{
+	    String path = uri.replaceFirst("^[a-z]+:", "").replaceAll("/+", "/");
+	    return path.length() > 1 && path.endsWith("/") ? path.substring(0, path.length() - 1) : path;
+	}
+
+	/**
+	 * Brings the tree up to date with what changed in the repository, without reloading it: the rows added or removed
+	 * under the nodes it has shown, and the labels of the clients that changed (their hostnames). What's expanded and
+	 * selected stays.
+	 */
+	public void changed(com.delcyon.capo.server.RepositoryChanges.Changes changes)
+	{
+	    if (domUse == DomUse.ATTRIBUTES)
+	    {
+	        return;
+	    }
+	    java.util.Set<String> parents = new java.util.HashSet<String>();
+	    for (String path : changes.getPaths())
+	    {
+	        parents.add(path);
+	        parents.add(path.lastIndexOf('/') > 0 ? path.substring(0, path.lastIndexOf('/')) : "/");
+	    }
+	    for (String parentURI : new java.util.ArrayList<String>(told.keySet()))
+	    {
+	        if (told.containsKey(parentURI) && parents.contains(repositoryPath(parentURI)))
+	        {
+	            tellChildren(parentURI);
+	        }
+	    }
+	    for (String client : changes.getClients())
+	    {
+	        relabel(client);
+	    }
+	}
+
+	/** tells the view which of a parent's children were removed and added since it was last told */
+	private void tellChildren(String parentURI)
+	{
+	    try
+	    {
+	        ResourceDescriptor parent = parentURI.equals(uriOf(topLevelResourceDescriptor)) ? topLevelResourceDescriptor : descriptors.get(parentURI);
+	        WModelIndex parentIndex = parent == null || parent == topLevelResourceDescriptor ? null : indexOf(parent);
+	        if (parent == null || (parent != topLevelResourceDescriptor && parentIndex == null))
+	        {
+	            told.remove(parentURI);
+	            return;
+	        }
+	        List<String> now = parent.getResourceMetaData(null) == null || parent.getResourceMetaData(null).isContainer() == false ? new java.util.ArrayList<String>() : childURIs(parent);
+	        List<String> working = new java.util.ArrayList<String>(told.get(parentURI));
+	        if (working.equals(now))
+	        {
+	            return;
+	        }
+	        telling.put(parentURI, working);
+	        try
+	        {
+	            for (int index = working.size() - 1; index >= 0; index--)
+	            {
+	                if (now.contains(working.get(index)) == false)
+	                {
+	                    beginRemoveRows(parentIndex, index, index);
+	                    forget(working.remove(index));
+	                    endRemoveRows();
+	                }
+	            }
+	            for (int index = 0; index < now.size(); index++)
+	            {
+	                if (index >= working.size() || working.get(index).equals(now.get(index)) == false)
+	                {
+	                    if (working.contains(now.get(index)))
+	                    {
+	                        //moved: the order changed, the rows are the same
+	                        telling.remove(parentURI);
+	                        layoutAboutToBeChanged().trigger();
+	                        told.put(parentURI, now);
+	                        layoutChanged().trigger();
+	                        return;
+	                    }
+	                    beginInsertRows(parentIndex, index, index);
+	                    working.add(index, now.get(index));
+	                    endInsertRows();
+	                }
+	            }
+	        }
+	        finally
+	        {
+	            telling.remove(parentURI);
+	        }
+	        told.put(parentURI, now);
+	    }
+	    catch (Exception exception)
+	    {
+	        com.delcyon.capo.CapoApplication.logger.log(java.util.logging.Level.FINE, "Couldn't bring the tree's " + parentURI + " up to date", exception);
+	    }
+	}
+
+	/** a removed node and everything under it, forgotten */
+	private void forget(String uri)
+	{
+	    descriptors.keySet().removeIf(known -> known.equals(uri) || known.startsWith(uri + "/"));
+	    told.keySet().removeIf(known -> known.equals(uri) || known.startsWith(uri + "/"));
+	}
+
+	/** the index of a node the view has been given, from its row in its parent's children as the view was told them */
+	private WModelIndex indexOf(ResourceDescriptor node) throws Exception
+	{
+	    ResourceDescriptor parent = node.getParentResourceDescriptor();
+	    if (parent == null)
+	    {
+	        return null;
+	    }
+	    List<String> siblings = told.get(uriOf(parent));
+	    int row = siblings == null ? -1 : siblings.indexOf(uriOf(node));
+	    return row < 0 ? null : createIndex(row, 0, node);
+	}
+
+	/** a client's rows (under clients, and under its tags) drawn again: its hostname may have changed */
+	private void relabel(String clientID)
+	{
+	    for (java.util.Map.Entry<String, List<String>> parent : told.entrySet())
+	    {
+	        List<String> children = parent.getValue();
+	        for (int row = 0; row < children.size(); row++)
+	        {
+	            java.util.regex.Matcher client = CLIENT_NODE.matcher(children.get(row));
+	            ResourceDescriptor node = descriptors.get(children.get(row));
+	            if (node != null && client.matches() && client.group(1).equals(clientID))
+	            {
+	                WModelIndex index = createIndex(row, 0, node);
+	                dataChanged().trigger(index, index);
+	            }
+	        }
+	    }
+	}
+
 	/** a client's node (clients/<client>, or clients/by-tag/<tag>/<client>) */
 	private static final java.util.regex.Pattern CLIENT_NODE = java.util.regex.Pattern.compile("repo:/+clients/+(?:by-tag/+[^/]+/+)?([^/]+)/?$");
 
@@ -345,12 +511,35 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 	                //return createIndex(row, column, parentResourceDescriptor);
 	            }
 
-	            List<ContentMetaData> childResources = parentResourceDescriptor.getResourceMetaData(null).getContainedResources();
-	            
-	            if (childResources.size() > 0)
+	            //while the view is being told of added and removed rows, it sees them one change at a time
+	            List<String> telling = this.telling.get(uriOf(parentResourceDescriptor));
+	            List<ContentMetaData> childResources = telling != null ? null : parentResourceDescriptor.getResourceMetaData(null).getContainedResources();
+	            if (telling != null ? row < telling.size() : childResources.size() > 0)
 	            {
-	                
-	                ResourceDescriptor childResourceDescriptor = (ResourceDescriptor) parentResourceDescriptor.getChildResourceDescriptor(null, childResources.get(row).getResourceURI().getResourceURIString());
+	                String childURI = telling != null ? telling.get(row) : childResources.get(row).getResourceURI().getResourceURIString();
+	                ResourceDescriptor childResourceDescriptor = descriptors.get(childURI);
+	                if (childResourceDescriptor == null || childResourceDescriptor.getResourceState() == com.delcyon.capo.resourcemanager.ResourceDescriptor.State.RELEASED)
+	                {
+	                    try
+	                    {
+	                        childResourceDescriptor = (ResourceDescriptor) parentResourceDescriptor.getChildResourceDescriptor(null, childURI);
+	                    }
+	                    catch (Exception exception)
+	                    {
+	                        childResourceDescriptor = null;
+	                    }
+	                    //a child new since the parent read its children comes back made from a wrong path
+	                    if (childResourceDescriptor != null && childURI.equals(uriOf(childResourceDescriptor)) == false)
+	                    {
+	                        childResourceDescriptor = null;
+	                    }
+	                }
+	                if (childResourceDescriptor == null)
+	                {
+	                    //new since the parent read its children: made from its URI, as the parent would have
+	                    childResourceDescriptor = com.delcyon.capo.CapoApplication.getDataManager().getResourceDescriptor(null, childURI);
+	                    childResourceDescriptor.setParentResourceDescriptor(parentResourceDescriptor);
+	                }
 	                if (childResourceDescriptor == null || childResourceDescriptor.getResourceMetaData(null) == null)
 	                {
 	                    System.out.println("HMMMMMMMMMMM");

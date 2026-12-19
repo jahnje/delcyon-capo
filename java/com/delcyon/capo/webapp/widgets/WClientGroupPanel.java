@@ -43,8 +43,43 @@ import eu.webtoolkit.jwt.WText;
  * default), files under one or more directories or packages; their configuration and integrity; and their updates and
  * control.
  */
-public class WClientGroupPanel extends WContainerWidget
+public class WClientGroupPanel extends WContainerWidget implements QuietRefresh
 {
+    /** says the tag's clients changed, rather than redoing a comparison someone may be reading */
+    private WChangedNotice changedNotice;
+
+    /** a tag's page whose clients changed (one tagged or untagged): a notice with Reload; comparisons stay as they are */
+    @Override
+    public void changed(com.delcyon.capo.server.RepositoryChanges.Changes changes)
+    {
+        if (tag == null || changes.touches("/clients") == false)
+        {
+            return;
+        }
+        try
+        {
+            List<String> now = server().getReleaseService().clientsTagged(tag);
+            if (new java.util.HashSet<String>(now).equals(new java.util.HashSet<String>(clients)) == false)
+            {
+                if (changedNotice == null)
+                {
+                    changedNotice = new WChangedNotice();
+                }
+                String changedTag = tag;
+                changedNotice.show("The clients tagged " + tag + " changed", () -> {
+                    if (changedTag.equals(tag))
+                    {
+                        setTag(changedTag);
+                    }
+                });
+            }
+        }
+        catch (Exception exception)
+        {
+            //what's showing stays
+        }
+    }
+
     /** the tag clients are given to make them a reference for the others */
     public static final String CLEAN = "clean";
     /** the most rows a comparison shows (the filters narrow them) */

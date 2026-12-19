@@ -29,8 +29,59 @@ import eu.webtoolkit.jwt.WText;
  * File integrity, on the /integrity node: the base policies, the tags' and clients' modifications of them, and any
  * client's effective policy - where each piece came from, any conflicts, and what it does with a given path.
  */
-public class WIntegrityPanel extends WContainerWidget
+public class WIntegrityPanel extends WContainerWidget implements QuietRefresh
 {
+    /** the default policy has been chosen and not saved: reading the policies again leaves the choice */
+    private boolean choosingDefaultPolicy;
+
+    /**
+     * Clients' scans or tracking changed: the clients table read again. Policies or modifications changed: their lists
+     * read again, keeping what's chosen in them. An open policy editor is left as it is.
+     */
+    @Override
+    public void changed(com.delcyon.capo.server.RepositoryChanges.Changes changes)
+    {
+        if (changes.touches("/integrity/clients", "/clients"))
+        {
+            loadClientsTable();
+            loadClients();
+        }
+        java.util.Set<String> others = new java.util.HashSet<String>();
+        for (String path : changes.getPaths())
+        {
+            if (path.startsWith("/integrity/") && path.startsWith("/integrity/clients") == false)
+            {
+                others.add(path);
+            }
+        }
+        if (others.isEmpty() == false || changes.touches("/clients"))
+        {
+            String chosenDefault = defaultPolicy.getCount() == 0 ? null : defaultPolicy.getCurrentText().toString();
+            String chosenCopy = copyFrom.getCount() == 0 ? null : copyFrom.getCurrentText().toString();
+            String chosenTarget = modificationTarget.getCount() == 0 ? null : modificationTarget.getCurrentText().toString();
+            loadPolicies();
+            loadModificationTargets();
+            reselect(copyFrom, chosenCopy);
+            reselect(modificationTarget, chosenTarget);
+            if (choosingDefaultPolicy)
+            {
+                reselect(defaultPolicy, chosenDefault);
+            }
+        }
+    }
+
+    private void reselect(eu.webtoolkit.jwt.WComboBox comboBox, String text)
+    {
+        for (int index = 0; text != null && index < comboBox.getCount(); index++)
+        {
+            if (comboBox.getItemText(index).toString().equals(text))
+            {
+                comboBox.setCurrentIndex(index);
+                return;
+            }
+        }
+    }
+
     private static final String MODIFICATION_TEMPLATE = "<modification>\n"
             + "    <!-- base=\"name\" on <modification> to start from another base policy. Then any of:\n"
             + "         <rule start=\"/opt/app\" criteria=\"Content\" severity=\"8000\" archive=\"text\"/>   adds, or replaces the rule with that start\n"
@@ -77,6 +128,7 @@ public class WIntegrityPanel extends WContainerWidget
 
     public WIntegrityPanel()
     {
+        defaultPolicy.changed().addListener(this, () -> choosingDefaultPolicy = true);
         setMargin(10);
         addWidget(tabs);
         tabs.addTab(clientsTab(), "Clients", eu.webtoolkit.jwt.ContentLoading.Eager);
@@ -378,6 +430,7 @@ public class WIntegrityPanel extends WContainerWidget
         try
         {
             service().setDefaultPolicy(defaultPolicy.getCurrentText().toString());
+            choosingDefaultPolicy = false;
             policiesMessage.setText("The default base policy is " + defaultPolicy.getCurrentText() + ".");
             loadPolicies();
         }

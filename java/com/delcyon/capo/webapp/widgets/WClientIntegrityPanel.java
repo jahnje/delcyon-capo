@@ -27,8 +27,19 @@ import eu.webtoolkit.jwt.WTimer;
  * One client's file integrity, on its node: bring it in (scan it and make that its baseline, then scan it every day),
  * scan it now, stop tracking it; how a scan is going, and the changes waiting since its baseline.
  */
-public class WClientIntegrityPanel extends WContainerWidget
+public class WClientIntegrityPanel extends WContainerWidget implements QuietRefresh
 {
+    /** its scans, baseline or changes moved on: status and changes read again, ticks and the selected change kept */
+    @Override
+    public void changed(com.delcyon.capo.server.RepositoryChanges.Changes changes)
+    {
+        if (clientID != null && changes.touchesClient(clientID))
+        {
+            refreshStatus();
+            loadChanges();
+        }
+    }
+
     /** the most changes listed */
     private static final int MAXIMUM_ROWS = 500;
 

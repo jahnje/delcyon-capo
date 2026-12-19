@@ -28,8 +28,22 @@ import eu.webtoolkit.jwt.WText;
  * release each tag gets, and see every client - its tags, pin, the release it should run (and why), the one it runs
  * and its last update.
  */
-public class WReleasesPanel extends WContainerWidget
+public class WReleasesPanel extends WContainerWidget implements QuietRefresh
 {
+    /** the default or a tag's release has been chosen and not saved: reading again leaves the choice */
+    private boolean choosingDefault;
+    private boolean choosingTagRelease;
+
+    /** releases, assignments, or a client's update record changed: read again, leaving choices not saved yet */
+    @Override
+    public void changed(com.delcyon.capo.server.RepositoryChanges.Changes changes)
+    {
+        if (changes.touches("/releases", "/clients"))
+        {
+            load();
+        }
+    }
+
     private static final String NONE = "(none)";
 
     private final WText message = new WText();
@@ -69,6 +83,8 @@ public class WReleasesPanel extends WContainerWidget
         publishBar.addWidget(publishButton);
         addWidget(publishBar);
 
+        defaultRelease.changed().addListener(this, () -> choosingDefault = true);
+        newTagRelease.changed().addListener(this, () -> choosingTagRelease = true);
         addWidget(heading("Which release clients run"));
         WContainerWidget defaultBar = new WContainerWidget();
         defaultBar.addWidget(new WText("Default release (clients with no pin and no tag release): "));
@@ -142,8 +158,8 @@ public class WReleasesPanel extends WContainerWidget
                 publishName.setText(CapoApplication.getApplication().getVersion());
             }
 
-            fill(defaultRelease, releases, releaseService.getDefaultRelease());
-            fill(newTagRelease, releases, null);
+            fill(defaultRelease, releases, choosingDefault ? defaultRelease.getCurrentText().toString() : releaseService.getDefaultRelease());
+            fill(newTagRelease, releases, choosingTagRelease ? newTagRelease.getCurrentText().toString() : null);
             tagsTable.clear();
             header(tagsTable, "Tag", "Release", "");
             row = 1;
@@ -337,6 +353,8 @@ public class WReleasesPanel extends WContainerWidget
             String defaultName = defaultRelease.getCurrentText().toString();
             releaseService().setAssignments(NONE.equals(defaultName) ? "" : defaultName, tagReleases);
             message.setText("Saved. Clients pick it up at their next check-in.");
+            choosingDefault = false;
+            choosingTagRelease = false;
             newTag.setText("");
         }
         catch (Exception exception)

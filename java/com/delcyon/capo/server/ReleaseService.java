@@ -542,9 +542,22 @@ public class ReleaseService implements RepositoryDocuments
 
     // ===================================== update results =====================================
 
-    /** what happened the last time a client checked its release */
+    /** when each client last checked its release, when that's all that's new (the record isn't written again for it) */
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> lastChecked = new java.util.concurrent.ConcurrentHashMap<String, Long>();
+
+    /**
+     * what happened the last time a client checked its release - written when it's different from the last record, so
+     * every check-in isn't a change to the repository (and to every page showing it); the time is kept either way
+     */
     public void recordUpdate(String clientID, String running, String capoVersion, Resolution resolution, String result) throws Exception
     {
+        lastChecked.put(clientID, System.currentTimeMillis());
+        Element last = getLastUpdate(clientID);
+        if (last != null && last.getAttribute("running").equals(running == null ? "" : running) && last.getAttribute("capoVersion").equals(capoVersion == null ? "" : capoVersion)
+                && last.getAttribute("target").equals(resolution.release == null ? "" : resolution.release) && last.getAttribute("reason").equals(resolution.reason) && last.getAttribute("result").equals(result))
+        {
+            return;
+        }
         Document document = CapoApplication.getDocumentBuilder().newDocument();
         Element update = document.createElement("update");
         update.setAttribute("time", System.currentTimeMillis() + "");
@@ -561,7 +574,17 @@ public class ReleaseService implements RepositoryDocuments
     public Element getLastUpdate(String clientID) throws Exception
     {
         Document document = readDocument(clientNode(clientID) + "/" + CLIENT_UPDATE);
-        return document == null ? null : document.getDocumentElement();
+        if (document == null)
+        {
+            return null;
+        }
+        //checked since it was written, with the same result: then's the time
+        Long checked = lastChecked.get(clientID);
+        if (checked != null && checked > Long.parseLong("0" + document.getDocumentElement().getAttribute("time")))
+        {
+            document.getDocumentElement().setAttribute("time", checked + "");
+        }
+        return document.getDocumentElement();
     }
 
     /**

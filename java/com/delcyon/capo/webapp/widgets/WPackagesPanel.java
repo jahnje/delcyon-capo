@@ -30,8 +30,34 @@ import eu.webtoolkit.jwt.WText;
  * A client's installed packages: read them now, look through them, and compare them with another client's (only here,
  * only there, a different version), checking the ones to act on.
  */
-public class WPackagesPanel extends WContainerWidget
+public class WPackagesPanel extends WContainerWidget implements QuietRefresh
 {
+    /**
+     * Its package list was read again (by a change finishing, another page, the group pages): the newest list shown,
+     * what's ticked, searched and compared kept. Not while something's running here - that shows its own result.
+     */
+    @Override
+    public void changed(com.delcyon.capo.server.RepositoryChanges.Changes changes)
+    {
+        if (clientID == null || busy.isBusy() || changes.touches("/clients/" + clientID + "/" + com.delcyon.capo.resources.PackageService.PACKAGES) == false)
+        {
+            return;
+        }
+        try
+        {
+            PackageList newest = service().latest(clientID);
+            if (newest != null && (packages == null || newest.id.equals(packages.id) == false))
+            {
+                packages = newest;
+                showPackages();
+            }
+        }
+        catch (Exception exception)
+        {
+            //what's showing stays
+        }
+    }
+
     private static final int MAXIMUM_ROWS = 3000;
 
     private String clientID;
