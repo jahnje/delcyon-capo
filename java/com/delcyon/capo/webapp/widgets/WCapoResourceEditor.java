@@ -107,6 +107,12 @@ public class WCapoResourceEditor extends WTabWidget
     private final WComparePanel comparePanel = new WComparePanel();
     private final WPackagesPanel packagesPanel = new WPackagesPanel();
     private final WConfigurationPanel configurationPanel = new WConfigurationPanel();
+    /** a client named on a page opened in the tree (its node selected) */
+    public void setOpenClient(java.util.function.Consumer<String> openClient)
+    {
+        statusPanel.setOpenClient(openClient);
+    }
+
     /** how clients are doing: every client's (the root, clients, by-tag), a tag's, or one client's */
     private final WStatusPanel statusPanel = new WStatusPanel();
     /** the nodes that show every client's status */

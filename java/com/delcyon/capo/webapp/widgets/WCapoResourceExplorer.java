@@ -99,11 +99,54 @@ public class WCapoResourceExplorer extends WCompositeWidget implements QuietRefr
         if (capoResourceEditor == null)
         {
             capoResourceEditor = new WCapoResourceEditor();
+            capoResourceEditor.setOpenClient(this::openClient);
         
         }
         return capoResourceEditor;
     }
     
+    /**
+     * selects a client's node in the tree (clients opened up to show it), as clicking it would: its pages open. Leaves
+     * the tree as it is if the client isn't in it.
+     */
+    public void openClient(String clientID)
+    {
+        eu.webtoolkit.jwt.WAbstractItemModel model = getCapoResourceTreeView().getModel();
+        WModelIndex clients = childAt(model, null, "/clients");
+        if (clients != null)
+        {
+            getCapoResourceTreeView().expand(clients);
+        }
+        WModelIndex client = childAt(model, clients, "/clients/" + clientID);
+        if (client == null)
+        {
+            return;
+        }
+        //the client alone: picking it beside what was selected would show them as a group
+        getCapoResourceTreeView().clearSelection();
+        getCapoResourceTreeView().select(client);
+        getCapoResourceTreeView().scrollTo(client);
+        selectedItemChanged();
+    }
+
+    /** the child of parent (null: the top) whose repository path is this one, or null */
+    private WModelIndex childAt(eu.webtoolkit.jwt.WAbstractItemModel model, WModelIndex parent, String path)
+    {
+        for (int row = 0; row < model.getRowCount(parent); row++)
+        {
+            WModelIndex index = model.getIndex(row, 0, parent);
+            if (index != null && index.getInternalPointer() instanceof ResourceDescriptor)
+            {
+                String childPath = ((ResourceDescriptor) index.getInternalPointer()).getResourceURI().getPath().replaceAll("/+", "/").replaceAll("(.)/$", "$1");
+                if (childPath.equals(path))
+                {
+                    return index;
+                }
+            }
+        }
+        return null;
+    }
+
     /**
      * Set the kind of resource that we're dealing with, this is mostly used to figure out what kind od scheme to use when making paths.
      * The default is JcrResourceType 

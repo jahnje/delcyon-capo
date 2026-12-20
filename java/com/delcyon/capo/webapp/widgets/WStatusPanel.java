@@ -76,6 +76,14 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
         return server().getClientStatusService();
     }
 
+    /** opens a client (its node in the tree), when its name's clicked; null leaves names as text */
+    private java.util.function.Consumer<String> openClient;
+
+    public void setOpenClient(java.util.function.Consumer<String> openClient)
+    {
+        this.openClient = openClient;
+    }
+
     /** every client */
     public void showAll()
     {
@@ -199,6 +207,13 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
         {
             WText name = new WText(summary.hostname.isEmpty() || summary.hostname.equals(summary.clientID) ? summary.clientID : summary.clientID + " \u2014 " + summary.hostname, TextFormat.Plain);
             name.setToolTip(summary.describe());
+            if (openClient != null && summaries.size() > 1)
+            {
+                name.setAttributeValue("style", "color: #337ab7; cursor: pointer; text-decoration: underline;");
+                name.setToolTip("Open " + summary.clientID + "\n" + summary.describe());
+                String clientID = summary.clientID;
+                name.clicked().addListener(this, () -> openClient.accept(clientID));
+            }
             table.getElementAt(row, 0).addWidget(name);
             table.getElementAt(row, 1).addWidget(html(summary.standingBy ? dot(GOOD) + " connected" : dot("#c2c2c2") + " <span style='color: " + MUTED + ";'>not connected</span>"));
             table.getElementAt(row, 2).addWidget(html(summary.updates < 0
