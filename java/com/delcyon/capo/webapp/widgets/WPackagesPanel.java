@@ -351,11 +351,38 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
                 packages = service().latest(clientID);
             }
             showPackages();
+            showRunningJob();
         }
         catch (Exception exception)
         {
             fail("Couldn't load the packages", exception);
         }
+    }
+
+    /**
+     * a change running on this client that this page didn't start - picked up after the server restarted, or started
+     * from a group page or by someone else: its plan and its progress, followed here (and its questions put here, if
+     * nobody else is answering them)
+     */
+    private void showRunningJob()
+    {
+        PackageService.PackageJob job = service().getJob(clientID);
+        //one picked up after a restart is shown when it's done as well: nobody was watching it finish
+        if (job == null || (job.running == false && job.resumed == false) || job.plan == plan)
+        {
+            return;
+        }
+        plan = job.plan;
+        if (job.questions == null)
+        {
+            job.questions = questions;
+        }
+        showPlan((job.resumed ? "Picked up after the server restarted: " : "Running now: ") + (job.preview ? "a preview" : "a package change") + " on " + clientID + (job.running ? "" : " (finished)"));
+        if (planButtons != null)
+        {
+            planButtons.setHidden(true);
+        }
+        jobTimer.start();
     }
 
     private void readNow()

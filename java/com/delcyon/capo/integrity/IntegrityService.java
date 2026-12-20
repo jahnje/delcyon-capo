@@ -202,6 +202,7 @@ public class IntegrityService implements RepositoryDocuments
     /** starts the daily scans of tracked clients */
     public void start()
     {
+        schedule.execute(this::resumeInterrupted);
         schedule.scheduleWithFixedDelay(this::scanDueClients, 2, SCHEDULE_CHECK_MINUTES, TimeUnit.MINUTES);
     }
 
@@ -308,10 +309,77 @@ public class IntegrityService implements RepositoryDocuments
         String scanID = new SimpleDateFormat("yyyyMMdd-HHmmss").format(new Date());
         Progress started = new Progress(scanID);
         progress.put(clientID, started);
-        scans.submit(() -> runScan(clientID, started, newBaseline));
+        recordInflight(clientID, scanID, newBaseline);
+        scans.submit(() -> runScan(clientID, started, newBaseline, false));
     }
 
-    private void runScan(String clientID, Progress progress, boolean newBaseline)
+    /** a scan the server's following, kept until it's done: so a restart can pick it up */
+    public static final String INFLIGHT = "inflight.xml";
+    /** the server's stopping: a scan that stops with it stays recorded (not failed), for the next start to pick up */
+    private volatile boolean stopping;
+
+    /** the server's stopping (called first thing as it shuts down) */
+    public void stopping()
+    {
+        stopping = true;
+    }
+
+    /** how long a scan picked up after a restart waits for its client to connect again */
+    private static final long RECONNECT_TIMEOUT = 10 * 60 * 1000L;
+
+    private void recordInflight(String clientID, String scanID, boolean newBaseline)
+    {
+        try
+        {
+            Document document = CapoApplication.getDocumentBuilder().newDocument();
+            Element scan = document.createElement("scan");
+            document.appendChild(scan);
+            scan.setAttribute("id", scanID);
+            scan.setAttribute("newBaseline", newBaseline + "");
+            scan.setAttribute("started", System.currentTimeMillis() + "");
+            synchronized (repositoryLock)
+            {
+                writeDocument(clientURI(clientID) + "/" + INFLIGHT, document);
+            }
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.WARNING, "Couldn't record " + clientID + "'s scan; a restart won't pick it up", exception);
+        }
+    }
+
+    /**
+     * Picks up the scans that were running when the server stopped. The client carries on with a scan by itself, and
+     * keeps one that's done until the server has it - so it's followed again by its id: waited for, fetched and
+     * compared. One the client no longer has (it restarted too) is started again.
+     */
+    private void resumeInterrupted()
+    {
+        try
+        {
+            for (String clientID : childNames(CLIENTS))
+            {
+                Document inflight = readDocument(clientURI(clientID) + "/" + INFLIGHT);
+                if (inflight == null)
+                {
+                    continue;
+                }
+                String scanID = inflight.getDocumentElement().getAttribute("id");
+                boolean newBaseline = "true".equals(inflight.getDocumentElement().getAttribute("newBaseline"));
+                Progress resumed = new Progress(scanID);
+                resumed.message = "picked up after the server restarted";
+                progress.put(clientID, resumed);
+                CapoApplication.logger.log(Level.INFO, "Picking up integrity scan " + scanID + " of " + clientID + " the server was following when it stopped");
+                scans.submit(() -> runScan(clientID, resumed, newBaseline, true));
+            }
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.WARNING, "Couldn't pick up the scans running when the server stopped", exception);
+        }
+    }
+
+    private void runScan(String clientID, Progress progress, boolean newBaseline, boolean resuming)
     {
         try
         {
@@ -320,8 +388,23 @@ public class IntegrityService implements RepositoryDocuments
             Element policyElement = policy.toElement(document, false);
             String lastEntries = getTracking(clientID).getAttribute("lastEntries");
             progress.expectedEntries = lastEntries.isEmpty() ? 0 : Long.parseLong(lastEntries);
-            progress.stage = "asking the client to start";
-            Element answer = onDemandService.ask(clientID, session -> session.scan(progress.scanID, "start", policyElement, 0, 0), ASK_TIMEOUT);
+            Element answer = null;
+            if (resuming)
+            {
+                //the client carries on without the server: where's it got to?
+                progress.stage = "picking it up after the server restarted";
+                answer = onDemandService.ask(clientID, session -> session.scan(progress.scanID, "status", null, 0, 0), RECONNECT_TIMEOUT);
+                if ("running".equals(answer.getAttribute("status")) == false && "done".equals(answer.getAttribute("status")) == false)
+                {
+                    CapoApplication.logger.log(Level.INFO, clientID + " no longer has scan " + progress.scanID + " (" + answer.getAttribute("status") + "); starting it again");
+                    answer = null;
+                }
+            }
+            if (answer == null)
+            {
+                progress.stage = "asking the client to start";
+                answer = onDemandService.ask(clientID, session -> session.scan(progress.scanID, "start", policyElement, 0, 0), ASK_TIMEOUT);
+            }
             check(answer);
 
             //wait for it
@@ -429,6 +512,11 @@ public class IntegrityService implements RepositoryDocuments
         }
         catch (Exception exception)
         {
+            if (stopping)
+            {
+                CapoApplication.logger.log(Level.INFO, "Integrity scan " + progress.scanID + " of " + clientID + " stopped with the server; it's picked up when it starts");
+                return;
+            }
             progress.failed = true;
             progress.stage = "failed";
             progress.message = exception.getMessage() == null ? exception.toString() : exception.getMessage();
@@ -449,6 +537,20 @@ public class IntegrityService implements RepositoryDocuments
         {
             progress.finished = System.currentTimeMillis();
             progress.running = false;
+            try
+            {
+                if (stopping == false)
+                {
+                    synchronized (repositoryLock)
+                    {
+                        delete(clientURI(clientID) + "/" + INFLIGHT);
+                    }
+                }
+            }
+            catch (Exception exception)
+            {
+                CapoApplication.logger.log(Level.WARNING, "Couldn't clear " + clientID + "'s scan record", exception);
+            }
         }
     }
 

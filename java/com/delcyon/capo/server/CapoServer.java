@@ -399,6 +399,7 @@ public class CapoServer extends CapoApplication
 		    configurationService.ensureConfigurationNode();
 		    integrityService.start();
 		    clientStatusService.start(repositoryChanges);
+		    packageService.resumeInterrupted();
 		}
 		//change over to using the repo by default once were up and running
 		//getDataManager().setDefaultResourceTypeScheme("repo");
@@ -490,6 +491,9 @@ public class CapoServer extends CapoApplication
 		long maxWaitTime = 30000;
 		long totalWaitTime = 0;
 		logger.log(Level.INFO, "Shuting Down Server");
+		//what's running on clients stays recorded, for the next start to pick up
+		packageService.stopping();
+		integrityService.stopping();
 		
 		capoJettyServer.shutdown();
 		while(getApplicationState().ordinal() < ApplicationState.READY.ordinal())

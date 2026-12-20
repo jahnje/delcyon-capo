@@ -11,7 +11,9 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
+import org.w3c.dom.Document;
 import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
 
 import com.delcyon.capo.CapoApplication;
 import com.delcyon.capo.server.OnDemandService;
@@ -621,7 +623,9 @@ public class PackageService implements RepositoryDocuments
     {
         public final PackagePlan plan;
         public final boolean preview;
-        public final long started = System.currentTimeMillis();
+        public final long started;
+        /** picked up after the server restarted while the client was running it */
+        public final boolean resumed;
         public volatile boolean running = true;
         public volatile boolean failed;
         /** a real change the package manager finished: there's nothing left to apply */
@@ -636,10 +640,18 @@ public class PackageService implements RepositoryDocuments
         /** the question last put to questions, so it isn't asked twice */
         private volatile String askedID;
 
-        PackageJob(PackagePlan plan, boolean preview)
+        PackageJob(PackagePlan plan, boolean preview, long started, boolean resumed)
         {
             this.plan = plan;
             this.preview = preview;
+            this.started = started;
+            this.resumed = resumed;
+        }
+
+        /** the id the client runs it under */
+        String id()
+        {
+            return new java.text.SimpleDateFormat("yyyyMMdd-HHmmss").format(new java.util.Date(started)) + (preview ? "-preview" : "-change");
         }
     }
 
@@ -665,89 +677,200 @@ public class PackageService implements RepositoryDocuments
         {
             throw new IllegalArgumentException("There's nothing to change");
         }
-        PackageJob job = new PackageJob(plan, preview);
+        PackageJob job = new PackageJob(plan, preview, System.currentTimeMillis(), false);
         jobs.put(plan.target, job);
-        runner.submit(() -> {
+        recordInflight(job);
+        runner.submit(() -> follow(job));
+        return job;
+    }
+
+    /** the server's stopping: what's running stays recorded, for the next start to pick up */
+    private volatile boolean stopping;
+
+    /** the server's stopping (called first thing as it shuts down) */
+    public void stopping()
+    {
+        stopping = true;
+    }
+
+    /** how long a change picked up after a restart waits for its client to connect again */
+    private static final long RECONNECT_TIMEOUT = 10 * 60 * 1000L;
+    public static final String INFLIGHT = "inflight.xml";
+
+    /**
+     * Picks up the package changes clients were running when the server stopped: the client carries on with a change
+     * by itself, so following it again (by its id) gets its output and its end - and reads its package list after.
+     */
+    public void resumeInterrupted()
+    {
+        try
+        {
+            for (String clientID : childNames("repo:/clients"))
+            {
+                if (clientID.startsWith("by-") || clientID.matches("[A-Za-z0-9._-]+") == false)
+                {
+                    continue;
+                }
+                Document inflight = readDocument(clientURI(clientID) + "/" + INFLIGHT);
+                if (inflight == null)
+                {
+                    continue;
+                }
+                Element root = inflight.getDocumentElement();
+                PackagePlan plan = new PackagePlan(root.getAttribute("source"), clientID);
+                for (Map.Entry<String, List<String>> kind : Map.of("install", plan.install, "upgrade", plan.upgrade, "downgrade", plan.downgrade, "remove", plan.remove).entrySet())
+                {
+                    NodeList names = root.getElementsByTagName(kind.getKey());
+                    for (int index = 0; index < names.getLength(); index++)
+                    {
+                        kind.getValue().add(names.item(index).getTextContent());
+                    }
+                }
+                PackageJob job = new PackageJob(plan, "true".equals(root.getAttribute("preview")), Long.parseLong(root.getAttribute("started")), true);
+                jobs.put(clientID, job);
+                CapoApplication.logger.log(java.util.logging.Level.INFO, "Picking up the package " + (job.preview ? "preview" : "change") + " " + job.id() + " on " + clientID + " the server was following when it stopped");
+                runner.submit(() -> follow(job));
+            }
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(java.util.logging.Level.WARNING, "Couldn't pick up the package changes running when the server stopped", exception);
+        }
+    }
+
+    /** what's running on a client, kept until it's done: so a restart can pick it up */
+    private void recordInflight(PackageJob job)
+    {
+        try
+        {
+            Document document = CapoApplication.getDocumentBuilder().newDocument();
+            Element root = document.createElement("packageChange");
+            document.appendChild(root);
+            root.setAttribute("id", job.id());
+            root.setAttribute("started", job.started + "");
+            root.setAttribute("preview", job.preview + "");
+            root.setAttribute("source", job.plan.source);
+            for (Map.Entry<String, List<String>> kind : job.plan.changes().entrySet())
+            {
+                for (String name : kind.getValue())
+                {
+                    Element element = document.createElement(kind.getKey());
+                    element.setTextContent(name);
+                    root.appendChild(element);
+                }
+            }
+            writeDocument(clientURI(job.plan.target) + "/" + INFLIGHT, document);
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(java.util.logging.Level.WARNING, "Couldn't record the package change on " + job.plan.target + "; a restart won't pick it up", exception);
+        }
+    }
+
+    /** follows a change on its client to its end (starting it there first, unless it's being picked up) */
+    private void follow(PackageJob job)
+    {
+        PackagePlan plan = job.plan;
+        boolean preview = job.preview;
+        try
+        {
+            //the client runs it in the background; asking how it's going keeps its connection free for everything else
+            String id = job.id();
+            if (job.resumed == false)
+            {
+                onDemandService.ask(plan.target, session -> session.packages("change", id, preview, plan.changes()), TIMEOUT);
+            }
+            Element answer;
+            boolean first = true;
+            while (true)
+            {
+                Thread.sleep(3000);
+                //picked up after a restart: its client may take a while to connect again
+                answer = onDemandService.ask(plan.target, session -> session.packageStatus(id), first && job.resumed ? RECONNECT_TIMEOUT : TIMEOUT);
+                first = false;
+                job.output = new String(Base64.getDecoder().decode(answer.getElementsByTagName("content").item(0).getTextContent().trim()), StandardCharsets.UTF_8);
+                if ("unknown".equals(answer.getAttribute("status")))
+                {
+                    throw new IllegalStateException(plan.target + " isn't running this change any more (it restarted?) - read its list to see where it got to");
+                }
+                if ("done".equals(answer.getAttribute("status")))
+                {
+                    break;
+                }
+                //its package manager is asking something: put to whoever's following the job, and answered
+                String questionID = answer.getAttribute("questionId");
+                Questions questions = job.questions;
+                if (questionID.isEmpty() == false && questionID.equals(job.askedID) == false && questions != null)
+                {
+                    job.askedID = questionID;
+                    String reply = questions.ask(plan.target, answer.getAttribute("question"), answer.getAttribute("questionDetail"));
+                    CapoApplication.logger.log(java.util.logging.Level.INFO, plan.target + "'s package manager asked '" + answer.getAttribute("question") + "' during a change; answered '" + reply + "'");
+                    onDemandService.ask(plan.target, session -> session.packageAnswer(questionID, reply), TIMEOUT);
+                }
+                if (System.currentTimeMillis() - job.started > CHANGE_TIMEOUT)
+                {
+                    throw new IllegalStateException("still running on " + plan.target + " after " + CHANGE_TIMEOUT / 60000 + " minutes; stopped waiting for it");
+                }
+            }
+            boolean worked = "0".equals(answer.getAttribute("exit"));
+            job.failed = worked == false && preview == false;
+            job.changed = worked && preview == false;
+            if (preview)
+            {
+                job.summary = "Preview from " + answer.getAttribute("manager") + " on " + plan.target + " - nothing was changed";
+                return;
+            }
+            StringBuilder summary = new StringBuilder(worked ? "Done on " + plan.target : "It stopped with an error on " + plan.target + " (exit " + answer.getAttribute("exit") + ")");
+            //the change is done whatever happens next: reading the list again is apart from it
             try
             {
-                //the client runs it in the background; asking how it's going keeps its connection free for everything else
-                String id = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss").format(new java.util.Date(job.started)) + (preview ? "-preview" : "-change");
-                onDemandService.ask(plan.target, session -> session.packages("change", id, preview, plan.changes()), TIMEOUT);
-                Element answer;
-                while (true)
-                {
-                    Thread.sleep(3000);
-                    answer = onDemandService.ask(plan.target, session -> session.packageStatus(id), TIMEOUT);
-                    job.output = new String(Base64.getDecoder().decode(answer.getElementsByTagName("content").item(0).getTextContent().trim()), StandardCharsets.UTF_8);
-                    if ("unknown".equals(answer.getAttribute("status")))
-                    {
-                        throw new IllegalStateException(plan.target + " isn't running this change any more (it restarted?) - read its list to see where it got to");
-                    }
-                    if ("done".equals(answer.getAttribute("status")))
-                    {
-                        break;
-                    }
-                    //its package manager is asking something: put to whoever's following the job, and answered
-                    String questionID = answer.getAttribute("questionId");
-                    Questions questions = job.questions;
-                    if (questionID.isEmpty() == false && questionID.equals(job.askedID) == false && questions != null)
-                    {
-                        job.askedID = questionID;
-                        String reply = questions.ask(plan.target, answer.getAttribute("question"), answer.getAttribute("questionDetail"));
-                        CapoApplication.logger.log(java.util.logging.Level.INFO, plan.target + "'s package manager asked '" + answer.getAttribute("question") + "' during a change; answered '" + reply + "'");
-                        onDemandService.ask(plan.target, session -> session.packageAnswer(questionID, reply), TIMEOUT);
-                    }
-                    if (System.currentTimeMillis() - job.started > CHANGE_TIMEOUT)
-                    {
-                        throw new IllegalStateException("still running on " + plan.target + " after " + CHANGE_TIMEOUT / 60000 + " minutes; stopped waiting for it");
-                    }
-                }
-                boolean worked = "0".equals(answer.getAttribute("exit"));
-                job.failed = worked == false && preview == false;
-                job.changed = worked && preview == false;
-                if (preview)
-                {
-                    job.summary = "Preview from " + answer.getAttribute("manager") + " on " + plan.target + " - nothing was changed";
-                    return;
-                }
-                StringBuilder summary = new StringBuilder(worked ? "Done on " + plan.target : "It stopped with an error on " + plan.target + " (exit " + answer.getAttribute("exit") + ")");
-                //the change is done whatever happens next: reading the list again is apart from it
-                try
-                {
-                    refresh(plan.target);
-                    summary.append("; its package list was read again");
-                }
-                catch (Exception exception)
-                {
-                    summary.append(", but its package list couldn't be read again: ").append(exception.getMessage());
-                }
-                if ("true".equals(answer.getAttribute("javaReplaced")))
-                {
-                    //it updated the Java capo's client runs on: restart it onto the new one
-                    try
-                    {
-                        onDemandService.restart(plan.target, TIMEOUT);
-                        summary.append(". Java was updated, so capo's client there was restarted onto it - it checks in again in a moment");
-                    }
-                    catch (Exception exception)
-                    {
-                        summary.append(". Java was updated, but capo's client there couldn't be restarted onto it (").append(exception.getMessage()).append(") - reboot it");
-                    }
-                }
-                job.summary = summary.toString();
+                refresh(plan.target);
+                summary.append("; its package list was read again");
             }
             catch (Exception exception)
             {
-                job.failed = true;
-                job.summary = "Couldn't: " + exception.getMessage();
-                CapoApplication.logger.log(java.util.logging.Level.WARNING, "Package change on " + plan.target + " failed", exception);
+                summary.append(", but its package list couldn't be read again: ").append(exception.getMessage());
             }
-            finally
+            if ("true".equals(answer.getAttribute("javaReplaced")))
             {
-                job.running = false;
+                //it updated the Java capo's client runs on: restart it onto the new one
+                try
+                {
+                    onDemandService.restart(plan.target, TIMEOUT);
+                    summary.append(". Java was updated, so capo's client there was restarted onto it - it checks in again in a moment");
+                }
+                catch (Exception exception)
+                {
+                    summary.append(". Java was updated, but capo's client there couldn't be restarted onto it (").append(exception.getMessage()).append(") - reboot it");
+                }
             }
-        });
-        return job;
+            job.summary = summary.toString();
+        }
+        catch (Exception exception)
+        {
+            job.failed = true;
+            job.summary = "Couldn't: " + exception.getMessage();
+            CapoApplication.logger.log(java.util.logging.Level.WARNING, "Package change on " + plan.target + " failed", exception);
+        }
+        finally
+        {
+            if (job.resumed)
+            {
+                job.summary = "Picked up after the server restarted - " + job.summary;
+            }
+            job.running = false;
+            try
+            {
+                if (stopping == false)
+                {
+                    delete(clientURI(plan.target) + "/" + INFLIGHT);
+                }
+            }
+            catch (Exception exception)
+            {
+                CapoApplication.logger.log(java.util.logging.Level.WARNING, "Couldn't clear " + plan.target + "'s package change record", exception);
+            }
+        }
     }
 
     /** the package change running on a client, or its last one; null if none since the server started */
