@@ -1272,6 +1272,30 @@ public class IntegrityService implements RepositoryDocuments
         }
         int fromPackages = 0;
         int matching = 0;
+        //changes recorded before they kept how the file is now: the last scan has it
+        ScanArchive lastScan = null;
+        for (Element change : byPath.values().stream().flatMap(List::stream).toList())
+        {
+            if (change.hasAttribute("now.mode") == false && "removed".equals(change.getAttribute("kind")) == false && owners.containsKey(change.getAttribute("path")))
+            {
+                try
+                {
+                    lastScan = lastScan != null ? lastScan : getArchive(clientID, false);
+                }
+                catch (Exception none)
+                {
+                    break;
+                }
+                ScanEntry now = lastScan.entries.get(change.getAttribute("path"));
+                if (now != null)
+                {
+                    change.setAttribute("now.sha256", now.sha256);
+                    change.setAttribute("now.mode", now.mode);
+                    change.setAttribute("now.owner", now.owner);
+                    change.setAttribute("now.group", now.group);
+                }
+            }
+        }
         for (Map.Entry<String, List<Element>> entry : byPath.entrySet())
         {
             List<String[]> lines = owners.get(entry.getKey());
