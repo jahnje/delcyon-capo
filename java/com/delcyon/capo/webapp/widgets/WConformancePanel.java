@@ -340,12 +340,91 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
                 for (CheckResult one : test.checks)
                 {
                     testTable.getElementAt(row, 0).addWidget(html(""));
-                    testTable.getElementAt(row, 1).addWidget(html("<span style='padding-left: 1.5em;'>" + mark(one.result) + " <span style='color: " + MUTED + ";'>" + escape(one.what) + "</span></span>"));
-                    testTable.getElementAt(row, 3).addWidget(html("<span style='color: " + MUTED + ";'>" + escape(one.observed) + "</span>" + (one.result.equals("pass") || one.message.isEmpty() ? "" : " <span style='color: " + (one.result.equals("fail") ? FAIL : WARN) + ";'>- " + escape(one.message) + "</span>")));
+                    testTable.getElementAt(row, 1).addWidget(html("<div style='padding-left: 1.5em;'>" + mark(one.result) + " " + checkWhat(one) + "</div>"));
+                    testTable.getElementAt(row, 3).addWidget(html(seen(one)));
                     row++;
                 }
             }
         }
+    }
+
+    private static final String CODE = "font-family: monospace; font-size: 12px;";
+
+    /** a check: its kind as a label, what it looks at as code, and each thing it expects as a chip */
+    private String checkWhat(CheckResult check)
+    {
+        if (check.target.isEmpty() && check.conditions.isEmpty())
+        {
+            //results from before the parts were kept
+            return "<span style='color: " + MUTED + ";'>" + escape(check.what) + "</span>";
+        }
+        StringBuilder html = new StringBuilder();
+        html.append("<span style='font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: ").append(MUTED).append("; border: 1px solid #ccd; border-radius: 3px; padding: 0 4px; margin-right: 6px;'>").append(escape(check.kind)).append("</span>");
+        if (check.target.isEmpty() == false)
+        {
+            html.append("<span style='").append(CODE).append(" font-weight: 600; color: ").append(INK).append(";'>").append(escape(check.target)).append("</span>");
+        }
+        for (String condition : check.conditions)
+        {
+            int equals = condition.indexOf('=');
+            String name = equals < 0 ? "" : condition.substring(0, equals);
+            String value = equals < 0 ? condition : condition.substring(equals + 1);
+            html.append(" <span style='display: inline-block; background: #eef1f5; border-radius: 10px; padding: 0 8px; margin: 1px 0 1px 4px; white-space: nowrap;'>");
+            if (name.isEmpty() == false)
+            {
+                html.append("<span style='font-size: 11px; color: ").append(MUTED).append(";'>").append(escape(name)).append(" </span>");
+            }
+            html.append("<span style='").append(CODE).append("'>").append(escape(value)).append("</span></span>");
+        }
+        return html.toString();
+    }
+
+    /** an owner, group and mode the client put first: file root:root 0644 */
+    private static final java.util.regex.Pattern FILE_META = java.util.regex.Pattern.compile("^(file|directory|symlink|other) (\\S+:\\S+) ([0-7]{3,4})$");
+    /** what the client quotes from the thing itself */
+    private static final java.util.regex.Pattern QUOTED = java.util.regex.Pattern.compile("^(it reads|it has|has): (.*)$", java.util.regex.Pattern.DOTALL);
+
+    /**
+     * What was seen, taken apart: a file's owner and mode as grey metadata, what was read from it in a code box,
+     * anything else as text - and, under them, why it failed.
+     */
+    private String seen(CheckResult check)
+    {
+        StringBuilder html = new StringBuilder();
+        String observed = check.observed;
+        //"it reads: 0 - no line matches ^1": the reason is shown below, on its own
+        if (check.message.isEmpty() == false && observed.endsWith(" - " + check.message))
+        {
+            observed = observed.substring(0, observed.length() - check.message.length() - 3);
+        }
+        for (String part : observed.split("; "))
+        {
+            if (part.isBlank())
+            {
+                continue;
+            }
+            java.util.regex.Matcher meta = FILE_META.matcher(part.trim());
+            java.util.regex.Matcher quoted = QUOTED.matcher(part.trim());
+            if (meta.matches())
+            {
+                html.append("<span style='font-size: 11px; color: ").append(MUTED).append("; margin-right: 8px; white-space: nowrap;' title='its type, owner:group and mode'>")
+                        .append(escape(meta.group(1) + " \u00b7 " + meta.group(2) + " \u00b7 " + meta.group(3))).append("</span>");
+            }
+            else if (quoted.matches())
+            {
+                html.append("<span style='font-size: 11px; color: ").append(MUTED).append(";'>").append(quoted.group(1).equals("it reads") ? "reads" : "has").append("</span> ");
+                html.append("<code style='").append(CODE).append(" background: #f4f5f7; border: 1px solid #e1e4e8; border-radius: 3px; padding: 0 5px; color: ").append(INK).append("; white-space: pre-wrap; word-break: break-all;'>").append(escape(quoted.group(2))).append("</code> ");
+            }
+            else
+            {
+                html.append("<span style='color: ").append(INK).append(";'>").append(escape(part.trim())).append("</span> ");
+            }
+        }
+        if (check.result.equals("pass") == false && check.message.isEmpty() == false)
+        {
+            html.append("<div style='color: ").append(check.result.equals("fail") ? FAIL : WARN).append("; margin-top: 2px;'>").append(check.result.equals("fail") ? "\u2717 " : "! ").append(escape(check.message)).append("</div>");
+        }
+        return html.toString();
     }
 
     /** how conformant it is: of each policy's tests, how many passed - and all of them together */

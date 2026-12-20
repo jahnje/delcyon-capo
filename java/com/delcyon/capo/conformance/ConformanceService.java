@@ -424,6 +424,10 @@ public class ConformanceService implements RepositoryDocuments
         public String kind = "";
         /** what it checks, in short: file /etc/x contains ... */
         public String what = "";
+        /** what it looks at: a path, a package's or service's name, a task (empty in results from before) */
+        public String target = "";
+        /** what it expects of it: name=value, each its own (contains=^1, enabled=true, record where @x) */
+        public List<String> conditions = new ArrayList<String>();
         public String result = "error";
         public String observed = "";
         public String message = "";
@@ -517,9 +521,11 @@ public class ConformanceService implements RepositoryDocuments
                     CheckResult checkResult = new CheckResult();
                     checkResult.kind = copy.getNodeName();
                     checkResult.what = describe(copy);
+                    describeParts(copy, checkResult);
                     for (Element rule : recordRules.getOrDefault(copy, List.of()))
                     {
                         checkResult.what += "; record" + (rule.getAttribute("where").isEmpty() ? "s" : " where " + rule.getAttribute("where")) + (rule.getAttribute("count").isEmpty() ? "" : ", count " + rule.getAttribute("count")) + (rule.getAttribute("expect").isEmpty() ? "" : ", expect " + rule.getAttribute("expect"));
+                        checkResult.conditions.add("records=" + (rule.getAttribute("where").isEmpty() ? "all" : "where " + rule.getAttribute("where")) + (rule.getAttribute("count").isEmpty() ? "" : ", count " + rule.getAttribute("count")) + (rule.getAttribute("expect").isEmpty() ? "" : ", expect " + rule.getAttribute("expect")));
                     }
                     testResult.checks.add(checkResult);
                     copy.setAttribute("ref", sent.size() + "");
@@ -706,6 +712,31 @@ public class ConformanceService implements RepositoryDocuments
     }
 
     /** a check in short: package postgresql18-server, vendor PostgreSQL... */
+    /** the check's target (path, name, exec, match) and its other attributes as name=value, kept apart */
+    private void describeParts(Element check, CheckResult result)
+    {
+        NamedNodeMap attributes = check.getAttributes();
+        List<String> targets = new ArrayList<String>();
+        for (int index = 0; index < attributes.getLength(); index++)
+        {
+            Node attribute = attributes.item(index);
+            String name = attribute.getNodeName();
+            if (List.of("ref", "problem", "records", "kind").contains(name))
+            {
+                continue;
+            }
+            if (List.of("path", "name", "exec", "match").contains(name))
+            {
+                targets.add(attribute.getNodeValue());
+            }
+            else
+            {
+                result.conditions.add(name + "=" + attribute.getNodeValue());
+            }
+        }
+        result.target = String.join(" ", targets);
+    }
+
     private String describe(Element check)
     {
         List<String> parts = new ArrayList<String>();
@@ -768,6 +799,13 @@ public class ConformanceService implements RepositoryDocuments
                     Element checkElement = document.createElement("check");
                     checkElement.setAttribute("kind", check.kind);
                     checkElement.setAttribute("what", check.what);
+                    checkElement.setAttribute("target", check.target);
+                    for (String condition : check.conditions)
+                    {
+                        Element conditionElement = document.createElement("condition");
+                        conditionElement.setTextContent(condition);
+                        checkElement.appendChild(conditionElement);
+                    }
                     checkElement.setAttribute("result", check.result);
                     checkElement.setAttribute("observed", check.observed);
                     checkElement.setAttribute("message", check.message);
@@ -815,6 +853,12 @@ public class ConformanceService implements RepositoryDocuments
                     CheckResult check = new CheckResult();
                     check.kind = checkElement.getAttribute("kind");
                     check.what = checkElement.getAttribute("what");
+                    check.target = checkElement.getAttribute("target");
+                    org.w3c.dom.NodeList conditionNodes = checkElement.getElementsByTagName("condition");
+                    for (int conditionIndex = 0; conditionIndex < conditionNodes.getLength(); conditionIndex++)
+                    {
+                        check.conditions.add(conditionNodes.item(conditionIndex).getTextContent());
+                    }
                     check.result = checkElement.getAttribute("result");
                     check.observed = checkElement.getAttribute("observed");
                     check.message = checkElement.getAttribute("message");
