@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Capo's documentation: the pages, in the order and tree of the original Capo site (Google Sites, "Capo -
+    Documentation"). Each page is <name>.md here, copied into the repository's documentation directory the first time
+    (and any page missing there), where it can be edited. The XML Element Reference's children are made from this
+    build's elements, with elements/<name>.md for each one's description.
+-->
+<documentation>
+    <page name="overview" title="Capo System Manager Overview"/>
+    <page name="status" title="Current Status / Todo List"/>
+    <page name="directory-layout" title="Directory Layout"/>
+    <page name="examples" title="Examples"/>
+    <page name="installation" title="Installation"/>
+    <page name="justification" title="Justification"/>
+    <page name="resource-types" title="ResourceType">
+        <page name="uri" title="URI"/>
+        <page name="resource-file" title="file:"/>
+        <page name="resource-repo" title="repo:"/>
+        <page name="resource-remote" title="remote:"/>
+        <page name="resource-others" title="clients:, http:, jdbc:, shell:, ref:, resource:"/>
+    </page>
+    <page name="familiar" title="Things you should be familiar with"/>
+    <page name="variables" title="Variable references"/>
+    <page name="elements" title="XML Element Reference" elements="true"/>
+    <page name="developer" title="Developer Documentation"/>
+</documentation>

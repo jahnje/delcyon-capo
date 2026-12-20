@@ -1,0 +1,1 @@
+Switches the client to a release the server has just sent into `releases/<version>/lib`, then restarts it. Every file is checked against the release's MD5s (`<file name="..." md5="..."/>` children) first; a missing or different file stops it, and the client keeps running what it has. Needs `selfUpdate` in the client's policy. Sent by [selfUpdate](element:selfUpdate).

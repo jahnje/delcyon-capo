@@ -258,6 +258,14 @@ public class CapoServer extends CapoApplication
 		return conformanceService;
 	}
 
+	/** Capo's documentation, kept in the repository */
+	private final com.delcyon.capo.documentation.DocumentationService documentationService = new com.delcyon.capo.documentation.DocumentationService();
+
+	public com.delcyon.capo.documentation.DocumentationService getDocumentationService()
+	{
+		return documentationService;
+	}
+
 	public ClientStatusService getClientStatusService()
 	{
 		return clientStatusService;
@@ -404,6 +412,7 @@ public class CapoServer extends CapoApplication
 		    integrityPolicyService.ensureIntegrityNode();
 		    configurationService.ensureConfigurationNode();
 		    conformanceService.ensureConformanceNode();
+		    documentationService.ensureDocumentationNode();
 		    integrityService.start();
 		    clientStatusService.start(repositoryChanges);
 		    packageService.resumeInterrupted();

@@ -1,0 +1,1 @@
+Parses a text resource into XML with a grammar: `src` is the text (from the resources directory by default), `grammar` the grammar file. The result is added under the element, as `name`. Use it for output that's easier to describe by a grammar than to pick apart with an XSL [transform](element:transform).

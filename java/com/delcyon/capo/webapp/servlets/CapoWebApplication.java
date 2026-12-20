@@ -132,6 +132,12 @@ public class CapoWebApplication extends WApplication {
 		return page;
 	}
 
+	/** Documentation > Manual: the original Capo site's pages, and the element reference */
+	private com.delcyon.capo.webapp.widgets.WDocumentation getDocumentation()
+	{
+		return new com.delcyon.capo.webapp.widgets.WDocumentation();
+	}
+
 	/** Documentation > Installing a client */
 	private com.delcyon.capo.webapp.widgets.WInstallDocumentation getInstallDocumentation()
 	{

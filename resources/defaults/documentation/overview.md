@@ -1,0 +1,53 @@
+# Capo System Manager Overview
+
+## What does Capo System Manager do?
+
+Capo System Manager provides reusable system, network, service and command line templates to assist system administrators in the set up, maintenance and documentation of their computer networks.
+
+## What is Capo System Manager?
+
+Capo is a Java and XML based, template driven, extensible, system configuration program. Its purpose is to configure any UNIX, Windows or Macintosh system based on a collection of system, network and service templates located on a central server. It consists of a Java based server component, and one Java based client component per controlled system. The Capo server uses an XML based language to issue commands and copy files to and from remotely controlled systems, as well as perform other tasks and gather remote information.
+
+## Why templates?
+
+Capo's use of templates allows for standardization of configurations across a large collection of systems. Capo is designed on the principle that most systems are configured in the same basic fashion and are then differentiated from each other to provide a set of specific services. So most systems can be viewed as adhering to a basic system template, with specific network and service templates layered on top of that. When there are just a few systems an administrator can keep track of most of the information needed to configure and maintain them, but as the number of services grows that gets harder, even with excellent documentation.
+
+## How does Capo make changes to my network easier?
+
+A change to a system, network, service or command line template on the server propagates to each client using that template. Clients check in with the server at the interval you choose.
+
+**Applying updates.** Maintaining secure systems often means the same patch on every server that needs it. With Capo the client checks in, finds what it needs, installs it and reports its success or failure. Today the Packages pages do this from the server: check each client's updates, apply them (all, or the ones ticked) to one client or a tag's, and reboot when a new kernel needs it.
+
+**Replacing systems.** As systems age, new ones replace them but need the same services installed and configured. Capo lets the new system use the templates the old one did - and compare the two, file by file and package by package, before the old one goes.
+
+**Different networks.** Template values (`@@NAME@@` in configuration files, `${name}` in scripts) let systems on different networks use the same system, network and service templates and still get their own network's settings.
+
+## How does Capo help with documentation of the network?
+
+As auditing and standardization grow, so do the number of systems and the difficulty of maintaining and documenting them. Capo's templates are centralized, self documenting descriptions of systems and services. Capo can run a command, parse its output, append it to an XML document and keep it centrally, so it is easy to document what was run, to what effect.
+
+The point of Capo is to **capture configuration states**: when something is fixed on a machine, the fix is kept as configuration so it can be reused, applied to the next machine, and checked for.
+
+## What Capo does now
+
+- **Status** - each client's updates waiting, changes since its integrity baseline, configuration files in place and policy tests passing, with its address, uptime, load, memory and disks.
+- **Integrity** - Tripwire/AIDE style baselines of a client's files under a policy; daily scans; changes approved (or not) by a person; a client compared with another.
+- **Configuration** - library files (with `@@NAME@@` values) pushed to every client, tags or one client, and checked for being in place.
+- **Packages** - installed packages read, compared between clients, updated, removed and made to match.
+- **Conformance** - a library of tests (files, packages, services, processes, commands' results) chosen into policies, XCCDF/OVAL style.
+- **Releases** - the client software itself published, pinned per client or tag, and updated on demand.
+
+## Is Capo extensible?
+
+Capo's extensibility exists on three levels. The simplest is a library of custom command line output parsers and templates using XSLT and regular expressions: almost any output or file can be parsed so automated decisions can be made, whether or not Capo knows it. Since Capo runs commands from the system shell, scripts already in use can be used and kept wherever the administrator chooses. Any of Capo's elements or content can be kept in separate files and included anywhere, so a system can be as modular as you like.
+
+The second is plugins. Custom Java control elements can add functionality on the server and the client. Capo exposes its storage, transport, data model, XML parsing and control APIs to every plugin.
+
+The third is that Capo is open source under the LGPL. A Java programmer has all of the source and can change it as they see fit. There is no vendor lock-in.
+
+## Other concepts and features
+
+- **Other data sources** - Capo can use any resource on a filesystem or the web, knowing which client is asking, to provide client specific configuration. For example, a VPN server with a key named for each client: one line finds and copies the right key to the client, one more restarts the VPN if needed.
+- **Data aggregation** - information from clients can make configuration files for other clients: DNS entries, routing tables and so on, built from what the other clients reported.
+- **Delegation** - Capo can be a client and a server at once, so one Capo server can manage another, spreading the load. This also gives redundancy and failover.
+- **Failover** - clients can have a list of servers and check in with the first available. They needn't hold the same information, so one can keep a client in a degraded state until its primary server is back.
