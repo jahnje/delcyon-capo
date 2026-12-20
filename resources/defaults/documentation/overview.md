@@ -34,7 +34,8 @@ The point of Capo is to **capture configuration states**: when something is fixe
 - **Integrity** - Tripwire/AIDE style baselines of a client's files under a policy; daily scans; changes approved (or not) by a person; a client compared with another.
 - **Configuration** - library files (with `@@NAME@@` values) pushed to every client, tags or one client, and checked for being in place.
 - **Packages** - installed packages read, compared between clients, updated, removed and made to match.
-- **Conformance** - a library of tests (files, packages, services, processes, commands' results) chosen into policies, XCCDF/OVAL style.
+- **Conformance** - a library of tests (files, packages, services, processes, tasks' results) chosen into policies, XCCDF/OVAL style.
+- **Tasks** - a library of named steps (restart a service, reload a database) run on a client from its page or on a schedule; the only way commands run on a client, allowed or denied by name in its policy.
 - **Releases** - the client software itself published, pinned per client or tag, and updated on demand.
 
 ## Is Capo extensible?

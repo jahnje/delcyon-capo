@@ -14,7 +14,8 @@ import org.w3c.dom.Document;
 
 /**
  * FB24955: a client's policy - the never-read list (globs, directories, symlinks followed), writes only where allowed,
- * and the switches, with anything left out of the file off except onDemand.
+ * the switches, with anything left out of the file off except onDemand, packages, reboot and tasks, and tasks allowed or
+ * denied by name.
  */
 public class ClientPolicyTest
 {
@@ -107,15 +108,66 @@ public class ClientPolicyTest
     }
 
     @Test
-    public void switchesDefaultOffExceptOnDemandPackagesAndReboot() throws Exception
+    public void switchesDefaultOffExceptOnDemandPackagesRebootAndTasks() throws Exception
     {
         ClientPolicy empty = policy("", "/opt/capo");
         for (ClientPolicy.Permission permission : ClientPolicy.Permission.values())
         {
-            Assert.assertEquals(permission.toString(), permission == ClientPolicy.Permission.onDemand || permission == ClientPolicy.Permission.packages || permission == ClientPolicy.Permission.reboot, empty.isAllowed(permission));
+            Assert.assertEquals(permission.toString(), permission == ClientPolicy.Permission.onDemand || permission == ClientPolicy.Permission.packages || permission == ClientPolicy.Permission.reboot || permission == ClientPolicy.Permission.tasks, empty.isAllowed(permission));
         }
         ClientPolicy set = policy("<commands enabled=\"true\"/><onDemand enabled=\"false\"/>", "/opt/capo");
         Assert.assertTrue(set.isAllowed(ClientPolicy.Permission.commands));
         Assert.assertFalse(set.isAllowed(ClientPolicy.Permission.onDemand));
+    }
+
+    @Test
+    public void everyTaskIsAllowedUnlessThePolicySaysOtherwise() throws Exception
+    {
+        Assert.assertTrue(policy("", "/opt/capo").isTaskAllowed("restart-service"));
+        Assert.assertTrue(policy("<tasks default=\"allow\"/>", "/opt/capo").isTaskAllowed("restart-service"));
+        ClientPolicy some = policy("<tasks><deny name=\"deploy-webapp\"/><deny match=\"pg-.*\"/></tasks>", "/opt/capo");
+        Assert.assertTrue(some.isTaskAllowed("restart-service"));
+        Assert.assertFalse(some.isTaskAllowed("deploy-webapp"));
+        Assert.assertFalse("by its regular expression", some.isTaskAllowed("pg-reload"));
+        Assert.assertTrue("the whole name has to match", some.isTaskAllowed("my-pg-reload"));
+        Assert.assertTrue(some.taskRefusal("deploy-webapp"), some.taskRefusal("deploy-webapp").contains("<deny name=\"deploy-webapp\"/>"));
+    }
+
+    @Test
+    public void lockedDownOnlyTheAllowedTasksRunAndADenyAlwaysWins() throws Exception
+    {
+        ClientPolicy locked = policy("<tasks default=\"deny\"><allow name=\"restart-service\"/><allow match=\"webapp-.*\"/><deny name=\"webapp-deploy\"/></tasks>", "/opt/capo");
+        Assert.assertTrue(locked.isTaskAllowed("restart-service"));
+        Assert.assertTrue(locked.isTaskAllowed("webapp-probe"));
+        Assert.assertFalse("deny wins over a matching allow", locked.isTaskAllowed("webapp-deploy"));
+        Assert.assertFalse(locked.isTaskAllowed("reload-postgresql"));
+        Assert.assertTrue(locked.taskRefusal("reload-postgresql").contains("no <allow> names it"));
+        Assert.assertEquals("only 2 allowed", locked.describeTasks());
+        Assert.assertTrue("tasks can run: some are allowed", locked.isAllowed(ClientPolicy.Permission.tasks));
+    }
+
+    @Test
+    public void anOldPoliciesTasksSwitchStillCounts() throws Exception
+    {
+        Assert.assertFalse(policy("<tasks enabled=\"false\"/>", "/opt/capo").isTaskAllowed("restart-service"));
+        Assert.assertFalse(policy("<tasks enabled=\"false\"/>", "/opt/capo").isAllowed(ClientPolicy.Permission.tasks));
+        Assert.assertTrue("it says what in the file refused it", policy("<tasks enabled=\"false\"/>", "/opt/capo").taskRefusal("restart-service").contains("<tasks enabled=\"false\"/>"));
+        Assert.assertTrue(policy("<tasks enabled=\"true\"/>", "/opt/capo").isTaskAllowed("restart-service"));
+    }
+
+    @Test
+    public void aChangedPolicyFileIsReadAgainWithoutARestart() throws Exception
+    {
+        Path file = Files.createTempFile("capo-policy", ".xml");
+        file.toFile().deleteOnExit();
+        Files.writeString(file, "<policy><tasks default=\"deny\"/></policy>");
+        ClientPolicy policy = new ClientPolicy(file.toFile(), "/opt/capo");
+        Assert.assertFalse(policy.isTaskAllowed("restart-service"));
+        Files.writeString(file, "<policy><tasks default=\"deny\"><allow name=\"restart-service\"/></tasks></policy>");
+        file.toFile().setLastModified(System.currentTimeMillis() + 2000);
+        Assert.assertTrue(policy.isTaskAllowed("restart-service"));
+        Files.writeString(file, "<policy><tasks broken");
+        file.toFile().setLastModified(System.currentTimeMillis() + 4000);
+        Assert.assertTrue("a file that doesn't parse leaves it as it was", policy.isTaskAllowed("restart-service"));
     }
 }

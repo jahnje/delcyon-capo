@@ -103,7 +103,7 @@ public class WriteElement extends AbstractClientSideControl implements ClientSid
         }
         if (policy.canWrite(file) == false)
         {
-            writeElement.setAttribute(Attributes.refused.toString(), "this client's policy doesn't allow writing " + policy.realPath(file) + " - add <allowWrite path=\"...\"/> to " + policy.getPolicyFile() + " (as root) and restart the client");
+            writeElement.setAttribute(Attributes.refused.toString(), "this client's policy doesn't allow writing " + policy.realPath(file) + " - add <allowWrite path=\"...\"/> to " + policy.getPolicyFile() + " (as root): the client reads it again at once");
             return;
         }
         byte[] content = Base64.getDecoder().decode(base64);

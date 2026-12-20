@@ -159,6 +159,7 @@ public class CapoClient extends CapoApplication
 	private ClientIntegrity integrity;
 	private ClientSnapshots snapshots;
 	private final ClientPackages packages = new ClientPackages();
+	private final ClientTasks tasks = new ClientTasks();
 	/** warnings and errors here, sent to the server with the next request */
 	private final ClientLog clientLog = new ClientLog();
    
@@ -452,6 +453,12 @@ public class CapoClient extends CapoApplication
 	public ClientPackages getPackages()
 	{
 		return packages;
+	}
+
+	/** the tasks the server runs here, in the background */
+	public ClientTasks getTasks()
+	{
+		return tasks;
 	}
 
 	/** this client's integrity scans */

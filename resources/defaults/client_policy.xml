@@ -4,7 +4,7 @@ What this capo client lets the server do. The client enforces it, whatever the s
 
 Paths are globs matched against the file's real path (symlinks followed): * matches within one name, ** across
 directories, and a pattern ending in /** also covers the directory itself. ${capo.dir} is this client's capo directory.
-Change this file and restart the client to apply.
+This file is read again as soon as it changes: no restart needed.
 -->
 <policy>
     <!-- never read, list into or report on these -->
@@ -55,10 +55,14 @@ Change this file and restart the client to apply.
          for example <allowWrite path="/etc/motd"/> and <allowWrite path="/etc/sysconfig/**"/>, or remove it. -->
     <allowWrite path="/**"/>
 
-    <!-- running commands on this machine: client:command, shell: resources, remote groups, client-side diffs and snapshots -->
+    <!-- server scripts run here: remote groups and client-side diffs. Commands themselves run only as tasks (below) -->
     <commands enabled="false"/>
-    <!-- scheduled tasks sent by the server -->
-    <tasks enabled="false"/>
+    <!-- the tasks from the server's library it may run here, by name - the only way it runs commands. All of them by
+         default; deny some with <deny name="deploy-webapp"/> or <deny match="pg-.*"/> (a regular expression the whole
+         name matches), or lock it down with default="deny" and <allow name="restart-service"/> lines. A deny always
+         wins. This file is read again as soon as it changes; on a machine the server can't write to, take a new one
+         from the server with: capo-client.sh policy update -->
+    <tasks default="allow"/>
     <!-- the server sending this client a new release (into ${capo.dir}/releases - the one place it may always write
          when this is on) and the client switching to it and restarting itself -->
     <selfUpdate enabled="true"/>

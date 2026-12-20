@@ -6,4 +6,4 @@ Runs a command on the side its namespace says (`<client:command/>` or `<server:c
 
 Its exit code becomes the `@exitCode` attribute, and its output `<stdout>` and `<stderr>` children.
 
-On a client, commands run only where the client's policy allows them (`<commands enabled="true"/>` in its `config/policy.xml`).
+On a client, a bare `client:command` is always refused: commands run on a client only as [tasks](page:tasks), allowed or denied by name in its policy. A `server:command` runs on the server.

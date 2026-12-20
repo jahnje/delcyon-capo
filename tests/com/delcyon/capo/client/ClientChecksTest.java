@@ -15,7 +15,7 @@ import org.w3c.dom.Element;
 
 /**
  * FB24955: conformance checks run on the client - they say pass, fail or error with what they saw, and the client's
- * policy decides what they may look at (never-read files, commands only when commands are allowed).
+ * policy decides what they may look at (never-read files, and tasks - the only way commands run - by name).
  */
 public class ClientChecksTest
 {
@@ -74,19 +74,31 @@ public class ClientChecksTest
     }
 
     @Test
-    public void commandsRunOnlyWhenThePolicyAllowsThem() throws Exception
+    public void aBareCommandIsRefusedCommandsRunOnlyAsTasks() throws Exception
     {
-        Element refused = run(checks("<commands enabled='false'/>"), "<command exec='echo hello'/>");
+        Element refused = run(checks("<commands enabled='true'/>"), "<command exec='echo hello'/>");
         Assert.assertEquals("error", refused.getAttribute("result"));
-        Assert.assertTrue(refused.getAttribute("message").contains("doesn't allow commands"));
-        ClientChecks allowed = checks("<commands enabled='true'/>");
-        Element passed = run(allowed, "<command exec='echo hello; echo there' output='^there$'/>");
+        Assert.assertTrue(refused.getAttribute("message"), refused.getAttribute("message").contains("only as tasks"));
+    }
+
+    @Test
+    public void aTaskCheckRunsItsStepsWhenThePolicyAllowsTheTask() throws Exception
+    {
+        ClientChecks allowed = checks("");
+        Element passed = run(allowed, "<task name='probe' output='^there$'><step exec='echo hello'/><step exec='echo there'/></task>");
         Assert.assertEquals(passed.getAttribute("message"), "pass", passed.getAttribute("result"));
-        Assert.assertEquals("fail", run(allowed, "<command exec='exit 3'/>").getAttribute("result"));
-        Assert.assertEquals("pass", run(allowed, "<command exec='exit 3' exit='3'/>").getAttribute("result"));
-        Element slow = run(allowed, "<command exec='sleep 30' timeout='1'/>");
+        Assert.assertNull("the steps don't go back", passed.getFirstChild());
+        Element failed = run(allowed, "<task name='probe'><step exec='exit 3'/><step exec='echo never'/></task>");
+        Assert.assertEquals("fail", failed.getAttribute("result"));
+        Assert.assertTrue(failed.getAttribute("message"), failed.getAttribute("message").contains("step 1 ended 3, not 0"));
+        Assert.assertEquals("pass", run(allowed, "<task name='probe'><step exec='exit 3' exit='3'/></task>").getAttribute("result"));
+        Element slow = run(allowed, "<task name='probe' timeout='1'><step exec='sleep 30'/></task>");
         Assert.assertEquals("fail", slow.getAttribute("result"));
         Assert.assertTrue(slow.getAttribute("message").contains("still running"));
+        Element denied = run(checks("<tasks><deny name='probe'/></tasks>"), "<task name='probe'><step exec='touch /tmp/should-not-run'/></task>");
+        Assert.assertEquals("error", denied.getAttribute("result"));
+        Assert.assertTrue(denied.getAttribute("message"), denied.getAttribute("message").contains("denies the task probe"));
+        Assert.assertEquals("a task the server couldn't find", "error", run(allowed, "<task name='gone' problem='there is no task gone in the library'/>").getAttribute("result"));
     }
 
     @Test

@@ -26,16 +26,21 @@ import com.delcyon.capo.server.ReleaseService;
  * <li>/install/capo-client-launcher.sh - the launcher that runs the client and restarts it into new releases</li>
  * <li>/install/client-policy.xml - the policy a new client starts with (this server's default, whatever release it
  * installs)</li>
+ * <li>/install/policy/&lt;client id&gt; - the policy kept for a client (clients/&lt;id&gt;/policy.xml, made when a task
+ * is allowed for it), for a machine the server can't write to; /install/capo-client-policy.sh - the script that
+ * fetches it, shows what changes and puts it in place (capo-client.sh policy update runs it)</li>
  * <li>/install/packages - the packages in the server's packages/ directory (Java, and anything else a client needs), one
  * "md5 name" line each; /install/packages/&lt;name&gt; - one of them</li>
  * </ul>
- * Nothing here is secret: a machine only becomes a client by registering with the server's one-time password.
+ * Nothing here is secret: a machine only becomes a client by registering with the server's one-time password. (A
+ * client's kept policy says which paths it protects and which tasks it allows; it holds no secrets.)
  */
 public class InstallServlet extends HttpServlet
 {
     private static final long serialVersionUID = 1L;
     private static final String SCRIPT = "install/install-client.sh";
     private static final String LAUNCHER = "install/capo-client-launcher.sh";
+    private static final String POLICY_SCRIPT = "install/capo-client-policy.sh";
     private static final String CLIENT_POLICY = "defaults/client_policy.xml";
     /** the server's directory of packages for new clients (the BellSoft Java rpm and the like) */
     public static final String PACKAGES = "packages";
@@ -108,6 +113,21 @@ public class InstallServlet extends HttpServlet
             else if (path.equals("/capo-client-launcher.sh"))
             {
                 send(response, "text/x-shellscript", resource(LAUNCHER).getBytes(StandardCharsets.UTF_8));
+            }
+            else if (path.startsWith("/policy/") && path.split("/").length == 3)
+            {
+                byte[] policy = ((CapoServer) CapoApplication.getApplication()).getTaskService().desiredPolicy(path.split("/")[2]);
+                if (policy == null)
+                {
+                    response.sendError(HttpServletResponse.SC_NOT_FOUND, "There's no new policy for " + path.split("/")[2] + " - one is made when a task is allowed for it");
+                    return;
+                }
+                send(response, "application/xml", policy);
+            }
+            else if (path.equals("/capo-client-policy.sh"))
+            {
+                String webURL = request.getScheme() + "://" + request.getServerName() + (request.getServerPort() == 443 ? "" : ":" + request.getServerPort());
+                send(response, "text/x-shellscript", resource(POLICY_SCRIPT).replace("@@WEB_URL@@", webURL).getBytes(StandardCharsets.UTF_8));
             }
             else if (path.equals("/client-policy.xml"))
             {

@@ -250,8 +250,15 @@ public class CapoServer extends CapoApplication
 	}
 
 	/** clients' installed packages: read, kept and compared */
-	private final com.delcyon.capo.conformance.ConformanceService conformanceService = new com.delcyon.capo.conformance.ConformanceService(onDemandService, releaseService, configurationService);
+	/** the task library: the only way commands run on clients */
+	private final com.delcyon.capo.tasks.TaskService taskService = new com.delcyon.capo.tasks.TaskService(onDemandService, releaseService, configurationService);
+	private final com.delcyon.capo.conformance.ConformanceService conformanceService = new com.delcyon.capo.conformance.ConformanceService(onDemandService, releaseService, configurationService, taskService);
 	private final ClientStatusService clientStatusService = new ClientStatusService(releaseService, packageService, configurationService, integrityService, conformanceService, onDemandService);
+
+	public com.delcyon.capo.tasks.TaskService getTaskService()
+	{
+		return taskService;
+	}
 
 	public com.delcyon.capo.conformance.ConformanceService getConformanceService()
 	{
@@ -413,8 +420,10 @@ public class CapoServer extends CapoApplication
 		    configurationService.ensureConfigurationNode();
 		    conformanceService.ensureConformanceNode();
 		    documentationService.ensureDocumentationNode();
+		    taskService.ensureTasksNode();
 		    integrityService.start();
 		    clientStatusService.start(repositoryChanges);
+		    taskService.start();
 		    packageService.resumeInterrupted();
 		}
 		//change over to using the repo by default once were up and running

@@ -1,4 +1,4 @@
-The entry point for anything other than the default script: tasks are scheduled scripts.
+The entry point for anything other than the default script: these tasks are scheduled scripts, kept per client under `clients:<id>/tasks`. (The server's [task library](page:tasks) - named steps run on a client from its Tasks tab - is the newer kind; both are allowed or denied by name in the client's policy.)
 
 - `name` - must be unique.
 - `executionInterval` - milliseconds; 0 runs it once (a good way to run a one time command).

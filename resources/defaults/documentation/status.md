@@ -13,11 +13,11 @@ The original site said Capo was Alpha, being proven with partners. It is now in 
 - Configuration: a library of files with `@@NAME@@` values, applied to every client, tags or clients, pushed and checked.
 - Packages: read, compare, update, remove, match another client; reboot when needed.
 - Status: a page for every client, a tag's clients or one client - updates, changes, configuration, policy tests, address, uptime, load, memory, disks.
-- Conformance: tests and policies (XCCDF/OVAL style, plus commands' results and processes' SELinux contexts).
+- Conformance: tests and policies (XCCDF/OVAL style, plus tasks' results and processes' SELinux contexts).
+- Tasks: a library of named steps, the only way commands run on a client - run from a client's Tasks tab or on a schedule, allowed or denied by name in the client's policy (all by default; exact or regular expression); a refused task can be allowed from the page, and `capo-client.sh policy update` (or curl) takes the new policy on a locked down machine.
 
 ## Next
 
-- Commands allowed by policy: by default everything, or only listed commands (exact or regular expression); a "this was refused - add it to the policy" page; `capo-client policy update` (or curl) on a locked down machine to take a new policy.
 - Process baselines: integrity for running processes picked by a regular expression against `ps`.
-- Actions: named things a server may be asked to do (restart the web application, deploy then restart).
+- More shipped tasks (deploy a web application then restart it), and running a task on a tag's clients together.
 - Importing the SCAP Security Guide into the test library.

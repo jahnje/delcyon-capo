@@ -23,6 +23,27 @@
         </xsd:attribute>
     </xsd:complexType>
 
+    <xsd:complexType name="taskRule">
+        <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>A task by its name (exactly), or by a regular expression the whole name has to match.</xsd:documentation></xsd:annotation>
+        <xsd:attribute name="name" type="xsd:string"/>
+        <xsd:attribute name="match" type="xsd:string"/>
+        <xsd:assert test="@name or @match"><xsd:annotation><xsd:documentation>A rule names a task, or gives a match.</xsd:documentation></xsd:annotation></xsd:assert>
+    </xsd:complexType>
+
+    <xsd:complexType name="tasks">
+        <xsd:choice minOccurs="0" maxOccurs="unbounded">
+            <xsd:element name="allow" type="taskRule"/>
+            <xsd:element name="deny" type="taskRule"/>
+        </xsd:choice>
+        <xsd:attribute name="default">
+            <xsd:annotation><xsd:documentation>allow (when left out): every task not denied runs; deny: only the ones allowed.</xsd:documentation></xsd:annotation>
+            <xsd:simpleType><xsd:restriction base="xsd:string"><xsd:enumeration value="allow"/><xsd:enumeration value="deny"/></xsd:restriction></xsd:simpleType>
+        </xsd:attribute>
+        <xsd:attribute name="enabled" type="xsd:boolean">
+            <xsd:annotation><xsd:documentation>An older policy's switch: false denies every task, as default="deny" with no allows.</xsd:documentation></xsd:annotation>
+        </xsd:attribute>
+    </xsd:complexType>
+
     <xsd:complexType name="switch">
         <xsd:attribute name="enabled" type="xsd:boolean" use="required">
             <xsd:annotation><xsd:documentation>On (true) or off (false).</xsd:documentation>
@@ -33,7 +54,7 @@
     <!-- ===================================== the policy ===================================== -->
 
     <xsd:element name="policy">
-        <xsd:annotation><xsd:documentation>What this client lets its server do. Change it and restart the client to apply it. A switch left out is off, except onDemand, packages and reboot, which are on.</xsd:documentation></xsd:annotation>
+        <xsd:annotation><xsd:documentation>What this client lets its server do. The client reads it again as soon as it changes. A switch left out is off, except onDemand, packages, reboot and tasks, which are on.</xsd:documentation></xsd:annotation>
         <xsd:complexType>
             <xsd:choice minOccurs="0" maxOccurs="unbounded">
                 <xsd:element name="neverRead" type="path">
@@ -46,10 +67,10 @@
                     <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>Where the server may write: pushing managed files, copying a file from another client, restoring a kept copy (the old copy is kept under ${capo.dir}/backups). /** is anywhere but the never-read paths; with none, the server writes nothing (but its releases, when selfUpdate is on).</xsd:documentation></xsd:annotation>
                 </xsd:element>
                 <xsd:element name="commands" type="switch">
-                    <xsd:annotation><xsd:documentation>Running commands on this machine: client:command, shell: resources, remote groups, client-side diffs and snapshots.</xsd:documentation></xsd:annotation>
+                    <xsd:annotation><xsd:documentation>Server scripts run here: remote groups and client-side diffs. Commands themselves run only as tasks (below); a bare client:command or shell: resource is always refused.</xsd:documentation></xsd:annotation>
                 </xsd:element>
-                <xsd:element name="tasks" type="switch">
-                    <xsd:annotation><xsd:documentation>Scheduled tasks sent by the server.</xsd:documentation></xsd:annotation>
+                <xsd:element name="tasks" type="tasks">
+                    <xsd:annotation><xsd:documentation>The tasks the server may run here, by name - the only way it runs commands. All of them unless this says otherwise: default="deny" runs only the ones an allow names; a deny always wins. Read again as soon as the file changes.</xsd:documentation></xsd:annotation>
                 </xsd:element>
                 <xsd:element name="selfUpdate" type="switch">
                     <xsd:annotation><xsd:documentation>The server sending this client a new release (into ${capo.dir}/releases, the one place it may always write when this is on) and the client switching to it and restarting itself.</xsd:documentation></xsd:annotation>

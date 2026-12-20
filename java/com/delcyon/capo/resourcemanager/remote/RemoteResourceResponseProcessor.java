@@ -374,11 +374,8 @@ public class RemoteResourceResponseProcessor implements XMLServerResponseProcess
 	    ClientPolicy policy = ((CapoClient) CapoApplication.getApplication()).getPolicy();
 	    if (resourceDescriptor instanceof ShellResourceDescriptor)
 	    {
-	        if (policy.isAllowed(ClientPolicy.Permission.commands) == false)
-	        {
-	            throw refused("run a command ("+resourceDescriptor.getResourceURI().getResourceURIString()+")");
-	        }
-	        return;
+	        //commands run here only as tasks, which the policy allows or denies by name
+	        throw refused("run a command ("+resourceDescriptor.getResourceURI().getResourceURIString()+") - commands run here only as tasks");
 	    }
 	    if (resourceDescriptor instanceof FileResourceDescriptor == false)
 	    {

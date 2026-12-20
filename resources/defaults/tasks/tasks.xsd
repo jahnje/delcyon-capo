@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Capo tasks: the only way the server runs commands on a client. A task is a named list of steps - each a command,
+    run by /bin/sh on the client one after another, with nothing on its input - and a client's policy allows or denies
+    each task by its name (all of them, unless it says otherwise).
+
+    Values: @@NAME@@ in a step is filled in, for each client, from (first found) what whoever runs it gives, the
+    client's and its tags' values in configuration/configuration.xml, then the parameter's default.
+-->
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:ui="http://www.delcyon.com/capo/ui"
+    xmlns:vc="http://www.w3.org/2007/XMLSchema-versioning" vc:minVersion="1.1" elementFormDefault="unqualified">
+
+    <xsd:simpleType name="name">
+        <xsd:annotation><xsd:documentation>Letters, digits, '.', '-' and '_'.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:pattern value="[A-Za-z0-9._\-]+"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:simpleType name="parameterName">
+        <xsd:annotation><xsd:documentation>Capitals, digits and '_', starting with a capital: SERVICE. Used in steps as @@SERVICE@@.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:pattern value="[A-Z][A-Z0-9_]*"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:simpleType name="duration">
+        <xsd:annotation><xsd:documentation>A time: 30m, 12h, 1d (a minute or more).</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:pattern value="\d+\s*(s|m|h|d)"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:element name="task">
+        <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A task: steps run on a client, in order; one that doesn't end as it should stops the rest. Clients allow or deny it by its name.</xsd:documentation></xsd:annotation>
+        <xsd:complexType>
+            <xsd:sequence>
+                <xsd:element name="description" type="xsd:string" minOccurs="0">
+                    <xsd:annotation><xsd:documentation>What it's for, and what to know before running it.</xsd:documentation></xsd:annotation>
+                </xsd:element>
+                <xsd:element name="parameter" minOccurs="0" maxOccurs="unbounded">
+                    <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>A value its steps use as @@NAME@@ - given when it's run, or set for a client or tag in configuration.xml's values.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:attribute name="name" type="parameterName" use="required"/>
+                        <xsd:attribute name="default" type="xsd:string"><xsd:annotation><xsd:documentation>Used when nothing else gives it a value; left out, it can't run without one.</xsd:documentation></xsd:annotation></xsd:attribute>
+                        <xsd:attribute name="description" type="xsd:string"/>
+                    </xsd:complexType>
+                </xsd:element>
+                <xsd:element name="step" maxOccurs="unbounded">
+                    <xsd:annotation><xsd:appinfo><ui:element label="{@exec}"/></xsd:appinfo><xsd:documentation>A command, run by /bin/sh on the client, with nothing on its input (so it can't wait for an answer).</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:attribute name="exec" type="xsd:string" use="required"><xsd:annotation><xsd:appinfo><ui:attribute order="1" placeholder="systemctl restart @@SERVICE@@"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                        <xsd:attribute name="title" type="xsd:string"><xsd:annotation><xsd:documentation>What it does, as a person would say it.</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                        <xsd:attribute name="exit" type="xsd:int"><xsd:annotation><xsd:documentation>How it should end; 0 when left out. Anything else stops the task.</xsd:documentation><xsd:appinfo><ui:attribute group="Details"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                        <xsd:attribute name="timeout" type="xsd:positiveInteger"><xsd:annotation><xsd:documentation>Seconds before it's stopped (and the task with it); 600 when left out.</xsd:documentation><xsd:appinfo><ui:attribute group="Details"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                    </xsd:complexType>
+                </xsd:element>
+                <xsd:element name="schedule" minOccurs="0">
+                    <xsd:annotation><xsd:documentation>Run it by itself, this often, on the clients it's for (while they're connected). Left out, it runs only when someone runs it.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:attribute name="every" type="duration" use="required"><xsd:annotation><xsd:appinfo><ui:attribute order="1" placeholder="1d"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                        <xsd:attribute name="all" type="xsd:boolean"><xsd:annotation><xsd:documentation>Every client.</xsd:documentation></xsd:annotation></xsd:attribute>
+                        <xsd:attribute name="tags" type="xsd:string"><xsd:annotation><xsd:documentation>Clients with any of these tags (comma separated).</xsd:documentation></xsd:annotation></xsd:attribute>
+                        <xsd:attribute name="clients" type="xsd:string"><xsd:annotation><xsd:documentation>These clients (ids, comma separated).</xsd:documentation></xsd:annotation></xsd:attribute>
+                    </xsd:complexType>
+                </xsd:element>
+            </xsd:sequence>
+            <xsd:attribute name="name" type="name" use="required"><xsd:annotation><xsd:documentation>Its name: the file's, and what client policies allow or deny.</xsd:documentation><xsd:appinfo><ui:attribute order="1"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+            <xsd:attribute name="title" type="xsd:string" use="required"><xsd:annotation><xsd:documentation>What it does: "Restart a service".</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        </xsd:complexType>
+    </xsd:element>
+</xsd:schema>

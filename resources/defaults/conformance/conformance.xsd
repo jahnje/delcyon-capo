@@ -4,8 +4,8 @@
 
     It follows XCCDF and OVAL in spirit - a test is an XCCDF Rule with its OVAL definition inline (every check has to
     pass, as OVAL's AND criteria), a parameter is an XCCDF Value, a policy is a Profile that selects Rules and sets their
-    Values - and extends them with checks OVAL hasn't got: a command's exit and output, and a process's user and SELinux
-    context. Checks only look; they never change anything.
+    Values - and extends them with checks OVAL hasn't got: a task's result (commands run as a library task), and a process's
+    user and SELinux context. Checks only look; they never change anything.
 
     Values: @@NAME@@ anywhere in a check is filled in, for each client, from (first found) the policy's <value>, the
     client's and its tags' values in configuration/configuration.xml, then the parameter's default.
@@ -109,13 +109,12 @@
         <xsd:attribute name="context" type="regex"><xsd:annotation><xsd:documentation>Each one's SELinux context (ps -Z) has to match this, e.g. :jetty_t: or :httpd_t:.</xsd:documentation><xsd:appinfo><ui:attribute order="4"/></xsd:appinfo></xsd:annotation></xsd:attribute>
     </xsd:complexType>
 
-    <xsd:complexType name="command">
-        <xsd:annotation><xsd:appinfo><ui:element label="{@exec}"/></xsd:appinfo><xsd:documentation>A command's result: how it ends and what it writes. A capo extension: a functional test of the machine, not just its files. Runs (by /bin/sh, with nothing on its input) only where the client's policy allows commands; it should only look, never change anything.</xsd:documentation></xsd:annotation>
-        <xsd:attribute name="exec" type="xsd:string" use="required"><xsd:annotation><xsd:appinfo><ui:attribute order="1" placeholder="curl -fsS http://localhost:8080/health"/></xsd:appinfo></xsd:annotation></xsd:attribute>
-        <xsd:attribute name="exit" type="xsd:int"><xsd:annotation><xsd:documentation>How it has to end; 0 when left out.</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation></xsd:attribute>
-        <xsd:attribute name="output" type="regex"><xsd:annotation><xsd:documentation>What it writes (stdout and stderr) has to match this.</xsd:documentation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation></xsd:attribute>
-        <xsd:attribute name="lacks" type="regex"><xsd:annotation><xsd:documentation>No line it writes may match this.</xsd:documentation><xsd:appinfo><ui:attribute order="4"/></xsd:appinfo></xsd:annotation></xsd:attribute>
-        <xsd:attribute name="timeout" type="xsd:positiveInteger"><xsd:annotation><xsd:documentation>Seconds before it's stopped (and fails); 30 when left out.</xsd:documentation><xsd:appinfo><ui:attribute group="Details"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+    <xsd:complexType name="task">
+        <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A task from the library (tasks/), run on the client, and what it writes: a functional test of the machine, not just its files. A capo extension. Its steps get the test's values (and the client's, and their defaults); it passes when every step ends as it should and its output matches. Runs only where the client's policy allows the task; a task used here should only look, never change anything.</xsd:documentation></xsd:annotation>
+        <xsd:attribute name="name" type="name" use="required"><xsd:annotation><xsd:documentation>The task's name.</xsd:documentation><xsd:appinfo><ui:attribute order="1" placeholder="webapp-probe"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        <xsd:attribute name="output" type="regex"><xsd:annotation><xsd:documentation>What it writes (all its steps, stdout and stderr) has to match this.</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        <xsd:attribute name="lacks" type="regex"><xsd:annotation><xsd:documentation>No line it writes may match this.</xsd:documentation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        <xsd:attribute name="timeout" type="xsd:positiveInteger"><xsd:annotation><xsd:documentation>Seconds each step may take before it's stopped (and fails), unless the task says; 30 when left out.</xsd:documentation><xsd:appinfo><ui:attribute group="Details"/></xsd:appinfo></xsd:annotation></xsd:attribute>
     </xsd:complexType>
 
     <!-- ===================================== tests ===================================== -->
@@ -140,7 +139,7 @@
                     <xsd:element name="package" type="package"/>
                     <xsd:element name="service" type="service"/>
                     <xsd:element name="process" type="process"/>
-                    <xsd:element name="command" type="command"/>
+                    <xsd:element name="task" type="task"/>
                 </xsd:choice>
             </xsd:sequence>
             <xsd:attribute name="name" type="name" use="required"><xsd:annotation><xsd:documentation>Its name: the file's, and what policies use it by.</xsd:documentation><xsd:appinfo><ui:attribute order="1"/></xsd:appinfo></xsd:annotation></xsd:attribute>

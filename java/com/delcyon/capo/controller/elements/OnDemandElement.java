@@ -344,6 +344,47 @@ public class OnDemandElement extends AbstractControl
         return answer;
     }
 
+    /**
+     * a task (client:runTask): action start (with the task's name and its filled-in steps), status, cancel (by id) or
+     * policy. Returns the client's answer, denied set when its policy doesn't allow the task.
+     */
+    public Element runTask(String action, String id, String name, java.util.List<Element> steps) throws Exception
+    {
+        Element runTask = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:runTask");
+        runTask.setAttribute("action", action);
+        if (id != null)
+        {
+            runTask.setAttribute("id", id);
+        }
+        if (name != null)
+        {
+            runTask.setAttribute("name", name);
+        }
+        for (Element step : steps == null ? java.util.List.<Element>of() : steps)
+        {
+            runTask.appendChild(runTask.getOwnerDocument().importNode(step, true));
+        }
+        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(runTask);
+        if (answer != null && "runTask".equals(answer.getLocalName()) == false)
+        {
+            answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "runTask").item(0);
+        }
+        if (answer == null)
+        {
+            throw new Exception("The client didn't answer (a release from before tasks? update it)");
+        }
+        if (answer.hasAttribute("refused"))
+        {
+            //a release from before tasks takes client:runTask for a command, which its policy decides on
+            throw new SecurityException("its release doesn't run tasks yet - update it (" + answer.getAttribute("refused") + ")");
+        }
+        if (answer.hasAttribute("error"))
+        {
+            throw new IllegalArgumentException(answer.getAttribute("error"));
+        }
+        return answer;
+    }
+
     /** what the machine is and how it's doing: the client's facts element (system, memory, interface, disk) */
     public Element facts() throws Exception
     {

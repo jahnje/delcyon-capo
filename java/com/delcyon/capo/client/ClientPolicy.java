@@ -38,13 +38,26 @@ public class ClientPolicy
         commands, tasks, selfUpdate, otherResources, environment, onDemand, packages, reboot
     }
 
-    private final List<PathRule> neverRead = new ArrayList<PathRule>();
-    private final List<PathRule> allowWrite = new ArrayList<PathRule>();
+    //each list is replaced whole when the policy's read again, never changed in place, so a check never sees half of one
+    private volatile List<PathRule> neverRead = List.of();
+    private volatile List<PathRule> allowWrite = List.of();
     /** exceptions to neverRead: a database's config and logs inside its never-read data directory, say */
-    private final List<PathRule> allowRead = new ArrayList<PathRule>();
+    private volatile List<PathRule> allowRead = List.of();
     private final EnumMap<Permission, Boolean> permissions = new EnumMap<Permission, Boolean>(Permission.class);
+    /** which tasks the server may run here, by name: &lt;tasks default="allow|deny"&gt; with allow and deny rules */
+    private volatile boolean tasksByDefault = true;
+    /** what in the file says tasks aren't allowed by default, for saying why one's refused */
+    private volatile String tasksDefaultSaying = "<tasks default=\"deny\">";
+    private volatile List<TaskRule> taskRules = List.of();
     private final File policyFile;
     private String capoDir;
+    /** its own parser: a policy is read before (and without) the rest of the client */
+    private final javax.xml.parsers.DocumentBuilderFactory documentBuilderFactory = javax.xml.parsers.DocumentBuilderFactory.newDefaultInstance();
+    {
+        documentBuilderFactory.setNamespaceAware(true);
+    }
+    /** when the file was read: a change to it (an edit, capo-client policy update) is read again, no restart needed */
+    private long loadedModified;
 
     /**
      * Loads the policy from the client's config directory, writing the default one there first if there isn't one.
@@ -60,11 +73,44 @@ public class ClientPolicy
             {
                 Files.copy(defaultPolicy, policyFile.toPath());
             }
-            CapoApplication.logger.log(Level.INFO, "Wrote the default client policy to " + policyFile);
+            log(Level.INFO, "Wrote the default client policy to " + policyFile);
         }
-        Document policyDocument = CapoApplication.getDocumentBuilder().parse(policyFile);
-        load(policyDocument, capoDir.getCanonicalPath());
-        CapoApplication.logger.log(Level.INFO, "Client policy " + policyFile + ": " + neverRead.size() + " never-read paths, " + allowWrite.size() + " writable paths, " + permissions);
+        this.capoDir = capoDir.getCanonicalPath();
+        reload();
+    }
+
+    /** reads the file again when it's changed since it was read; a file that doesn't parse leaves the policy as it was */
+    private synchronized void freshen()
+    {
+        if (policyFile != null && policyFile.lastModified() != loadedModified)
+        {
+            try
+            {
+                reload();
+            }
+            catch (Exception exception)
+            {
+                loadedModified = policyFile.lastModified();
+                log(Level.WARNING, "Couldn't read the changed client policy " + policyFile + " - still using the one read before", exception);
+            }
+        }
+    }
+
+    private void reload() throws Exception
+    {
+        long modified = policyFile.lastModified();
+        Document policyDocument = documentBuilderFactory.newDocumentBuilder().parse(policyFile);
+        load(policyDocument, capoDir);
+        loadedModified = modified;
+        log(Level.INFO, "Client policy " + policyFile + ": " + neverRead.size() + " never-read paths, " + allowWrite.size() + " writable paths, tasks " + describeTasks() + ", " + permissions);
+    }
+
+    /** the policy in this file (read again when it changes), with this capo directory */
+    public ClientPolicy(File policyFile, String capoDir) throws Exception
+    {
+        this.policyFile = policyFile;
+        this.capoDir = capoDir;
+        reload();
     }
 
     /** a policy from a document, for tests */
@@ -77,6 +123,10 @@ public class ClientPolicy
     private void load(Document policyDocument, String capoDir)
     {
         this.capoDir = capoDir;
+        List<PathRule> neverRead = new ArrayList<PathRule>();
+        List<PathRule> allowRead = new ArrayList<PathRule>();
+        List<PathRule> allowWrite = new ArrayList<PathRule>();
+        List<TaskRule> taskRules = new ArrayList<TaskRule>();
         Element root = policyDocument.getDocumentElement();
         NodeList neverReadElements = root.getElementsByTagName("neverRead");
         for (int index = 0; index < neverReadElements.getLength(); index++)
@@ -104,6 +154,122 @@ public class ClientPolicy
             }
             permissions.put(permission, enabled);
         }
+        //tasks: allowed unless the policy says otherwise; an old policy's <tasks enabled="false"/> is every task denied
+        boolean tasksByDefault = true;
+        String tasksDefaultSaying = "<tasks default=\"deny\">";
+        NodeList tasksElements = root.getElementsByTagName("tasks");
+        if (tasksElements.getLength() > 0)
+        {
+            Element tasks = (Element) tasksElements.item(0);
+            if (tasks.hasAttribute("default"))
+            {
+                tasksByDefault = tasks.getAttribute("default").equals("deny") == false;
+            }
+            else if (tasks.hasAttribute("enabled"))
+            {
+                tasksByDefault = Boolean.parseBoolean(tasks.getAttribute("enabled"));
+                tasksDefaultSaying = "<tasks enabled=\"" + tasks.getAttribute("enabled") + "\"/>";
+            }
+            for (org.w3c.dom.Node node = tasks.getFirstChild(); node != null; node = node.getNextSibling())
+            {
+                if (node instanceof Element rule && (rule.getLocalName() == null ? rule.getNodeName() : rule.getLocalName()).matches("allow|deny"))
+                {
+                    taskRules.add(new TaskRule((rule.getLocalName() == null ? rule.getNodeName() : rule.getLocalName()).equals("allow"), rule.getAttribute("name"), rule.getAttribute("match")));
+                }
+            }
+        }
+        permissions.put(Permission.tasks, tasksByDefault || taskRules.stream().anyMatch(rule -> rule.allow));
+        this.neverRead = List.copyOf(neverRead);
+        this.allowRead = List.copyOf(allowRead);
+        this.allowWrite = List.copyOf(allowWrite);
+        this.taskRules = List.copyOf(taskRules);
+        this.tasksByDefault = tasksByDefault;
+        this.tasksDefaultSaying = tasksDefaultSaying;
+    }
+
+    /**
+     * Whether the server may run the task with this name here: a deny rule naming it (exactly, or by its regular
+     * expression) says no, whatever else does; then an allow rule says yes; otherwise the policy's default (allow).
+     */
+    public boolean isTaskAllowed(String name)
+    {
+        return taskRefusal(name) == null;
+    }
+
+    /** why the task with this name may not run here, or null when it may */
+    public synchronized String taskRefusal(String name)
+    {
+        freshen();
+        for (TaskRule rule : taskRules)
+        {
+            if (rule.allow == false && rule.matches(name))
+            {
+                return "this client's policy denies the task " + name + " (" + rule + " in " + policyFile + ")";
+            }
+        }
+        for (TaskRule rule : taskRules)
+        {
+            if (rule.allow && rule.matches(name))
+            {
+                return null;
+            }
+        }
+        return tasksByDefault ? null : "this client's policy doesn't allow the task " + name + " (" + tasksDefaultSaying + " in " + policyFile + ", and no <allow> names it)";
+    }
+
+    /** "all", "all but 2", "only 3" */
+    public synchronized String describeTasks()
+    {
+        long allows = taskRules.stream().filter(rule -> rule.allow).count();
+        long denies = taskRules.size() - allows;
+        return tasksByDefault ? (denies == 0 ? "all allowed" : "all allowed but " + denies + " denied") : (allows == 0 ? "none allowed" : "only " + allows + " allowed");
+    }
+
+    /** an allow or deny rule for tasks: an exact name, or a regular expression the whole name matches */
+    private class TaskRule
+    {
+        final boolean allow;
+        final String name;
+        final java.util.regex.Pattern match;
+
+        TaskRule(boolean allow, String name, String match)
+        {
+            this.allow = allow;
+            this.name = name == null ? "" : name;
+            java.util.regex.Pattern pattern = null;
+            if (match != null && match.isEmpty() == false)
+            {
+                try
+                {
+                    pattern = java.util.regex.Pattern.compile(match);
+                }
+                catch (java.util.regex.PatternSyntaxException exception)
+                {
+                    //a rule that can't match: an allow that allows nothing; a deny that can't be read denies everything, to be safe
+                    log(Level.WARNING, "The client policy's task rule match=\"" + match + "\" isn't a regular expression: " + exception.getMessage());
+                    pattern = allow ? java.util.regex.Pattern.compile("(?!)") : java.util.regex.Pattern.compile(".*");
+                }
+            }
+            this.match = pattern;
+        }
+
+        boolean matches(String taskName)
+        {
+            return (name.isEmpty() == false && name.equals(taskName)) || (match != null && match.matcher(taskName).matches());
+        }
+
+        @Override
+        public String toString()
+        {
+            return "<" + (allow ? "allow" : "deny") + (name.isEmpty() ? "" : " name=\"" + name + "\"") + (match == null ? "" : " match=\"" + match.pattern() + "\"") + "/>";
+        }
+    }
+
+    /** capo's log, or this class's own where there isn't one (in tests) */
+    private void log(Level level, String message, Throwable... thrown)
+    {
+        java.util.logging.Logger logger = CapoApplication.logger != null ? CapoApplication.logger : java.util.logging.Logger.getLogger(ClientPolicy.class.getName());
+        logger.log(level, message, thrown.length == 0 ? null : thrown[0]);
     }
 
     private File directory(PREFERENCE preference) throws Exception
@@ -111,8 +277,9 @@ public class ClientPolicy
         return new File(new URI(CapoApplication.getDataManager().getResourceDirectory(preference.toString()).getResourceURI().getBaseURI()));
     }
 
-    public boolean isAllowed(Permission permission)
+    public synchronized boolean isAllowed(Permission permission)
     {
+        freshen();
         return Boolean.TRUE.equals(permissions.get(permission));
     }
 
@@ -122,6 +289,7 @@ public class ClientPolicy
      */
     public boolean canRead(File file)
     {
+        freshen();
         Path path = realPath(file);
         for (PathRule rule : allowRead)
         {
@@ -207,7 +375,7 @@ public class ClientPolicy
         }
         catch (IOException ioException)
         {
-            CapoApplication.logger.log(Level.FINE, "Couldn't resolve " + path + ": " + ioException);
+            log(Level.FINE, "Couldn't resolve " + path + ": " + ioException);
         }
         return path;
     }

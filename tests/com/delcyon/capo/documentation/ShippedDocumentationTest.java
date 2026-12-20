@@ -77,4 +77,15 @@ public class ShippedDocumentationTest
             }
         }
     }
+
+    @Test
+    public void aPageShippedLaterJoinsAnOlderContentsAfterThePageBeforeIt() throws Exception
+    {
+        DocumentationService service = new DocumentationService();
+        List<DocumentationService.Page> theirs = new ArrayList<>(List.of(new DocumentationService.Page("overview", "Overview", false), new DocumentationService.Page("mine", "Mine", false), new DocumentationService.Page("elements", "Elements", true)));
+        List<DocumentationService.Page> shipped = List.of(new DocumentationService.Page("overview", "Overview", false), new DocumentationService.Page("tasks", "Tasks", false), new DocumentationService.Page("elements", "Elements", true), new DocumentationService.Page("developer", "Developer", false));
+        List<String> names = new ArrayList<>();
+        service.withNewPages(theirs, shipped).forEach(page -> names.add(page.name));
+        org.junit.Assert.assertEquals(List.of("overview", "tasks", "mine", "elements", "developer"), names);
+    }
 }

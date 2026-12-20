@@ -445,6 +445,12 @@ public class TaskManagerThread extends ContextThread
                     }
 
 					
+					//a task in the library's form (<task> with steps, no namespace) is run by TaskService, not here
+					if ("task".equals(taskManagerDocument.getDocumentElement().getLocalName()) && taskManagerDocument.getDocumentElement().getNamespaceURI() == null)
+					{
+					    resourceDescriptor.release(null);
+					    continue; //loop to next file
+					}
 					NodeList tasksNodeList = XPath.selectNodes(taskManagerDocument, "//server:task");
 					String taskURI = resourceDescriptor.getLocalName();
 					String resourceMD5 = resourceDescriptor.getResourceMetaData(null).getMD5();
@@ -479,6 +485,12 @@ public class TaskManagerThread extends ContextThread
 						        resourceDescriptor.release(null);
 						        continue; //loop to next task
 						    }
+						}
+						//the client's policy allows or denies each task by its name
+						if (isClient && ((CapoClient)CapoApplication.getApplication()).getPolicy().isTaskAllowed(name) == false)
+						{
+						    CapoApplication.logger.log(Level.FINE, "Not running the task "+name+": "+((CapoClient)CapoApplication.getApplication()).getPolicy().taskRefusal(name));
+						    continue; //loop to next task
 						}
 						//find the corresponding task in the status document.
 						Element taskStatusElement = (Element) XPath.selectSingleNode(taskStatusDocument, "//server:task[@name = '"+name+"']");

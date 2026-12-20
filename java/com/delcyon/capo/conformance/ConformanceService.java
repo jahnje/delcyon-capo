@@ -46,19 +46,22 @@ public class ConformanceService implements RepositoryDocuments
     private static final String DECLARATION = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     private static final Pattern PLACEHOLDER = Pattern.compile("@@([A-Z][A-Z0-9_]*)@@");
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9._\\-]+");
-    private static final Set<String> CHECKS = Set.of("file", "package", "service", "process", "command");
+    private static final Set<String> CHECKS = Set.of("file", "package", "service", "process", "task");
     private static final long TIMEOUT = 5 * 60 * 1000L;
 
     private final OnDemandService onDemandService;
     private final ReleaseService releaseService;
     private final ConfigurationService configurationService;
+    /** a task check's task: its steps go to the client with the check */
+    private final com.delcyon.capo.tasks.TaskService taskService;
     private com.delcyon.capo.schema.SchemaModel schema;
 
-    public ConformanceService(OnDemandService onDemandService, ReleaseService releaseService, ConfigurationService configurationService)
+    public ConformanceService(OnDemandService onDemandService, ReleaseService releaseService, ConfigurationService configurationService, com.delcyon.capo.tasks.TaskService taskService)
     {
         this.onDemandService = onDemandService;
         this.releaseService = releaseService;
         this.configurationService = configurationService;
+        this.taskService = taskService;
     }
 
     /** makes /conformance, with the shipped tests and policies, the first time */
@@ -170,8 +173,13 @@ public class ConformanceService implements RepositoryDocuments
             {
                 test.checks.add(child);
             }
+            else if (kind.equals("command"))
+            {
+                //a test from before tasks: its command has to become a task in the library, checked with <task name=""/>
+                test.problem = "its command check (" + child.getAttribute("exec") + ") won't run: commands run on clients only as tasks - put it in a task in the task library, and check it with <task name=\"...\" output=\"...\"/>";
+            }
         }
-        if (test.checks.isEmpty())
+        if (test.checks.isEmpty() && test.problem.isEmpty())
         {
             test.problem = "it has no checks";
         }
@@ -412,6 +420,10 @@ public class ConformanceService implements RepositoryDocuments
                 {
                     Element copy = (Element) request.importNode(check, true);
                     fill(copy, values, configured, missing);
+                    if (copy.getNodeName().equals("task"))
+                    {
+                        expandTask(copy, clientID, values, missing);
+                    }
                     filled.add(copy);
                 }
                 if (missing.isEmpty() == false)
@@ -519,6 +531,31 @@ public class ConformanceService implements RepositoryDocuments
         }
     }
 
+    /**
+     * A task check gets its task's steps, filled in with the test's values (then the client's, then the task's
+     * defaults), for the client to run; a task that isn't in the library is the check's error, sent as an empty task.
+     */
+    private void expandTask(Element check, String clientID, Map<String, String> values, Set<String> missing) throws Exception
+    {
+        try
+        {
+            com.delcyon.capo.tasks.TaskService.Task task = taskService.getTask(check.getAttribute("name"));
+            if (task.problem.isEmpty() == false)
+            {
+                check.setAttribute("problem", "the task " + task.name + " can't run: " + task.problem);
+                return;
+            }
+            for (Element step : taskService.steps(task, taskService.values(task, clientID, values), missing, check.getOwnerDocument()))
+            {
+                check.appendChild(step);
+            }
+        }
+        catch (IllegalArgumentException exception)
+        {
+            check.setAttribute("problem", exception.getMessage());
+        }
+    }
+
     /** a check in short: package postgresql18-server, vendor PostgreSQL... */
     private String describe(Element check)
     {
@@ -528,7 +565,7 @@ public class ConformanceService implements RepositoryDocuments
         {
             Node attribute = attributes.item(index);
             String name = attribute.getNodeName();
-            if (name.equals("ref") == false)
+            if (name.equals("ref") == false && name.equals("problem") == false)
             {
                 parts.add(name.equals("path") || name.equals("name") || name.equals("exec") || name.equals("match") ? attribute.getNodeValue() : name + "=" + attribute.getNodeValue());
             }

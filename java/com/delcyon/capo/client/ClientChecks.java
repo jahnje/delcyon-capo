@@ -59,8 +59,11 @@ public class ClientChecks
                 case "process":
                     process(check);
                     break;
+                case "task":
+                    task(check);
+                    break;
                 case "command":
-                    command(check);
+                    error(check, "commands run here only as tasks - make it a task in the server's library and check that (a task check)");
                     break;
                 default:
                     error(check, "this client doesn't know a " + check.getNodeName() + " check");
@@ -387,45 +390,76 @@ public class ClientChecks
         result(check, wrong.isEmpty(), String.join("; ", seen), String.join("; ", wrong));
     }
 
-    // ===================================== commands =====================================
+    // ===================================== tasks =====================================
 
     /**
-     * exec (run by /bin/sh); exit (default 0); output and lacks (regular expressions on what it writes); timeout
-     * (seconds, default 30). Only when the client's policy allows commands.
+     * A library task's steps (sent with the check, filled in), run in order by /bin/sh - only when the client's policy
+     * allows the task by its name. It passes when every step ends as it should and what they wrote matches output
+     * (and has no line matching lacks). timeout: seconds each step may take when its task doesn't say (default 30).
      */
-    private void command(Element check) throws Exception
+    private void task(Element check) throws Exception
     {
-        if (policy.isAllowed(ClientPolicy.Permission.commands) == false)
+        String name = check.getAttribute("name");
+        if (check.getAttribute("problem").isEmpty() == false)
         {
-            error(check, "this client's policy doesn't allow commands - <commands enabled=\"false\"/> in " + policy.getPolicyFile());
+            error(check, check.getAttribute("problem"));
+            return;
+        }
+        String denied = policy.taskRefusal(name);
+        if (denied != null)
+        {
+            error(check, denied);
             return;
         }
         long seconds = check.getAttribute("timeout").isEmpty() ? DEFAULT_COMMAND_SECONDS : Long.parseLong(check.getAttribute("timeout"));
-        Probe probe = probe(List.of("/bin/sh", "-c", check.getAttribute("exec")), seconds);
-        if (probe.timedOut)
+        StringBuilder output = new StringBuilder();
+        List<String> wrong = new ArrayList<String>();
+        int steps = 0;
+        for (org.w3c.dom.Node node = check.getFirstChild(); node != null; node = node.getNextSibling())
         {
-            result(check, false, shorten(probe.output), "it was still running after " + seconds + " s (stopped)");
+            if (node instanceof Element step && "step".equals(step.getLocalName() == null ? step.getNodeName() : step.getLocalName()))
+            {
+                steps++;
+                long stepSeconds = step.getAttribute("timeout").isEmpty() ? seconds : Long.parseLong(step.getAttribute("timeout"));
+                Probe probe = probe(List.of("/bin/sh", "-c", step.getAttribute("exec")), stepSeconds);
+                output.append(probe.output);
+                int exit = step.getAttribute("exit").isEmpty() ? 0 : Integer.parseInt(step.getAttribute("exit"));
+                if (probe.timedOut)
+                {
+                    wrong.add("step " + steps + " was still running after " + stepSeconds + " s (stopped)");
+                    break;
+                }
+                if (probe.exit != exit)
+                {
+                    wrong.add("step " + steps + " ended " + probe.exit + ", not " + exit);
+                    break;
+                }
+            }
+        }
+        if (steps == 0)
+        {
+            error(check, "the server sent the task " + name + " with no steps");
             return;
         }
-        List<String> wrong = new ArrayList<String>();
-        int exit = check.getAttribute("exit").isEmpty() ? 0 : Integer.parseInt(check.getAttribute("exit"));
-        if (probe.exit != exit)
-        {
-            wrong.add("it ended " + probe.exit + ", not " + exit);
-        }
-        if (check.getAttribute("output").isEmpty() == false && Pattern.compile(check.getAttribute("output"), Pattern.MULTILINE).matcher(probe.output).find() == false)
+        String written = output.toString();
+        if (wrong.isEmpty() && check.getAttribute("output").isEmpty() == false && Pattern.compile(check.getAttribute("output"), Pattern.MULTILINE).matcher(written).find() == false)
         {
             wrong.add("its output doesn't match " + check.getAttribute("output"));
         }
-        if (check.getAttribute("lacks").isEmpty() == false)
+        if (wrong.isEmpty() && check.getAttribute("lacks").isEmpty() == false)
         {
-            String line = firstMatch(probe.output, check.getAttribute("lacks"));
+            String line = firstMatch(written, check.getAttribute("lacks"));
             if (line != null)
             {
                 wrong.add("its output has: " + line.trim());
             }
         }
-        result(check, wrong.isEmpty(), "ended " + probe.exit + (probe.output.isBlank() ? "" : ": " + shorten(probe.output)), String.join("; ", wrong));
+        //the steps stay here: the server has them
+        while (check.getFirstChild() != null)
+        {
+            check.removeChild(check.getFirstChild());
+        }
+        result(check, wrong.isEmpty(), written.isBlank() ? "no output" : shorten(written), String.join("; ", wrong));
     }
 
     // ===================================== running probes =====================================

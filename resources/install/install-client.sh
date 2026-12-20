@@ -226,6 +226,9 @@ fi
 
 fetch "$WEB_URL/install/capo-client-launcher.sh" "$DIR/bin/capo-client-launcher.sh"
 chmod 755 "$DIR/bin/capo-client-launcher.sh"
+# capo-client.sh policy update: takes a policy the server keeps for this client, on a machine it can't write to
+fetch "$WEB_URL/install/capo-client-policy.sh" "$DIR/bin/capo-client-policy.sh"
+chmod 755 "$DIR/bin/capo-client-policy.sh"
 
 # what the client is started with; the one-time password is only needed until it has registered
 ARGUMENTS="--SERVER_LIST $SERVER --SERVER_PORT $CLIENT_PORT --CLIENT_AS_SERVICE true"
@@ -235,7 +238,13 @@ then
 fi
 cat > "$DIR/bin/capo-client.sh" <<START
 #!/bin/sh
-# starts the capo client through its launcher (made by the capo install script)
+# starts the capo client through its launcher (made by the capo install script);
+# capo-client.sh policy update [-y] takes the policy the server keeps for this client
+if [ "\$1" = policy ]
+then
+    shift
+    exec '$DIR/bin/capo-client-policy.sh' "\$@" --dir '$DIR'
+fi
 export JAVA='$JAVA'
 exec '$DIR/bin/capo-client-launcher.sh' '$DIR' '$LIB/*' $ARGUMENTS
 START

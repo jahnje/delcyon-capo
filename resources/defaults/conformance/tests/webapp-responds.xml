@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <test name="webapp-responds" title="The web application answers" severity="high">
-    <description>A functional test: the application itself answers on the machine, not just its process running. Needs commands allowed in the client's policy.</description>
+    <description>A functional test: the application itself answers on the machine, not just its process running. Runs the webapp-probe task, so the client's policy has to allow it.</description>
     <parameter name="APP_URL" default="http://localhost:8080/" description="What to ask"/>
     <parameter name="APP_STATUS" default="200" description="The HTTP status it should answer with"/>
-    <command exec="curl -sk -o /dev/null -w '%{http_code}' --max-time 20 @@APP_URL@@" output="^@@APP_STATUS@@$"/>
+    <task name="webapp-probe" output="^@@APP_STATUS@@$"/>
 </test>

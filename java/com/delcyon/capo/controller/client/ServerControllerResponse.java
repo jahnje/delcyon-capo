@@ -178,8 +178,14 @@ public class ServerControllerResponse implements XMLServerResponseProcessor
 			case "check":
 				return null; //conformance checks only look, and each kind checks its own permission (commands need commands)
 			case "task":
-				needed = ClientPolicy.Permission.tasks;
+				needed = ClientPolicy.Permission.tasks; //scheduling one; each is checked by its name when it runs
 				break;
+			case "runTask":
+				return null; //it checks the task's name against the policy itself
+			case "command":
+				//commands run here only as tasks, which the policy allows or denies by name
+				CapoApplication.logger.log(Level.WARNING, "Refused the server's bare command - commands run here only as tasks");
+				return "commands run here only as tasks - put it in a task in the server's tasks library";
 			case "restart":
 			case "activateRelease":
 				needed = ClientPolicy.Permission.selfUpdate;

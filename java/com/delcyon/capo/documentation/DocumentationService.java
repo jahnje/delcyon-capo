@@ -105,18 +105,58 @@ public class DocumentationService implements RepositoryDocuments
         }
     }
 
-    /** the pages, in order: the repository's documentation.xml, else the shipped one */
+    /**
+     * the pages, in order: the repository's documentation.xml, else the shipped one - and a top level page shipped
+     * since the repository's was made (one it doesn't name anywhere) after the shipped page before it
+     */
     public List<Page> contents() throws Exception
     {
+        List<Page> shipped;
+        try (InputStream inputStream = DocumentationService.class.getClassLoader().getResourceAsStream(SHIPPED + CONTENTS))
+        {
+            shipped = pages(CapoApplication.getDocumentBuilder().parse(inputStream).getDocumentElement());
+        }
         Document document = exists(DOCUMENTATION + "/" + CONTENTS) ? readDocument(DOCUMENTATION + "/" + CONTENTS) : null;
         if (document == null)
         {
-            try (InputStream inputStream = DocumentationService.class.getClassLoader().getResourceAsStream(SHIPPED + CONTENTS))
-            {
-                document = CapoApplication.getDocumentBuilder().parse(inputStream);
-            }
+            return shipped;
         }
-        return pages(document.getDocumentElement());
+        List<Page> pages = pages(document.getDocumentElement());
+        return withNewPages(pages, shipped);
+    }
+
+    /** pages, with each top level page of shipped it doesn't name added after the shipped page before it */
+    List<Page> withNewPages(List<Page> pages, List<Page> shipped)
+    {
+        java.util.Set<String> named = new java.util.HashSet<>();
+        flatten(pages).forEach(page -> named.add(page.name));
+        List<Page> merged = new ArrayList<>(pages);
+        for (int index = 0; index < shipped.size(); index++)
+        {
+            Page page = shipped.get(index);
+            if (named.contains(page.name))
+            {
+                continue;
+            }
+            int at = merged.size();
+            for (int before = index - 1; before >= 0; before--)
+            {
+                String previous = shipped.get(before).name;
+                int found = -1;
+                for (int position = 0; position < merged.size(); position++)
+                {
+                    found = merged.get(position).name.equals(previous) ? position : found;
+                }
+                if (found >= 0)
+                {
+                    at = found + 1;
+                    break;
+                }
+            }
+            merged.add(at, page);
+            named.add(page.name);
+        }
+        return merged;
     }
 
     private List<Page> pages(Element parent)

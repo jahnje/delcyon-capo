@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="webapp-probe" title="Ask the web application for a page">
+    <description>Asks the application, on the machine itself, for a page and writes the HTTP status it answered with. Only looks. The webapp-responds conformance test uses it.</description>
+    <parameter name="APP_URL" default="http://localhost:8080/" description="What to ask"/>
+    <step title="Ask it" exec="curl -sk -o /dev/null -w '%{http_code}' --max-time 20 @@APP_URL@@" timeout="30"/>
+</task>
