@@ -53,7 +53,7 @@ public class TaskService implements RepositoryDocuments
     public static final String SCHEMA = "defaults/tasks/tasks.xsd";
     public static final String RUNS = "task-runs";
     public static final String DESIRED_POLICY = "policy.xml";
-    private static final String[] SHIPPED = { "restart-service", "webapp-probe", "reload-postgresql" };
+    private static final String[] SHIPPED_TASKS = { "restart-service", "webapp-probe", "reload-postgresql", "processes", "listening-ports", "enabled-services", "kernel-modules" };
     private static final String DECLARATION = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     private static final Pattern PLACEHOLDER = Pattern.compile("@@([A-Z][A-Z0-9_]*)@@");
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9._\\-]+");
@@ -74,6 +74,10 @@ public class TaskService implements RepositoryDocuments
     /** the latest of each run being followed, for pages to show without asking the client themselves */
     private final Map<String, Run> latest = new ConcurrentHashMap<String, Run>();
     private static final long WATCH_MILLIS = 15000;
+    /** told of each run once it's finished (baselines make records of it) */
+    private final List<java.util.function.Consumer<Run>> finishedListeners = new java.util.concurrent.CopyOnWriteArrayList<java.util.function.Consumer<Run>>();
+    /** the runs they've been told of (the latest few hundred) */
+    private final Set<String> told = new LinkedHashSet<String>();
     /** when each running run was last kept */
     private final Map<String, Long> lastKept = new ConcurrentHashMap<String, Long>();
     private static final long KEEP_MILLIS = 15000;
@@ -145,27 +149,19 @@ public class TaskService implements RepositoryDocuments
         public List<Parameter> parameters = new ArrayList<Parameter>();
         public List<Step> steps = new ArrayList<Step>();
         public Schedule schedule;
+        /** how its output becomes records (null when it has no &lt;records&gt;) */
+        public Records records;
+        /** how often a client baselining it runs it again (from &lt;records every&gt;, a day when left out) */
+        public long baselineEveryMillis = 24 * 60 * 60 * 1000L;
         /** why it can't be used ("" when it can) */
         public String problem = "";
     }
 
-    /** makes /tasks, with the shipped tasks, the first time there are no library tasks */
+    /** makes /tasks, and puts in it each shipped task it's never had (one deleted stays deleted) */
     public void ensureTasksNode() throws Exception
     {
         node(TASKS);
-        if (listTasks().isEmpty())
-        {
-            for (String name : SHIPPED)
-            {
-                try (InputStream inputStream = TaskService.class.getClassLoader().getResourceAsStream("defaults/tasks/" + name + ".xml"))
-                {
-                    if (inputStream != null && exists(TASKS + "/" + name + ".xml") == false)
-                    {
-                        writeBytes(TASKS + "/" + name + ".xml", inputStream.readAllBytes());
-                    }
-                }
-            }
-        }
+        shipNew(TASKS, "defaults/tasks", SHIPPED_TASKS);
     }
 
     public synchronized com.delcyon.capo.schema.SchemaModel getSchema() throws Exception
@@ -273,6 +269,26 @@ public class TaskService implements RepositoryDocuments
                     task.steps.add(step);
                     break;
                 }
+                case "records":
+                {
+                    try
+                    {
+                        task.records = new Records(child);
+                        if (child.getAttribute("every").isBlank() == false)
+                        {
+                            task.baselineEveryMillis = duration(child.getAttribute("every"));
+                            if (task.baselineEveryMillis < 60000)
+                            {
+                                task.problem = "its records' every (" + child.getAttribute("every") + ") isn't a time of a minute or more: 30m, 12h, 1d";
+                            }
+                        }
+                    }
+                    catch (Exception exception)
+                    {
+                        task.problem = "its records: " + (exception.getMessage() == null ? exception.toString() : exception.getMessage());
+                    }
+                    break;
+                }
                 case "schedule":
                 {
                     Schedule schedule = new Schedule();
@@ -317,6 +333,48 @@ public class TaskService implements RepositoryDocuments
                 + "    <step title=\"Check it came back\" exec=\"systemctl is-active @@SERVICE@@\"/>\n"
                 + "</task>\n").getBytes(StandardCharsets.UTF_8));
         return uri;
+    }
+
+    /**
+     * Puts records (a &lt;records&gt; element, as XML text) in a library task, in place of the ones it has, or after its
+     * steps: the rest of the file - its comments and layout - is kept as it is. It has to make a task that works.
+     */
+    public void saveRecords(String name, String recordsXML) throws Exception
+    {
+        getTask(name);
+        String uri = TASKS + "/" + name + ".xml";
+        String text = new String(readBytes(uri), StandardCharsets.UTF_8);
+        java.util.regex.Matcher existing = Pattern.compile("([ \\t]*<!--(?:(?!-->).)*-->\\s*)?[ \\t]*<records\\b(?:[^>]*/>|.*?</records>)[ \\t]*\\r?\\n?", Pattern.DOTALL).matcher(text);
+        String indented = "    " + recordsXML.trim().replace("\n", "\n    ") + "\n";
+        String changed;
+        if (existing.find())
+        {
+            //a comment just before the records describes them: it's kept
+            changed = text.substring(0, existing.start()) + (existing.group(1) == null ? "" : existing.group(1)) + indented + text.substring(existing.end());
+        }
+        else
+        {
+            java.util.regex.Matcher before = Pattern.compile("[ \\t]*<schedule\\b|[ \\t]*</task>").matcher(text);
+            if (before.find() == false)
+            {
+                throw new IllegalArgumentException(name + " has no </task>");
+            }
+            changed = text.substring(0, before.start()) + indented + text.substring(before.start());
+        }
+        javax.xml.parsers.DocumentBuilderFactory factory = javax.xml.parsers.DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
+        Document document;
+        try
+        {
+            document = factory.newDocumentBuilder().parse(new java.io.ByteArrayInputStream(changed.getBytes(StandardCharsets.UTF_8)));
+        }
+        catch (Exception exception)
+        {
+            throw new IllegalArgumentException("the records aren't XML: " + exception.getMessage());
+        }
+        Node records = document.getDocumentElement().getElementsByTagName("records").item(0);
+        new Records((Element) records);
+        writeBytes(uri, changed.getBytes(StandardCharsets.UTF_8));
     }
 
     // ===================================== values =====================================
@@ -410,10 +468,47 @@ public class TaskService implements RepositoryDocuments
         public String output = "";
         /** the commands as they were sent */
         public List<String> commands = new ArrayList<String>();
+        /** what each step's command wrote, once it's finished (from a client that says: 0.1.18.35 on) */
+        public List<String> stepOutputs = new ArrayList<String>();
 
         public boolean isFinished()
         {
             return status.equals("running") == false;
+        }
+
+        /**
+         * What a step's command wrote (step from 1; 0 for the last step that ran): as the client said, or - from a
+         * client too old to say - picked out of the whole output, between the step's "$ command" line and its
+         * "(exit n)" line. Null when there's no such step.
+         */
+        public String stepOutput(int step)
+        {
+            int index = step <= 0 ? (stepOutputs.isEmpty() ? commands.size() : stepOutputs.size()) - 1 : step - 1;
+            if (index < 0)
+            {
+                return null;
+            }
+            if (stepOutputs.isEmpty() == false)
+            {
+                return index < stepOutputs.size() ? stepOutputs.get(index) : null;
+            }
+            //an older client: its output is "$ command\n", what it wrote, "(exit n)" for each step in turn
+            int from = 0;
+            for (int each = 0; each <= index && each < commands.size(); each++)
+            {
+                int at = output.indexOf("$ " + commands.get(each) + "\n", from);
+                if (at < 0)
+                {
+                    return null;
+                }
+                from = at + commands.get(each).length() + 3;
+            }
+            if (index >= commands.size())
+            {
+                return null;
+            }
+            int exitAt = output.indexOf("(exit ", from);
+            return exitAt < 0 ? output.substring(from) : output.substring(from, exitAt);
         }
     }
 
@@ -559,6 +654,14 @@ public class TaskService implements RepositoryDocuments
         {
             run.output = new String(Base64.getDecoder().decode(content.getTextContent().trim()), StandardCharsets.UTF_8);
         }
+        if (answer.hasAttribute("outputs"))
+        {
+            run.stepOutputs.clear();
+            for (String encoded : answer.getAttribute("outputs").split(",", -1))
+            {
+                run.stepOutputs.add(encoded.isEmpty() ? "" : new String(Base64.getDecoder().decode(encoded), StandardCharsets.UTF_8));
+            }
+        }
         if (run.isFinished() && run.finished == 0)
         {
             run.finished = System.currentTimeMillis();
@@ -577,6 +680,38 @@ public class TaskService implements RepositoryDocuments
             throw new IllegalArgumentException("no client " + clientID);
         }
         return clientID;
+    }
+
+    /** listener is told of each run when it's finished (done, failed, denied...), once */
+    public void addFinishedListener(java.util.function.Consumer<Run> listener)
+    {
+        finishedListeners.add(listener);
+    }
+
+    private void tellFinished(Run run)
+    {
+        synchronized (told)
+        {
+            if (told.add(run.id) == false)
+            {
+                return;
+            }
+            while (told.size() > 500)
+            {
+                told.remove(told.iterator().next());
+            }
+        }
+        for (java.util.function.Consumer<Run> listener : finishedListeners)
+        {
+            try
+            {
+                listener.accept(run);
+            }
+            catch (Exception exception)
+            {
+                CapoApplication.logger.log(Level.WARNING, "Couldn't take the finished task run " + run.id, exception);
+            }
+        }
     }
 
     private void keep(Run run) throws Exception
@@ -614,8 +749,18 @@ public class TaskService implements RepositoryDocuments
         //what a command writes can hold characters XML can't
         output.setTextContent(run.output.replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]", ""));
         root.appendChild(output);
+        for (String stepOutput : run.stepOutputs)
+        {
+            Element one = document.createElement("stepOutput");
+            one.setTextContent(stepOutput.replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]", ""));
+            root.appendChild(one);
+        }
         node(runsURI(run.clientID));
         writeDocument(runsURI(run.clientID) + "/" + run.id + ".xml", document);
+        if (run.isFinished())
+        {
+            tellFinished(run);
+        }
     }
 
     public Run getRun(String clientID, String runID) throws Exception
@@ -651,6 +796,10 @@ public class TaskService implements RepositoryDocuments
             else if (child.getNodeName().equals("output"))
             {
                 run.output = child.getTextContent();
+            }
+            else if (child.getNodeName().equals("stepOutput"))
+            {
+                run.stepOutputs.add(child.getTextContent());
             }
         }
         return run;

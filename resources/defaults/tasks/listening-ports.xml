@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="listening-ports" title="Ports listening">
+    <description>Lists the TCP and UDP ports open for connections and the program on each (ss). Only looks. Baselined, a new port, a port closed, or a port another program has now is a change. Run as root to see every program's name.</description>
+    <step title="List the listening ports" exec="ss -Htulpn" timeout="60"/>
+    <!-- a regex with named groups: each line it matches is a record -->
+    <records key="protocol,address,port" compare="program" severity="8000">
+        <regex>^(?&lt;protocol&gt;\S+)\s+\S+\s+\d+\s+\d+\s+(?&lt;address&gt;\S+):(?&lt;port&gt;\d+|\*)\s+\S+(?:\s+users:\(\("(?&lt;program&gt;[^"]+)")?</regex>
+    </records>
+</task>

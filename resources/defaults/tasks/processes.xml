@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="processes" title="Running processes">
+    <description>Lists what's running: each process's SELinux context, user and command line. Only looks. Its records - one for each program and user, with its context - are what a Task baseline of it compares: a program that starts running, stops, or runs under another user or context is a change. Tests use it too (sshd-confined).</description>
+    <step title="List the processes" exec="ps -eo label=,user=,args=" timeout="60"/>
+    <!-- a grammar (capo's BNF parser) makes each line a Process: its context, its user, and the rest of the line as arg;
+         the stylesheet then adds program: the command's name (its first word without a path or a trailing ':'; for a
+         script, python3 /usr/sbin/firewalld, the script's) -->
+    <records key="user,program" compare="label" count="false" severity="6000">
+        <grammar>Processes = Process+
+Process = label user arg+ EOL</grammar>
+        <transform>
+            <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="2.0">
+                <xsl:template match="/">
+                    <processes>
+                        <xsl:for-each select="*/Process">
+                            <xsl:variable name="words" select="tokenize(normalize-space(@arg), ' ')"/>
+                            <xsl:variable name="first" select="replace(replace($words[1], '^.*/', ''), ':$', '')"/>
+                            <!-- a script's interpreter isn't the program: python3 /usr/sbin/firewalld is firewalld (but sh -c '...' is sh) -->
+                            <xsl:variable name="script" select="if (matches($first, '^(python[0-9.]*|perl|ruby|node|bash|sh|php)$') and not($words = '-c')) then ($words[position() gt 1][not(starts-with(., '-'))])[1] else ()"/>
+                            <process label="{@label}" user="{@user}" program="{if ($script) then replace($script, '^.*/', '') else $first}" arg="{@arg}"/>
+                        </xsl:for-each>
+                    </processes>
+                </xsl:template>
+            </xsl:stylesheet>
+        </transform>
+        <!-- kernel threads, and this task's own ps and shell -->
+        <drop where="starts-with(@arg, '[')"/>
+        <drop where="contains(@arg, 'ps -eo label=,user=,args=')"/>
+    </records>
+</task>

@@ -4,6 +4,9 @@
     run by /bin/sh on the client one after another, with nothing on its input - and a client's policy allows or denies
     each task by its name (all of them, unless it says otherwise).
 
+    Records: a task's <records> make a step's output into records (a grammar, a regex, line by line; then an XSLT
+    stylesheet), for baselines (Integrity: Task baselines) and conformance tests' record rules.
+
     Values: @@NAME@@ in a step is filled in, for each client, from (first found) what whoever runs it gives, the
     client's and its tags' values in configuration/configuration.xml, then the parameter's default.
 -->
@@ -53,6 +56,51 @@
                         <xsd:attribute name="title" type="xsd:string"><xsd:annotation><xsd:documentation>What it does, as a person would say it.</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation></xsd:attribute>
                         <xsd:attribute name="exit" type="xsd:int"><xsd:annotation><xsd:documentation>How it should end; 0 when left out. Anything else stops the task.</xsd:documentation><xsd:appinfo><ui:attribute group="Details"/></xsd:appinfo></xsd:annotation></xsd:attribute>
                         <xsd:attribute name="timeout" type="xsd:positiveInteger"><xsd:annotation><xsd:documentation>Seconds before it's stopped (and the task with it); 600 when left out.</xsd:documentation><xsd:appinfo><ui:attribute group="Details"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                    </xsd:complexType>
+                </xsd:element>
+                <xsd:element name="records" minOccurs="0">
+                    <xsd:annotation><xsd:documentation>What a step's output means: it's made into records - by a grammar, a regex or line by line, then a stylesheet if it has one - that can be baselined for a client (Integrity, Task baselines: a record added, gone or changed is a change to approve) and checked by conformance tests (&lt;record where expect count/&gt;). Try it on a client in the task's Workbench.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:sequence>
+                            <xsd:choice minOccurs="0">
+                                <xsd:element name="grammar" type="xsd:string">
+                                    <xsd:annotation><xsd:documentation>A grammar for capo's parser, one rule a line: "Processes = Process+" then "Process = label user arg+ EOL". Each word of a line is a token (spaces and tabs between them); a name not defined as a rule becomes an attribute holding its token (name+ takes the rest of the line), 'text' in quotes must be there, EOL ends a line. Each rule's match is an element named for it: here &lt;Processes&gt;&lt;Process label="..." user="..." arg="..."/&gt;...</xsd:documentation></xsd:annotation>
+                                </xsd:element>
+                                <xsd:element name="regex">
+                                    <xsd:annotation><xsd:documentation>A Java regular expression with named groups, tried on each line: a line it matches is a record, each group a field - ^(?&lt;user&gt;\S+)\s+(?&lt;port&gt;\d+). Lines it doesn't match are left out.</xsd:documentation></xsd:annotation>
+                                    <xsd:complexType>
+                                        <xsd:simpleContent>
+                                            <xsd:extension base="xsd:string">
+                                                <xsd:attribute name="skip" type="xsd:nonNegativeInteger"><xsd:annotation><xsd:documentation>Lines to skip first (a header).</xsd:documentation></xsd:annotation></xsd:attribute>
+                                            </xsd:extension>
+                                        </xsd:simpleContent>
+                                    </xsd:complexType>
+                                </xsd:element>
+                            </xsd:choice>
+                            <xsd:element name="transform" minOccurs="0">
+                                <xsd:annotation><xsd:documentation>An XSLT 2.0 stylesheet (xsl:stylesheet, inside this) run over the XML so far: the grammar's or regex's, or with neither &lt;records&gt;&lt;record line="..."/&gt;...&lt;/records&gt;. Its result's root's children are the records (or what select picks).</xsd:documentation></xsd:annotation>
+                                <xsd:complexType mixed="true">
+                                    <xsd:sequence>
+                                        <xsd:any namespace="http://www.w3.org/1999/XSL/Transform" processContents="skip" minOccurs="0"/>
+                                    </xsd:sequence>
+                                </xsd:complexType>
+                            </xsd:element>
+                            <xsd:element name="drop" minOccurs="0" maxOccurs="unbounded">
+                                <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>Records to leave out: an XPath 2.0 test on each record - starts-with(@arg, '[') leaves out kernel threads.</xsd:documentation></xsd:annotation>
+                                <xsd:complexType>
+                                    <xsd:attribute name="where" type="xsd:string" use="required"/>
+                                </xsd:complexType>
+                            </xsd:element>
+                        </xsd:sequence>
+                        <xsd:attribute name="key" type="xsd:string"><xsd:annotation><xsd:documentation>The fields (comma separated) that make a record the same one next time - user,arg for a process. Records with the same key are one, with a count. Left out: all of its fields.</xsd:documentation><xsd:appinfo><ui:attribute order="1" placeholder="user,arg"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                        <xsd:attribute name="compare" type="xsd:string"><xsd:annotation><xsd:documentation>The fields compared against the baseline (comma separated) - label for a process's SELinux context. Left out: all but the key. Leave out what changes every run (a pid, CPU time).</xsd:documentation><xsd:appinfo><ui:attribute order="2" placeholder="label"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                        <xsd:attribute name="count" type="xsd:boolean"><xsd:annotation><xsd:documentation>Whether a change in how many records share a key is a change (true when left out): 4 httpd workers becoming 6.</xsd:documentation><xsd:appinfo><ui:attribute group="Details"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                        <xsd:attribute name="step" type="xsd:positiveInteger"><xsd:annotation><xsd:documentation>Which step's output (from 1); the last step when left out.</xsd:documentation><xsd:appinfo><ui:attribute group="Details"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                        <xsd:attribute name="select" type="xsd:string"><xsd:annotation><xsd:documentation>An XPath picking the records from the XML: the root's children (/*/*) when left out.</xsd:documentation><xsd:appinfo><ui:attribute group="Details"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                        <xsd:attribute name="severity"><xsd:annotation><xsd:documentation>How serious a change is, 0 to 10000 (5000 when left out); 7000 and above count as high.</xsd:documentation><xsd:appinfo><ui:attribute group="Details"/></xsd:appinfo></xsd:annotation>
+                            <xsd:simpleType><xsd:restriction base="xsd:int"><xsd:minInclusive value="0"/><xsd:maxInclusive value="10000"/></xsd:restriction></xsd:simpleType>
+                        </xsd:attribute>
+                        <xsd:attribute name="every" type="duration"><xsd:annotation><xsd:documentation>How often a client baselining it runs it again and compares (1d when left out).</xsd:documentation><xsd:appinfo><ui:attribute group="Details"/></xsd:appinfo></xsd:annotation></xsd:attribute>
                     </xsd:complexType>
                 </xsd:element>
                 <xsd:element name="schedule" minOccurs="0">

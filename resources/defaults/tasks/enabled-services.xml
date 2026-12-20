@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="enabled-services" title="Services and whether they start at boot">
+    <description>Lists every systemd service unit and its state: enabled (starts at boot), disabled, static, masked. Only looks. Baselined, a service enabled, disabled or masked - or a new one installed - is a change.</description>
+    <step title="List the service units" exec="systemctl list-unit-files --type=service --no-legend --no-pager" timeout="60"/>
+    <records key="unit" compare="state" severity="6000">
+        <regex>^(?&lt;unit&gt;\S+\.service)\s+(?&lt;state&gt;\S+)</regex>
+    </records>
+</task>

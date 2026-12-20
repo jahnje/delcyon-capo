@@ -115,12 +115,16 @@ public class WCapoResourceEditor extends WTabWidget
     private final WTasksPanel tasksPanel = new WTasksPanel();
     private static final Pattern TASKS_NODE = Pattern.compile("repo:/+tasks/?$");
     private static final Pattern TASKS_FILE = Pattern.compile("repo:/+tasks/+[^/]+\\.xml$");
+    /** a task's file: making records of its output, rules, baselines */
+    private final WTaskWorkbench taskWorkbench = new WTaskWorkbench();
+    private static final Pattern TASK_FILE_NAME = Pattern.compile("repo:/+tasks/+([A-Za-z0-9._\\-]+)\\.xml$");
 
     /** a repository path opened in the tree (its node selected) */
     public void setOpenPath(java.util.function.Consumer<String> openPath)
     {
         conformancePanel.setOpenPath(openPath);
         tasksPanel.setOpenPath(openPath);
+        clientIntegrityPanel.setOpenPath(openPath);
     }
     /** a client named on a page opened in the tree (its node selected) */
     public void setOpenClient(java.util.function.Consumer<String> openClient)
@@ -295,6 +299,13 @@ public class WCapoResourceEditor extends WTabWidget
         {
             packagesPanel.setClient(packagesNode.group(1));
         }
+        Matcher taskFile = this.model instanceof ResourceDescriptor ? TASK_FILE_NAME.matcher(((ResourceDescriptor) this.model).getResourceURI().getResourceURIString()) : null;
+        boolean isTaskFile = taskFile != null && taskFile.matches();
+        setTabHidden(getIndexOf(taskWorkbench), isTaskFile == false);
+        if (isTaskFile)
+        {
+            taskWorkbench.setTask(taskFile.group(1));
+        }
         if (clientID != null)
         {
             remoteFileBrowser.setClient(clientID, (ResourceDescriptor) this.model);
@@ -378,7 +389,7 @@ public class WCapoResourceEditor extends WTabWidget
             showFirstTab();
         }
         //a panel that's already the current tab gets no tab change to load it
-        else if (getCurrentIndex() == getIndexOf(releasesPanel) || getCurrentIndex() == getIndexOf(integrityPanel) || getCurrentIndex() == getIndexOf(clientIntegrityPanel) || getCurrentIndex() == getIndexOf(clientReleasePanel) || getCurrentIndex() == getIndexOf(packagesPanel) || getCurrentIndex() == getIndexOf(configurationPanel) || getCurrentIndex() == getIndexOf(conformancePanel) || getCurrentIndex() == getIndexOf(tasksPanel))
+        else if (getCurrentIndex() == getIndexOf(releasesPanel) || getCurrentIndex() == getIndexOf(integrityPanel) || getCurrentIndex() == getIndexOf(clientIntegrityPanel) || getCurrentIndex() == getIndexOf(clientReleasePanel) || getCurrentIndex() == getIndexOf(packagesPanel) || getCurrentIndex() == getIndexOf(configurationPanel) || getCurrentIndex() == getIndexOf(conformancePanel) || getCurrentIndex() == getIndexOf(tasksPanel) || getCurrentIndex() == getIndexOf(taskWorkbench))
         {
             showPendingWidget(getCurrentIndex());
         }
@@ -439,6 +450,7 @@ public class WCapoResourceEditor extends WTabWidget
         this.addTab(conformancePanel, "Conformance");
         //running tasks from the library on it, or on /tasks the library
         this.addTab(tasksPanel, "Tasks");
+        this.addTab(taskWorkbench, "Workbench");
         //a client's file kept here: push it back, compare it
         this.addTab(clientCopyPanel, "Client copy");
         //a tag's clients together
@@ -503,6 +515,10 @@ public class WCapoResourceEditor extends WTabWidget
         else if (index == getIndexOf(conformancePanel))
         {
             conformancePanel.load();
+        }
+        else if (index == getIndexOf(taskWorkbench))
+        {
+            taskWorkbench.load();
         }
         else if (index == getIndexOf(tasksPanel))
         {

@@ -25,6 +25,23 @@ public class TaskServiceTest
     }
 
     @Test
+    public void aStepsOutputFromTheClientOrPickedOutOfAnOlderClientsWholeOutput()
+    {
+        TaskService.Run run = new TaskService.Run();
+        run.commands.add("echo one");
+        run.commands.add("ps -eo user=");
+        run.output = "$ echo one\none\n(exit 0)\n$ ps -eo user=\nroot\njetty\n(exit 0)\n";
+        Assert.assertEquals("one\n", run.stepOutput(1));
+        Assert.assertEquals("root\njetty\n", run.stepOutput(2));
+        Assert.assertEquals("the last", "root\njetty\n", run.stepOutput(0));
+        Assert.assertNull(run.stepOutput(3));
+        run.stepOutputs.add("from the client\n");
+        run.stepOutputs.add("second\n");
+        Assert.assertEquals("what the client says wins", "second\n", run.stepOutput(0));
+        Assert.assertEquals("from the client\n", run.stepOutput(1));
+    }
+
+    @Test
     public void allowingATaskWhereTasksAreAllowedChangesNothing() throws Exception
     {
         String policy = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><policy><neverRead path=\"/etc/shadow\"/></policy>";

@@ -98,6 +98,14 @@ public class ClientChecksTest
         Element denied = run(checks("<tasks><deny name='probe'/></tasks>"), "<task name='probe'><step exec='touch /tmp/should-not-run'/></task>");
         Assert.assertEquals("error", denied.getAttribute("result"));
         Assert.assertTrue(denied.getAttribute("message"), denied.getAttribute("message").contains("denies the task probe"));
+        //a check with record rules: each step's output comes back, for the server to make records of
+        Element records = run(allowed, "<task name='probe' records='true'><step exec='echo one'/><step exec='printf \"a b\\\\nc d\\\\n\"'/></task>");
+        Assert.assertEquals("pass", records.getAttribute("result"));
+        String[] outputs = records.getAttribute("outputs").split(",", -1);
+        Assert.assertEquals(2, outputs.length);
+        Assert.assertEquals("one\n", new String(java.util.Base64.getDecoder().decode(outputs[0]), java.nio.charset.StandardCharsets.UTF_8));
+        Assert.assertEquals("a b\nc d\n", new String(java.util.Base64.getDecoder().decode(outputs[1]), java.nio.charset.StandardCharsets.UTF_8));
+        Assert.assertFalse("only when asked", passed.hasAttribute("outputs"));
         Assert.assertEquals("a task the server couldn't find", "error", run(allowed, "<task name='gone' problem='there is no task gone in the library'/>").getAttribute("result"));
     }
 

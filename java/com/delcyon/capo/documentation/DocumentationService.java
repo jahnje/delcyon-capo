@@ -32,6 +32,7 @@ public class DocumentationService implements RepositoryDocuments
     public static final String ELEMENTS = DOCUMENTATION + "/elements";
     public static final String CONTENTS = "documentation.xml";
     private static final String SHIPPED = "defaults/documentation/";
+    private static final String SHIPPED_FOLDER = "defaults/documentation";
     /** read when a script is loaded rather than run, so it isn't an element provider, but is documented as one */
     private static final Set<String> LOAD_TIME_ELEMENTS = Set.of("include");
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9._\\-]+");
@@ -70,39 +71,31 @@ public class DocumentationService implements RepositoryDocuments
         }
     }
 
-    /** makes /documentation, copying in the shipped pages it hasn't got */
+    /**
+     * makes /documentation with the shipped pages: one it hasn't got is put in, and one still as an older capo shipped
+     * it is brought up to date (one edited here is left alone)
+     */
     public void ensureDocumentationNode() throws Exception
     {
         node(DOCUMENTATION);
         node(ELEMENTS);
-        shipIfMissing(CONTENTS, DOCUMENTATION + "/" + CONTENTS);
+        shipFiles(DOCUMENTATION, SHIPPED_FOLDER, List.of(CONTENTS));
+        List<String> files = new ArrayList<String>();
         for (Page page : flatten(contents()))
         {
             if (page.elements == false)
             {
-                shipIfMissing(page.name + ".md", DOCUMENTATION + "/" + page.name + ".md");
+                files.add(page.name + ".md");
             }
         }
-        shipIfMissing("elements.md", DOCUMENTATION + "/elements.md");
+        files.add("elements.md");
+        shipFiles(DOCUMENTATION, SHIPPED_FOLDER, files);
+        List<String> elements = new ArrayList<String>();
         for (ElementInfo element : elements())
         {
-            shipIfMissing("elements/" + element.name + ".md", ELEMENTS + "/" + element.name + ".md");
+            elements.add(element.name + ".md");
         }
-    }
-
-    private void shipIfMissing(String shipped, String uri) throws Exception
-    {
-        if (exists(uri))
-        {
-            return;
-        }
-        try (InputStream inputStream = DocumentationService.class.getClassLoader().getResourceAsStream(SHIPPED + shipped))
-        {
-            if (inputStream != null)
-            {
-                writeBytes(uri, inputStream.readAllBytes());
-            }
-        }
+        shipFiles(ELEMENTS, SHIPPED_FOLDER + "/elements", elements);
     }
 
     /**

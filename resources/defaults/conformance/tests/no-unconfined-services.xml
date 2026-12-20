@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="no-unconfined-services" title="No service runs unconfined" severity="medium">
+    <description>Every process started by systemd runs in an SELinux domain written for it; one running as unconfined_service_t is outside SELinux's protection (usually software installed under /opt or /usr/local without a policy). Checks the processes task's records. ALLOWED lists programs known to be fine there.</description>
+    <parameter name="ALLOWED" default="^$" description="Programs that may run unconfined (a regular expression on the program's name), e.g. ^(wdavdaemon|thermald)$"/>
+    <task name="processes">
+        <record where="contains(@label, ':unconfined_service_t:') and not(matches(@program, '@@ALLOWED@@'))" count="0" message="services run unconfined"/>
+    </task>
+</test>

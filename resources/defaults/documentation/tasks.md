@@ -1,6 +1,6 @@
 # Tasks
 
-A task is a named list of commands in the server's task library (`tasks/<name>.xml`, under Tasks in the tree). Tasks are the only way the server runs commands on a client: a bare `client:command`, or a `shell:` resource read from a client, is refused.
+A task is a named list of commands in the server's [task library](capo:/tasks) (`tasks/<name>.xml`, under Tasks in the tree). Tasks are the only way the server runs commands on a client: a bare `client:command`, or a `shell:` resource read from a client, is refused.
 
 ```xml
 <task name="restart-service" title="Restart a service">
@@ -58,10 +58,96 @@ curl -sk https://<server>/install/capo-client-policy.sh | sh -s -- update --dir 
 
 It shows what changes and asks first (`-y` doesn't ask), and keeps the old policy as `policy.xml.before-update`.
 
+## Records: what a task's output means
+
+A task's `<records>` make one step's output (the last, unless `step` says) into records: one for each process, port, service or line. The records can be:
+
+- **baselined** on a client: changes since the baseline wait in its Integrity tab to be approved, the way changed files do;
+- **checked** by conformance tests' rules.
+
+```xml
+<records key="user,program" compare="label" count="false" severity="6000">
+    <grammar>Processes = Process+
+Process = label user arg+ EOL</grammar>
+    <drop where="starts-with(@arg, '[')"/>
+</records>
+```
+
+The output is made into XML in one of three ways:
+
+- **`<grammar>`**: a grammar for capo's built-in BNF parser, one rule a line. Each word of a line is a token, split on spaces and tabs.
+  - A name that isn't a rule becomes an attribute holding its token. `name+` takes the rest of the line.
+  - `'text'` in quotes must be there.
+  - `EOL` ends a line.
+  - Each rule's match is an element named for it. The grammar above makes `<Processes><Process label="..." user="..." arg="..."/>...</Processes>` from `ps -eo label=,user=,args=`.
+- **`<regex>`**: a Java regular expression with named groups, tried on each line. A line it matches is a record, and each group `(?<name>...)` is a field. `skip="1"` skips a header line.
+- **Neither**: each line is `<record line="..."/>`.
+
+What else shapes the records:
+
+- **`<transform>`** holds an XSLT 2.0 stylesheet run over that XML. Use it to add or reshape fields: the shipped `processes` task works out each process's `program`, so `python3 /usr/sbin/firewalld` is `firewalld`. Its result's root's children are the records, or what `select` picks.
+- **`<drop where="..."/>`** leaves out records it's true of. It's an XPath 2.0 test on each record, for example `starts-with(@arg, '[')`.
+- **`key`** is the fields that make a record the same one next time. Records with the same key are one, with a count. Left out, the key is all of a record's fields.
+- **`compare`** is the fields compared against the baseline. Left out, it's all of them but the key. Leave out what changes every run, such as a pid.
+- **`count="false"`** stops a change in how many records share a key from being a change.
+- **`severity`** runs from 0 to 10000. 7000 and above counts as high on the Status page.
+- **`every`** is how often a client baselining the task runs it again. The default is `1d`.
+
+### The Workbench
+
+Open a task in the [task library](capo:/tasks) and use its **Workbench** tab to build its records against real output:
+
+1. **Some output.** Pick a client and **Run it there**, take a recent run's output, or paste some.
+2. **Records.** Choose to parse by grammar, regex or lines. Set the key, compare and drops, and a stylesheet (**Start a stylesheet** gives a starting point). **Preview** shows the records as a baseline would keep them (compared fields are marked), and the XML they're made from, which is what `select`, `drop` and the rules see. **Save** puts the `<records>` into the task file and keeps the rest of the file as it is.
+3. **Rules.** Try a conformance rule on the records, and copy the `<record/>` it writes into a test.
+4. **Baseline.** Start baselining the task on the chosen client.
+
+### Baselines
+
+On a client's **Integrity** tab, **Task baselines** lists each task baselined there. **Baseline a task here** adds another; it can also be started from a task's Workbench.
+
+The first run's records are the baseline. The task then runs again every `every` while the client is connected, or on **Run now**. A record added, gone, or different in a compared field (or in its count) is a change:
+
+- **Approve checked** or **Approve all** takes changes into the baseline.
+- **Approvals** lists what's been taken in, and **Undo** puts it back.
+- **Stop** removes the baseline.
+
+The Status page counts these changes with the files' changes to approve.
+
+Baselines are kept under `clients/<id>/task-baselines`. The client's policy has to allow the task.
+
 ## In conformance tests
 
 A test's `<task name="..." output="..."/>` check runs a task's steps and checks what they wrote. See [check](element:check).
 
+Rules on a task's records go inside the check:
+
+```xml
+<task name="processes">
+    <record where="@program = 'sshd'" count="1+" expect="@user = 'root' and contains(@label, ':sshd_t:')"/>
+</task>
+```
+
+- **`where`** picks records. It's an XPath 2.0 test on each one, for example `matches(@arg, 'jetty')`. Left out, it picks every record.
+- **`count`** is how many there should be: `1`, `0`, `1+` or `2-5`. Left out, it's `1+`. Use `0` to say none may be there.
+- **`expect`** is what each picked record has to be.
+- `@@NAME@@` values are filled in, as in the rest of the test.
+
+The client sends back what the task wrote, and the server makes the records and checks them, so a client needs release 0.1.18.35 or later. A task with no `<records>` gives one record a line, `@line`. Try rules in the task's Workbench first.
+
+The shipped tests [sshd-confined](capo:/conformance/tests/sshd-confined.xml) and `no-unconfined-services` use rules like these.
+
 ## Shipped tasks
 
-`restart-service`, `webapp-probe` (an application's URL answers with an HTTP status) and `reload-postgresql`.
+- `restart-service`
+- `webapp-probe`: an application's URL answers with an HTTP status.
+- `reload-postgresql`
+
+These four only look, and have records ready for baselines and rules:
+
+- `processes` (`ps`): each program and user, with its SELinux context.
+- `listening-ports` (`ss`): protocol, address, port and program.
+- `enabled-services` (`systemctl`): each service unit and its state.
+- `kernel-modules` (`lsmod`).
+
+A newer capo's new shipped tasks and tests are put in the library at its first start. One you delete stays deleted; `configuration/shipped.xml` lists what's been shipped.

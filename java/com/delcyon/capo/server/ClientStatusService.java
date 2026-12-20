@@ -54,8 +54,11 @@ public class ClientStatusService implements RepositoryDocuments
         public long updatesChecked;
         public String updatesProblem = "";
         public boolean tracked;
-        /** changes since the baseline waiting for approval, -1 when it isn't tracked */
+        /** changes since the baseline waiting for approval (its files' and its task baselines'), -1 when it isn't tracked */
         public int changes = -1;
+        /** of them, its task baselines' (records added, gone or changed), and how many of those are high */
+        public int taskChanges;
+        public int taskHigh;
         public long lastScan;
         /** its configuration rules (one a path) */
         public int rules;
@@ -132,7 +135,7 @@ public class ClientStatusService implements RepositoryDocuments
         {
             List<String> lines = new ArrayList<String>();
             lines.add(updates < 0 ? "Updates: not checked yet" + (updatesProblem.isEmpty() ? "" : " (" + updatesProblem + ")") : updates + (updates == 1 ? " update" : " updates") + " waiting");
-            lines.add(tracked == false ? "Integrity: not tracked" : changes + (changes == 1 ? " change" : " changes") + " since the baseline to approve");
+            lines.add(tracked == false ? "Integrity: not tracked" : changes + (changes == 1 ? " change" : " changes") + " since the baseline to approve" + (taskChanges > 0 ? " (" + taskChanges + " in task results" + (taskHigh > 0 ? ", " + taskHigh + " high" : "") + ")" : ""));
             lines.add(rules == 0 ? "Configuration: no files" : checked == 0 ? "Configuration: " + rules + " files, not checked yet" : "Configuration: " + inPlace + " of " + checked + " files in place" + (checked < rules ? ", " + (rules - checked) + " not checked" : ""));
             int tests = testsPassed + testsFailed + testsErrors;
             lines.add(policies == 0 && tests == 0 ? "Policy tests: no policy applies" : testsChecked == 0 ? "Policy tests: not checked yet" : tests == 0 ? "Policy tests: none" + (testsProblem.isEmpty() ? "" : " (" + testsProblem + ")") : "Policy tests: " + testsPassed + " of " + tests + " passed" + (testsFailed > 0 ? ", " + testsFailed + " failed" : "") + (testsErrors > 0 ? ", " + testsErrors + " couldn't be checked" : ""));
@@ -169,8 +172,11 @@ public class ClientStatusService implements RepositoryDocuments
         return thread;
     });
 
-    public ClientStatusService(ReleaseService releaseService, PackageService packageService, ConfigurationService configurationService, IntegrityService integrityService, com.delcyon.capo.conformance.ConformanceService conformanceService, OnDemandService onDemandService)
+    private final com.delcyon.capo.tasks.TaskBaselineService taskBaselineService;
+
+    public ClientStatusService(ReleaseService releaseService, PackageService packageService, ConfigurationService configurationService, IntegrityService integrityService, com.delcyon.capo.conformance.ConformanceService conformanceService, OnDemandService onDemandService, com.delcyon.capo.tasks.TaskBaselineService taskBaselineService)
     {
+        this.taskBaselineService = taskBaselineService;
         this.releaseService = releaseService;
         this.packageService = packageService;
         this.configurationService = configurationService;
@@ -249,6 +255,8 @@ public class ClientStatusService implements RepositoryDocuments
             {
                 all.tracked = true;
                 all.changes = Math.max(all.changes, 0) + one.changes;
+                all.taskChanges += one.taskChanges;
+                all.taskHigh += one.taskHigh;
             }
             all.rules += one.rules;
             all.checked += one.checked;
@@ -280,6 +288,14 @@ public class ClientStatusService implements RepositoryDocuments
             {
                 summary.changes = integrityService.getPendingCount(clientID);
                 summary.lastScan = number(integrityService.getTracking(clientID).getAttribute("lastScanTime"));
+            }
+            if (taskBaselineService != null && taskBaselineService.baselines(clientID).isEmpty() == false)
+            {
+                int[] pending = taskBaselineService.pending(clientID);
+                summary.tracked = true;
+                summary.changes = Math.max(summary.changes, 0) + pending[0];
+                summary.taskChanges = pending[0];
+                summary.taskHigh = pending[1];
             }
             Map<String, String> states = fileStates(clientID);
             for (ConfigurationService.Applied applied : configurationService.appliedFor(clientID))

@@ -252,12 +252,19 @@ public class CapoServer extends CapoApplication
 	/** clients' installed packages: read, kept and compared */
 	/** the task library: the only way commands run on clients */
 	private final com.delcyon.capo.tasks.TaskService taskService = new com.delcyon.capo.tasks.TaskService(onDemandService, releaseService, configurationService);
+	/** baselines of tasks' results, per client */
+	private final com.delcyon.capo.tasks.TaskBaselineService taskBaselineService = new com.delcyon.capo.tasks.TaskBaselineService(taskService, onDemandService);
 	private final com.delcyon.capo.conformance.ConformanceService conformanceService = new com.delcyon.capo.conformance.ConformanceService(onDemandService, releaseService, configurationService, taskService);
-	private final ClientStatusService clientStatusService = new ClientStatusService(releaseService, packageService, configurationService, integrityService, conformanceService, onDemandService);
+	private final ClientStatusService clientStatusService = new ClientStatusService(releaseService, packageService, configurationService, integrityService, conformanceService, onDemandService, taskBaselineService);
 
 	public com.delcyon.capo.tasks.TaskService getTaskService()
 	{
 		return taskService;
+	}
+
+	public com.delcyon.capo.tasks.TaskBaselineService getTaskBaselineService()
+	{
+		return taskBaselineService;
 	}
 
 	public com.delcyon.capo.conformance.ConformanceService getConformanceService()
@@ -424,6 +431,7 @@ public class CapoServer extends CapoApplication
 		    integrityService.start();
 		    clientStatusService.start(repositoryChanges);
 		    taskService.start();
+		    taskBaselineService.start();
 		    packageService.resumeInterrupted();
 		}
 		//change over to using the repo by default once were up and running

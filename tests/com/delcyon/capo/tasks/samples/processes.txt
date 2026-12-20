@@ -1,0 +1,49 @@
+system_u:system_r:init_t:s0     root     /usr/lib/systemd/systemd --switched-root --system --deserialize=43 rhgb
+system_u:system_r:kernel_t:s0   root     [kthreadd]
+system_u:system_r:kernel_t:s0   root     [pool_workqueue_release]
+system_u:system_r:kernel_t:s0   root     [kworker/R-rcu_gp]
+system_u:system_r:kernel_t:s0   root     [kworker/R-sync_wq]
+system_u:system_r:kernel_t:s0   root     [kworker/R-kvfree_rcu_reclaim]
+system_u:system_r:syslogd_t:s0  root     /usr/lib/systemd/systemd-journald
+system_u:system_r:udev_t:s0-s0:c0.c1023 root /usr/lib/systemd/systemd-udevd
+system_u:system_r:rpcbind_t:s0  rpc      /usr/bin/rpcbind -w -f
+system_u:system_r:auditd_t:s0   root     /usr/sbin/auditd
+system_u:system_r:auditd_t:s0   root     /usr/sbin/sedispatch
+system_u:system_r:system_dbusd_t:s0-s0:c0.c1023 dbus /usr/bin/dbus-broker-launch --scope system --audit
+system_u:system_r:system_dbusd_t:s0-s0:c0.c1023 dbus dbus-broker --log 4 --controller 9 --machine-id 00000000000000000000000000000000 --max-bytes 536870912 --max-fds 4096 --max-matches 131072 --audit
+system_u:system_r:bluetooth_t:s0 root    /usr/libexec/bluetooth/bluetoothd
+system_u:system_r:chronyd_t:s0  chrony   /usr/sbin/chronyd -n -F 2
+system_u:system_r:firewalld_t:s0 root    /usr/bin/python3 -sP /usr/sbin/firewalld --nofork --nopid
+system_u:system_r:irqbalance_t:s0 root   /usr/sbin/irqbalance
+system_u:system_r:lsmd_t:s0     libstor+ /usr/bin/lsmd -d
+system_u:system_r:mcelog_t:s0   root     /usr/sbin/mcelog --daemon --foreground
+system_u:system_r:policykit_t:s0 polkitd /usr/lib/polkit-1/polkitd --no-debug --log-level=err
+system_u:system_r:rtkit_daemon_t:s0 rtkit /usr/libexec/rtkit-daemon
+system_u:system_r:fsdaemon_t:s0 root     /usr/sbin/smartd -n -q never --capabilities=mail
+system_u:system_r:accountsd_t:s0 root    /usr/libexec/accounts-daemon
+system_u:system_r:switcheroo_control_t:s0 root /usr/libexec/switcheroo-control
+system_u:system_r:systemd_logind_t:s0 root /usr/lib/systemd/systemd-logind
+system_u:system_r:systemd_machined_t:s0 root /usr/lib/systemd/systemd-machined
+system_u:system_r:unconfined_service_t:s0 root /usr/sbin/thermald --systemd --dbus-enable --adaptive
+system_u:system_r:devicekit_disk_t:s0 root /usr/libexec/udisks2/udisksd
+system_u:system_r:avahi_t:s0    avahi    avahi-daemon: chroot helper
+system_u:system_r:alsa_t:s0     root     /usr/sbin/alsactl -s -n 19 -c -E ALSA_CONFIG_PATH=/etc/alsa/alsactl.conf --initfile=/lib/alsa/init/00main rdaemon
+system_u:system_r:gpm_t:s0      root     gpm -m /dev/input/mice -t exps2
+system_u:system_r:modemmanager_t:s0 root /usr/sbin/ModemManager
+system_u:system_r:NetworkManager_t:s0 root /usr/sbin/NetworkManager --no-daemon
+system_u:system_r:cupsd_t:s0-s0:c0.c1023 root /usr/sbin/cupsd -l
+system_u:system_r:gssproxy_t:s0 root     /usr/sbin/gssproxy -i
+system_u:system_r:unconfined_service_t:s0 root /opt/microsoft/mdatp/sbin/wdavdaemon
+system_u:system_r:tuned_t:s0    root     /usr/bin/python3 -Es /usr/sbin/tuned -l -P
+system_u:system_r:colord_t:s0   colord   /usr/libexec/colord
+system_u:system_r:tuned_ppd_t:s0 root    /usr/bin/python3 -Es /usr/sbin/tuned-ppd -l
+system_u:system_r:devicekit_power_t:s0 root /usr/libexec/upowerd
+system_u:system_r:unconfined_service_t:s0 root /opt/microsoft/mdatp/sbin/wdavdaemon edr 18 17 --log_level info
+system_u:system_r:syslogd_t:s0  root     /usr/sbin/rsyslogd -n
+system_u:system_r:virtd_t:s0-s0:c0.c1023 root /usr/sbin/libvirtd --timeout 120
+system_u:system_r:crond_t:s0-s0:c0.c1023 root /usr/sbin/atd -f
+system_u:system_r:crond_t:s0-s0:c0.c1023 root /usr/sbin/crond -n
+system_u:system_r:kernel_t:s0   root     [kthreadd]
+system_u:system_r:kernel_t:s0   root     [pool_workqueue_release]
+system_u:system_r:kernel_t:s0   root     [kworker/R-rcu_gp]
+system_u:system_r:unconfined_service_t:s0 root /bin/sh -c /usr/local/bin/backup.sh --nightly

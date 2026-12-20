@@ -117,6 +117,107 @@ public interface RepositoryDocuments
         child(node(parent), lastSegment(uri)).writeBlock(null, content);
     }
 
+    /** where the library files capo has shipped are listed, so each is put in once: one deleted on purpose stays deleted */
+    String SHIPPED = "repo:/configuration/shipped.xml";
+
+    /** shipNew for files named name.xml */
+    default List<String> shipNew(String folderURI, String resourceFolder, String[] names) throws Exception
+    {
+        List<String> files = new ArrayList<String>();
+        for (String name : names)
+        {
+            files.add(name + ".xml");
+        }
+        return shipFiles(folderURI, resourceFolder, files);
+    }
+
+    /**
+     * Keeps shipped files (resources/&lt;resourceFolder&gt;/&lt;file&gt;) in folderURI up to date with this build, without
+     * touching anyone's work. shipped.xml remembers each file shipped, with a hash of it as shipped:
+     * <ul>
+     * <li>never shipped, and not there: put in;</li>
+     * <li>still just as shipped, and this build's is different: replaced by this build's;</li>
+     * <li>changed since (edited here), or deleted: left as it is.</li>
+     * </ul>
+     * A file that was there before shipped.xml knew of it is left as it is, unless it's this build's already. Returns
+     * the files put in or brought up to date.
+     */
+    default List<String> shipFiles(String folderURI, String resourceFolder, List<String> files) throws Exception
+    {
+        Document shipped = exists(SHIPPED) ? readDocument(SHIPPED) : null;
+        if (shipped == null)
+        {
+            shipped = CapoApplication.getDocumentBuilder().newDocument();
+            shipped.appendChild(shipped.createComment(" The files capo has shipped, each with a hash of it as shipped: one still as shipped is brought up to date by a newer capo; one edited, or deleted, is left alone. Take a line out (and the file) to have it put back at the next start. "));
+            shipped.appendChild(shipped.createElement("shipped"));
+        }
+        java.util.Map<String, org.w3c.dom.Element> known = new java.util.HashMap<String, org.w3c.dom.Element>();
+        for (org.w3c.dom.Node node = shipped.getDocumentElement().getFirstChild(); node != null; node = node.getNextSibling())
+        {
+            if (node instanceof org.w3c.dom.Element element)
+            {
+                known.put(element.getAttribute("uri"), element);
+            }
+        }
+        List<String> put = new ArrayList<String>();
+        boolean changed = false;
+        for (String file : files)
+        {
+            String uri = folderURI + "/" + file;
+            byte[] build;
+            try (java.io.InputStream inputStream = RepositoryDocuments.class.getClassLoader().getResourceAsStream(resourceFolder + "/" + file))
+            {
+                if (inputStream == null)
+                {
+                    continue;
+                }
+                build = inputStream.readAllBytes();
+            }
+            String buildHash = hash(build);
+            org.w3c.dom.Element entry = known.get(uri);
+            byte[] current = exists(uri) ? readBytes(uri) : null;
+            if (entry == null)
+            {
+                entry = shipped.createElement("file");
+                entry.setAttribute("uri", uri);
+                shipped.getDocumentElement().appendChild(entry);
+                known.put(uri, entry);
+                changed = true;
+                if (current == null)
+                {
+                    writeBytes(uri, build);
+                    put.add(file);
+                    entry.setAttribute("hash", buildHash);
+                }
+                else
+                {
+                    //there before this was kept: only known as shipped if it's this build's
+                    entry.setAttribute("hash", hash(current).equals(buildHash) ? buildHash : "");
+                }
+                continue;
+            }
+            if (current != null && entry.getAttribute("hash").isEmpty() == false && hash(current).equals(entry.getAttribute("hash")) && buildHash.equals(entry.getAttribute("hash")) == false)
+            {
+                writeBytes(uri, build);
+                put.add(file);
+                entry.setAttribute("hash", buildHash);
+                changed = true;
+            }
+        }
+        if (changed || put.isEmpty() == false)
+        {
+            node("repo:/configuration");
+            writeDocument(SHIPPED, shipped);
+        }
+        return put;
+    }
+
+    /** a file's SHA-256, in hex */
+    default String hash(byte[] content) throws Exception
+    {
+        return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content));
+    }
+
     /** removes a file or node if it's there */
     default void delete(String uri) throws Exception
     {

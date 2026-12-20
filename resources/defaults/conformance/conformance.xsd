@@ -110,7 +110,18 @@
     </xsd:complexType>
 
     <xsd:complexType name="task">
-        <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A task from the library (tasks/), run on the client, and what it writes: a functional test of the machine, not just its files. A capo extension. Its steps get the test's values (and the client's, and their defaults); it passes when every step ends as it should and its output matches. Runs only where the client's policy allows the task; a task used here should only look, never change anything.</xsd:documentation></xsd:annotation>
+        <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A task from the library (tasks/), run on the client, and what it writes: a functional test of the machine, not just its files. A capo extension. Its steps get the test's values (and the client's, and their defaults); it passes when every step ends as it should, its output matches, and every record rule holds. Runs only where the client's policy allows the task; a task used here should only look, never change anything.</xsd:documentation></xsd:annotation>
+        <xsd:sequence>
+            <xsd:element name="record" minOccurs="0" maxOccurs="unbounded">
+                <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>A rule against the task's records (its &lt;records&gt; make them of its output; without them, each line is a record with @line): the records where picks, how many there should be (count), and what each should be (expect). where and expect are XPath 2.0 on each record - @user = 'jetty', matches(@arg, 'jetty\.home'), contains(@label, ':httpd_t:'). Try them in the task's Workbench.</xsd:documentation></xsd:annotation>
+                <xsd:complexType>
+                    <xsd:attribute name="where" type="xsd:string"><xsd:annotation><xsd:documentation>Which records: an XPath test on each (all of them when left out).</xsd:documentation><xsd:appinfo><ui:attribute order="1" placeholder="matches(@arg, 'jetty')"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                    <xsd:attribute name="count" type="xsd:string"><xsd:annotation><xsd:documentation>How many there should be: 1, 0, 2+ or 2-5 (1+ when left out). 0 says none may be there.</xsd:documentation><xsd:appinfo><ui:attribute order="2" placeholder="1+"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                    <xsd:attribute name="expect" type="xsd:string"><xsd:annotation><xsd:documentation>What each of them should be: an XPath test.</xsd:documentation><xsd:appinfo><ui:attribute order="3" placeholder="@user = 'jetty' and contains(@label, ':httpd_t:')"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                    <xsd:attribute name="message" type="xsd:string"><xsd:annotation><xsd:documentation>What to say when it doesn't hold.</xsd:documentation><xsd:appinfo><ui:attribute group="Details"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                </xsd:complexType>
+            </xsd:element>
+        </xsd:sequence>
         <xsd:attribute name="name" type="name" use="required"><xsd:annotation><xsd:documentation>The task's name.</xsd:documentation><xsd:appinfo><ui:attribute order="1" placeholder="webapp-probe"/></xsd:appinfo></xsd:annotation></xsd:attribute>
         <xsd:attribute name="output" type="regex"><xsd:annotation><xsd:documentation>What it writes (all its steps, stdout and stderr) has to match this.</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation></xsd:attribute>
         <xsd:attribute name="lacks" type="regex"><xsd:annotation><xsd:documentation>No line it writes may match this.</xsd:documentation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation></xsd:attribute>

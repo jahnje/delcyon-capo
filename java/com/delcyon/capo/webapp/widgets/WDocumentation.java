@@ -31,6 +31,14 @@ public class WDocumentation extends WContainerWidget
     private final JSignal1<String> follow = new JSignal1<String>(this, "follow") { };
     /** page:&lt;name&gt; or element:&lt;name&gt; */
     private String current = null;
+    /** a capo:/path link: the tree, opened there */
+    private java.util.function.Consumer<String> openInTree;
+
+    /** what a capo:/path link does: opens the tree at that path (/tasks, /conformance/tests/x.xml) */
+    public void setOpenInTree(java.util.function.Consumer<String> openInTree)
+    {
+        this.openInTree = openInTree;
+    }
 
     public WDocumentation()
     {
@@ -39,7 +47,17 @@ public class WDocumentation extends WContainerWidget
         body.setAttributeValue("style", "flex: 1 1 auto; overflow-y: auto; padding: 14px 22px; max-width: 980px;");
         addWidget(contents);
         addWidget(body);
-        follow.addListener(this, (String target) -> show(target));
+        follow.addListener(this, (String target) -> {
+            if (target.startsWith("capo:"))
+            {
+                if (openInTree != null)
+                {
+                    openInTree.accept(target.substring("capo:".length()));
+                }
+                return;
+            }
+            show(target);
+        });
         //the page's links to other pages carry data-doc: follow them here rather than leaving the page
         doJavaScript("(function(){var b=" + body.getJsRef() + "; b.addEventListener('click',function(e){var a=e.target.closest?e.target.closest('a[data-doc]'):null; if(a){e.preventDefault(); var t=a.getAttribute('data-doc'); " + follow.createCall("t") + ";}});})();");
         try

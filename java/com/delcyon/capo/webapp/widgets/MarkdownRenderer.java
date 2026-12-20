@@ -132,8 +132,9 @@ public class MarkdownRenderer
 
     private String link(String text, String target)
     {
-        if (target.matches("(page|element):[A-Za-z0-9._\\-]+"))
+        if (target.matches("(page|element):[A-Za-z0-9._\\-]+") || target.matches("capo:/[A-Za-z0-9._\\-/]*"))
         {
+            //capo:/tasks/processes.xml opens that place in the tree
             return "<a href=\"javascript:void(0)\" data-doc=\"" + escape(target) + "\">" + escape(text) + "</a>";
         }
         if (target.matches("https?://[^\"'<>\\s]+"))

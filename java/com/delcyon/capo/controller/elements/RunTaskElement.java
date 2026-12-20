@@ -22,7 +22,8 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * client's policy allows or denies it by its name first.
  * <pre>
  * &lt;client:runTask action="start" id="..." name="restart-service"&gt;&lt;step exec="systemctl restart jetty" exit="0" timeout="300"/&gt;...&lt;/client:runTask&gt;
- * &lt;client:runTask action="status" id="..."/&gt;   status (running, done, failed, cancelled, unknown), step, exit; content: its output so far (base64)
+ * &lt;client:runTask action="status" id="..."/&gt;   status (running, done, failed, cancelled, unknown), step, exit; content: its output so far (base64);
+ *                                                once it's finished, outputs: each step's own output, base64, comma separated
  * &lt;client:runTask action="cancel" id="..."/&gt;
  * &lt;client:runTask action="policy"/&gt;          path: this client's policy file, tasks: what it allows; content: the file (base64)
  * </pre>
@@ -33,7 +34,7 @@ public class RunTaskElement extends AbstractClientSideControl implements ClientS
 {
     public enum Attributes
     {
-        action, id, name, status, step, exit, denied, error, path, tasks
+        action, id, name, status, step, exit, denied, error, path, tasks, outputs
     }
 
     private static final String[] supportedNamespaces = { CapoApplication.CLIENT_NAMESPACE_URI };
@@ -135,6 +136,12 @@ public class RunTaskElement extends AbstractClientSideControl implements ClientS
         element.setAttribute(Attributes.step.toString(), run.step + "");
         element.setAttribute(Attributes.exit.toString(), run.exit + "");
         content.setTextContent(Base64.getEncoder().encodeToString(run.getOutput().getBytes(StandardCharsets.UTF_8)));
+        if (run.status != ClientTasks.Status.running)
+        {
+            java.util.List<String> outputs = new java.util.ArrayList<String>();
+            run.getStepOutputs().forEach(output -> outputs.add(Base64.getEncoder().encodeToString(output.getBytes(StandardCharsets.UTF_8))));
+            element.setAttribute(Attributes.outputs.toString(), String.join(",", outputs));
+        }
     }
 
     @Override

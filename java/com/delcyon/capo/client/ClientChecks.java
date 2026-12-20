@@ -413,6 +413,7 @@ public class ClientChecks
         }
         long seconds = check.getAttribute("timeout").isEmpty() ? DEFAULT_COMMAND_SECONDS : Long.parseLong(check.getAttribute("timeout"));
         StringBuilder output = new StringBuilder();
+        List<String> stepOutputs = new ArrayList<String>();
         List<String> wrong = new ArrayList<String>();
         int steps = 0;
         for (org.w3c.dom.Node node = check.getFirstChild(); node != null; node = node.getNextSibling())
@@ -423,6 +424,7 @@ public class ClientChecks
                 long stepSeconds = step.getAttribute("timeout").isEmpty() ? seconds : Long.parseLong(step.getAttribute("timeout"));
                 Probe probe = probe(List.of("/bin/sh", "-c", step.getAttribute("exec")), stepSeconds);
                 output.append(probe.output);
+                stepOutputs.add(probe.output);
                 int exit = step.getAttribute("exit").isEmpty() ? 0 : Integer.parseInt(step.getAttribute("exit"));
                 if (probe.timedOut)
                 {
@@ -458,6 +460,13 @@ public class ClientChecks
         while (check.getFirstChild() != null)
         {
             check.removeChild(check.getFirstChild());
+        }
+        //a check with record rules: the server makes records of the steps' output and checks them
+        if (check.getAttribute("records").equals("true"))
+        {
+            List<String> encoded = new ArrayList<String>();
+            stepOutputs.forEach(stepOutput -> encoded.add(java.util.Base64.getEncoder().encodeToString(stepOutput.getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+            check.setAttribute("outputs", String.join(",", encoded));
         }
         result(check, wrong.isEmpty(), written.isBlank() ? "no output" : shorten(written), String.join("; ", wrong));
     }

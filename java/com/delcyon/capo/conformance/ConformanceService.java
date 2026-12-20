@@ -41,7 +41,7 @@ public class ConformanceService implements RepositoryDocuments
     public static final String POLICIES = CONFORMANCE + "/policies";
     public static final String RESULTS = "conformance.xml";
     public static final String SCHEMA = "defaults/conformance/conformance.xsd";
-    private static final String[] SHIPPED_TESTS = { "selinux-enforcing", "sshd-no-root-password", "firewalld-running", "time-synchronized", "postgres-from-pgdg", "jetty-confined", "webapp-responds" };
+    private static final String[] SHIPPED_TESTS = { "selinux-enforcing", "sshd-no-root-password", "firewalld-running", "time-synchronized", "postgres-from-pgdg", "jetty-confined", "webapp-responds", "sshd-confined", "no-unconfined-services" };
     private static final String[] SHIPPED_POLICIES = { "linux-baseline", "web-jetty", "postgres-pgdg" };
     private static final String DECLARATION = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     private static final Pattern PLACEHOLDER = Pattern.compile("@@([A-Z][A-Z0-9_]*)@@");
@@ -69,11 +69,9 @@ public class ConformanceService implements RepositoryDocuments
     {
         node(TESTS);
         node(POLICIES);
-        if (listTests().isEmpty())
-        {
-            ship("tests", SHIPPED_TESTS);
-            ship("policies", SHIPPED_POLICIES);
-        }
+        //each shipped test and policy it's never had (one deleted stays deleted)
+        shipNew(TESTS, "defaults/conformance/tests", SHIPPED_TESTS);
+        shipNew(POLICIES, "defaults/conformance/policies", SHIPPED_POLICIES);
         //the repository takes a file for XML (and the editor gives it its schema) by its declaration
         for (String uri : List.of(TESTS, POLICIES))
         {
@@ -84,22 +82,6 @@ public class ConformanceService implements RepositoryDocuments
                 {
                     writeBytes(uri + "/" + name + ".xml", (DECLARATION + new String(content, StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8));
                 }
-            }
-        }
-    }
-
-    private void ship(String kind, String[] names) throws Exception
-    {
-        for (String name : names)
-        {
-            try (InputStream inputStream = ConformanceService.class.getClassLoader().getResourceAsStream("defaults/conformance/" + kind + "/" + name + ".xml"))
-            {
-                if (inputStream == null)
-                {
-                    CapoApplication.logger.log(Level.WARNING, "defaults/conformance/" + kind + "/" + name + ".xml isn't in this build");
-                    continue;
-                }
-                writeBytes(CONFORMANCE + "/" + kind + "/" + name + ".xml", inputStream.readAllBytes());
             }
         }
     }
@@ -379,6 +361,8 @@ public class ConformanceService implements RepositoryDocuments
         request.appendChild(checks);
         //the request's check elements, each with its result's place
         List<Object[]> sent = new ArrayList<Object[]>();
+        //task checks' record rules, kept here: the client sends what the task wrote, and they're checked against it here
+        Map<Element, List<Element>> recordRules = new java.util.IdentityHashMap<Element, List<Element>>();
         Map<String, Test> tests = new LinkedHashMap<String, Test>();
         for (Policy policy : policiesFor(clientID))
         {
@@ -422,6 +406,21 @@ public class ConformanceService implements RepositoryDocuments
                     fill(copy, values, configured, missing);
                     if (copy.getNodeName().equals("task"))
                     {
+                        List<Element> rules = new ArrayList<Element>();
+                        for (Element rule : children(copy))
+                        {
+                            if (rule.getNodeName().equals("record"))
+                            {
+                                fill(rule, values, configured, missing);
+                                rules.add(rule);
+                                copy.removeChild(rule);
+                            }
+                        }
+                        if (rules.isEmpty() == false)
+                        {
+                            recordRules.put(copy, rules);
+                            copy.setAttribute("records", "true");
+                        }
                         expandTask(copy, clientID, values, missing);
                     }
                     filled.add(copy);
@@ -436,6 +435,10 @@ public class ConformanceService implements RepositoryDocuments
                     CheckResult checkResult = new CheckResult();
                     checkResult.kind = copy.getNodeName();
                     checkResult.what = describe(copy);
+                    for (Element rule : recordRules.getOrDefault(copy, List.of()))
+                    {
+                        checkResult.what += "; record" + (rule.getAttribute("where").isEmpty() ? "s" : " where " + rule.getAttribute("where")) + (rule.getAttribute("count").isEmpty() ? "" : ", count " + rule.getAttribute("count")) + (rule.getAttribute("expect").isEmpty() ? "" : ", expect " + rule.getAttribute("expect"));
+                    }
                     testResult.checks.add(checkResult);
                     copy.setAttribute("ref", sent.size() + "");
                     checks.appendChild(copy);
@@ -468,6 +471,11 @@ public class ConformanceService implements RepositoryDocuments
                     checkResult.result = one.getAttribute("result").isEmpty() ? "error" : one.getAttribute("result");
                     checkResult.observed = one.getAttribute("observed");
                     checkResult.message = one.getAttribute("message");
+                    Element sentCheck = (Element) sent.get(index)[0];
+                    if (recordRules.containsKey(sentCheck) && checkResult.result.equals("pass"))
+                    {
+                        checkRecords(sentCheck.getAttribute("name"), recordRules.get(sentCheck), one, checkResult);
+                    }
                 }
             }
             catch (Exception exception)
@@ -556,6 +564,58 @@ public class ConformanceService implements RepositoryDocuments
         }
     }
 
+    /**
+     * A task check's record rules, against what the client says the task wrote: its records (by the task's &lt;records&gt;,
+     * or a record of each line when it has none), each rule's where, count and expect. All must hold.
+     */
+    void checkRecords(String taskName, List<Element> rules, Element answered, CheckResult checkResult)
+    {
+        try
+        {
+            if (answered.hasAttribute("outputs") == false)
+            {
+                checkResult.result = "error";
+                checkResult.message = "the client's release doesn't send what a task wrote, so its records can't be checked - update it (0.1.18.35 or later)";
+                return;
+            }
+            com.delcyon.capo.tasks.TaskService.Task task = taskService.getTask(taskName);
+            com.delcyon.capo.tasks.Records records = task.records != null ? task.records : new com.delcyon.capo.tasks.Records(CapoApplication.getDocumentBuilder().newDocument().createElement("records"));
+            List<String> outputs = new ArrayList<String>();
+            for (String encoded : answered.getAttribute("outputs").split(",", -1))
+            {
+                outputs.add(encoded.isEmpty() ? "" : new String(java.util.Base64.getDecoder().decode(encoded), java.nio.charset.StandardCharsets.UTF_8));
+            }
+            int index = records.step <= 0 ? outputs.size() - 1 : records.step - 1;
+            if (index < 0 || index >= outputs.size())
+            {
+                checkResult.result = "error";
+                checkResult.message = taskName + " has no step " + (index + 1) + " to make records of";
+                return;
+            }
+            Document parsed = records.parse(outputs.get(index));
+            List<String> seen = new ArrayList<String>();
+            List<String> wrong = new ArrayList<String>();
+            for (Element rule : rules)
+            {
+                StringBuilder observed = new StringBuilder();
+                String problem = records.check(parsed, rule.getAttribute("where"), rule.getAttribute("expect"), rule.getAttribute("count"), observed);
+                seen.add(observed.toString());
+                if (problem != null)
+                {
+                    wrong.add(rule.getAttribute("message").isEmpty() ? problem : rule.getAttribute("message") + ": " + problem);
+                }
+            }
+            checkResult.result = wrong.isEmpty() ? "pass" : "fail";
+            checkResult.observed = String.join("; ", seen);
+            checkResult.message = String.join("; ", wrong);
+        }
+        catch (Exception exception)
+        {
+            checkResult.result = "error";
+            checkResult.message = "its records couldn't be checked: " + (exception.getMessage() == null ? exception.toString() : exception.getMessage());
+        }
+    }
+
     /** a check in short: package postgresql18-server, vendor PostgreSQL... */
     private String describe(Element check)
     {
@@ -565,7 +625,7 @@ public class ConformanceService implements RepositoryDocuments
         {
             Node attribute = attributes.item(index);
             String name = attribute.getNodeName();
-            if (name.equals("ref") == false && name.equals("problem") == false)
+            if (name.equals("ref") == false && name.equals("problem") == false && name.equals("records") == false)
             {
                 parts.add(name.equals("path") || name.equals("name") || name.equals("exec") || name.equals("match") ? attribute.getNodeValue() : name + "=" + attribute.getNodeValue());
             }

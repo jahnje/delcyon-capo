@@ -37,7 +37,17 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         {
             refreshStatus();
             loadChanges();
+            taskBaselines.load();
         }
+    }
+
+    /** its task baselines, under the files' */
+    private final WTaskBaselines taskBaselines = new WTaskBaselines();
+
+    /** opens a repository path in the tree: a task's file, from its baseline */
+    public void setOpenPath(java.util.function.Consumer<String> openPath)
+    {
+        taskBaselines.setOpenPath(openPath);
     }
 
     /** the most changes listed */
@@ -155,6 +165,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         addWidget(changesRow);
         timer.setInterval(Duration.ofSeconds(3));
         timer.timeout().addListener(this, this::refreshStatus);
+        addWidget(taskBaselines);
     }
 
     public void setClient(String clientID)
@@ -165,6 +176,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
             timer.stop();
         }
         this.clientID = clientID;
+        taskBaselines.setClient(clientID);
     }
 
     private IntegrityService service()
@@ -176,6 +188,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
     {
         refreshStatus();
         loadChanges();
+        taskBaselines.load();
     }
 
     private void act(String action)

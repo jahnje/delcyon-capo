@@ -1,0 +1,12 @@
+udp UNCONN 0      0                         192.168.122.1:53    0.0.0.0:*                                         
+udp UNCONN 0      0                        0.0.0.0%virbr0:67    0.0.0.0:*                                         
+udp UNCONN 0      0                               0.0.0.0:111   0.0.0.0:*                                         
+udp UNCONN 0      0                             127.0.0.1:323   0.0.0.0:*                                         
+udp UNCONN 0      0                         192.168.122.1:3702  0.0.0.0:* users:(("wsdd",pid=1227185,fd=12))      
+udp UNCONN 0      0                       239.255.255.250:3702  0.0.0.0:* users:(("wsdd",pid=1227185,fd=10))      
+udp UNCONN 0      0                           192.0.2.10:3702  0.0.0.0:* users:(("wsdd",pid=1227185,fd=9))       
+udp UNCONN 0      0                       239.255.255.250:3702  0.0.0.0:* users:(("wsdd",pid=1227185,fd=7))       
+udp UNCONN 0      0                               0.0.0.0:36585 0.0.0.0:*                                         
+udp UNCONN 0      0                           224.0.0.251:5353  0.0.0.0:* users:(("chrome",pid=4009644,fd=549))   
+udp UNCONN 0      0                           224.0.0.251:5353  0.0.0.0:* users:(("chrome",pid=2708138,fd=133))   
+udp UNCONN 0      0                           224.0.0.251:5353  0.0.0.0:* users:(("chrome",pid=4009699,fd=90))    

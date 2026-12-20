@@ -1,0 +1,15 @@
+Module                  Size  Used by
+nf_log_syslog          28672  0
+nft_log                12288  0
+overlay               245760  0
+nfs                   720896  0
+lockd                 196608  1 nfs
+grace                  12288  1 lockd
+nfs_localio            36864  1 nfs
+binfmt_misc            28672  1
+uinput                 24576  0
+nvidia_uvm           3944448  0
+hid_logitech_hidpp     81920  0
+uhid                   24576  1
+rfcomm                106496  18
+snd_seq_dummy          12288  0

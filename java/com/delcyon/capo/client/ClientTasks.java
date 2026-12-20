@@ -52,6 +52,8 @@ public class ClientTasks
         public volatile int step;
         public volatile int exit;
         final StringBuffer output = new StringBuffer();
+        /** each step's own output, just what its command wrote (for the server to make records of) */
+        final List<StringBuffer> stepOutputs = new java.util.concurrent.CopyOnWriteArrayList<StringBuffer>();
         volatile Process process;
         volatile boolean cancelled;
 
@@ -64,6 +66,14 @@ public class ClientTasks
         public String getOutput()
         {
             return output.toString();
+        }
+
+        /** what each step's command wrote, in order */
+        public List<String> getStepOutputs()
+        {
+            List<String> outputs = new java.util.ArrayList<String>();
+            stepOutputs.forEach(stepOutput -> outputs.add(stepOutput.toString()));
+            return outputs;
         }
     }
 
@@ -93,6 +103,7 @@ public class ClientTasks
                     Step step = steps.get(index);
                     run.step = index;
                     append(run, (step.title.isEmpty() ? "" : "# " + step.title + "\n") + "$ " + step.exec + "\n");
+                    run.stepOutputs.add(new StringBuffer());
                     int exit = run(run, step);
                     //on a line of its own, whether or not the step's output ended with one
                     append(run, (run.output.length() == 0 || run.output.charAt(run.output.length() - 1) == '\n' ? "" : "\n") + "(exit " + exit + ")\n\n");
@@ -140,7 +151,14 @@ public class ClientTasks
                 int read;
                 while ((read = inputStream.read(buffer)) >= 0)
                 {
-                    append(run, new String(buffer, 0, read, StandardCharsets.UTF_8));
+                    String text = new String(buffer, 0, read, StandardCharsets.UTF_8);
+                    append(run, text);
+                    StringBuffer stepOutput = run.stepOutputs.get(run.stepOutputs.size() - 1);
+                    stepOutput.append(text);
+                    if (stepOutput.length() > MAXIMUM_OUTPUT)
+                    {
+                        stepOutput.delete(0, stepOutput.length() - MAXIMUM_OUTPUT);
+                    }
                 }
             }
             catch (IOException exception)

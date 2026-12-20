@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="sshd-confined" title="sshd runs as root, confined by SELinux" severity="high">
+    <description>The SSH server is running, as root, in its own SELinux domain (sshd_t) - not unconfined, where a hole in it would reach everything. Checks the processes task's records: running it needs the client's policy to allow processes.</description>
+    <parameter name="SSHD_CONTEXT" default=":sshd_t:" description="What its SELinux context has to contain"/>
+    <task name="processes">
+        <record where="@program = 'sshd' and not(contains(@arg, '@'))" count="1+" expect="@user = 'root' and contains(@label, '@@SSHD_CONTEXT@@')" message="sshd isn't running confined"/>
+    </task>
+</test>

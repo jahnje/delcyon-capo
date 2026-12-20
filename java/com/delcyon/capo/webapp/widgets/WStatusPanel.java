@@ -252,7 +252,8 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
                     : bar(summary.updates, maximumUpdates, plural(summary.updates, "update") + " waiting, checked " + ago(summary.updatesChecked)) + " " + muted(ago(summary.updatesChecked), "")));
             table.getElementAt(row, 7).addWidget(html(summary.tracked == false
                     ? muted("not tracked", "")
-                    : bar(summary.changes, maximumChanges, plural(summary.changes, "change") + " since the baseline to approve" + (summary.lastScan > 0 ? ", last scanned " + ago(summary.lastScan) : "")) + (summary.lastScan > 0 ? " " + muted("scanned " + ago(summary.lastScan), "") : "")));
+                    : bar(summary.changes, maximumChanges, plural(summary.changes, "change") + " since the baseline to approve" + (summary.taskChanges > 0 ? " (" + summary.taskChanges + " in task results)" : "") + (summary.lastScan > 0 ? ", last scanned " + ago(summary.lastScan) : "")) + (summary.lastScan > 0 ? " " + muted("scanned " + ago(summary.lastScan), "") : "")
+                    + (summary.taskHigh > 0 ? " <span style='color: #dc3c3d; font-weight: 600;' title='" + escape(summary.taskHigh + " high-severity changes in task results") + "'>" + summary.taskHigh + " high</span>" : "")));
             int percent = summary.checked == 0 ? -1 : (int) Math.floor(summary.inPlace * 100.0 / summary.checked);
             table.getElementAt(row, 8).addWidget(html(summary.rules == 0 ? muted("no files", "") : percent < 0 ? muted(plural(summary.rules, "file") + ", not checked", "") : meter(percent, 120) + " <span title='" + escape(summary.inPlace + " of " + summary.checked + " checked files in place") + "'>" + mark(percent) + " " + percent + "%</span> " + muted(summary.inPlace + "/" + summary.checked, "")));
             int tests = summary.testsPassed + summary.testsFailed + summary.testsErrors;

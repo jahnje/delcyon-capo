@@ -75,6 +75,16 @@ public class ShippedDocumentationTest
                     assertNotNull(file + " links to element " + matcher.group(2) + ", which isn't described", read("elements/" + matcher.group(2) + ".md"));
                 }
             }
+            //capo:/path opens the tree there: a shipped place, or a shipped task's or test's file
+            Matcher tree = java.util.regex.Pattern.compile("\\]\\(capo:(/[^)]*)\\)").matcher(markdown);
+            while (tree.find())
+            {
+                String path = tree.group(1);
+                boolean shipped = path.matches("/(tasks|conformance|configuration|clients|releases|integrity|documentation)/?")
+                        || (path.startsWith("/tasks/") && new java.io.File("resources/defaults" + path).exists())
+                        || (path.startsWith("/conformance/") && new java.io.File("resources/defaults" + path).exists());
+                assertTrue(file + " links to " + path + " in the tree, which capo doesn't ship", shipped);
+            }
         }
     }
 
