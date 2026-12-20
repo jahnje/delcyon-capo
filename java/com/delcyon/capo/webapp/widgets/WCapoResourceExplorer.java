@@ -117,6 +117,23 @@ public class WCapoResourceExplorer extends WCompositeWidget implements QuietRefr
      * selects a client's node in the tree (clients opened up to show it), as clicking it would: its pages open. Leaves
      * the tree as it is if the client isn't in it.
      */
+    /**
+     * Back where the person was: the node at this path opened and selected, and the tab they had (the browser's
+     * cookie) shown, if that node has it. For a new session - a reload, or the server restarted.
+     */
+    public void restore(String path, String tab)
+    {
+        if (path == null || path.isBlank() || path.equals("/"))
+        {
+            return;
+        }
+        openPath(path);
+        if (tab != null && tab.isBlank() == false)
+        {
+            getResourceEditor().selectTab(tab);
+        }
+    }
+
     public void openClient(String clientID)
     {
         openPath("/clients/" + clientID);
@@ -225,6 +242,11 @@ public class WCapoResourceExplorer extends WCompositeWidget implements QuietRefr
            WModelIndex modelIndex = selectedIndexes.first();
            final Object selectedItem =  modelIndex.getInternalPointer();           
            getResourceEditor().setModel((ResourceDescriptor) selectedItem); //TODO add some sort of event/Signal listener to process this so that we don't have to know so much about models and events           
+           //the address says where this is, so a reload (or a new session, the server restarted) comes back to it
+           if (selectedItem instanceof ResourceDescriptor)
+           {
+               WApplication.getInstance().setInternalPath(((ResourceDescriptor) selectedItem).getResourceURI().getPath().replaceAll("/+", "/"), false);
+           }
        }
        else
        {

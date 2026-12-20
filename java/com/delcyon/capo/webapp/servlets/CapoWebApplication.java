@@ -97,18 +97,20 @@ public class CapoWebApplication extends WApplication {
 
         //FileResourceType fileResourceType = new FileResourceType();
         //ResourceDescriptor resourceDescriptor = fileResourceType.getResourceDescriptor("file:/");
-        ResourceDescriptor resourceDescriptor = CapoApplication.getDataManager().getResourceDescriptor(null, "repo:"+WApplication.getInstance().getInternalPath());
-        if(resourceDescriptor.getResourceMetaData(null).exists() == false)
-        {
-            //a page's address (Documentation > Installing a client, Admin > Console...) isn't a place in the repository:
-            //start at its root rather than making a node for it
-            resourceDescriptor = CapoApplication.getDataManager().getResourceDescriptor(null, "repo:/");
-        }
+        //the whole tree, with the place the address names (where the person was) opened in it
+        String startingPath = WApplication.getInstance().getInternalPath();
+        ResourceDescriptor resourceDescriptor = CapoApplication.getDataManager().getResourceDescriptor(null, "repo:/");
         //ResourceDescriptor resourceDescriptor2 = CapoApplication.getDataManager().getResourceDirectory("CLIENTS_DIR");
         //ResourceDocumentBuilder documentBuilder = new ResourceDocumentBuilder();
         //document = (ResourceDocument) documentBuilder.buildDocument(resourceDescriptor2);
 
         getCapoResourceExplorer().setRootResourceDescriptor(resourceDescriptor);
+        //a page's address (Documentation > Installing a client, Admin > Console...) isn't a place in the repository
+        if (CapoApplication.getDataManager().getResourceDescriptor(null, "repo:" + startingPath).getResourceMetaData(null).exists())
+        {
+            String tab = getEnvironment().getCookie(com.delcyon.capo.webapp.widgets.WCapoResourceEditor.TAB_COOKIE);
+            getCapoResourceExplorer().restore(startingPath, tab == null ? null : java.net.URLDecoder.decode(tab, java.nio.charset.StandardCharsets.UTF_8));
+        }
     }
    
 

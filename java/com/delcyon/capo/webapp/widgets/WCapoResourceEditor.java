@@ -458,6 +458,7 @@ public class WCapoResourceEditor extends WTabWidget
         // this might be able to be removed, but was put there when we we're using a background image
         contentContainerWidget.setAttributeValue("style", "background-color: rgba(255, 255, 255, 0.55);");
         currentChanged().addListener(this, (Integer index) -> showPendingWidget(index));
+        currentChanged().addListener(this, (Integer index) -> rememberTab(index));
     }
 
     /**
@@ -719,6 +720,39 @@ public class WCapoResourceEditor extends WTabWidget
     private boolean isReleasesNode(Object model)
     {
         return model instanceof ResourceDescriptor && RELEASES_NODE.matcher(((ResourceDescriptor) model).getResourceURI().getResourceURIString()).matches();
+    }
+
+    /** the browser keeps the tab last looked at, so a new session (the server restarted) opens it again */
+    public static final String TAB_COOKIE = "capoTab";
+
+    private void rememberTab(int index)
+    {
+        if (index < 0 || index >= getCount())
+        {
+            return;
+        }
+        try
+        {
+            eu.webtoolkit.jwt.WApplication.getInstance().setCookie(TAB_COOKIE, java.net.URLEncoder.encode(getTabText(index).toString(), java.nio.charset.StandardCharsets.UTF_8), 365 * 24 * 3600);
+        }
+        catch (RuntimeException notNow)
+        {
+            //no request to set it on: the next change will
+        }
+    }
+
+    /** shows the tab with this text, if the node has it showing; false if it doesn't */
+    public boolean selectTab(String text)
+    {
+        for (int index = 0; index < getCount(); index++)
+        {
+            if (isTabHidden(index) == false && getTabText(index).toString().equals(text))
+            {
+                setCurrentIndex(index);
+                return true;
+            }
+        }
+        return false;
     }
 
     private void showFirstTab()
