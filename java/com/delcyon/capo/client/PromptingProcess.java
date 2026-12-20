@@ -19,8 +19,9 @@ import com.delcyon.capo.CapoApplication;
 /**
  * A command (a package manager) run so a question it asks can be put to a person. Its stdin stays open; while it runs
  * it's watched for asking: it - or a process it started - is blocked reading its stdin, after writing a line it hasn't
- * ended (dnf's "Is this ok [y/N]: "). That's told by the kernel (/proc/&lt;pid&gt;/syscall: a read of fd 0), not
- * guessed from the output; where /proc can't say, an unended line ending in : or ? that's stayed put for a few seconds
+ * ended (dnf's "Is this ok [y/N]: "). That's told by the kernel (/proc/&lt;pid&gt;/syscall: a read of fd 0, where fd 0
+ * is the pipe this writes to - not a pipe of its own, as in a scriptlet's "aide ... | while read"), not guessed from
+ * the output; where /proc can't say, an unended line ending in : or ? that's stayed put for a few seconds
  * counts. Its output and errors are kept as they come.
  */
 public class PromptingProcess
@@ -28,6 +29,8 @@ public class PromptingProcess
     /** how long an unended line has to stay put to count as a question when /proc can't say */
     private static final long QUIET_MILLIS = 3000;
     private static final long POLL_MILLIS = 300;
+    /** await's timeout for none: it waits until it finishes or asks */
+    public static final long NO_LIMIT = Long.MAX_VALUE / 2;
 
     private final List<String> command;
     private final Process process;
@@ -115,10 +118,10 @@ public class PromptingProcess
         return thread;
     }
 
-    /** waits until it finishes or asks something, at most timeoutMillis (then it's stopped) */
+    /** waits until it finishes or asks something, at most timeoutMillis (then it's stopped); NO_LIMIT: no limit */
     public Outcome await(long timeoutMillis) throws Exception
     {
-        long until = System.currentTimeMillis() + timeoutMillis;
+        long until = timeoutMillis >= NO_LIMIT ? Long.MAX_VALUE : System.currentTimeMillis() + timeoutMillis;
         while (true)
         {
             if (process.waitFor(POLL_MILLIS, TimeUnit.MILLISECONDS))
@@ -216,12 +219,15 @@ public class PromptingProcess
 
     /**
      * Whether it or anything it started is blocked reading fd 0 (its stdin, which only this writes to): from
-     * /proc/&lt;pid&gt;/syscall - the read system call (0 on x86_64, 63 on aarch64) with 0x0 as its first argument.
-     * Null when /proc can't say (not Linux, or not allowed to look).
+     * /proc/&lt;pid&gt;/syscall - the read system call (0 on x86_64, 63 on aarch64) with 0x0 as its first argument - and
+     * only where that fd 0 is this one's stdin pipe (/proc/&lt;pid&gt;/fd/0): a process started with a pipe of its own
+     * as its stdin, reading it, is waiting on that other process, not on a person. Null when /proc can't say (not
+     * Linux, or not allowed to look).
      */
     private Boolean readingStdin()
     {
         String readCall = "aarch64".equals(System.getProperty("os.arch")) ? "63" : "0";
+        String ourStdin = stdinOf(process.pid());
         List<Long> pids = new ArrayList<Long>();
         pids.add(process.pid());
         process.descendants().forEach(handle -> pids.add(handle.pid()));
@@ -232,7 +238,7 @@ public class PromptingProcess
             {
                 String[] call = Files.readString(Path.of("/proc", pid + "", "syscall")).trim().split("\\s+");
                 known = true;
-                if (call.length > 1 && call[0].equals(readCall) && call[1].equals("0x0"))
+                if (call.length > 1 && call[0].equals(readCall) && call[1].equals("0x0") && (ourStdin == null || ourStdin.equals(stdinOf(pid))))
                 {
                     return true;
                 }
@@ -243,5 +249,18 @@ public class PromptingProcess
             }
         }
         return known ? Boolean.FALSE : null;
+    }
+
+    /** what a process's fd 0 is (pipe:[inode], a file, /dev/null), or null when it can't be told */
+    private String stdinOf(long pid)
+    {
+        try
+        {
+            return Files.readSymbolicLink(Path.of("/proc", pid + "", "fd", "0")).toString();
+        }
+        catch (Exception exception)
+        {
+            return null;
+        }
     }
 }

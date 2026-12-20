@@ -19,7 +19,10 @@ public class ClientPackages
         running, done, unknown
     }
 
-    /** how long one command may run */
+    /**
+     * how long a check (needs-restarting) may run; a change has no limit - stopping dnf part way through a transaction
+     * leaves the rpm database half changed, so a change runs to its end
+     */
     private static final long COMMAND_TIMEOUT_MINUTES = 30;
     /** the most output kept (characters): the end of it */
     private static final int MAXIMUM_OUTPUT = 400000;
@@ -80,7 +83,7 @@ public class ClientPackages
                 for (List<String> command : commands)
                 {
                     output.append("$ ").append(String.join(" ", command)).append('\n');
-                    int result = run(command, output);
+                    int result = run(command, output, 0);
                     output.append("(exit ").append(result).append(")\n\n");
                     if (result != 0 && (preview == false || manager.equals("apt-get")))
                     {
@@ -106,22 +109,28 @@ public class ClientPackages
 
     /**
      * Runs a package manager command, what it writes (stdout and stderr) appended to output as it comes, in plain English.
-     * Returns its exit code, -1 when it ran out of time.
+     * Returns its exit code, -1 when it ran out of time (COMMAND_TIMEOUT_MINUTES).
      */
     public int run(List<String> command, StringBuffer output) throws Exception
     {
+        return run(command, output, COMMAND_TIMEOUT_MINUTES);
+    }
+
+    /** as run, at most limitMinutes (0: no limit - a change, left to finish) */
+    private int run(List<String> command, StringBuffer output, long limitMinutes) throws Exception
+    {
         PromptingProcess process = new PromptingProcess(command, output, output, MAXIMUM_OUTPUT);
-        long until = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(COMMAND_TIMEOUT_MINUTES);
+        long until = limitMinutes == 0 ? PromptingProcess.NO_LIMIT : System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(limitMinutes);
         while (true)
         {
             PromptingProcess.Outcome outcome;
             try
             {
-                outcome = process.await(Math.max(1000, until - System.currentTimeMillis()));
+                outcome = process.await(limitMinutes == 0 ? PromptingProcess.NO_LIMIT : Math.max(1000, until - System.currentTimeMillis()));
             }
             catch (java.util.concurrent.TimeoutException timeoutException)
             {
-                output.append("(stopped: it took longer than ").append(COMMAND_TIMEOUT_MINUTES).append(" minutes)\n");
+                output.append("(stopped: it took longer than ").append(limitMinutes).append(" minutes)\n");
                 return -1;
             }
             if (outcome.finished)

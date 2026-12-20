@@ -35,8 +35,6 @@ public class PackageService implements RepositoryDocuments
      * may refresh their metadata first, which takes minutes on a slow mirror or a big repository
      */
     private static final long REPOSITORY_TIMEOUT = 15 * 60 * 1000L;
-    /** how long a package change may take */
-    private static final long CHANGE_TIMEOUT = 2 * 60 * 60 * 1000L;
 
     /** one installed package */
     public static class InstalledPackage
@@ -806,10 +804,6 @@ public class PackageService implements RepositoryDocuments
                     String reply = questions.ask(plan.target, answer.getAttribute("question"), answer.getAttribute("questionDetail"));
                     CapoApplication.logger.log(java.util.logging.Level.INFO, plan.target + "'s package manager asked '" + answer.getAttribute("question") + "' during a change; answered '" + reply + "'");
                     onDemandService.ask(plan.target, session -> session.packageAnswer(questionID, reply), TIMEOUT);
-                }
-                if (System.currentTimeMillis() - job.started > CHANGE_TIMEOUT)
-                {
-                    throw new IllegalStateException("still running on " + plan.target + " after " + CHANGE_TIMEOUT / 60000 + " minutes; stopped waiting for it");
                 }
             }
             boolean worked = "0".equals(answer.getAttribute("exit"));
