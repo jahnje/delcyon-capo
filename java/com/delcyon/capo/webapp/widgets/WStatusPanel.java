@@ -384,23 +384,26 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
         return usageMeter(percent, width) + " <span title='" + escape(tip) + "' style='font-variant-numeric: tabular-nums;'>" + (percent >= 90 ? "<span style='color: " + CRITICAL + "; font-weight: 600;'>! </span>" : "") + percent + "%</span>";
     }
 
-    /** each meter's gradient its own id on the page */
-    private int gradients;
-
     /**
-     * How full something is: a bar shaded from green (empty) through amber to red (full) across its whole width, so a
-     * lightly used one is green and a nearly full one runs into red. The track is a pale grey.
+     * How full something is: one color, by which fifth it's in: green (under 20%), yellow-green, yellow, orange, red
+     * (80% and over). The track is a pale grey.
      */
     private String usageMeter(int percent, int width)
     {
         int clamped = Math.max(0, Math.min(100, percent));
         int filled = (int) Math.round(clamped * width / 100.0);
-        String id = "use" + (gradients++);
+        String color = usageColor(clamped);
         return "<svg width='" + width + "' height='8' style='vertical-align: middle;' role='img' aria-label='" + percent + "% used'><title>" + percent + "% used</title>"
-                + "<defs><linearGradient id='" + id + "' gradientUnits='userSpaceOnUse' x1='0' y1='0' x2='" + width + "' y2='0'>"
-                + "<stop offset='0' stop-color='#2e9e44'/><stop offset='0.6' stop-color='#e0a100'/><stop offset='1' stop-color='" + CRITICAL + "'/></linearGradient></defs>"
                 + "<rect x='0' y='0' width='" + width + "' height='8' rx='4' fill='#e3e5e8'/>"
-                + (filled > 0 ? "<rect x='0' y='0' width='" + filled + "' height='8' rx='4' fill='url(#" + id + ")'/>" : "") + "</svg>";
+                + (filled > 0 ? "<rect x='0' y='0' width='" + filled + "' height='8' rx='4' fill='" + color + "'/>" : "") + "</svg>";
+    }
+
+    /** five steps, a fifth each: green, yellow-green, yellow, orange, red */
+    private static final String[] USAGE_STEPS = {"#2e9e44", "#8cbf26", "#e8cf1a", "#ee8a1c", CRITICAL};
+
+    private String usageColor(int percent)
+    {
+        return USAGE_STEPS[Math.min(4, Math.max(0, percent) / 20)];
     }
 
     /** 1.5 GiB, 932 MiB, 2.1 TiB */
