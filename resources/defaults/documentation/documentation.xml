@@ -22,6 +22,7 @@
     <page name="familiar" title="Things you should be familiar with"/>
     <page name="variables" title="Variable references"/>
     <page name="tasks" title="Tasks"/>
+    <page name="conformance" title="Conformance"/>
     <page name="elements" title="XML Element Reference" elements="true"/>
     <page name="developer" title="Developer Documentation"/>
 </documentation>

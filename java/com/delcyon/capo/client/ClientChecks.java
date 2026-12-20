@@ -405,7 +405,7 @@ public class ClientChecks
             error(check, check.getAttribute("problem"));
             return;
         }
-        String denied = policy.taskRefusal(name);
+        String denied = policy.taskRefusal(name, check.getAttribute("kind"));
         if (denied != null)
         {
             error(check, denied);

@@ -163,7 +163,7 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
     {
         title.setText("Tasks");
         introduction.setText("Tasks are the only way the server runs commands on a client: each is a named list of steps (commands, run by /bin/sh on the client in order; one that doesn't end as it should stops the rest), with parameters (@@NAME@@ - given when it's run, else the client's or its tags' value in configuration.xml, else the default). A client's policy allows or denies tasks by name - all of them unless it says otherwise. Run one from a client's Tasks tab; a task with a schedule also runs by itself on the clients it's for. Conformance tests use tasks for their functional checks.");
-        WTable table = table("Task", "Steps", "Parameters", "Schedule");
+        WTable table = table("Task", "Kind", "Steps", "Parameters", "Schedule");
         int row = 1;
         for (String name : service().listTasks())
         {
@@ -175,13 +175,14 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
                 link.setToolTip(task.description + "\n\nClick to edit it.");
             }
             table.getElementAt(row, 0).addWidget(link);
+            table.getElementAt(row, 1).addWidget(html(kind(task)));
             List<String> commands = new ArrayList<String>();
             task.steps.forEach(step -> commands.add(step.exec));
-            table.getElementAt(row, 1).addWidget(task.problem.isEmpty() ? html("<span style='font-family: monospace; font-size: 12px;'>" + escape(String.join("\n", commands)).replace("\n", "<br/>") + "</span>") : html("<span style='color: " + FAIL + ";'>" + escape(task.problem) + "</span>"));
+            table.getElementAt(row, 2).addWidget(task.problem.isEmpty() ? html("<span style='font-family: monospace; font-size: 12px;'>" + escape(String.join("\n", commands)).replace("\n", "<br/>") + "</span>") : html("<span style='color: " + FAIL + ";'>" + escape(task.problem) + "</span>"));
             List<String> parameters = new ArrayList<String>();
             task.parameters.forEach(parameter -> parameters.add(parameter.name + (parameter.defaultValue == null ? " (no default)" : "=" + parameter.defaultValue)));
-            table.getElementAt(row, 2).addWidget(text(String.join(", ", parameters)));
-            table.getElementAt(row, 3).addWidget(html(task.schedule == null ? muted("when run") : escape("every " + task.schedule.every + ": " + task.schedule.who())));
+            table.getElementAt(row, 3).addWidget(text(String.join(", ", parameters)));
+            table.getElementAt(row, 4).addWidget(html(task.schedule == null ? muted("when run") : escape("every " + task.schedule.every + ": " + task.schedule.who())));
             row++;
         }
         if (row == 1)
@@ -286,6 +287,7 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
                 description.setAttributeValue("style", "color: " + MUTED + "; margin-bottom: 6px; max-width: 70em;");
                 form.addWidget(description);
             }
+            form.addWidget(html("<div style='margin-bottom: 6px;'>" + kind(task) + "</div>"));
             if (task.problem.isEmpty() == false)
             {
                 form.addWidget(html("<div style='color: " + FAIL + ";'>" + escape(name + " can't run: " + task.problem) + "</div>"));
@@ -315,10 +317,10 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
             WPushButton run = new WPushButton("Run " + name + " on " + clientID);
             run.addStyleClass("btn-primary");
             run.setAttributeValue("style", "margin-top: 6px;");
-            run.setDisabled(server().getOnDemandService().isStandingBy(clientID) == false);
-            if (run.isDisabled())
+            //not disabled between its check-ins: the run waits for it, or says it isn't connected
+            if (server().getOnDemandService().isConnected(clientID) == false)
             {
-                run.setToolTip(clientID + " isn't connected now");
+                run.setToolTip(clientID + " isn't connected now: the run waits a little for it");
             }
             run.clicked().addListener(this, () -> run(name, run));
             form.addWidget(run);
@@ -609,6 +611,13 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
     private WText text(String text)
     {
         return new WText(text, TextFormat.Plain);
+    }
+
+    /** read-only or functional, so it's not color alone */
+    private String kind(Task task)
+    {
+        return task.isReadOnly() ? "<span style='color: " + PASS + ";' title='It only looks: conformance tests may use it'>read-only</span>"
+                : "<span style='color: " + WARN + ";' title='It changes things (or doesn&#39;t say it only looks)'>functional</span>";
     }
 
     private WText html(String html)

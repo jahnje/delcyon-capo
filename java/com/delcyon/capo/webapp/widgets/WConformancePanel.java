@@ -307,18 +307,17 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
         check.setText("Check now");
         check.setToolTip("Runs " + clientID + "'s policies' tests now - only looking");
         check.setHidden(policies.isEmpty() || server().getOnDemandService().isConnected(clientID) == false);
+        showConformance(policies, results);
+        showAssigning(policies);
         if (results == null)
         {
-            if (policies.isEmpty() == false)
-            {
-                body.addWidget(html(muted("Not checked yet.")));
-            }
             return;
         }
         if (results.problem.isEmpty() == false)
         {
             body.addWidget(html("<div style='color: " + FAIL + "; margin-bottom: 8px;'>" + escape(results.problem) + "</div>"));
         }
+        heading("Its tests, one by one");
         body.addWidget(html("<div style='margin-bottom: 8px;'>" + counts(results) + "</div>"));
         for (PolicyResult policy : results.policies)
         {
@@ -347,6 +346,163 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
                 }
             }
         }
+    }
+
+    /** how conformant it is: of each policy's tests, how many passed - and all of them together */
+    private void showConformance(List<Policy> policies, Results results)
+    {
+        if (policies.isEmpty())
+        {
+            return;
+        }
+        if (results == null)
+        {
+            body.addWidget(html("<div style='margin-bottom: 10px;'>" + muted("Not checked yet: Check now to see how conformant it is.") + "</div>"));
+            return;
+        }
+        int passed = results.count("pass"), failed = results.count("fail"), errors = results.count("error");
+        int total = passed + failed + errors;
+        StringBuilder html = new StringBuilder("<div style='display: flex; align-items: baseline; gap: 14px; margin-bottom: 6px;'>");
+        html.append("<span style='font-size: 2em; font-weight: 600; color: ").append(INK).append(";'>").append(total == 0 ? "\u2014" : percent(passed, total) + "%").append("</span>");
+        html.append("<span>").append(escape("conformant: " + passed + " of " + total + " tests passed")).append(errors > 0 ? muted(" (" + errors + " couldn't be checked - they count against it)") : "").append(muted(", checked " + ago(results.time))).append("</span></div>");
+        //rows of divs, not a table: the site's tables are grey
+        html.append("<div style='display: grid; grid-template-columns: max-content 190px max-content max-content; gap: 4px 12px; align-items: center; margin-bottom: 14px;'>");
+        for (PolicyResult policy : results.policies)
+        {
+            int policyPassed = 0;
+            for (TestResult test : policy.tests)
+            {
+                policyPassed += test.result.equals("pass") ? 1 : 0;
+            }
+            int policyTotal = policy.tests.size();
+            int policyFailed = (int) policy.tests.stream().filter(test -> test.result.equals("fail")).count();
+            int policyErrors = policyTotal - policyPassed - policyFailed;
+            int percent = policyTotal == 0 ? 100 : percent(policyPassed, policyTotal);
+            html.append("<span style='font-weight: 600;'>").append(escape(policy.name + (policy.title.equals(policy.name) ? "" : " - " + policy.title))).append("</span>");
+            html.append("<span>").append(meter(percent)).append("</span>");
+            html.append("<span style='text-align: right; font-weight: 600;'>").append(policyTotal == 0 ? "\u2014" : percent + "%").append("</span>");
+            html.append("<span>").append(counts(policyPassed, policyFailed, policyErrors)).append("</span>");
+        }
+        html.append("</div>");
+        body.addWidget(html(html.toString()));
+    }
+
+    private int percent(int part, int whole)
+    {
+        return whole == 0 ? 0 : (int) Math.floor(part * 100.0 / whole);
+    }
+
+    /** a bar: green for what passed, on a pale track */
+    private String meter(int percent)
+    {
+        String color = percent >= 100 ? PASS : percent >= 70 ? WARN : FAIL;
+        return "<span style='display: inline-block; width: 180px; height: 10px; background: #e8eaed; border-radius: 5px; vertical-align: middle;'>"
+                + "<span style='display: block; width: " + Math.max(0, Math.min(100, percent)) + "%; height: 10px; background: " + color + "; border-radius: 5px;'></span></span>";
+    }
+
+    /** which policies apply to it (assign or take one off), and tests chosen for it alone */
+    private void showAssigning(List<Policy> applying) throws Exception
+    {
+        heading("Policies and tests for it");
+        List<String> tags = server().getReleaseService().getTags(clientID);
+        String own = service().clientPolicyName(clientID);
+        WTable table = table("Policy", "Applies to it", "");
+        int row = 1;
+        for (String name : service().listPolicies())
+        {
+            //another client's own tests aren't a policy to choose
+            if (name.startsWith("client-") || name.equals(own))
+            {
+                continue;
+            }
+            Policy policy = service().getPolicy(name);
+            table.getElementAt(row, 0).addWidget(link(name + (policy.title.equals(name) ? "" : " - " + policy.title), "Edit the policy " + name, () -> open(ConformanceService.POLICIES + "/" + name + ".xml")));
+            boolean named = policy.clients.contains(clientID);
+            boolean applies = policy.appliesTo(clientID, tags);
+            List<String> how = new ArrayList<String>();
+            if (named)
+            {
+                how.add("named");
+            }
+            if (policy.all)
+            {
+                how.add("every client");
+            }
+            tags.stream().filter(policy.tags::contains).forEach(tag -> how.add("tag " + tag));
+            table.getElementAt(row, 1).addWidget(html(applies ? "<span style='color: " + PASS + ";'>\u2713</span> " + escape(String.join(", ", how)) : muted("no - " + policy.tests.size() + " tests, for " + policy.appliesTo())));
+            WPushButton change = new WPushButton(named ? "Take it off" : "Assign");
+            change.addStyleClass("btn-xs");
+            change.setToolTip(named ? "Stops " + name + " naming " + clientID + (how.size() > 1 ? " (it still applies by " + String.join(", ", how.subList(1, how.size())) + ")" : "") : "Names " + clientID + " in " + name + ", so its tests are checked here");
+            change.clicked().addListener(this, () -> busy.run(change, named ? "Taking it off" : "Assigning", () -> service().assign(name, clientID, named == false), (String said) -> {
+                load();
+                message.setText(said);
+            }, exception -> message.setText("Couldn't change it: " + exception.getMessage())));
+            table.getElementAt(row, 2).addWidget(change);
+            row++;
+        }
+        if (row == 1)
+        {
+            table.getElementAt(1, 0).addWidget(html(muted("No policies yet - add one under Conformance at the top of the tree.")));
+        }
+        //tests for it alone: its own policy
+        Policy mine = service().listPolicies().contains(own) ? service().getPolicy(own) : null;
+        WContainerWidget tests = new WContainerWidget();
+        tests.setAttributeValue("style", "margin: 6px 0 16px 0;");
+        tests.addWidget(html("<div style='font-weight: 600; margin-bottom: 4px;'>" + escape("Tests for " + clientID + " alone") + " " + muted("(kept in the policy " + own + ")") + "</div>"));
+        if (mine != null)
+        {
+            for (String test : mine.tests.keySet())
+            {
+                WContainerWidget line = new WContainerWidget();
+                line.setAttributeValue("style", "margin: 2px 0;");
+                line.addWidget(link(test, "Edit the test " + test, () -> open(ConformanceService.TESTS + "/" + test + ".xml")));
+                WPushButton remove = new WPushButton("Remove");
+                remove.addStyleClass("btn-xs");
+                remove.setAttributeValue("style", "margin-left: 8px;");
+                remove.clicked().addListener(this, () -> busy.run(remove, "Removing", () -> service().chooseTest(clientID, test, false), (String said) -> {
+                    load();
+                    message.setText(said);
+                }, exception -> message.setText("Couldn't remove it: " + exception.getMessage())));
+                line.addWidget(remove);
+                tests.addWidget(line);
+            }
+        }
+        Set<String> already = new LinkedHashSet<String>();
+        applying.forEach(policy -> already.addAll(policy.tests.keySet()));
+        eu.webtoolkit.jwt.WComboBox choice = new eu.webtoolkit.jwt.WComboBox();
+        choice.setAttributeValue("style", "display: inline-block; width: auto; min-width: 22em; margin-right: 6px;");
+        List<String> choices = new ArrayList<String>();
+        for (String name : service().listTests())
+        {
+            if (already.contains(name) == false)
+            {
+                Test test = service().getTest(name);
+                choice.addItem(name + (test.title.isEmpty() || test.title.equals(name) ? "" : " - " + test.title));
+                choices.add(name);
+            }
+        }
+        WContainerWidget add = new WContainerWidget();
+        add.setAttributeValue("style", "margin-top: 4px;");
+        if (choices.isEmpty())
+        {
+            add.addWidget(html(muted("Every test in the library is already checked here.")));
+        }
+        else
+        {
+            add.addWidget(choice);
+            WPushButton addButton = new WPushButton("Add the test");
+            addButton.setToolTip("Checks this test on " + clientID + " as well as its policies' tests");
+            addButton.clicked().addListener(this, () -> {
+                String test = choices.get(Math.max(0, choice.getCurrentIndex()));
+                busy.run(addButton, "Adding", () -> service().chooseTest(clientID, test, true), (String said) -> {
+                    load();
+                    message.setText(said);
+                }, exception -> message.setText("Couldn't add it: " + exception.getMessage()));
+            });
+            add.addWidget(addButton);
+        }
+        tests.addWidget(add);
+        body.addWidget(tests);
     }
 
     // ===================================== checking =====================================

@@ -287,6 +287,88 @@ public class ConformanceService implements RepositoryDocuments
         return uri;
     }
 
+    // ===================================== assigning =====================================
+
+    /** the policy holding the tests chosen for one client alone */
+    public String clientPolicyName(String clientID)
+    {
+        return "client-" + checkName(clientID);
+    }
+
+    /**
+     * Applies a policy to a client by naming it in the policy's clients, or stops it naming the client. A policy that
+     * applies by a tag or to every client still does: it says so. The rest of the file is kept as it is.
+     */
+    public String assign(String policyName, String clientID, boolean assign) throws Exception
+    {
+        Policy policy = getPolicy(policyName);
+        Set<String> clients = new LinkedHashSet<String>(policy.clients);
+        if (assign ? clients.add(checkName(clientID)) == false : clients.remove(clientID) == false)
+        {
+            return assign ? policyName + " already names " + clientID : policyName + " doesn't name " + clientID;
+        }
+        String uri = POLICIES + "/" + policyName + ".xml";
+        String text = new String(readBytes(uri), StandardCharsets.UTF_8);
+        writeBytes(uri, withRootAttribute(text, "policy", "clients", String.join(",", clients)).getBytes(StandardCharsets.UTF_8));
+        boolean still = assign == false && policy.appliesTo(clientID, releaseService.getTags(clientID));
+        return (assign ? policyName + " applies to " + clientID + " now" : policyName + " doesn't name " + clientID + " any more")
+                + (still ? ", but it still applies to it: " + policy.appliesTo() : "") + ". Check now to see how it does.";
+    }
+
+    /**
+     * Adds a library test to the client's own policy (client-&lt;id&gt;, made the first time), or takes it out: tests
+     * for one client alone, beside its policies'.
+     */
+    public String chooseTest(String clientID, String testName, boolean add) throws Exception
+    {
+        getTest(testName);
+        String policyName = clientPolicyName(clientID);
+        String uri = POLICIES + "/" + policyName + ".xml";
+        if (exists(uri) == false)
+        {
+            if (add == false)
+            {
+                return clientID + " has no tests of its own";
+            }
+            String hostname = releaseService.getHostname(clientID);
+            writeBytes(uri, (DECLARATION + "<policy name=\"" + policyName + "\" title=\"Just for " + escapeAttribute(hostname.isEmpty() ? clientID : hostname) + "\" clients=\"" + clientID + "\">\n"
+                    + "    <description>The tests chosen for " + escapeAttribute(clientID) + " alone, on its Conformance tab.</description>\n</policy>\n").getBytes(StandardCharsets.UTF_8));
+        }
+        String text = new String(readBytes(uri), StandardCharsets.UTF_8);
+        Pattern existing = Pattern.compile("[ \\t]*<test\\s+name=\"" + Pattern.quote(testName) + "\"(?:\\s*/>|.*?</test>)[ \\t]*\\r?\\n?", Pattern.DOTALL);
+        Matcher matcher = existing.matcher(text);
+        if (add)
+        {
+            if (matcher.find())
+            {
+                return testName + " is already one of " + clientID + "'s tests";
+            }
+            int end = text.lastIndexOf("</policy>");
+            if (end < 0)
+            {
+                throw new IllegalArgumentException(policyName + " has no </policy>");
+            }
+            int lineStart = text.lastIndexOf('\n', end - 1) + 1;
+            String before = text.substring(lineStart, end).isBlank() ? text.substring(0, lineStart) : text.substring(0, end) + "\n";
+            text = before + "    <test name=\"" + testName + "\"/>\n" + text.substring(end);
+        }
+        else
+        {
+            if (matcher.find() == false)
+            {
+                return testName + " isn't one of " + clientID + "'s own tests";
+            }
+            text = text.substring(0, matcher.start()) + text.substring(matcher.end());
+        }
+        writeBytes(uri, text.getBytes(StandardCharsets.UTF_8));
+        return (add ? testName + " is one of " + clientID + "'s tests now" : testName + " isn't one of " + clientID + "'s tests any more") + ". Check now to see how it does.";
+    }
+
+    private String escapeAttribute(String text)
+    {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;");
+    }
+
     // ===================================== checking =====================================
 
     /** how a client did: by policy, then test, then check */
@@ -553,6 +635,13 @@ public class ConformanceService implements RepositoryDocuments
                 check.setAttribute("problem", "the task " + task.name + " can't run: " + task.problem);
                 return;
             }
+            //a test only looks: a task that changes things isn't run for one
+            if (task.isReadOnly() == false)
+            {
+                check.setAttribute("problem", "the task " + task.name + " is functional (it changes things, or doesn't say it only looks): conformance tests only run read-only tasks - mark it kind=\"read-only\" if it only looks");
+                return;
+            }
+            check.setAttribute("kind", task.kind);
             for (Element step : taskService.steps(task, taskService.values(task, clientID, values), missing, check.getOwnerDocument()))
             {
                 check.appendChild(step);
@@ -625,7 +714,7 @@ public class ConformanceService implements RepositoryDocuments
         {
             Node attribute = attributes.item(index);
             String name = attribute.getNodeName();
-            if (name.equals("ref") == false && name.equals("problem") == false && name.equals("records") == false)
+            if (name.equals("ref") == false && name.equals("problem") == false && name.equals("records") == false && name.equals("kind") == false)
             {
                 parts.add(name.equals("path") || name.equals("name") || name.equals("exec") || name.equals("match") ? attribute.getNodeValue() : name + "=" + attribute.getNodeValue());
             }

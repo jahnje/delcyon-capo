@@ -26,6 +26,23 @@ public class ClientPolicyTest
     }
 
     @Test
+    public void readOnlyAndFunctionalTasksAreAllowedOrDeniedByKind() throws Exception
+    {
+        ClientPolicy both = policy("<tasks default=\"allow\"/>", "/opt/capo");
+        Assert.assertNull(both.taskRefusal("processes", "read-only"));
+        Assert.assertNull("both kinds by default", both.taskRefusal("restart-service", "functional"));
+        ClientPolicy looking = policy("<tasks functional=\"deny\"><allow name=\"restart-jetty\"/></tasks>", "/opt/capo");
+        Assert.assertNull(looking.taskRefusal("processes", "read-only"));
+        Assert.assertTrue(looking.taskRefusal("restart-service", "functional"), looking.taskRefusal("restart-service", "functional").contains("functional=\"deny\""));
+        Assert.assertNotNull("a task that doesn't say is functional", looking.taskRefusal("restart-service", ""));
+        Assert.assertNull("an allow naming it still lets it run", looking.taskRefusal("restart-jetty", "functional"));
+        ClientPolicy noLooking = policy("<tasks readOnly=\"deny\"><deny name=\"processes\"/></tasks>", "/opt/capo");
+        Assert.assertNotNull(noLooking.taskRefusal("listening-ports", "read-only"));
+        Assert.assertNull(noLooking.taskRefusal("restart-service", "functional"));
+        Assert.assertTrue(looking.describeTasks(), looking.describeTasks().startsWith("read-only only"));
+    }
+
+    @Test
     public void neverReadCoversFilesDirectoriesAndGlobs() throws Exception
     {
         ClientPolicy policy = policy("<neverRead path=\"/etc/shadow\"/><neverRead path=\"/root/.ssh/**\"/><neverRead path=\"**/*.key\"/><neverRead path=\"/etc/ssh/ssh_host_*_key\"/>", "/opt/capo");

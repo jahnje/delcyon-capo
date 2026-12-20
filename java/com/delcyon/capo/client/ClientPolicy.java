@@ -48,6 +48,9 @@ public class ClientPolicy
     private volatile boolean tasksByDefault = true;
     /** what in the file says tasks aren't allowed by default, for saying why one's refused */
     private volatile String tasksDefaultSaying = "<tasks default=\"deny\">";
+    /** &lt;tasks readOnly="allow|deny" functional="allow|deny"&gt;: the two kinds of task, both allowed by default */
+    private volatile boolean readOnlyAllowed = true;
+    private volatile boolean functionalAllowed = true;
     private volatile List<TaskRule> taskRules = List.of();
     private final File policyFile;
     private String capoDir;
@@ -156,6 +159,8 @@ public class ClientPolicy
         }
         //tasks: allowed unless the policy says otherwise; an old policy's <tasks enabled="false"/> is every task denied
         boolean tasksByDefault = true;
+        boolean readOnlyAllowed = true;
+        boolean functionalAllowed = true;
         String tasksDefaultSaying = "<tasks default=\"deny\">";
         NodeList tasksElements = root.getElementsByTagName("tasks");
         if (tasksElements.getLength() > 0)
@@ -170,6 +175,8 @@ public class ClientPolicy
                 tasksByDefault = Boolean.parseBoolean(tasks.getAttribute("enabled"));
                 tasksDefaultSaying = "<tasks enabled=\"" + tasks.getAttribute("enabled") + "\"/>";
             }
+            readOnlyAllowed = tasks.getAttribute("readOnly").equals("deny") == false;
+            functionalAllowed = tasks.getAttribute("functional").equals("deny") == false;
             for (org.w3c.dom.Node node = tasks.getFirstChild(); node != null; node = node.getNextSibling())
             {
                 if (node instanceof Element rule && (rule.getLocalName() == null ? rule.getNodeName() : rule.getLocalName()).matches("allow|deny"))
@@ -185,6 +192,8 @@ public class ClientPolicy
         this.taskRules = List.copyOf(taskRules);
         this.tasksByDefault = tasksByDefault;
         this.tasksDefaultSaying = tasksDefaultSaying;
+        this.readOnlyAllowed = readOnlyAllowed;
+        this.functionalAllowed = functionalAllowed;
     }
 
     /**
@@ -196,10 +205,22 @@ public class ClientPolicy
         return taskRefusal(name) == null;
     }
 
-    /** why the task with this name may not run here, or null when it may */
-    public synchronized String taskRefusal(String name)
+    /** why the task with this name may not run here, or null when it may (its kind not known: taken as functional) */
+    public String taskRefusal(String name)
+    {
+        return taskRefusal(name, "");
+    }
+
+    /**
+     * Why the task may not run here, or null when it may. Its kind - read-only (it only looks) or functional (it
+     * changes things; a task whose kind isn't said is taken as one) - is allowed or denied by &lt;tasks readOnly
+     * functional&gt; (both allowed when left out). A deny rule naming the task says no, whatever else does; then an
+     * allow rule says yes, whatever its kind; then its kind; then the policy's default.
+     */
+    public synchronized String taskRefusal(String name, String kind)
     {
         freshen();
+        boolean readOnly = "read-only".equals(kind);
         for (TaskRule rule : taskRules)
         {
             if (rule.allow == false && rule.matches(name))
@@ -214,6 +235,10 @@ public class ClientPolicy
                 return null;
             }
         }
+        if (readOnly ? readOnlyAllowed == false : functionalAllowed == false)
+        {
+            return "this client's policy doesn't allow " + (readOnly ? "read-only" : "functional") + " tasks (<tasks " + (readOnly ? "readOnly" : "functional") + "=\"deny\"> in " + policyFile + "), and no <allow> names " + name + (readOnly || kind.equals("functional") ? "" : " - a task that doesn't say it's read-only is taken as functional");
+        }
         return tasksByDefault ? null : "this client's policy doesn't allow the task " + name + " (" + tasksDefaultSaying + " in " + policyFile + ", and no <allow> names it)";
     }
 
@@ -222,7 +247,8 @@ public class ClientPolicy
     {
         long allows = taskRules.stream().filter(rule -> rule.allow).count();
         long denies = taskRules.size() - allows;
-        return tasksByDefault ? (denies == 0 ? "all allowed" : "all allowed but " + denies + " denied") : (allows == 0 ? "none allowed" : "only " + allows + " allowed");
+        String kinds = readOnlyAllowed && functionalAllowed ? "" : readOnlyAllowed ? "read-only only, " : functionalAllowed ? "functional only, " : "neither read-only nor functional, ";
+        return kinds + (tasksByDefault ? (denies == 0 ? "all allowed" : "all allowed but " + denies + " denied") : (allows == 0 ? "none allowed" : "only " + allows + " allowed"));
     }
 
     /** an allow or deny rule for tasks: an exact name, or a regular expression the whole name matches */

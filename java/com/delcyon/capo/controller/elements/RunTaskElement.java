@@ -21,7 +21,7 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * A task from the server's library, run here (ClientTasks) - the only way the server runs commands on a client. The
  * client's policy allows or denies it by its name first.
  * <pre>
- * &lt;client:runTask action="start" id="..." name="restart-service"&gt;&lt;step exec="systemctl restart jetty" exit="0" timeout="300"/&gt;...&lt;/client:runTask&gt;
+ * &lt;client:runTask action="start" id="..." name="restart-service" kind="functional"&gt;&lt;step exec="systemctl restart jetty" exit="0" timeout="300"/&gt;...&lt;/client:runTask&gt;
  * &lt;client:runTask action="status" id="..."/&gt;   status (running, done, failed, cancelled, unknown), step, exit; content: its output so far (base64);
  *                                                once it's finished, outputs: each step's own output, base64, comma separated
  * &lt;client:runTask action="cancel" id="..."/&gt;
@@ -34,7 +34,7 @@ public class RunTaskElement extends AbstractClientSideControl implements ClientS
 {
     public enum Attributes
     {
-        action, id, name, status, step, exit, denied, error, path, tasks, outputs
+        action, id, name, status, step, exit, denied, error, path, tasks, outputs, kind
     }
 
     private static final String[] supportedNamespaces = { CapoApplication.CLIENT_NAMESPACE_URI };
@@ -75,7 +75,7 @@ public class RunTaskElement extends AbstractClientSideControl implements ClientS
                 case "start":
                 {
                     String name = element.getAttribute(Attributes.name.toString());
-                    String denied = name.isEmpty() ? "a task needs a name" : policy.taskRefusal(name);
+                    String denied = name.isEmpty() ? "a task needs a name" : policy.taskRefusal(name, element.getAttribute(Attributes.kind.toString()));
                     if (denied != null)
                     {
                         CapoApplication.logger.log(java.util.logging.Level.WARNING, "Refused the server's task " + name + ": " + denied);

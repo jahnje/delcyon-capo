@@ -114,6 +114,10 @@
                 </xsd:element>
             </xsd:sequence>
             <xsd:attribute name="name" type="name" use="required"><xsd:annotation><xsd:documentation>Its name: the file's, and what client policies allow or deny.</xsd:documentation><xsd:appinfo><ui:attribute order="1"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+            <xsd:attribute name="kind">
+                <xsd:annotation><xsd:documentation>read-only: it only looks (conformance tests may use it); functional: it changes things. Clients' policies can allow or deny each kind (both allowed by default). Left out, it's taken as functional.</xsd:documentation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation>
+                <xsd:simpleType><xsd:restriction base="xsd:string"><xsd:enumeration value="read-only"/><xsd:enumeration value="functional"/></xsd:restriction></xsd:simpleType>
+            </xsd:attribute>
             <xsd:attribute name="title" type="xsd:string" use="required"><xsd:annotation><xsd:documentation>What it does: "Restart a service".</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation></xsd:attribute>
         </xsd:complexType>
     </xsd:element>

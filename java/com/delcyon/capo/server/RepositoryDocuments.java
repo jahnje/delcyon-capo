@@ -212,6 +212,23 @@ public interface RepositoryDocuments
         return put;
     }
 
+    /** a root element's attribute set in an XML file's text, everything else in it kept as it is */
+    default String withRootAttribute(String text, String root, String attribute, String value)
+    {
+        java.util.regex.Matcher start = java.util.regex.Pattern.compile("<" + root + "\\b[^>]*>").matcher(text);
+        if (start.find() == false)
+        {
+            throw new IllegalArgumentException("no <" + root + "> in it");
+        }
+        String escaped = value.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;");
+        String tag = start.group();
+        java.util.regex.Matcher present = java.util.regex.Pattern.compile("(\\s" + attribute + "\\s*=\\s*)(\"[^\"]*\"|'[^']*')").matcher(tag);
+        String changed = present.find()
+                ? tag.substring(0, present.start()) + present.group(1) + "\"" + escaped + "\"" + tag.substring(present.end())
+                : "<" + root + " " + attribute + "=\"" + escaped + "\"" + tag.substring(root.length() + 1);
+        return text.substring(0, start.start()) + changed + text.substring(start.end());
+    }
+
     /** a file's SHA-256, in hex */
     default String hash(byte[] content) throws Exception
     {

@@ -11,6 +11,7 @@ A task is a named list of commands in the server's [task library](capo:/tasks) (
 </task>
 ```
 
+- `kind` - `read-only` (it only looks) or `functional` (it changes things). A task that doesn't say is taken as functional. Conformance tests only run read-only tasks, and a client's policy can allow or deny each kind.
 - `parameter` - a `@@NAME@@` used in the steps, with an optional `default`. A value comes from what's given when it's run, else the client's or its tags' value in `configuration.xml`, else the default.
 - `step` - `exec` runs with `/bin/sh -c` on the client, in order. `exit` is the exit code it should end with (0 by default), and `timeout` is in seconds (600 by default). A step that ends any other way stops the task, and the task fails.
 - `schedule` - optional. `every` is a time like `30m`, `12h` or `1d` (at least a minute), for `all="true"`, `tags` or `clients` (comma separated). The server runs it on those clients by itself.
@@ -41,6 +42,7 @@ A client's `config/policy.xml` says which tasks may run there, by name:
 - Every task is allowed unless the policy says otherwise.
 - `default="deny"` runs only the tasks an `<allow name=""/>` or `<allow match=""/>` names.
 - `match` is a regular expression the whole name has to match.
+- `readOnly="deny"` or `functional="deny"` refuses that kind of task, for example `<tasks functional="deny">` for a machine the server may only look at. Both kinds are allowed by default, and an `<allow>` naming a task still lets it run.
 - A deny always wins.
 - The client reads the file again as soon as it changes, so no restart is needed. A policy from before tasks with `<tasks enabled="false"/>` denies them all.
 

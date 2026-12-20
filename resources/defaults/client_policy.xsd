@@ -39,6 +39,14 @@
             <xsd:annotation><xsd:documentation>allow (when left out): every task not denied runs; deny: only the ones allowed.</xsd:documentation></xsd:annotation>
             <xsd:simpleType><xsd:restriction base="xsd:string"><xsd:enumeration value="allow"/><xsd:enumeration value="deny"/></xsd:restriction></xsd:simpleType>
         </xsd:attribute>
+        <xsd:attribute name="readOnly">
+            <xsd:annotation><xsd:documentation>Tasks that only look (kind="read-only": listing processes, ports, a web page's status): allow (when left out) or deny. An allow naming a task still lets it run.</xsd:documentation></xsd:annotation>
+            <xsd:simpleType><xsd:restriction base="xsd:string"><xsd:enumeration value="allow"/><xsd:enumeration value="deny"/></xsd:restriction></xsd:simpleType>
+        </xsd:attribute>
+        <xsd:attribute name="functional">
+            <xsd:annotation><xsd:documentation>Tasks that change things (kind="functional", or a task that doesn't say: restarting a service, deploying): allow (when left out) or deny - deny for a machine the server may only look at. An allow naming a task still lets it run.</xsd:documentation></xsd:annotation>
+            <xsd:simpleType><xsd:restriction base="xsd:string"><xsd:enumeration value="allow"/><xsd:enumeration value="deny"/></xsd:restriction></xsd:simpleType>
+        </xsd:attribute>
         <xsd:attribute name="enabled" type="xsd:boolean">
             <xsd:annotation><xsd:documentation>An older policy's switch: false denies every task, as default="deny" with no allows.</xsd:documentation></xsd:annotation>
         </xsd:attribute>

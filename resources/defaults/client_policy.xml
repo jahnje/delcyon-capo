@@ -60,9 +60,11 @@ This file is read again as soon as it changes: no restart needed.
     <!-- the tasks from the server's library it may run here, by name - the only way it runs commands. All of them by
          default; deny some with <deny name="deploy-webapp"/> or <deny match="pg-.*"/> (a regular expression the whole
          name matches), or lock it down with default="deny" and <allow name="restart-service"/> lines. A deny always
-         wins. This file is read again as soon as it changes; on a machine the server can't write to, take a new one
+         wins. readOnly and functional allow or deny each kind of task: read-only ones only look, functional ones change
+         things (functional="deny" for a machine the server may only look at); an allow naming a task still lets it
+         run. This file is read again as soon as it changes; on a machine the server can't write to, take a new one
          from the server with: capo-client.sh policy update -->
-    <tasks default="allow"/>
+    <tasks default="allow" readOnly="allow" functional="allow"/>
     <!-- the server sending this client a new release (into ${capo.dir}/releases - the one place it may always write
          when this is on) and the client switching to it and restarting itself -->
     <selfUpdate enabled="true"/>

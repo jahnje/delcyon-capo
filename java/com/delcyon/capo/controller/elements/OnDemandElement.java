@@ -350,6 +350,12 @@ public class OnDemandElement extends AbstractControl
      */
     public Element runTask(String action, String id, String name, java.util.List<Element> steps) throws Exception
     {
+        return runTask(action, id, name, null, steps);
+    }
+
+    /** runTask, saying the task's kind (read-only or functional), which a client's policy may allow or deny */
+    public Element runTask(String action, String id, String name, String kind, java.util.List<Element> steps) throws Exception
+    {
         Element runTask = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:runTask");
         runTask.setAttribute("action", action);
         if (id != null)
@@ -359,6 +365,10 @@ public class OnDemandElement extends AbstractControl
         if (name != null)
         {
             runTask.setAttribute("name", name);
+        }
+        if (kind != null)
+        {
+            runTask.setAttribute("kind", kind);
         }
         for (Element step : steps == null ? java.util.List.<Element>of() : steps)
         {

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<task name="restart-service" title="Restart a service">
+<task name="restart-service" kind="functional" title="Restart a service">
     <description>Restarts a systemd service and checks it came back.</description>
     <parameter name="SERVICE" description="The service (its systemd unit's name)"/>
     <step title="Restart it" exec="systemctl restart @@SERVICE@@" timeout="300"/>

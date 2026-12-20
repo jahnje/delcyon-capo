@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<task name="kernel-modules" title="Kernel modules loaded">
+<task name="kernel-modules" kind="read-only" title="Kernel modules loaded">
     <description>Lists the kernel modules loaded (lsmod). Only looks. Baselined, a module loaded or unloaded since is a change - an unexpected one is worth a look.</description>
     <step title="List the modules" exec="lsmod" timeout="60"/>
     <records key="module" severity="7000">

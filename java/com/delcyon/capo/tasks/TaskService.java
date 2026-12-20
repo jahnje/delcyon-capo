@@ -149,6 +149,14 @@ public class TaskService implements RepositoryDocuments
         public List<Parameter> parameters = new ArrayList<Parameter>();
         public List<Step> steps = new ArrayList<Step>();
         public Schedule schedule;
+        /** read-only (it only looks) or functional (it changes things - and a task that doesn't say is taken as one) */
+        public String kind = "functional";
+
+        public boolean isReadOnly()
+        {
+            return kind.equals("read-only");
+        }
+
         /** how its output becomes records (null when it has no &lt;records&gt;) */
         public Records records;
         /** how often a client baselining it runs it again (from &lt;records every&gt;, a day when left out) */
@@ -162,6 +170,25 @@ public class TaskService implements RepositoryDocuments
     {
         node(TASKS);
         shipNew(TASKS, "defaults/tasks", SHIPPED_TASKS);
+        //a shipped task put in before tasks said their kind: given the kind it ships with (nothing else changed)
+        for (String name : SHIPPED_TASKS)
+        {
+            String uri = TASKS + "/" + name + ".xml";
+            try (InputStream inputStream = TaskService.class.getClassLoader().getResourceAsStream("defaults/tasks/" + name + ".xml"))
+            {
+                if (inputStream == null || exists(uri) == false)
+                {
+                    continue;
+                }
+                java.util.regex.Matcher shipped = Pattern.compile("<task\\b[^>]*\\skind=\"([^\"]+)\"").matcher(new String(inputStream.readAllBytes(), StandardCharsets.UTF_8));
+                String text = new String(readBytes(uri), StandardCharsets.UTF_8);
+                if (shipped.find() && Pattern.compile("<task\\b[^>]*\\skind=").matcher(text).find() == false)
+                {
+                    writeBytes(uri, withRootAttribute(text, "task", "kind", shipped.group(1)).getBytes(StandardCharsets.UTF_8));
+                    CapoApplication.logger.log(Level.INFO, "The task " + name + " is " + shipped.group(1) + ", as shipped");
+                }
+            }
+        }
     }
 
     public synchronized com.delcyon.capo.schema.SchemaModel getSchema() throws Exception
@@ -232,6 +259,7 @@ public class TaskService implements RepositoryDocuments
         Task task = new Task();
         task.name = name;
         task.title = root.getAttribute("title").isEmpty() ? name : root.getAttribute("title");
+        task.kind = root.getAttribute("kind").equals("read-only") ? "read-only" : "functional";
         for (Element child : children(root))
         {
             switch (child.getNodeName())
@@ -326,7 +354,7 @@ public class TaskService implements RepositoryDocuments
         {
             throw new IllegalArgumentException("there's already a task " + name);
         }
-        writeBytes(uri, (DECLARATION + "<task name=\"" + name + "\" title=\"What it does\">\n"
+        writeBytes(uri, (DECLARATION + "<task name=\"" + name + "\" kind=\"functional\" title=\"What it does\">\n"
                 + "    <description>What it's for, and anything to know before running it.</description>\n"
                 + "    <parameter name=\"SERVICE\" default=\"httpd\" description=\"What it works on\"/>\n"
                 + "    <step title=\"Restart it\" exec=\"systemctl restart @@SERVICE@@\"/>\n"
@@ -540,7 +568,7 @@ public class TaskService implements RepositoryDocuments
         steps.forEach(step -> run.commands.add(step.getAttribute("exec")));
         try
         {
-            Element answer = onDemandService.ask(clientID, session -> session.runTask("start", run.id, taskName, steps), ASK_MILLIS);
+            Element answer = onDemandService.ask(clientID, session -> session.runTask("start", run.id, taskName, task.kind, steps), ASK_MILLIS);
             if (answer.hasAttribute("denied"))
             {
                 run.status = "denied";

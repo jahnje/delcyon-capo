@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<task name="processes" title="Running processes">
+<task name="processes" kind="read-only" title="Running processes">
     <description>Lists what's running: each process's SELinux context, user and command line. Only looks. Its records - one for each program and user, with its context - are what a Task baseline of it compares: a program that starts running, stops, or runs under another user or context is a change. Tests use it too (sshd-confined).</description>
     <step title="List the processes" exec="ps -eo label=,user=,args=" timeout="60"/>
     <!-- a grammar (capo's BNF parser) makes each line a Process: its context, its user, and the rest of the line as arg;
