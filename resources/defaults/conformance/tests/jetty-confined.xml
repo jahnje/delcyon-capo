@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="jetty-confined" title="Jetty runs as its own user, confined by SELinux" severity="high">
+    <description>The web application server runs as an unprivileged user in its own SELinux domain, so a hole in a web application can't reach the rest of the machine.</description>
+    <parameter name="JETTY_MATCH" default="org\.eclipse\.jetty|start\.jar" description="What picks Jetty out of the running processes (a regular expression on its command line)"/>
+    <parameter name="JETTY_USER" default="jetty" description="The user it runs as"/>
+    <parameter name="JETTY_CONTEXT" description="Its SELinux context (a regular expression), e.g. :jetty_t: - set per server"/>
+    <process match="@@JETTY_MATCH@@" user="@@JETTY_USER@@" context="@@JETTY_CONTEXT@@"/>
+</test>

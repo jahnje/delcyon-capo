@@ -40,6 +40,13 @@ public class WCapoResourceExplorer extends WCompositeWidget implements QuietRefr
         if (capoResourceTreeView != null && capoResourceTreeView.getModel() instanceof ResourceDescriptorItemModel)
         {
             ((ResourceDescriptorItemModel) capoResourceTreeView.getModel()).changed(changes);
+            //a path asked to be opened before the tree knew of it (a file just made)
+            if (pendingPath != null && changes.getPaths().stream().anyMatch(changed -> changed.equals(pendingPath) || changed.startsWith(pendingPath + "/")))
+            {
+                String path = pendingPath;
+                pendingPath = null;
+                openPath(path);
+            }
         }
         if (capoResourceEditor != null)
         {
@@ -100,6 +107,7 @@ public class WCapoResourceExplorer extends WCompositeWidget implements QuietRefr
         {
             capoResourceEditor = new WCapoResourceEditor();
             capoResourceEditor.setOpenClient(this::openClient);
+            capoResourceEditor.setOpenPath(this::openPath);
         
         }
         return capoResourceEditor;
@@ -111,21 +119,41 @@ public class WCapoResourceExplorer extends WCompositeWidget implements QuietRefr
      */
     public void openClient(String clientID)
     {
+        openPath("/clients/" + clientID);
+    }
+
+    /**
+     * selects a repository path's node in the tree (/conformance/tests/x.xml), opening each node on the way down to
+     * it, as clicking it would: its pages open. Leaves the tree as it is if the path isn't in it.
+     */
+    /** a path asked to be opened that the tree didn't have yet: opened when the repository says it's there */
+    private String pendingPath;
+
+    public void openPath(String path)
+    {
+        pendingPath = null;
         eu.webtoolkit.jwt.WAbstractItemModel model = getCapoResourceTreeView().getModel();
-        WModelIndex clients = childAt(model, null, "/clients");
-        if (clients != null)
+        WModelIndex node = null;
+        StringBuilder sofar = new StringBuilder();
+        String[] names = path.replaceAll("^/+|/+$", "").split("/+");
+        for (int depth = 0; depth < names.length; depth++)
         {
-            getCapoResourceTreeView().expand(clients);
+            sofar.append("/").append(names[depth]);
+            node = childAt(model, node, sofar.toString());
+            if (node == null)
+            {
+                pendingPath = "/" + String.join("/", names);
+                return;
+            }
+            if (depth < names.length - 1)
+            {
+                getCapoResourceTreeView().expand(node);
+            }
         }
-        WModelIndex client = childAt(model, clients, "/clients/" + clientID);
-        if (client == null)
-        {
-            return;
-        }
-        //the client alone: picking it beside what was selected would show them as a group
+        //the node alone: picking it beside what was selected would show them as a group
         getCapoResourceTreeView().clearSelection();
-        getCapoResourceTreeView().select(client);
-        getCapoResourceTreeView().scrollTo(client);
+        getCapoResourceTreeView().select(node);
+        getCapoResourceTreeView().scrollTo(node);
         selectedItemChanged();
     }
 

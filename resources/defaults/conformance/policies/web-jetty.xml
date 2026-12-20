@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policy name="web-jetty" title="Jetty web servers">
+    <description>An example: Jetty confined, and the application answering. Give it the web servers' tag and set JETTY_CONTEXT for them (here, or in configuration.xml's values for the tag).</description>
+    <test name="jetty-confined"/>
+    <test name="webapp-responds"/>
+</policy>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policy name="postgres-pgdg" title="PostgreSQL servers on PGDG" tags="postgresql">
+    <description>Database servers run PGDG's PostgreSQL, with the distribution's kept out so an update can't replace it. For the clients tagged postgresql; set PG_VERSION here or per client in configuration.xml's values.</description>
+    <test name="postgres-from-pgdg"/>
+    <test name="selinux-enforcing"/>
+</policy>

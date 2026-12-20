@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="selinux-enforcing" title="SELinux is enforcing, now and after a reboot" severity="high">
+    <description>SELinux confines services to what their policy allows. Put it right with setenforce 1, and SELINUX=enforcing in /etc/selinux/config.</description>
+    <file path="/sys/fs/selinux/enforce" contains="^1"/>
+    <file path="/etc/selinux/config" contains="^\s*SELINUX=enforcing\s*$"/>
+</test>

@@ -250,7 +250,13 @@ public class CapoServer extends CapoApplication
 	}
 
 	/** clients' installed packages: read, kept and compared */
-	private final ClientStatusService clientStatusService = new ClientStatusService(releaseService, packageService, configurationService, integrityService, onDemandService);
+	private final com.delcyon.capo.conformance.ConformanceService conformanceService = new com.delcyon.capo.conformance.ConformanceService(onDemandService, releaseService, configurationService);
+	private final ClientStatusService clientStatusService = new ClientStatusService(releaseService, packageService, configurationService, integrityService, conformanceService, onDemandService);
+
+	public com.delcyon.capo.conformance.ConformanceService getConformanceService()
+	{
+		return conformanceService;
+	}
 
 	public ClientStatusService getClientStatusService()
 	{
@@ -397,6 +403,7 @@ public class CapoServer extends CapoApplication
 		    releaseService.ensureReleasesNode();
 		    integrityPolicyService.ensureIntegrityNode();
 		    configurationService.ensureConfigurationNode();
+		    conformanceService.ensureConformanceNode();
 		    integrityService.start();
 		    clientStatusService.start(repositoryChanges);
 		    packageService.resumeInterrupted();

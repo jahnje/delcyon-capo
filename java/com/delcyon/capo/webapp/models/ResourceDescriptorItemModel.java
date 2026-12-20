@@ -442,7 +442,7 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 	private static final java.util.regex.Pattern CLIENTS_NODE = java.util.regex.Pattern.compile("repo:/+clients(?:/+by-tag/+([^/]+))?/?$");
 
 	/**
-	 * a node's name - a client's with its status chips and hostname: capo.client.3 ⬆12 Δ3 96% — alma9.example.com; the
+	 * a node's name - a client's with its status chips and hostname: alma9.example.com ⬆12 Δ3 96% (capo.client.3); the
 	 * clients node and a tag's with their clients' chips together
 	 */
 	private String label(ResourceDescriptor node)
@@ -459,8 +459,9 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 	    {
 	        return labelled;
 	    }
-	    String hostname = summary.hostname;
-	    return hostname.isEmpty() || hostname.equals(name) ? labelled : labelled + "  \u2014 " + hostname;
+	    //what people know it by first: its hostname, then its chips, then its id
+	    String known = summary.name();
+	    return known.equals(name) ? labelled : known + (chips.isEmpty() ? "" : "  " + chips) + "  (" + name + ")";
 	}
 
 	/** a client's node's status, or its clients' together for the clients node and a tag's; null for any other node */

@@ -309,6 +309,65 @@ public class OnDemandElement extends AbstractControl
         return answer;
     }
 
+    /**
+     * runs conformance checks on the client: each child of checks (file, package, service, process, command, filled
+     * in) comes back with its result, observed and message
+     */
+    public Element check(Element checks) throws Exception
+    {
+        Element checkElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:check");
+        for (org.w3c.dom.Node child = checks.getFirstChild(); child != null; child = child.getNextSibling())
+        {
+            if (child instanceof Element)
+            {
+                checkElement.appendChild(checkElement.getOwnerDocument().importNode(child, true));
+            }
+        }
+        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(checkElement);
+        if (answer != null && "check".equals(answer.getLocalName()) == false)
+        {
+            answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "check").item(0);
+        }
+        if (answer == null)
+        {
+            throw new Exception("The client didn't answer the checks (a release from before conformance checks? update it)");
+        }
+        if (answer.hasAttribute("refused"))
+        {
+            //a release from before conformance checks takes client:check for a command
+            throw new SecurityException("its release doesn't do conformance checks yet - update it (" + answer.getAttribute("refused") + ")");
+        }
+        if (answer.hasAttribute("error"))
+        {
+            throw new IllegalArgumentException(answer.getAttribute("error"));
+        }
+        return answer;
+    }
+
+    /** what the machine is and how it's doing: the client's facts element (system, memory, interface, disk) */
+    public Element facts() throws Exception
+    {
+        Element factsElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:facts");
+        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(factsElement);
+        if (answer != null && "facts".equals(answer.getLocalName()) == false)
+        {
+            answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "facts").item(0);
+        }
+        if (answer == null)
+        {
+            throw new Exception("The client didn't answer (a release from before facts? update it)");
+        }
+        if (answer.hasAttribute("refused"))
+        {
+            throw new SecurityException("its release doesn't report facts yet - update it");
+        }
+        if (answer.hasAttribute("error"))
+        {
+            throw new IllegalArgumentException(answer.getAttribute("error"));
+        }
+        return answer;
+    }
+
     /** the machine: whether it needs a reboot (action "check"), or reboot it ("now"); the client's answer */
     public Element reboot(String action) throws Exception
     {

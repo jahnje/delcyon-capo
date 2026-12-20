@@ -32,6 +32,13 @@ public class ClientStatusService implements RepositoryDocuments
     public static final String HEALTH = "health";
     public static final String UPDATES = "updates.xml";
     public static final String CONFIGURATION = "configuration.xml";
+    /** the client's facts: what the machine is and how it's doing */
+    public static final String SYSTEM = "system.xml";
+    /** how often connected clients' facts (uptime, load, memory, disks) are asked for */
+    private static final int FACTS_MINUTES = 10;
+    /** a client that couldn't say (an older release) is asked again after this long */
+    private static final long FACTS_RETRY_MILLIS = 6 * 60 * 60 * 1000L;
+    private static final long FACTS_TIMEOUT_MILLIS = 60 * 1000L;
     /** a client never checked waits this long after the server starts, so a restart doesn't set every client checking */
     private static final long FIRST_CHECK_DELAY_MILLIS = 60 * 60 * 1000L;
     private static final int SCHEDULE_CHECK_MINUTES = 10;
@@ -57,16 +64,44 @@ public class ClientStatusService implements RepositoryDocuments
         /** of them, the ones checked at all (a check that couldn't ask doesn't count) */
         public int checked;
         public long configurationChecked;
+        /** its policies' tests: passed, failed, and couldn't be checked; all 0 when it has no policy or hasn't been checked */
+        public int testsPassed;
+        public int testsFailed;
+        public int testsErrors;
+        public long testsChecked;
+        public String testsProblem = "";
+        /** the conformance policies that apply to it */
+        public int policies;
+        /** what the machine is and how it's doing, as it last said; null when it never has */
+        public SystemFacts facts;
 
         Summary(String clientID)
         {
             this.clientID = clientID;
         }
 
-        /** in place of the files checked, as a percentage; -1 when none has been checked */
+        /** what people know it by: its hostname, or its id when it has none */
+        public String name()
+        {
+            String known = hostname.isEmpty() && facts != null ? facts.hostname : hostname;
+            return known.isEmpty() ? clientID : known;
+        }
+
+        /**
+         * how much of what it should be, it is, as a percentage: configuration files in place and policy tests passed,
+         * of the files and tests checked; -1 when nothing has been
+         */
         public int conformance()
         {
-            return checked == 0 ? -1 : (int) Math.floor(inPlace * 100.0 / checked);
+            int of = checked + testsPassed + testsFailed;
+            return of == 0 ? -1 : (int) Math.floor((inPlace + testsPassed) * 100.0 / of);
+        }
+
+        /** policy tests passed of those that could be checked, as a percentage; -1 when none */
+        public int testsConformance()
+        {
+            int of = testsPassed + testsFailed;
+            return of == 0 ? -1 : (int) Math.floor(testsPassed * 100.0 / of);
         }
 
         /** the tree's short form: ⬆12 Δ3 96% - only what's known */
@@ -98,7 +133,13 @@ public class ClientStatusService implements RepositoryDocuments
             List<String> lines = new ArrayList<String>();
             lines.add(updates < 0 ? "Updates: not checked yet" + (updatesProblem.isEmpty() ? "" : " (" + updatesProblem + ")") : updates + (updates == 1 ? " update" : " updates") + " waiting");
             lines.add(tracked == false ? "Integrity: not tracked" : changes + (changes == 1 ? " change" : " changes") + " since the baseline to approve");
-            lines.add(rules == 0 ? "Configuration: no files" : checked == 0 ? "Configuration: " + rules + " files, not checked yet" : "Configuration: " + inPlace + " of " + checked + " files in place (" + conformance() + "%)" + (checked < rules ? ", " + (rules - checked) + " not checked" : ""));
+            lines.add(rules == 0 ? "Configuration: no files" : checked == 0 ? "Configuration: " + rules + " files, not checked yet" : "Configuration: " + inPlace + " of " + checked + " files in place" + (checked < rules ? ", " + (rules - checked) + " not checked" : ""));
+            int tests = testsPassed + testsFailed + testsErrors;
+            lines.add(policies == 0 && tests == 0 ? "Policy tests: no policy applies" : testsChecked == 0 ? "Policy tests: not checked yet" : tests == 0 ? "Policy tests: none" + (testsProblem.isEmpty() ? "" : " (" + testsProblem + ")") : "Policy tests: " + testsPassed + " of " + tests + " passed" + (testsFailed > 0 ? ", " + testsFailed + " failed" : "") + (testsErrors > 0 ? ", " + testsErrors + " couldn't be checked" : ""));
+            if (conformance() >= 0)
+            {
+                lines.add("Conformance: " + conformance() + "%");
+            }
             return String.join("\n", lines);
         }
     }
@@ -107,23 +148,34 @@ public class ClientStatusService implements RepositoryDocuments
     private final PackageService packageService;
     private final ConfigurationService configurationService;
     private final IntegrityService integrityService;
+    private final com.delcyon.capo.conformance.ConformanceService conformanceService;
     private final OnDemandService onDemandService;
     private final Map<String, Summary> summaries = new ConcurrentHashMap<String, Summary>();
     /** when a client's configuration files were last checked, kept here so a check that finds nothing new writes nothing */
     private final Map<String, Long> configurationChecked = new ConcurrentHashMap<String, Long>();
+    /** clients' facts, as last reported; read from health/system.xml the first time */
+    private final Map<String, java.util.Optional<SystemFacts>> facts = new ConcurrentHashMap<String, java.util.Optional<SystemFacts>>();
+    /** when asking a client for its facts last failed */
+    private final Map<String, Long> factsFailed = new ConcurrentHashMap<String, Long>();
     private final long started = System.currentTimeMillis();
+    private final ScheduledExecutorService factsSchedule = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "client facts");
+        thread.setDaemon(true);
+        return thread;
+    });
     private final ScheduledExecutorService schedule = Executors.newSingleThreadScheduledExecutor(runnable -> {
         Thread thread = new Thread(runnable, "client status");
         thread.setDaemon(true);
         return thread;
     });
 
-    public ClientStatusService(ReleaseService releaseService, PackageService packageService, ConfigurationService configurationService, IntegrityService integrityService, OnDemandService onDemandService)
+    public ClientStatusService(ReleaseService releaseService, PackageService packageService, ConfigurationService configurationService, IntegrityService integrityService, com.delcyon.capo.conformance.ConformanceService conformanceService, OnDemandService onDemandService)
     {
         this.releaseService = releaseService;
         this.packageService = packageService;
         this.configurationService = configurationService;
         this.integrityService = integrityService;
+        this.conformanceService = conformanceService;
         this.onDemandService = onDemandService;
         packageService.watch(new PackageService.Watcher()
         {
@@ -146,7 +198,7 @@ public class ClientStatusService implements RepositoryDocuments
     public void start(RepositoryChanges repositoryChanges)
     {
         repositoryChanges.subscribe(changes -> {
-            if (changes.touches("/configuration"))
+            if (changes.touches("/configuration", "/conformance"))
             {
                 summaries.clear();
             }
@@ -156,6 +208,8 @@ public class ClientStatusService implements RepositoryDocuments
             }
         });
         schedule.scheduleWithFixedDelay(this::checkDueClients, SCHEDULE_CHECK_MINUTES, SCHEDULE_CHECK_MINUTES, TimeUnit.MINUTES);
+        //facts on their own thread, so a long daily check doesn't hold them up
+        factsSchedule.scheduleWithFixedDelay(this::refreshConnectedFacts, 1, FACTS_MINUTES, TimeUnit.MINUTES);
     }
 
     // ===================================== summaries =====================================
@@ -164,6 +218,7 @@ public class ClientStatusService implements RepositoryDocuments
     {
         Summary summary = summaries.computeIfAbsent(clientID, this::read);
         summary.standingBy = onDemandService.isConnected(clientID);
+        summary.facts = facts(clientID);
         return summary;
     }
 
@@ -198,6 +253,10 @@ public class ClientStatusService implements RepositoryDocuments
             all.rules += one.rules;
             all.checked += one.checked;
             all.inPlace += one.inPlace;
+            all.testsPassed += one.testsPassed;
+            all.testsFailed += one.testsFailed;
+            all.testsErrors += one.testsErrors;
+            all.testsChecked = Math.max(all.testsChecked, one.testsChecked);
         }
         return all;
     }
@@ -239,6 +298,16 @@ public class ClientStatusService implements RepositoryDocuments
             Long checked = configurationChecked.get(clientID);
             Document configuration = readDocument(healthURI(clientID) + "/" + CONFIGURATION);
             summary.configurationChecked = checked != null ? checked : configuration == null ? 0 : number(configuration.getDocumentElement().getAttribute("time"));
+            summary.policies = conformanceService.policiesFor(clientID).size();
+            com.delcyon.capo.conformance.ConformanceService.Results results = conformanceService.getResults(clientID);
+            if (results != null)
+            {
+                summary.testsChecked = results.time;
+                summary.testsProblem = results.problem;
+                summary.testsPassed = results.count("pass");
+                summary.testsFailed = results.count("fail");
+                summary.testsErrors = results.count("error");
+            }
         }
         catch (Exception exception)
         {
@@ -382,6 +451,100 @@ public class ClientStatusService implements RepositoryDocuments
         return states;
     }
 
+    // ===================================== facts =====================================
+
+    /** a client's facts as it last reported them, or null */
+    public SystemFacts facts(String clientID)
+    {
+        return facts.computeIfAbsent(clientID, id -> {
+            try
+            {
+                Document document = readDocument(healthURI(id) + "/" + SYSTEM);
+                return java.util.Optional.ofNullable(document == null ? null : new SystemFacts(document.getDocumentElement()));
+            }
+            catch (Exception exception)
+            {
+                return java.util.Optional.empty();
+            }
+        }).orElse(null);
+    }
+
+    /** asks a client for its facts now - only reading - and keeps them */
+    public SystemFacts refreshFacts(String clientID) throws Exception
+    {
+        try
+        {
+            Element answer = onDemandService.ask(clientID, session -> session.facts(), FACTS_TIMEOUT_MILLIS);
+            Document document = CapoApplication.getDocumentBuilder().newDocument();
+            Element root = document.createElement("facts");
+            root.setAttribute("time", System.currentTimeMillis() + "");
+            document.appendChild(root);
+            for (org.w3c.dom.Node child = answer.getFirstChild(); child != null; child = child.getNextSibling())
+            {
+                if (child instanceof Element && "content".equals(child.getNodeName()) == false)
+                {
+                    root.appendChild(document.importNode(child, true));
+                }
+            }
+            writeDocument(healthURI(clientID) + "/" + SYSTEM, document);
+            SystemFacts systemFacts = new SystemFacts(root);
+            facts.put(clientID, java.util.Optional.of(systemFacts));
+            factsFailed.remove(clientID);
+            return systemFacts;
+        }
+        catch (Exception exception)
+        {
+            factsFailed.put(clientID, System.currentTimeMillis());
+            throw exception;
+        }
+    }
+
+    /** every connected client's facts, asked for together; one that couldn't say lately is left for a while */
+    private void refreshConnectedFacts()
+    {
+        long now = System.currentTimeMillis();
+        List<String> due = new ArrayList<String>();
+        for (String clientID : onDemandService.getConnectedClientIDs())
+        {
+            Long failed = factsFailed.get(clientID);
+            if (failed == null || now - failed > FACTS_RETRY_MILLIS)
+            {
+                due.add(clientID);
+            }
+        }
+        if (due.isEmpty())
+        {
+            return;
+        }
+        java.util.concurrent.ExecutorService pool = Executors.newFixedThreadPool(Math.min(8, due.size()));
+        try
+        {
+            for (String clientID : due)
+            {
+                pool.submit(() -> {
+                    try
+                    {
+                        refreshFacts(clientID);
+                    }
+                    catch (Exception exception)
+                    {
+                        CapoApplication.logger.log(Level.FINE, "Couldn't get " + clientID + "'s facts: " + exception.getMessage());
+                    }
+                });
+            }
+            pool.shutdown();
+            pool.awaitTermination(FACTS_TIMEOUT_MILLIS * 2, TimeUnit.MILLISECONDS);
+        }
+        catch (InterruptedException exception)
+        {
+            Thread.currentThread().interrupt();
+        }
+        finally
+        {
+            pool.shutdownNow();
+        }
+    }
+
     // ===================================== checking =====================================
 
     /** hours between a client's checks; 0 turns the daily check off */
@@ -390,9 +553,17 @@ public class ClientStatusService implements RepositoryDocuments
         return CapoApplication.getConfiguration().getIntValue(CapoServer.Preferences.STATUS_CHECK_HOURS);
     }
 
-    /** checks a client now - its updates, then its configuration files - only reading; returns its summary */
+    /** checks a client now - its updates, its configuration files, then its policy tests - only reading; returns its summary */
     public Summary checkNow(String clientID)
     {
+        try
+        {
+            refreshFacts(clientID);
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.FINE, "Couldn't get " + clientID + "'s facts: " + exception.getMessage());
+        }
         try
         {
             packageService.updates(clientID);
@@ -411,6 +582,14 @@ public class ClientStatusService implements RepositoryDocuments
         catch (Exception exception)
         {
             CapoApplication.logger.log(Level.WARNING, "Couldn't check " + clientID + "'s configuration", exception);
+        }
+        try
+        {
+            conformanceService.check(clientID);
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.WARNING, "Couldn't check " + clientID + "'s policy tests", exception);
         }
         summaries.remove(clientID);
         return summary(clientID);
@@ -432,7 +611,7 @@ public class ClientStatusService implements RepositoryDocuments
                 boolean due = last == 0 ? now - started > FIRST_CHECK_DELAY_MILLIS : now - last > hours * 3600 * 1000L;
                 if (due)
                 {
-                    CapoApplication.logger.log(Level.INFO, "Checking " + clientID + "'s updates and configuration (every " + hours + " hours)");
+                    CapoApplication.logger.log(Level.INFO, "Checking " + clientID + "'s updates, configuration and policy tests (every " + hours + " hours)");
                     checkNow(clientID);
                 }
             }

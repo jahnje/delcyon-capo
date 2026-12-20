@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="postgres-from-pgdg" title="PostgreSQL comes from PGDG, not the distribution" severity="critical">
+    <description>A database server runs PGDG's PostgreSQL (postgresql-NN.service, data in /var/lib/pgsql/NN/data). If the distribution's postgresql packages replace PGDG's in an update, the postgresql-NN service goes and the server doesn't come back after a reboot. The distribution's AppStream repository has to exclude postgresql* so dnf never offers them.</description>
+    <parameter name="PG_VERSION" default="18" description="PostgreSQL's major version"/>
+    <parameter name="APPSTREAM_REPO" default="/etc/yum.repos.d/almalinux-appstream.repo" description="The distribution's AppStream repository file"/>
+    <package name="postgresql@@PG_VERSION@@-server" vendor="PostgreSQL Global Development Group"/>
+    <package name="postgresql-server" installed="false"/>
+    <service name="postgresql-@@PG_VERSION@@" enabled="true" active="true"/>
+    <file path="@@APPSTREAM_REPO@@" contains="^\s*excludepkgs\s*=.*postgresql\*"/>
+</test>

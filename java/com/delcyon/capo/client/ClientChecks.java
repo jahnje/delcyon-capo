@@ -1,0 +1,524 @@
+package com.delcyon.capo.client;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributes;
+import java.nio.file.attribute.PosixFilePermission;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+
+import org.w3c.dom.Element;
+
+/**
+ * A conformance test's checks, run on the client: each looks at the machine - a file, a package, a service, a process,
+ * or a command's result - and says pass, fail or error, with what it saw. They only look: a check never changes
+ * anything. What a check may look at is the client policy's to say: files it can read (or list, for a file's details),
+ * packages when packages are allowed, services and processes when on-demand requests are, and commands only when
+ * commands are.
+ * <p>
+ * A check is an element with attributes; the result goes onto it: result="pass|fail|error", observed (what it saw)
+ * and message (why it failed, or the error).
+ */
+public class ClientChecks
+{
+    /** the most of a file read to look for text in it */
+    private static final int MAXIMUM_READ = 4 * 1024 * 1024;
+    /** how long a probe (rpm, systemctl, ps) may take */
+    private static final long PROBE_SECONDS = 60;
+    private static final long DEFAULT_COMMAND_SECONDS = 30;
+    private static final int OBSERVED_LENGTH = 500;
+
+    private final ClientPolicy policy;
+
+    public ClientChecks(ClientPolicy policy)
+    {
+        this.policy = policy;
+    }
+
+    /** runs one check, its result put on it */
+    public void run(Element check)
+    {
+        try
+        {
+            switch (check.getLocalName() == null ? check.getNodeName() : check.getLocalName())
+            {
+                case "file":
+                    file(check);
+                    break;
+                case "package":
+                    packageCheck(check);
+                    break;
+                case "service":
+                    service(check);
+                    break;
+                case "process":
+                    process(check);
+                    break;
+                case "command":
+                    command(check);
+                    break;
+                default:
+                    error(check, "this client doesn't know a " + check.getNodeName() + " check");
+            }
+        }
+        catch (java.nio.file.AccessDeniedException exception)
+        {
+            error(check, "couldn't read " + exception.getFile() + ": permission denied - capo's client runs as " + System.getProperty("user.name"));
+        }
+        catch (java.nio.file.FileSystemException exception)
+        {
+            error(check, "couldn't read " + exception.getFile() + (exception.getReason() == null ? "" : ": " + exception.getReason()));
+        }
+        catch (Exception exception)
+        {
+            error(check, exception.getMessage() == null ? exception.toString() : exception.getMessage());
+        }
+    }
+
+    // ===================================== files =====================================
+
+    /** path; exists (default true), type, owner, group, mode, contains and lacks (regular expressions, by line) */
+    private void file(Element check) throws IOException
+    {
+        File file = new File(check.getAttribute("path"));
+        if (check.getAttribute("path").startsWith("/") == false)
+        {
+            error(check, "the path has to be absolute");
+            return;
+        }
+        boolean readable = policy.canRead(file);
+        File parent = file.getParentFile();
+        if (readable == false && (parent == null || policy.canList(parent) == false))
+        {
+            error(check, "this client's policy doesn't let it look at " + file + " (never read)");
+            return;
+        }
+        Path path = file.toPath();
+        boolean wanted = flag(check, "exists", true);
+        if (Files.exists(path) == false)
+        {
+            result(check, wanted == false, "not there", wanted ? "it isn't there" : "");
+            return;
+        }
+        if (wanted == false)
+        {
+            result(check, false, "there", "it's there, and shouldn't be");
+            return;
+        }
+        PosixFileAttributes attributes = Files.readAttributes(path, PosixFileAttributes.class);
+        String type = attributes.isDirectory() ? "directory" : attributes.isRegularFile() ? "file" : attributes.isSymbolicLink() ? "link" : "other";
+        String mode = mode(attributes);
+        String observed = type + " " + attributes.owner().getName() + ":" + attributes.group().getName() + " " + mode;
+        List<String> wrong = new ArrayList<String>();
+        expect(wrong, check, "type", type);
+        expect(wrong, check, "owner", attributes.owner().getName());
+        expect(wrong, check, "group", attributes.group().getName());
+        if (check.getAttribute("mode").isEmpty() == false && Integer.parseInt(check.getAttribute("mode"), 8) != Integer.parseInt(mode, 8))
+        {
+            wrong.add("mode is " + mode + ", not " + check.getAttribute("mode"));
+        }
+        if (check.getAttribute("contains").isEmpty() == false || check.getAttribute("lacks").isEmpty() == false)
+        {
+            if (readable == false)
+            {
+                error(check, "this client's policy doesn't let it read " + file + " (never read)");
+                return;
+            }
+            if (attributes.isRegularFile() == false)
+            {
+                wrong.add("it isn't a file, to look in");
+            }
+            else
+            {
+                String text = read(path);
+                if (check.getAttribute("contains").isEmpty() == false)
+                {
+                    String line = firstMatch(text, check.getAttribute("contains"));
+                    if (line == null)
+                    {
+                        wrong.add("no line matches " + check.getAttribute("contains"));
+                        observed += instead(text, check.getAttribute("contains"));
+                    }
+                    else
+                    {
+                        observed += "; has: " + line.trim();
+                    }
+                }
+                if (check.getAttribute("lacks").isEmpty() == false)
+                {
+                    String line = firstMatch(text, check.getAttribute("lacks"));
+                    if (line != null)
+                    {
+                        wrong.add("it has: " + line.trim());
+                    }
+                }
+            }
+        }
+        result(check, wrong.isEmpty(), observed, String.join("; ", wrong));
+    }
+
+    private String read(Path path) throws IOException
+    {
+        byte[] bytes;
+        try (java.io.InputStream inputStream = Files.newInputStream(path))
+        {
+            bytes = inputStream.readNBytes(MAXIMUM_READ);
+        }
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    /** the first line a regular expression finds something in, or null */
+    private String firstMatch(String text, String regex)
+    {
+        Pattern pattern = Pattern.compile(regex);
+        for (String line : text.split("\n"))
+        {
+            if (pattern.matcher(line).find())
+            {
+                return line;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * what a file has in place of the line it should: a short file's text, or the first line (not a comment) with the
+     * setting the expression is after (the first name in it: SELINUX in ^\s*SELINUX=enforcing)
+     */
+    private String instead(String text, String regex)
+    {
+        if (text.strip().length() <= 60 && text.strip().contains("\n") == false)
+        {
+            return "; it reads: " + text.strip();
+        }
+        java.util.regex.Matcher name = Pattern.compile("^\\^?(?:\\\\s[*+])?([A-Za-z_][A-Za-z0-9_.-]{2,})").matcher(regex);
+        if (name.find())
+        {
+            for (String line : text.split("\n"))
+            {
+                String trimmed = line.strip();
+                if (trimmed.startsWith("#") == false && trimmed.startsWith(name.group(1)))
+                {
+                    return "; it has: " + trimmed;
+                }
+            }
+        }
+        return "";
+    }
+
+    private String mode(PosixFileAttributes attributes)
+    {
+        int mode = 0;
+        for (PosixFilePermission permission : attributes.permissions())
+        {
+            mode |= 1 << (8 - permission.ordinal());
+        }
+        return String.format("%04o", mode);
+    }
+
+    // ===================================== packages =====================================
+
+    /** name (a glob finds any that match); installed (default true), vendor and version (regular expressions) */
+    private void packageCheck(Element check) throws Exception
+    {
+        if (policy.isAllowed(ClientPolicy.Permission.packages) == false)
+        {
+            error(check, "this client's policy doesn't allow package queries - <packages enabled=\"false\"/> in " + policy.getPolicyFile());
+            return;
+        }
+        String name = check.getAttribute("name");
+        boolean glob = name.contains("*") || name.contains("?");
+        List<String> command;
+        if (new File("/usr/bin/rpm").canExecute() || new File("/bin/rpm").canExecute())
+        {
+            command = new ArrayList<String>(List.of("rpm", "-q", "--qf", "%{NAME}\\t%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\\t%{VENDOR}\\n"));
+            if (glob)
+            {
+                command.add("-a");
+            }
+            command.add(name);
+        }
+        else if (new File("/usr/bin/dpkg-query").canExecute())
+        {
+            command = List.of("dpkg-query", "-W", "-f=${Package}\\t${Version}\\t${Maintainer}\\n", name);
+        }
+        else
+        {
+            error(check, "no rpm or dpkg-query here to ask");
+            return;
+        }
+        Probe probe = probe(command, PROBE_SECONDS);
+        List<String[]> found = new ArrayList<String[]>();
+        for (String line : probe.output.split("\n"))
+        {
+            String[] fields = line.split("\t", -1);
+            //rpm -q says "package x is not installed" on stdout
+            if (fields.length >= 3 && line.contains("is not installed") == false)
+            {
+                found.add(fields);
+            }
+        }
+        boolean wanted = flag(check, "installed", true);
+        if (found.isEmpty())
+        {
+            result(check, wanted == false, "not installed", wanted ? name + " isn't installed" : "");
+            return;
+        }
+        List<String> seen = new ArrayList<String>();
+        for (String[] fields : found)
+        {
+            seen.add(fields[0] + " " + fields[1] + (fields[2].isEmpty() || fields[2].equals("(none)") ? "" : " (" + fields[2] + ")"));
+        }
+        String observed = String.join(", ", seen);
+        if (wanted == false)
+        {
+            result(check, false, observed, "installed, and shouldn't be");
+            return;
+        }
+        List<String> wrong = new ArrayList<String>();
+        for (String[] fields : found)
+        {
+            if (check.getAttribute("vendor").isEmpty() == false && Pattern.compile(check.getAttribute("vendor")).matcher(fields[2]).find() == false)
+            {
+                wrong.add(fields[0] + " is from " + fields[2] + ", not " + check.getAttribute("vendor"));
+            }
+            if (check.getAttribute("version").isEmpty() == false && Pattern.compile(check.getAttribute("version")).matcher(fields[1]).find() == false)
+            {
+                wrong.add(fields[0] + " is " + fields[1] + ", not " + check.getAttribute("version"));
+            }
+        }
+        result(check, wrong.isEmpty(), observed, String.join("; ", wrong));
+    }
+
+    // ===================================== services and processes =====================================
+
+    /** name (a systemd unit); enabled and active (true or false) */
+    private void service(Element check) throws Exception
+    {
+        if (policy.isAllowed(ClientPolicy.Permission.onDemand) == false)
+        {
+            error(check, "this client's policy doesn't allow on-demand requests");
+            return;
+        }
+        String systemctl = new File("/usr/bin/systemctl").canExecute() ? "/usr/bin/systemctl" : "/bin/systemctl";
+        if (new File(systemctl).canExecute() == false)
+        {
+            error(check, "no systemctl here to ask");
+            return;
+        }
+        String name = check.getAttribute("name");
+        String enabled = probe(List.of(systemctl, "is-enabled", name), PROBE_SECONDS).output.trim();
+        String active = probe(List.of(systemctl, "is-active", name), PROBE_SECONDS).output.trim();
+        enabled = enabled.isEmpty() ? "not found" : enabled.split("\n")[0];
+        active = active.isEmpty() ? "unknown" : active.split("\n")[0];
+        List<String> wrong = new ArrayList<String>();
+        if (check.getAttribute("enabled").isEmpty() == false)
+        {
+            boolean isEnabled = enabled.equals("enabled") || enabled.equals("enabled-runtime") || enabled.equals("static") || enabled.equals("alias");
+            if (isEnabled != flag(check, "enabled", true))
+            {
+                wrong.add(isEnabled ? "it's enabled" : "it isn't enabled (" + enabled + ")");
+            }
+        }
+        if (check.getAttribute("active").isEmpty() == false)
+        {
+            boolean isActive = active.equals("active");
+            if (isActive != flag(check, "active", true))
+            {
+                wrong.add(isActive ? "it's running" : "it isn't running (" + active + ")");
+            }
+        }
+        result(check, wrong.isEmpty(), enabled + ", " + active, String.join("; ", wrong));
+    }
+
+    /**
+     * match (a regular expression on the process's command line); running (default true); user, and context (its
+     * SELinux context, a regular expression): every process that matches has to have them
+     */
+    private void process(Element check) throws Exception
+    {
+        if (policy.isAllowed(ClientPolicy.Permission.onDemand) == false)
+        {
+            error(check, "this client's policy doesn't allow on-demand requests");
+            return;
+        }
+        Pattern match = Pattern.compile(check.getAttribute("match"));
+        Probe probe = probe(List.of("ps", "-eo", "pid=,user:32=,label:200=,args="), PROBE_SECONDS);
+        long self = ProcessHandle.current().pid();
+        List<String[]> found = new ArrayList<String[]>();
+        for (String line : probe.output.split("\n"))
+        {
+            String[] fields = line.trim().split("\\s+", 4);
+            if (fields.length == 4 && match.matcher(fields[3]).find() && fields[3].startsWith("ps -eo ") == false && Long.parseLong(fields[0]) != self)
+            {
+                found.add(fields);
+            }
+        }
+        boolean wanted = flag(check, "running", true);
+        if (found.isEmpty())
+        {
+            result(check, wanted == false, "none running", wanted ? "nothing running matches " + check.getAttribute("match") : "");
+            return;
+        }
+        List<String> seen = new ArrayList<String>();
+        List<String> wrong = new ArrayList<String>();
+        for (String[] fields : found)
+        {
+            String args = fields[3].length() > 80 ? fields[3].substring(0, 80) + "..." : fields[3];
+            seen.add(fields[0] + " " + fields[1] + " " + fields[2] + " " + args);
+            if (check.getAttribute("user").isEmpty() == false && check.getAttribute("user").equals(fields[1]) == false)
+            {
+                wrong.add(fields[0] + " runs as " + fields[1] + ", not " + check.getAttribute("user"));
+            }
+            if (check.getAttribute("context").isEmpty() == false && Pattern.compile(check.getAttribute("context")).matcher(fields[2]).find() == false)
+            {
+                wrong.add(fields[0] + "'s SELinux context is " + fields[2] + ", not " + check.getAttribute("context"));
+            }
+        }
+        if (wanted == false)
+        {
+            wrong.add("it's running, and shouldn't be");
+        }
+        result(check, wrong.isEmpty(), String.join("; ", seen), String.join("; ", wrong));
+    }
+
+    // ===================================== commands =====================================
+
+    /**
+     * exec (run by /bin/sh); exit (default 0); output and lacks (regular expressions on what it writes); timeout
+     * (seconds, default 30). Only when the client's policy allows commands.
+     */
+    private void command(Element check) throws Exception
+    {
+        if (policy.isAllowed(ClientPolicy.Permission.commands) == false)
+        {
+            error(check, "this client's policy doesn't allow commands - <commands enabled=\"false\"/> in " + policy.getPolicyFile());
+            return;
+        }
+        long seconds = check.getAttribute("timeout").isEmpty() ? DEFAULT_COMMAND_SECONDS : Long.parseLong(check.getAttribute("timeout"));
+        Probe probe = probe(List.of("/bin/sh", "-c", check.getAttribute("exec")), seconds);
+        if (probe.timedOut)
+        {
+            result(check, false, shorten(probe.output), "it was still running after " + seconds + " s (stopped)");
+            return;
+        }
+        List<String> wrong = new ArrayList<String>();
+        int exit = check.getAttribute("exit").isEmpty() ? 0 : Integer.parseInt(check.getAttribute("exit"));
+        if (probe.exit != exit)
+        {
+            wrong.add("it ended " + probe.exit + ", not " + exit);
+        }
+        if (check.getAttribute("output").isEmpty() == false && Pattern.compile(check.getAttribute("output"), Pattern.MULTILINE).matcher(probe.output).find() == false)
+        {
+            wrong.add("its output doesn't match " + check.getAttribute("output"));
+        }
+        if (check.getAttribute("lacks").isEmpty() == false)
+        {
+            String line = firstMatch(probe.output, check.getAttribute("lacks"));
+            if (line != null)
+            {
+                wrong.add("its output has: " + line.trim());
+            }
+        }
+        result(check, wrong.isEmpty(), "ended " + probe.exit + (probe.output.isBlank() ? "" : ": " + shorten(probe.output)), String.join("; ", wrong));
+    }
+
+    // ===================================== running probes =====================================
+
+    /** what a command wrote (stdout and stderr together) and how it ended */
+    private static class Probe
+    {
+        String output = "";
+        int exit;
+        boolean timedOut;
+    }
+
+    /** runs a command with nothing on its stdin, so it can't wait on a question; stopped after seconds */
+    private Probe probe(List<String> command, long seconds) throws Exception
+    {
+        ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true).redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));
+        builder.environment().put("LC_ALL", "C");
+        Process process = builder.start();
+        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+        Thread reader = new Thread(() -> {
+            try (java.io.InputStream inputStream = process.getInputStream())
+            {
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = inputStream.read(buffer)) >= 0)
+                {
+                    synchronized (output)
+                    {
+                        if (output.size() < MAXIMUM_READ)
+                        {
+                            output.write(buffer, 0, read);
+                        }
+                    }
+                }
+            }
+            catch (IOException exception)
+            {
+                //it ended
+            }
+        }, "check output");
+        reader.setDaemon(true);
+        reader.start();
+        Probe probe = new Probe();
+        if (process.waitFor(seconds, TimeUnit.SECONDS) == false)
+        {
+            process.descendants().forEach(ProcessHandle::destroyForcibly);
+            process.destroyForcibly();
+            probe.timedOut = true;
+        }
+        reader.join(2000);
+        synchronized (output)
+        {
+            probe.output = output.toString(StandardCharsets.UTF_8);
+        }
+        probe.exit = probe.timedOut ? -1 : process.exitValue();
+        return probe;
+    }
+
+    // ===================================== results =====================================
+
+    private boolean flag(Element check, String attribute, boolean otherwise)
+    {
+        String value = check.getAttribute(attribute);
+        return value.isEmpty() ? otherwise : Boolean.parseBoolean(value);
+    }
+
+    private void expect(List<String> wrong, Element check, String attribute, String actual)
+    {
+        if (check.getAttribute(attribute).isEmpty() == false && check.getAttribute(attribute).equals(actual) == false)
+        {
+            wrong.add(attribute + " is " + actual + ", not " + check.getAttribute(attribute));
+        }
+    }
+
+    private void result(Element check, boolean passed, String observed, String message)
+    {
+        check.setAttribute("result", passed ? "pass" : "fail");
+        check.setAttribute("observed", shorten(observed));
+        if (passed == false)
+        {
+            check.setAttribute("message", shorten(message));
+        }
+    }
+
+    private void error(Element check, String message)
+    {
+        check.setAttribute("result", "error");
+        check.setAttribute("message", shorten(message));
+    }
+
+    private String shorten(String text)
+    {
+        String one = text == null ? "" : text.trim().replaceAll("\\s*\\n\\s*", " | ");
+        return one.length() > OBSERVED_LENGTH ? one.substring(0, OBSERVED_LENGTH) + "..." : one;
+    }
+}

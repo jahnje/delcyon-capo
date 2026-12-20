@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="firewalld-running" title="The firewall is on" severity="high">
+    <description>firewalld enabled at boot and running.</description>
+    <service name="firewalld" enabled="true" active="true"/>
+</test>

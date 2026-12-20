@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policy name="linux-baseline" title="Every Linux server">
+    <description>The basics every server should have. Not applied to anyone yet: tick Every client, or give it tags.</description>
+    <test name="selinux-enforcing"/>
+    <test name="sshd-no-root-password"/>
+    <test name="firewalld-running"/>
+    <test name="time-synchronized"/>
+</policy>

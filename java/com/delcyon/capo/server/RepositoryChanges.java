@@ -36,7 +36,7 @@ public class RepositoryChanges
      * writes that are only a heartbeat, nothing a page shows changing: each check-in's lastConnectTime (status.xml), and
      * the task manager's bookkeeping every few seconds (task-status.xml)
      */
-    private static final Pattern HEARTBEAT = Pattern.compile("^(/clients/[^/]+)?/(status\\.xml|tasks/task-status\\.xml)$");
+    private static final Pattern HEARTBEAT = Pattern.compile("^(/clients/[^/]+)?/(status\\.xml|tasks/task-status\\.xml|health/system\\.xml)$");
 
     /** a client's own nodes: clients/&lt;id&gt;, integrity/clients/&lt;id&gt; (and clients/by-tag/&lt;tag&gt;/&lt;id&gt;) */
     private static final Pattern CLIENT_PATH = Pattern.compile("^/(?:integrity/)?clients/(?:by-tag/[^/]+/)?([^/]+)(?:/.*)?$");

@@ -1,0 +1,182 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Capo conformance: tests (<test>) and the policies (<policy>) that choose them.
+
+    It follows XCCDF and OVAL in spirit - a test is an XCCDF Rule with its OVAL definition inline (every check has to
+    pass, as OVAL's AND criteria), a parameter is an XCCDF Value, a policy is a Profile that selects Rules and sets their
+    Values - and extends them with checks OVAL hasn't got: a command's exit and output, and a process's user and SELinux
+    context. Checks only look; they never change anything.
+
+    Values: @@NAME@@ anywhere in a check is filled in, for each client, from (first found) the policy's <value>, the
+    client's and its tags' values in configuration/configuration.xml, then the parameter's default.
+-->
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:ui="http://www.delcyon.com/capo/ui"
+    xmlns:vc="http://www.w3.org/2007/XMLSchema-versioning" vc:minVersion="1.1" elementFormDefault="unqualified">
+
+    <!-- ===================================== types ===================================== -->
+
+    <xsd:simpleType name="name">
+        <xsd:annotation><xsd:documentation>Letters, digits, '.', '-' and '_'.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:pattern value="[A-Za-z0-9._\-]+"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:simpleType name="parameterName">
+        <xsd:annotation><xsd:documentation>Capitals, digits and '_', starting with a capital: PG_VERSION. Used in checks as @@PG_VERSION@@.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:pattern value="[A-Z][A-Z0-9_]*"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:simpleType name="severity">
+        <xsd:annotation><xsd:documentation>How much a failure matters: low, medium, high or critical.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:enumeration value="low"/>
+            <xsd:enumeration value="medium"/>
+            <xsd:enumeration value="high"/>
+            <xsd:enumeration value="critical"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:simpleType name="regex">
+        <xsd:annotation><xsd:documentation>A Java regular expression, found anywhere in what it's matched against (^ and $ to anchor it).</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string"/>
+    </xsd:simpleType>
+
+    <!-- ===================================== checks ===================================== -->
+
+    <xsd:complexType name="file">
+        <xsd:annotation><xsd:appinfo><ui:element label="{@path}"/></xsd:appinfo><xsd:documentation>A file or directory: that it's there (or not), its type, owner, group and mode, and lines it has or mustn't have. Like OVAL's file and textfilecontent tests. The client's never-read list still applies.</xsd:documentation></xsd:annotation>
+        <xsd:attribute name="path" type="xsd:string" use="required">
+            <xsd:annotation><xsd:documentation>An absolute path; @@VALUES@@ may be used.</xsd:documentation>
+                <xsd:appinfo><ui:attribute order="1" placeholder="/etc/ssh/sshd_config"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="exists" type="xsd:boolean">
+            <xsd:annotation><xsd:documentation>true (the default): it has to be there; false: it mustn't be.</xsd:documentation>
+                <xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="type">
+            <xsd:annotation><xsd:appinfo><ui:attribute group="Details"/></xsd:appinfo></xsd:annotation>
+            <xsd:simpleType><xsd:restriction base="xsd:string"><xsd:enumeration value="file"/><xsd:enumeration value="directory"/></xsd:restriction></xsd:simpleType>
+        </xsd:attribute>
+        <xsd:attribute name="owner" type="xsd:string"><xsd:annotation><xsd:appinfo><ui:attribute group="Details" placeholder="root"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        <xsd:attribute name="group" type="xsd:string"><xsd:annotation><xsd:appinfo><ui:attribute group="Details" placeholder="root"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        <xsd:attribute name="mode">
+            <xsd:annotation><xsd:documentation>Octal, e.g. 0600.</xsd:documentation><xsd:appinfo><ui:attribute group="Details" placeholder="0644"/></xsd:appinfo></xsd:annotation>
+            <xsd:simpleType><xsd:restriction base="xsd:string"><xsd:pattern value="0?[0-7]{3}"/></xsd:restriction></xsd:simpleType>
+        </xsd:attribute>
+        <xsd:attribute name="contains" type="regex">
+            <xsd:annotation><xsd:documentation>A line has to match this.</xsd:documentation><xsd:appinfo><ui:attribute order="3" placeholder="^PermitRootLogin\s+no"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="lacks" type="regex">
+            <xsd:annotation><xsd:documentation>No line may match this.</xsd:documentation><xsd:appinfo><ui:attribute order="4"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+        <xsd:assert test="not(@exists = 'false' and (@type or @owner or @group or @mode or @contains or @lacks))">
+            <xsd:annotation><xsd:documentation>A file that mustn't be there has nothing else to check.</xsd:documentation></xsd:annotation>
+        </xsd:assert>
+    </xsd:complexType>
+
+    <xsd:complexType name="package">
+        <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>An installed package (rpm or dpkg): that it is (or isn't), who it's from and its version. Like OVAL's rpminfo test. Needs the client policy's packages switch.</xsd:documentation></xsd:annotation>
+        <xsd:attribute name="name" type="xsd:string" use="required">
+            <xsd:annotation><xsd:documentation>The package name; a glob (postgresql*) checks every installed package it matches.</xsd:documentation><xsd:appinfo><ui:attribute order="1" placeholder="postgresql18-server"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="installed" type="xsd:boolean">
+            <xsd:annotation><xsd:documentation>true (the default): it has to be installed; false: it mustn't be.</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="vendor" type="regex">
+            <xsd:annotation><xsd:documentation>Who it has to come from (the package's vendor or maintainer), e.g. PostgreSQL Global Development Group.</xsd:documentation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="version" type="regex">
+            <xsd:annotation><xsd:documentation>Its [epoch:]version-release has to match this, e.g. ^18\.</xsd:documentation><xsd:appinfo><ui:attribute order="4"/></xsd:appinfo></xsd:annotation>
+        </xsd:attribute>
+    </xsd:complexType>
+
+    <xsd:complexType name="service">
+        <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A systemd unit: enabled at boot, running now (or not).</xsd:documentation></xsd:annotation>
+        <xsd:attribute name="name" type="xsd:string" use="required"><xsd:annotation><xsd:appinfo><ui:attribute order="1" placeholder="sshd"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        <xsd:attribute name="enabled" type="xsd:boolean"><xsd:annotation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        <xsd:attribute name="active" type="xsd:boolean"><xsd:annotation><xsd:documentation>Running now.</xsd:documentation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        <xsd:assert test="@enabled or @active"><xsd:annotation><xsd:documentation>Say enabled, active, or both.</xsd:documentation></xsd:annotation></xsd:assert>
+    </xsd:complexType>
+
+    <xsd:complexType name="process">
+        <xsd:annotation><xsd:appinfo><ui:element label="{@match}"/></xsd:appinfo><xsd:documentation>Running processes whose command line matches: that there are some (or none), and that each runs as a user and in an SELinux context. A capo extension.</xsd:documentation></xsd:annotation>
+        <xsd:attribute name="match" type="regex" use="required"><xsd:annotation><xsd:documentation>Matched against each process's full command line (ps args).</xsd:documentation><xsd:appinfo><ui:attribute order="1" placeholder="org\.eclipse\.jetty|start\.jar"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        <xsd:attribute name="running" type="xsd:boolean"><xsd:annotation><xsd:documentation>true (the default): some have to be running; false: none may be.</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        <xsd:attribute name="user" type="xsd:string"><xsd:annotation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        <xsd:attribute name="context" type="regex"><xsd:annotation><xsd:documentation>Each one's SELinux context (ps -Z) has to match this, e.g. :jetty_t: or :httpd_t:.</xsd:documentation><xsd:appinfo><ui:attribute order="4"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+    </xsd:complexType>
+
+    <xsd:complexType name="command">
+        <xsd:annotation><xsd:appinfo><ui:element label="{@exec}"/></xsd:appinfo><xsd:documentation>A command's result: how it ends and what it writes. A capo extension: a functional test of the machine, not just its files. Runs (by /bin/sh, with nothing on its input) only where the client's policy allows commands; it should only look, never change anything.</xsd:documentation></xsd:annotation>
+        <xsd:attribute name="exec" type="xsd:string" use="required"><xsd:annotation><xsd:appinfo><ui:attribute order="1" placeholder="curl -fsS http://localhost:8080/health"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        <xsd:attribute name="exit" type="xsd:int"><xsd:annotation><xsd:documentation>How it has to end; 0 when left out.</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        <xsd:attribute name="output" type="regex"><xsd:annotation><xsd:documentation>What it writes (stdout and stderr) has to match this.</xsd:documentation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        <xsd:attribute name="lacks" type="regex"><xsd:annotation><xsd:documentation>No line it writes may match this.</xsd:documentation><xsd:appinfo><ui:attribute order="4"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        <xsd:attribute name="timeout" type="xsd:positiveInteger"><xsd:annotation><xsd:documentation>Seconds before it's stopped (and fails); 30 when left out.</xsd:documentation><xsd:appinfo><ui:attribute group="Details"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+    </xsd:complexType>
+
+    <!-- ===================================== tests ===================================== -->
+
+    <xsd:element name="test">
+        <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A test: something a machine should be, checked by looking. Every check in it has to pass. Policies choose tests and give their parameters values.</xsd:documentation></xsd:annotation>
+        <xsd:complexType>
+            <xsd:sequence>
+                <xsd:element name="description" type="xsd:string" minOccurs="0">
+                    <xsd:annotation><xsd:documentation>Why it matters, and how to put it right when it fails.</xsd:documentation></xsd:annotation>
+                </xsd:element>
+                <xsd:element name="parameter" minOccurs="0" maxOccurs="unbounded">
+                    <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>A value its checks use as @@NAME@@ - set by a policy, or for a client or tag in configuration.xml's values.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:attribute name="name" type="parameterName" use="required"/>
+                        <xsd:attribute name="default" type="xsd:string"><xsd:annotation><xsd:documentation>Used when nothing else gives it a value; left out, the test can't run without one.</xsd:documentation></xsd:annotation></xsd:attribute>
+                        <xsd:attribute name="description" type="xsd:string"/>
+                    </xsd:complexType>
+                </xsd:element>
+                <xsd:choice maxOccurs="unbounded">
+                    <xsd:element name="file" type="file"/>
+                    <xsd:element name="package" type="package"/>
+                    <xsd:element name="service" type="service"/>
+                    <xsd:element name="process" type="process"/>
+                    <xsd:element name="command" type="command"/>
+                </xsd:choice>
+            </xsd:sequence>
+            <xsd:attribute name="name" type="name" use="required"><xsd:annotation><xsd:documentation>Its name: the file's, and what policies use it by.</xsd:documentation><xsd:appinfo><ui:attribute order="1"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+            <xsd:attribute name="title" type="xsd:string" use="required"><xsd:annotation><xsd:documentation>What it checks, as a person would say it: "PostgreSQL comes from PGDG".</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+            <xsd:attribute name="severity" type="severity"><xsd:annotation><xsd:documentation>medium when left out.</xsd:documentation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        </xsd:complexType>
+    </xsd:element>
+
+    <!-- ===================================== policies ===================================== -->
+
+    <xsd:element name="policy">
+        <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A policy: the tests a set of machines should pass, with the values they're run with.</xsd:documentation></xsd:annotation>
+        <xsd:complexType>
+            <xsd:sequence>
+                <xsd:element name="description" type="xsd:string" minOccurs="0"/>
+                <xsd:element name="test" minOccurs="0" maxOccurs="unbounded">
+                    <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A test from the library (conformance/tests), and values for its parameters.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:sequence>
+                            <xsd:element name="value" minOccurs="0" maxOccurs="unbounded">
+                                <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>A parameter's value for this policy: it wins over configuration.xml's values and the default.</xsd:documentation></xsd:annotation>
+                                <xsd:complexType>
+                                    <xsd:attribute name="name" type="parameterName" use="required"/>
+                                    <xsd:attribute name="value" type="xsd:string" use="required"/>
+                                </xsd:complexType>
+                            </xsd:element>
+                        </xsd:sequence>
+                        <xsd:attribute name="name" type="name" use="required"><xsd:annotation><xsd:appinfo><ui:attribute suggestFrom="//test/@name"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                    </xsd:complexType>
+                </xsd:element>
+            </xsd:sequence>
+            <xsd:attribute name="name" type="name" use="required"><xsd:annotation><xsd:appinfo><ui:attribute order="1"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+            <xsd:attribute name="title" type="xsd:string"><xsd:annotation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+            <xsd:attribute name="all" type="xsd:boolean"><xsd:annotation><xsd:documentation>Every client.</xsd:documentation><xsd:appinfo><ui:attribute order="3" label="Every client"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+            <xsd:attribute name="tags" type="xsd:string"><xsd:annotation><xsd:documentation>The tags it's for, comma separated (el10, web).</xsd:documentation><xsd:appinfo><ui:attribute order="4"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+            <xsd:attribute name="clients" type="xsd:string"><xsd:annotation><xsd:documentation>The clients it's for, comma separated (capo.client.6).</xsd:documentation><xsd:appinfo><ui:attribute order="5"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        </xsd:complexType>
+    </xsd:element>
+</xsd:schema>

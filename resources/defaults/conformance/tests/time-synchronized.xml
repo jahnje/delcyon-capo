@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="time-synchronized" title="The clock is kept in time" severity="medium">
+    <description>chronyd keeps the clock right; logs, certificates and Kerberos depend on it.</description>
+    <parameter name="TIME_SERVICE" default="chronyd" description="The time service's unit (chronyd, systemd-timesyncd, ntpd)"/>
+    <service name="@@TIME_SERVICE@@" enabled="true" active="true"/>
+</test>

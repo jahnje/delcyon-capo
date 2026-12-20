@@ -107,10 +107,21 @@ public class WCapoResourceEditor extends WTabWidget
     private final WComparePanel comparePanel = new WComparePanel();
     private final WPackagesPanel packagesPanel = new WPackagesPanel();
     private final WConfigurationPanel configurationPanel = new WConfigurationPanel();
+    /** tests and policies (/conformance), or a client's results */
+    private final WConformancePanel conformancePanel = new WConformancePanel();
+    private static final Pattern CONFORMANCE_NODE = Pattern.compile("repo:/+conformance/?$");
+    private static final Pattern CONFORMANCE_FILE = Pattern.compile("repo:/+conformance/+(tests|policies)/+[^/]+\\.xml$");
+
+    /** a repository path opened in the tree (its node selected) */
+    public void setOpenPath(java.util.function.Consumer<String> openPath)
+    {
+        conformancePanel.setOpenPath(openPath);
+    }
     /** a client named on a page opened in the tree (its node selected) */
     public void setOpenClient(java.util.function.Consumer<String> openClient)
     {
         statusPanel.setOpenClient(openClient);
+        conformancePanel.setOpenClient(openClient);
     }
 
     /** how clients are doing: every client's (the root, clients, by-tag), a tag's, or one client's */
@@ -263,6 +274,12 @@ public class WCapoResourceEditor extends WTabWidget
         {
             configurationPanel.setClient(null);
         }
+        boolean isConformanceNode = this.model instanceof ResourceDescriptor && CONFORMANCE_NODE.matcher(((ResourceDescriptor) this.model).getResourceURI().getResourceURIString()).matches();
+        setTabHidden(getIndexOf(conformancePanel), clientID == null && isConformanceNode == false);
+        if (isConformanceNode || clientID != null)
+        {
+            conformancePanel.setClient(clientID);
+        }
         if (isPackagesNode)
         {
             packagesPanel.setClient(packagesNode.group(1));
@@ -337,12 +354,16 @@ public class WCapoResourceEditor extends WTabWidget
         {
             setCurrentIndex(getIndexOf(configurationPanel));
         }
+        else if (isConformanceNode && getCurrentIndex() != getIndexOf(conformancePanel))
+        {
+            setCurrentIndex(getIndexOf(conformancePanel));
+        }
         else if (isTabHidden(getCurrentIndex()))
         {
             showFirstTab();
         }
         //a panel that's already the current tab gets no tab change to load it
-        else if (getCurrentIndex() == getIndexOf(releasesPanel) || getCurrentIndex() == getIndexOf(integrityPanel) || getCurrentIndex() == getIndexOf(clientIntegrityPanel) || getCurrentIndex() == getIndexOf(clientReleasePanel) || getCurrentIndex() == getIndexOf(packagesPanel) || getCurrentIndex() == getIndexOf(configurationPanel))
+        else if (getCurrentIndex() == getIndexOf(releasesPanel) || getCurrentIndex() == getIndexOf(integrityPanel) || getCurrentIndex() == getIndexOf(clientIntegrityPanel) || getCurrentIndex() == getIndexOf(clientReleasePanel) || getCurrentIndex() == getIndexOf(packagesPanel) || getCurrentIndex() == getIndexOf(configurationPanel) || getCurrentIndex() == getIndexOf(conformancePanel))
         {
             showPendingWidget(getCurrentIndex());
         }
@@ -399,6 +420,8 @@ public class WCapoResourceEditor extends WTabWidget
         //its installed packages: read, compared, and (next) made to match another client's
         this.addTab(packagesPanel, "Packages");
         this.addTab(configurationPanel, "Configuration");
+        //its policies' tests, or on /conformance the library
+        this.addTab(conformancePanel, "Conformance");
         //a client's file kept here: push it back, compare it
         this.addTab(clientCopyPanel, "Client copy");
         //a tag's clients together
@@ -459,6 +482,10 @@ public class WCapoResourceEditor extends WTabWidget
         else if (index == getIndexOf(packagesPanel))
         {
             packagesPanel.load();
+        }
+        else if (index == getIndexOf(conformancePanel))
+        {
+            conformancePanel.load();
         }
         else if (index == getIndexOf(configurationPanel))
         {
@@ -568,6 +595,17 @@ public class WCapoResourceEditor extends WTabWidget
             catch (Exception exception)
             {
                 CapoWebApplication.exception(Level.WARNING, "Couldn't load the configuration schema", exception);
+            }
+        }
+        if (CONFORMANCE_FILE.matcher(uri).matches())
+        {
+            try
+            {
+                return ((com.delcyon.capo.server.CapoServer) CapoApplication.getApplication()).getConformanceService().getSchema();
+            }
+            catch (Exception exception)
+            {
+                CapoWebApplication.exception(Level.WARNING, "Couldn't load the conformance schema", exception);
             }
         }
         if (CLIENT_POLICY_FILE.matcher(uri).matches())
