@@ -618,6 +618,19 @@ public class IntegrityService implements RepositoryDocuments
                     + " paths";
         }
         writeChanges(clientID, scanID, pending);
+        if (pending.isEmpty() == false)
+        {
+            try
+            {
+                String packages = lookUpPackages(clientID);
+                result += "; " + packages;
+            }
+            catch (Exception exception)
+            {
+                //an older client can't say: the changes are there all the same
+                CapoApplication.logger.log(Level.INFO, "Couldn't find which packages " + clientID + "'s changes are from: " + exception.getMessage());
+            }
+        }
         recordScan(clientID, scanID, result);
         Document tracking = trackingDocument(clientID);
         tracking.getDocumentElement().setAttribute("lastEntries", scan.entries.size() + "");
@@ -1183,6 +1196,14 @@ public class IntegrityService implements RepositoryDocuments
             element.setAttribute("firstSeen", firstSeen.getOrDefault(change.kind + " " + change.path, System.currentTimeMillis() + ""));
             ScanEntry entry = change.after != null ? change.after : change.before;
             element.setAttribute("type", entry.type);
+            if (change.after != null)
+            {
+                //as it is now, to set beside what its package installed
+                element.setAttribute("now.sha256", change.after.sha256);
+                element.setAttribute("now.mode", change.after.mode);
+                element.setAttribute("now.owner", change.after.owner);
+                element.setAttribute("now.group", change.after.group);
+            }
             element.setAttribute("criteria", entry.criteria);
             for (String attribute : change.attributes)
             {
@@ -1193,6 +1214,172 @@ public class IntegrityService implements RepositoryDocuments
             changes.appendChild(element);
         }
         writeDocument(clientURI(clientID) + "/" + CHANGES, document);
+    }
+
+    // ===================================== packages =====================================
+
+    /** how many paths to ask a client about at once */
+    private static final int OWNERS_PER_ASK = 2000;
+
+    /** what a change is to its package */
+    public enum PackageMatch
+    {
+        /** it's as its package installed it: the same contents (sha256), mode, owner and group */
+        matches,
+        /** it's from a package, but not as installed: edited, its mode or owner changed, or gone */
+        differs,
+        /** from a package that doesn't say (dpkg's), or the scan didn't hash it */
+        unknown
+    }
+
+    /**
+     * Asks the client which installed package each waiting change's path is from, as its package database says, and
+     * marks each change: packages (name-version-release.arch, comma separated), packageMatch (PackageMatch),
+     * packageWhy (what differs) and packageConfig (a config file, expected to be edited). Kept in the changes file
+     * until the next scan, which looks again. Returns what it found.
+     */
+    public String lookUpPackages(String clientID) throws Exception
+    {
+        Document document = readDocument(clientURI(clientID) + "/" + CHANGES);
+        if (document == null)
+        {
+            return "no changes waiting";
+        }
+        NodeList nodes = document.getDocumentElement().getElementsByTagName("change");
+        Map<String, List<Element>> byPath = new java.util.LinkedHashMap<String, List<Element>>();
+        for (int index = 0; index < nodes.getLength(); index++)
+        {
+            Element change = (Element) nodes.item(index);
+            byPath.computeIfAbsent(change.getAttribute("path"), path -> new ArrayList<Element>()).add(change);
+        }
+        //path -> its package's lines: package, header digest, algorithm, digest, mode, user, group, config
+        Map<String, List<String[]>> owners = new HashMap<String, List<String[]>>();
+        List<String> paths = new ArrayList<String>(byPath.keySet());
+        for (int start = 0; start < paths.size(); start += OWNERS_PER_ASK)
+        {
+            List<String> some = paths.subList(start, Math.min(paths.size(), start + OWNERS_PER_ASK));
+            Element answer = onDemandService.ask(clientID, session -> session.packageOwners(some), ASK_TIMEOUT);
+            Element content = (Element) answer.getElementsByTagName("content").item(0);
+            String text = content == null ? "" : new String(Base64.getDecoder().decode(content.getTextContent().trim()), java.nio.charset.StandardCharsets.UTF_8);
+            for (String line : text.split("\n"))
+            {
+                String[] fields = line.split("\t", -1);
+                if (fields.length >= 9)
+                {
+                    owners.computeIfAbsent(fields[0], path -> new ArrayList<String[]>()).add(fields);
+                }
+            }
+        }
+        int fromPackages = 0;
+        int matching = 0;
+        for (Map.Entry<String, List<Element>> entry : byPath.entrySet())
+        {
+            List<String[]> lines = owners.get(entry.getKey());
+            for (Element change : entry.getValue())
+            {
+                for (String attribute : List.of("packages", "packageHeaders", "packageMatch", "packageWhy", "packageConfig"))
+                {
+                    change.removeAttribute(attribute);
+                }
+                if (lines == null)
+                {
+                    continue;
+                }
+                fromPackages++;
+                List<String> names = new ArrayList<String>();
+                List<String> headers = new ArrayList<String>();
+                for (String[] line : lines)
+                {
+                    names.add(line[1]);
+                    headers.add(line[2]);
+                }
+                change.setAttribute("packages", String.join(",", names));
+                change.setAttribute("packageHeaders", String.join(",", headers));
+                //a path shared by packages (a directory) matches if it's as any of them has it
+                PackageMatch best = null;
+                String why = "";
+                boolean config = false;
+                for (String[] line : lines)
+                {
+                    config |= "true".equals(line[8]);
+                    String[] judged = judge(change, line);
+                    PackageMatch match = PackageMatch.valueOf(judged[0]);
+                    if (best == null || match.ordinal() < best.ordinal())
+                    {
+                        best = match;
+                        why = judged[1];
+                    }
+                }
+                change.setAttribute("packageMatch", best.toString());
+                change.setAttribute("packageWhy", why);
+                change.setAttribute("packageConfig", config + "");
+                if (best == PackageMatch.matches)
+                {
+                    matching++;
+                }
+            }
+        }
+        document.getDocumentElement().setAttribute("packagesLookedUp", System.currentTimeMillis() + "");
+        writeDocument(clientURI(clientID) + "/" + CHANGES, document);
+        return fromPackages + " from packages, " + matching + " as their package installed them";
+    }
+
+    /** a change beside one package's line for its path: [PackageMatch, what differs] */
+    String[] judge(Element change, String[] line)
+    {
+        if ("removed".equals(change.getAttribute("kind")))
+        {
+            return new String[] { PackageMatch.differs.toString(), "it's gone, and " + line[1] + " installed it" };
+        }
+        if (change.hasAttribute("now.mode") == false)
+        {
+            return new String[] { PackageMatch.unknown.toString(), "scanned before capo kept how it is now; the next scan says" };
+        }
+        List<String> differs = new ArrayList<String>();
+        boolean unknown = false;
+        String digest = line[4];
+        String sha256 = change.getAttribute("now.sha256");
+        if ("directory".equals(change.getAttribute("type")) == false && "symlink".equals(change.getAttribute("type")) == false && digest.isEmpty() == false)
+        {
+            if ("8".equals(line[3]) == false)
+            {
+                unknown = true;
+            }
+            else if (sha256.isEmpty())
+            {
+                unknown = true;
+            }
+            else if (sha256.equalsIgnoreCase(digest) == false)
+            {
+                differs.add("contents");
+            }
+        }
+        else if (line[3].isEmpty() && line[5].isEmpty())
+        {
+            //dpkg: only which package
+            unknown = true;
+        }
+        if (line[5].isEmpty() == false && "symlink".equals(change.getAttribute("type")) == false && line[5].equals(change.getAttribute("now.mode")) == false)
+        {
+            differs.add("mode " + change.getAttribute("now.mode") + ", installed " + line[5]);
+        }
+        if (line[6].isEmpty() == false && line[6].equals(change.getAttribute("now.owner")) == false)
+        {
+            differs.add("owner " + change.getAttribute("now.owner") + ", installed " + line[6]);
+        }
+        if (line[7].isEmpty() == false && line[7].equals(change.getAttribute("now.group")) == false)
+        {
+            differs.add("group " + change.getAttribute("now.group") + ", installed " + line[7]);
+        }
+        if (differs.isEmpty() == false)
+        {
+            return new String[] { PackageMatch.differs.toString(), String.join("; ", differs) + " (" + line[1] + ")" };
+        }
+        if (unknown)
+        {
+            return new String[] { PackageMatch.unknown.toString(), "from " + line[1] + ", which doesn't give a sha256 for it" + (sha256.isEmpty() ? " or the scan didn't hash it" : "") };
+        }
+        return new String[] { PackageMatch.matches.toString(), "as " + line[1] + " installed it" };
     }
 
     private void recordScan(String clientID, String scanID, String result) throws Exception

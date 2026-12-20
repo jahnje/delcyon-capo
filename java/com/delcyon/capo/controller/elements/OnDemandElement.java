@@ -456,6 +456,33 @@ public class OnDemandElement extends AbstractControl
         return packageQuery("updates", null, false);
     }
 
+    /**
+     * which installed packages these paths are from (client:packages action="owners"): lines of path, package, header
+     * digest, digest algorithm, digest, mode, user, group, config
+     */
+    public Element packageOwners(java.util.Collection<String> paths) throws Exception
+    {
+        Element packagesElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:packages");
+        packagesElement.setAttribute("action", "owners");
+        Element content = packagesElement.getOwnerDocument().createElement("content");
+        content.setTextContent(java.util.Base64.getEncoder().encodeToString(String.join("\n", paths).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        packagesElement.appendChild(content);
+        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(packagesElement);
+        if (answer != null && "packages".equals(answer.getLocalName()) == false)
+        {
+            answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "packages").item(0);
+        }
+        if (answer == null)
+        {
+            throw new Exception("The client didn't answer which packages its files are from");
+        }
+        if (answer.hasAttribute("error"))
+        {
+            throw new IllegalArgumentException(answer.getAttribute("error"));
+        }
+        return answer;
+    }
+
     /** the old kernels the client could remove, and the one it's running (client:packages action="kernels") */
     public Element oldKernels() throws Exception
     {

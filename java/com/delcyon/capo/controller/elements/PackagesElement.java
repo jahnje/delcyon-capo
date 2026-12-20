@@ -31,6 +31,11 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * summary.
  * Updates - &lt;client:packages action="updates"/&gt; - the newer versions the repositories have of installed packages
  * (dnf repoquery --upgrades, yum check-update, apt list --upgradable), in the same lines; read-only, always allowed.
+ * Owners - &lt;client:packages action="owners"&gt;&lt;content&gt;base64 paths, one a line&lt;/content&gt;&lt;/client:packages&gt; - which
+ * installed package each path is from, as the package database says; read-only, always allowed. It answers with lines:
+ * path, package (name-epoch:version-release.arch), the package's header digest (SHA256HEADER, to check against the
+ * package's signed header), the digest algorithm (8 sha256, 1 md5), the file's digest, mode (octal), user, group and
+ * whether it's a config file (true/false). A path from more than one package has a line for each; one from none, none.
  * Old kernels - &lt;client:packages action="kernels"/&gt; - the install-only packages older than the newest installed
  * (dnf repoquery --installonly --latest-limit=-1), one per line, with running= (uname -r) and runningOld= when the
  * kernel running is one of them; read-only. A status also says javaReplaced= when a change updated the JDK this
@@ -165,6 +170,12 @@ public class PackagesElement extends AbstractClientSideControl implements Client
             if ("updates".equals(getAttributeValue(Attributes.action)))
             {
                 updates(packagesElement, content);
+                packagesElement.appendChild(content);
+                return (Element) packagesElement.cloneNode(true);
+            }
+            if ("owners".equals(getAttributeValue(Attributes.action)))
+            {
+                owners(packagesElement, content);
                 packagesElement.appendChild(content);
                 return (Element) packagesElement.cloneNode(true);
             }
@@ -520,6 +531,127 @@ public class PackagesElement extends AbstractClientSideControl implements Client
                 nodes.item(index).getParentNode().removeChild(nodes.item(index));
             }
         }
+    }
+
+    /** at most this many paths to an rpm command line */
+    private static final int OWNERS_PER_COMMAND = 400;
+    /** the files of the packages asked about: name, digest algorithm, digest, mode, user, group, flags */
+    private static final String RPM_FILES_FORMAT = "[%{FILENAMES}\\t%{=NEVRA}\\t%{=SHA256HEADER}\\t%{=FILEDIGESTALGO}\\t%{FILEDIGESTS}\\t%{FILEMODES:octal}\\t%{FILEUSERNAME}\\t%{FILEGROUPNAME}\\t%{FILEFLAGS}\\n]";
+
+    /**
+     * Which packages the paths (content: base64, one a line) are from. Two steps, so the answer only holds the paths
+     * asked about: rpm -qf names the packages, then their file lists (rpm -q) give each path's digest, mode and owner
+     * as installed. A path is also matched by its directory's real path (/lib64/x is /usr/lib64/x in the package).
+     */
+    private void owners(Element packagesElement, Element content) throws Exception
+    {
+        Element asked = (Element) packagesElement.getElementsByTagName(CONTENT).item(0);
+        String text = asked == null ? "" : new String(Base64.getDecoder().decode(asked.getTextContent().trim()), StandardCharsets.UTF_8);
+        //the path as the package would name it -> the path asked about
+        java.util.Map<String, String> wanted = new java.util.LinkedHashMap<String, String>();
+        for (String path : text.split("\n"))
+        {
+            if (path.startsWith("/") == false)
+            {
+                continue;
+            }
+            wanted.put(path, path);
+            try
+            {
+                File file = new File(path);
+                File parent = file.getParentFile();
+                if (parent != null)
+                {
+                    String real = new File(parent.getCanonicalFile(), file.getName()).getPath();
+                    wanted.putIfAbsent(real, path);
+                }
+            }
+            catch (java.io.IOException unreadable)
+            {
+                //just as asked
+            }
+        }
+        if (asked != null)
+        {
+            packagesElement.removeChild(asked);
+        }
+        String rpm = executable("/usr/bin/rpm", "/bin/rpm");
+        String dpkgQuery = executable("/usr/bin/dpkg-query", "/bin/dpkg-query");
+        StringBuilder lines = new StringBuilder();
+        int count = 0;
+        int[] anyExit = java.util.stream.IntStream.range(1, 256).toArray();
+        List<String> paths = new java.util.ArrayList<String>(new java.util.LinkedHashSet<String>(wanted.values()));
+        if (rpm != null)
+        {
+            packagesElement.setAttribute(Attributes.manager.toString(), "rpm");
+            java.util.Set<String> packages = new java.util.TreeSet<String>();
+            for (int start = 0; start < paths.size(); start += OWNERS_PER_COMMAND)
+            {
+                List<String> command = new java.util.ArrayList<String>(List.of(rpm, "-qf", "--qf", "%{=NEVRA}\n", "--"));
+                command.addAll(paths.subList(start, Math.min(paths.size(), start + OWNERS_PER_COMMAND)));
+                //rpm's exit is how many weren't owned
+                for (String line : run(command, anyExit).split("\n"))
+                {
+                    if (line.isBlank() == false && line.contains(" ") == false)
+                    {
+                        packages.add(line.trim());
+                    }
+                }
+            }
+            List<String> named = new java.util.ArrayList<String>(packages);
+            java.util.Set<String> seen = new java.util.HashSet<String>();
+            for (int start = 0; start < named.size(); start += OWNERS_PER_COMMAND)
+            {
+                List<String> command = new java.util.ArrayList<String>(List.of(rpm, "-q", "--qf", RPM_FILES_FORMAT, "--"));
+                command.addAll(named.subList(start, Math.min(named.size(), start + OWNERS_PER_COMMAND)));
+                for (String line : run(command, anyExit).split("\n"))
+                {
+                    String[] fields = line.split("\t", -1);
+                    if (fields.length < 9 || wanted.containsKey(fields[0]) == false)
+                    {
+                        continue;
+                    }
+                    String path = wanted.get(fields[0]);
+                    if (seen.add(path + "\t" + fields[1]) == false)
+                    {
+                        continue;
+                    }
+                    long flags = fields[8].matches("[0-9]+") ? Long.parseLong(fields[8]) : 0;
+                    String mode = fields[5].length() > 4 ? fields[5].substring(fields[5].length() - 4) : fields[5];
+                    lines.append(String.join("\t", path, fields[1].replace("(none):", ""), fields[2], fields[3], fields[4], mode, fields[6], fields[7], ((flags & 1) != 0) + "")).append('\n');
+                    count++;
+                }
+            }
+        }
+        else if (dpkgQuery != null)
+        {
+            //dpkg names a path's package; its digests are md5 lists, not checked here
+            packagesElement.setAttribute(Attributes.manager.toString(), "dpkg");
+            for (int start = 0; start < paths.size(); start += OWNERS_PER_COMMAND)
+            {
+                List<String> command = new java.util.ArrayList<String>(List.of(dpkgQuery, "-S", "--"));
+                command.addAll(paths.subList(start, Math.min(paths.size(), start + OWNERS_PER_COMMAND)));
+                for (String line : run(command, anyExit).split("\n"))
+                {
+                    int colon = line.indexOf(": ");
+                    if (colon <= 0 || wanted.containsKey(line.substring(colon + 2)) == false)
+                    {
+                        continue;
+                    }
+                    for (String name : line.substring(0, colon).split(", "))
+                    {
+                        lines.append(String.join("\t", wanted.get(line.substring(colon + 2)), name.trim(), "", "", "", "", "", "", "false")).append('\n');
+                        count++;
+                    }
+                }
+            }
+        }
+        else
+        {
+            throw new IllegalStateException("there's no rpm or dpkg-query on this machine");
+        }
+        packagesElement.setAttribute(Attributes.count.toString(), count + "");
+        content.setTextContent(Base64.getEncoder().encodeToString(lines.toString().getBytes(StandardCharsets.UTF_8)));
     }
 
     private String executable(String... candidates)

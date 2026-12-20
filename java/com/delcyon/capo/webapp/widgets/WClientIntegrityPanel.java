@@ -77,6 +77,16 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
     private final WContainerWidget waitingBar = new WContainerWidget();
     private final WPushButton approveChecked = new WPushButton("Approve checked");
     private final java.util.Set<String> checkedPaths = new java.util.LinkedHashSet<String>();
+    /** which changes to list, by the package they're from */
+    private final eu.webtoolkit.jwt.WComboBox packageFilter = new eu.webtoolkit.jwt.WComboBox();
+    private static final String[] PACKAGE_FILTERS = { "Every change", "From a package", "As their package installed them", "From a package, but changed from it", "From no package" };
+    /** a package's name (or part of one) to list only its changes */
+    private final eu.webtoolkit.jwt.WLineEdit packageName = new eu.webtoolkit.jwt.WLineEdit();
+    private final WPushButton lookUpPackages = new WPushButton("Look up packages");
+    private final WPushButton approveMatching = new WPushButton("Approve those as their package installed them");
+    private final WText packagesNote = new WText("", TextFormat.Plain);
+    /** the changes the filter lets through */
+    private List<Element> shownChanges = new java.util.ArrayList<Element>();
     private List<Element> batches = new java.util.ArrayList<Element>();
     /** what the two sides of a path's detail are: the baseline and now, or another client and this one */
     private String beforeLabel = "Baseline";
@@ -150,6 +160,35 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         approveUnderButton.setMargin(4, Side.Left);
         approveUnderButton.clicked().addListener(this, () -> approveUnder(approveUnderPath.getText().trim()));
         waitingBar.addWidget(approveUnderButton);
+        //by the package each is from
+        WContainerWidget packagesBar = new WContainerWidget();
+        packagesBar.setMargin(6, Side.Top);
+        packagesBar.addWidget(new WText("Show ", TextFormat.Plain));
+        for (String filter : PACKAGE_FILTERS)
+        {
+            packageFilter.addItem(filter);
+        }
+        packageFilter.setAttributeValue("style", "width: auto; display: inline-block;");
+        packageFilter.changed().addListener(this, this::loadChanges);
+        packagesBar.addWidget(packageFilter);
+        packagesBar.addWidget(new WText(" package ", TextFormat.Plain));
+        packageName.setPlaceholderText("any - or part of a name: openssh");
+        packageName.setAttributeValue("style", "width: 240px; display: inline-block;");
+        packageName.enterPressed().addListener(this, this::loadChanges);
+        packageName.blurred().addListener(this, this::loadChanges);
+        packagesBar.addWidget(packageName);
+        approveMatching.setMargin(8, Side.Left);
+        approveMatching.setToolTip("Every waiting change whose file is just as its package installed it - the same contents, mode, owner and group - as the client's package database says");
+        approveMatching.clicked().addListener(this, this::approveMatchingPackages);
+        packagesBar.addWidget(approveMatching);
+        lookUpPackages.setMargin(4, Side.Left);
+        lookUpPackages.setToolTip("Ask the client which package each waiting change is from (each scan does this itself)");
+        lookUpPackages.clicked().addListener(this, () -> act(new WText(), () -> service().lookUpPackages(clientID)));
+        packagesBar.addWidget(lookUpPackages);
+        packagesNote.setMargin(8, Side.Left);
+        packagesNote.setAttributeValue("style", "color: #6c757d; font-size: 12px;");
+        packagesBar.addWidget(packagesNote);
+        waitingBar.addWidget(packagesBar);
         addWidget(waitingBar);
         //the list beside the selected change, as the file explorer has them
         WContainerWidget changesRow = new WContainerWidget();
@@ -329,7 +368,13 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
                 loadApprovals();
                 return;
             }
-            listedChanges = changes.subList(0, Math.min(changes.size(), MAXIMUM_ROWS));
+            shownChanges = filterByPackage(changes);
+            long matching = changes.stream().filter(change -> "matches".equals(change.getAttribute("packageMatch"))).count();
+            long fromPackages = changes.stream().filter(change -> change.hasAttribute("packages")).count();
+            approveMatching.setText("Approve the " + String.format("%,d", matching) + " as their package installed them");
+            approveMatching.setDisabled(matching == 0);
+            packagesNote.setText(changes.stream().anyMatch(change -> change.hasAttribute("packageMatch") || change.hasAttribute("packages")) ? String.format("%,d", fromPackages) + " from packages" : "packages not looked up yet");
+            listedChanges = shownChanges.subList(0, Math.min(shownChanges.size(), MAXIMUM_ROWS));
             java.util.Set<String> waiting = new java.util.HashSet<String>();
             for (Element change : changes)
             {
@@ -337,9 +382,10 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
             }
             checkedPaths.retainAll(waiting);
             changesTable.clear();
-            changesHeading.setText(changes.isEmpty() ? "No changes waiting since the baseline." : String.format("%,d", changes.size()) + " changes waiting since the baseline" + (changes.size() > MAXIMUM_ROWS ? " (the " + MAXIMUM_ROWS + " most severe shown)" : "") + ":");
-            approveAll.setHidden(changes.isEmpty());
-            approveAll.setText("Approve all " + String.format("%,d", changes.size()));
+            boolean filtered = shownChanges.size() != changes.size();
+            changesHeading.setText(changes.isEmpty() ? "No changes waiting since the baseline." : String.format("%,d", changes.size()) + " changes waiting since the baseline" + (filtered ? ", " + String.format("%,d", shownChanges.size()) + " of them shown" : "") + (shownChanges.size() > MAXIMUM_ROWS ? " (the " + MAXIMUM_ROWS + " most severe listed)" : "") + ":");
+            approveAll.setText("Approve all " + String.format("%,d", shownChanges.size()) + (filtered ? " shown" : ""));
+            approveAll.setHidden(shownChanges.isEmpty());
             approveAll.removeStyleClass("btn-danger");
             updateApproveChecked();
             if (changes.isEmpty() == false)
@@ -364,7 +410,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
                 all.checked().addListener(this, allToggled);
                 all.unChecked().addListener(this, allToggled);
                 changesTable.getElementAt(0, 0).addWidget(all);
-                String[] headers = { "Severity", "Change", "Path", "What changed", "First seen" };
+                String[] headers = { "Severity", "Change", "Path", "What changed", "Package", "First seen" };
                 for (int column = 0; column < headers.length; column++)
                 {
                     changesTable.getElementAt(0, column + 1).addWidget(new WText(headers[column], TextFormat.Plain));
@@ -393,7 +439,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
                     check.checked().addListener(this, checkToggled);
                     check.unChecked().addListener(this, checkToggled);
                     changesTable.getElementAt(row, 0).addWidget(check);
-                    String[] cells = { change.getAttribute("severity"), change.getAttribute("kind") + ("directory".equals(change.getAttribute("type")) ? " directory" : ""), path, describe(change), firstSeen(change.getAttribute("firstSeen")) };
+                    String[] cells = { change.getAttribute("severity"), change.getAttribute("kind") + ("directory".equals(change.getAttribute("type")) ? " directory" : ""), path, describe(change), packageCell(change), firstSeen(change.getAttribute("firstSeen")) };
                     for (int column = 0; column < cells.length; column++)
                     {
                         eu.webtoolkit.jwt.WTableCell cell = changesTable.getElementAt(row, column + 1);
@@ -441,9 +487,9 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         {
             boolean selected = listedChanges.get(row - 1).getAttribute("path").equals(selectedPath);
             String background = selected ? "#d9edf7" : row % 2 == 0 ? "#f4f6f8" : "#ffffff";
-            for (int column = 0; column < 6; column++)
+            for (int column = 0; column < 7; column++)
             {
-                changesTable.getElementAt(row, column).setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + ";" + (column == 3 ? " word-break: break-all;" : "") + (column == 1 ? " text-align: right;" : "") + (column == 5 ? " white-space: nowrap;" : ""));
+                changesTable.getElementAt(row, column).setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + ";" + (column == 3 ? " word-break: break-all;" : "") + (column == 1 ? " text-align: right;" : "") + (column == 6 ? " white-space: nowrap;" : ""));
             }
         }
     }
@@ -498,6 +544,16 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         {
             changeDetail.addWidget(line(change.getAttribute("kind") + ("directory".equals(change.getAttribute("type")) ? " directory" : "") + " - severity " + change.getAttribute("severity") + ", compared as " + change.getAttribute("criteria") + " - first seen "
                     + firstSeen(change.getAttribute("firstSeen")), "color: #6c757d;"));
+            if (change.hasAttribute("packages"))
+            {
+                String match = change.getAttribute("packageMatch");
+                String color = "matches".equals(match) ? "#006c10" : "differs".equals(match) ? "#8a5d00" : "#6c757d";
+                changeDetail.addWidget(line("Package: " + change.getAttribute("packages").replace(",", ", ") + ("true".equals(change.getAttribute("packageConfig")) ? " (a config file)" : "") + " - " + change.getAttribute("packageWhy"), "color: " + color + ";"));
+            }
+            else if (change.hasAttribute("packageMatch") == false && allChanges.stream().anyMatch(other -> other.hasAttribute("packages")))
+            {
+                changeDetail.addWidget(line("Package: none - no installed package has it", "color: #6c757d;"));
+            }
         }
         else
         {
@@ -933,20 +989,92 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         }
     }
 
+    /** every change shown (all of them, or those the package filter lets through) */
     private void approveAll()
     {
+        boolean filtered = shownChanges.size() != allChanges.size();
         if (approveAll.getText().toString().startsWith("Approve all"))
         {
-            approveAll.setText("Really approve all " + String.format("%,d", allChanges.size()) + "?");
+            approveAll.setText("Really approve " + (filtered ? "these " : "all ") + String.format("%,d", shownChanges.size()) + "?");
             approveAll.addStyleClass("btn-danger");
             return;
         }
         List<String> paths = new java.util.ArrayList<String>();
-        for (Element change : allChanges)
+        for (Element change : shownChanges)
         {
             paths.add(change.getAttribute("path"));
         }
-        act(new WText(), () -> service().approve(clientID, paths, List.of(), "approved all " + paths.size()));
+        String how = filtered ? "approved " + paths.size() + " shown - " + PACKAGE_FILTERS[packageFilter.getCurrentIndex()].toLowerCase() + (packageName.getText().isBlank() ? "" : ", package " + packageName.getText().trim()) : "approved all " + paths.size();
+        act(new WText(), () -> service().approve(clientID, paths, List.of(), how));
+    }
+
+    /** the changes the package filter lets through */
+    private List<Element> filterByPackage(List<Element> changes)
+    {
+        int filter = packageFilter.getCurrentIndex();
+        String name = packageName.getText().trim().toLowerCase();
+        List<Element> shown = new java.util.ArrayList<Element>();
+        for (Element change : changes)
+        {
+            String packages = change.getAttribute("packages");
+            String match = change.getAttribute("packageMatch");
+            boolean wanted = switch (filter)
+            {
+                case 1 -> packages.isEmpty() == false;
+                case 2 -> "matches".equals(match);
+                case 3 -> packages.isEmpty() == false && "matches".equals(match) == false;
+                case 4 -> packages.isEmpty();
+                default -> true;
+            };
+            if (wanted && name.isEmpty() == false)
+            {
+                wanted = packages.toLowerCase().contains(name);
+            }
+            if (wanted)
+            {
+                shown.add(change);
+            }
+        }
+        return shown;
+    }
+
+    /** the package a change is from, short: its name, and whether it's as installed */
+    private String packageCell(Element change)
+    {
+        String packages = change.getAttribute("packages");
+        if (packages.isEmpty())
+        {
+            return "";
+        }
+        String first = packages.split(",")[0];
+        String mark = switch (change.getAttribute("packageMatch"))
+        {
+            case "matches" -> "\u2713 ";
+            case "differs" -> "\u2260 ";
+            default -> "? ";
+        };
+        return mark + packageName(first) + (packages.contains(",") ? " +" + (packages.split(",").length - 1) : "") + ("true".equals(change.getAttribute("packageConfig")) ? " (config)" : "");
+    }
+
+    /** openssh-server from openssh-server-9.9p1-23.el10_2.alma.1.x86_64 */
+    private String packageName(String nevra)
+    {
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("^(.+)-[^-]+-[^-]+$").matcher(nevra);
+        return matcher.matches() ? matcher.group(1) : nevra;
+    }
+
+    /** every waiting change just as its package installed it, as one approval */
+    private void approveMatchingPackages()
+    {
+        List<String> paths = new java.util.ArrayList<String>();
+        for (Element change : allChanges)
+        {
+            if ("matches".equals(change.getAttribute("packageMatch")))
+            {
+                paths.add(change.getAttribute("path"));
+            }
+        }
+        act(new WText(), () -> service().approve(clientID, paths, List.of(), "approved " + paths.size() + " as their package installed them"));
     }
 
     /** the path as the baseline has it beside how the last scan found it, the differences marked */
