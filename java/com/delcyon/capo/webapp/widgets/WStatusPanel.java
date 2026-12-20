@@ -385,8 +385,8 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
     }
 
     /**
-     * How full something is: one color, by which fifth it's in: green (under 20%), yellow-green, yellow, orange, red
-     * (80% and over). The track is a pale grey.
+     * How full something is: one color: green under 50%, then yellow-green (50%), yellow (60%), orange (75%) and red
+     * (90% and over, where the ! is). The track is a pale grey.
      */
     private String usageMeter(int percent, int width)
     {
@@ -398,12 +398,18 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
                 + (filled > 0 ? "<rect x='0' y='0' width='" + filled + "' height='8' rx='4' fill='" + color + "'/>" : "") + "</svg>";
     }
 
-    /** five steps, a fifth each: green, yellow-green, yellow, orange, red */
+    /** the steps: green, yellow-green, yellow, orange, red, and the percentage each starts at */
     private static final String[] USAGE_STEPS = {"#2e9e44", "#8cbf26", "#e8cf1a", "#ee8a1c", CRITICAL};
+    private static final int[] USAGE_STARTS = {0, 50, 60, 75, 90};
 
     private String usageColor(int percent)
     {
-        return USAGE_STEPS[Math.min(4, Math.max(0, percent) / 20)];
+        int step = 0;
+        while (step + 1 < USAGE_STARTS.length && percent >= USAGE_STARTS[step + 1])
+        {
+            step++;
+        }
+        return USAGE_STEPS[step];
     }
 
     /** 1.5 GiB, 932 MiB, 2.1 TiB */
