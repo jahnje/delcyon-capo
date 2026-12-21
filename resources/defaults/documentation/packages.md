@@ -1,14 +1,16 @@
 # Packages
 
-A client's **Packages** tab lists what's installed, read with the machine's own package manager (rpm or dpkg). Each list read is kept, so you can compare machines.
+A client's **Packages** tab lists what's installed, read with the machine's own package manager (rpm or dpkg). Each list read is kept, so you can compare machines. A client's **Compare** tab compares three things; pick one at the top: **Files and directories**, **Packages with another client's**, or **Files with its packages**.
 
 ## One machine's packages beside another's
 
-Under **Compare with**, pick another client and click **Compare**. It lists the packages only one of them has, and those at different versions. From there you can plan to install, upgrade or remove packages so this machine matches the other.
+On the Compare tab, choose **Packages with another client's**, pick the other client and click **Compare packages**. It uses each one's last list read (tick **read both lists now** to read them first). It lists the packages only one of them has, and those at different versions; tick or untick each kind, and filter by name.
+
+To make them match, use the Packages tab's **Compare with**: it plans the installs, upgrades and removals.
 
 ## Files vs packages
 
-At the bottom of the Packages tab, **Files vs packages** finds the files that people made or edited on a machine, so you can take them into the [configuration library](capo:/configuration).
+On the Compare tab, **Files with its packages** finds the files that people made or edited on a machine, so you can take them into the [configuration library](capo:/configuration).
 
 It doesn't walk the disk again. It takes the client's last [integrity](capo:/integrity) scan, which has every watched file's sha256, mode and owner. Then it asks the client's package database which package each file is from, and what that package installed it as. Nothing on the machine changes.
 

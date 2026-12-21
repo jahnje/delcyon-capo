@@ -139,11 +139,6 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
         title.setAttributeValue("style", "font-size: 17px; font-weight: bold;");
         addWidget(title);
         addWidget(new WText("What's installed, read from the machine with its package manager's own list (rpm or dpkg). Kept here each time it's read, to compare with other machines.", TextFormat.Plain));
-        WText toFiles = new WText(" Which files were made or edited here? Files vs packages \u2193", TextFormat.Plain);
-        toFiles.setAttributeValue("style", "cursor: pointer; color: #337ab7; text-decoration: underline; margin-left: 6px;");
-        toFiles.setToolTip("Down to Files vs packages: its files beside what its packages installed");
-        toFiles.clicked().addListener(this, () -> packageFiles.doJavaScript(packageFiles.getJsRef() + ".scrollIntoView({behavior: 'smooth'});"));
-        addWidget(toFiles);
         WContainerWidget statusBar = new WContainerWidget();
         statusBar.setMargin(8, Side.Top);
         status.setMargin(8, Side.Right);
@@ -306,11 +301,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
         table.setAttributeValue("style", "width: 100%; border-collapse: collapse; font-size: 13px;");
         tableBox.addWidget(table);
         addWidget(tableBox);
-        addWidget(packageFiles);
     }
-
-    /** its files beside what its packages installed */
-    private final WPackageFiles packageFiles = new WPackageFiles();
 
     private PackageService service()
     {
@@ -337,10 +328,6 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
     /** the last list read (read now if there's none), and the other clients to compare with */
     public void load()
     {
-        if (clientID != null)
-        {
-            packageFiles.setClient(clientID);
-        }
         try
         {
             String current = otherClient.getCount() == 0 ? null : otherClient.getCurrentText().toString();

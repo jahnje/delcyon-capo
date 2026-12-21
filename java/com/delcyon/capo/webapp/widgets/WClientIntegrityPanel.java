@@ -1118,7 +1118,8 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
             kindBoxes.setAttributeValue("style", "display: inline-flex; gap: 14px; margin: 0 8px;");
             for (String kind : KINDS)
             {
-                eu.webtoolkit.jwt.WCheckBox box = new eu.webtoolkit.jwt.WCheckBox();
+                //a label from the start: one added to a box already shown doesn't appear
+                eu.webtoolkit.jwt.WCheckBox box = new eu.webtoolkit.jwt.WCheckBox(kind);
                 box.setToolTip("List the " + kind + " ones");
                 box.checked().addListener(this, () -> {
                     shownKinds.add(kind);

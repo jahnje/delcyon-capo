@@ -27,7 +27,7 @@ import eu.webtoolkit.jwt.WText;
 import eu.webtoolkit.jwt.WTimer;
 
 /**
- * Files vs packages, on a client's Packages tab: its files (as its last integrity scan has them, under the
+ * Files with its packages, on a client's Compare tab: its files (as its last integrity scan has them, under the
  * directories given) beside what its packages installed - to find what was made or edited there. Lists the files no
  * package has and those changed from their package (and, ticked, those that can't be told), filtered by what they
  * are, config files only and path globs; the ones ticked are taken into the library, and - asked - kept on clients
@@ -98,10 +98,11 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs
         addWidget(summary);
         //what to list
         filterBar.setAttributeValue("style", "display: flex; align-items: center; gap: 14px; margin-top: 6px; flex-wrap: wrap;");
-        filterBar.addWidget(new WText("Show", TextFormat.Plain));
+        filterBar.addWidget(spaced("Show"));
         for (Kind kind : Kind.values())
         {
-            WCheckBox box = new WCheckBox();
+            //a label from the start: one added to a box already shown doesn't appear
+            WCheckBox box = new WCheckBox(label(kind));
             box.setChecked(shownKinds.contains(kind));
             box.checked().addListener(this, () -> {
                 shownKinds.add(kind);
@@ -120,7 +121,7 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs
         links.setToolTip("List symlinks too (services enabled, alternatives chosen) - the library only takes files");
         links.changed().addListener(this, this::showTable);
         filterBar.addWidget(links);
-        filterBar.addWidget(new WText("path", TextFormat.Plain));
+        filterBar.addWidget(spaced("path"));
         pathFilter.setText(DEFAULT_LEAVE_OUT);
         pathFilter.setToolTip("Only these paths: * is any name or part of one, ** any directories, ? one character; part of a path with no wildcards matches anywhere in it. Comma separated; one starting with ! leaves its paths out.");
         pathFilter.setAttributeValue("style", "width: 560px; display: inline-block;");
@@ -495,6 +496,14 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs
     private WText html(String html)
     {
         WText text = new WText(html, TextFormat.UnsafeXHTML);
+        return text;
+    }
+
+    /** a word between filters, kept apart from them (a shown-again bar loses its flex gap) */
+    private WText spaced(String word)
+    {
+        WText text = new WText(word, TextFormat.Plain);
+        text.setAttributeValue("style", "margin: 0 6px 0 10px;");
         return text;
     }
 

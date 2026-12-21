@@ -145,10 +145,56 @@ public class WComparePanel extends WContainerWidget
         }
     }
 
+    /** the three things the tab compares, one shown at a time */
+    private final WContainerWidget filesView = new WContainerWidget();
+    private final WContainerWidget packagesView = new WContainerWidget();
+    private final WContainerWidget packageFilesView = new WContainerWidget();
+    private final eu.webtoolkit.jwt.WButtonGroup modeGroup = new eu.webtoolkit.jwt.WButtonGroup();
+    private final WPackageCompare packageCompare = new WPackageCompare();
+    private final WPackageFiles packageFiles = new WPackageFiles();
+    private String clientID;
+
+    /** 0 files and directories, 1 packages with another client's, 2 files with its packages */
+    private void showMode(int mode)
+    {
+        filesView.setHidden(mode != 0);
+        packagesView.setHidden(mode != 1);
+        packageFilesView.setHidden(mode != 2);
+        if (clientID != null && mode == 2)
+        {
+            packageFiles.setClient(clientID);
+        }
+    }
+
     public WComparePanel()
     {
         setMargin(10);
-        addWidget(new WText("Compare a file or a directory on two sides: a client, where its files come from (the machine now, its last scan, its baseline, or the copy kept in the repository) and a path.", TextFormat.Plain));
+        //what's compared: files, packages with another client's, or files with their packages
+        WContainerWidget modeBar = new WContainerWidget();
+        modeBar.setAttributeValue("style", "display: flex; align-items: center; gap: 16px; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid #ddd;");
+        WText modeLabel = new WText("Compare", TextFormat.Plain);
+        modeLabel.setAttributeValue("style", "font-weight: bold;");
+        modeBar.addWidget(modeLabel);
+        String[] modes = { "Files and directories", "Packages with another client's", "Files with its packages" };
+        WContainerWidget[] views = { filesView, packagesView, packageFilesView };
+        for (int index = 0; index < modes.length; index++)
+        {
+            eu.webtoolkit.jwt.WRadioButton radio = new eu.webtoolkit.jwt.WRadioButton(modes[index]);
+            modeGroup.addButton(radio, index);
+            int mode = index;
+            radio.checked().addListener(this, () -> showMode(mode));
+            modeBar.addWidget(radio);
+        }
+        modeGroup.setCheckedButton(modeGroup.getButton(0));
+        addWidget(modeBar);
+        for (WContainerWidget view : views)
+        {
+            addWidget(view);
+        }
+        packagesView.addWidget(packageCompare);
+        packageFilesView.addWidget(packageFiles);
+        showMode(0);
+        filesView.addWidget(new WText("Compare a file or a directory on two sides: a client, where its files come from (the machine now, its last scan, its baseline, or the copy kept in the repository) and a path.", TextFormat.Plain));
         WContainerWidget sides = new WContainerWidget();
         sides.setMargin(8, Side.Top);
         sides.addWidget(leftChooser);
@@ -171,13 +217,13 @@ public class WComparePanel extends WContainerWidget
         progressText.setAttributeValue("style", "margin-top: 6px; white-space: pre-wrap; font-family: monospace; font-size: 12px;" + MUTED);
         buttons.addWidget(progressText);
         sides.addWidget(buttons);
-        addWidget(sides);
+        filesView.addWidget(sides);
         message.setInline(false);
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;");
-        addWidget(message);
+        filesView.addWidget(message);
         heading.setInline(false);
         heading.setAttributeValue("style", "font-weight: bold; margin-top: 8px;");
-        addWidget(heading);
+        filesView.addWidget(heading);
 
         filters.setMargin(6, Side.Top);
         filters.addWidget(new WText("Show paths under ", TextFormat.Plain));
@@ -197,7 +243,7 @@ public class WComparePanel extends WContainerWidget
         byDirectory.setAttributeValue("style", "font-size: 12px;");
         filters.addWidget(byDirectory);
         filters.setHidden(true);
-        addWidget(filters);
+        filesView.addWidget(filters);
 
         WContainerWidget row = new WContainerWidget();
         row.setAttributeValue("style", "display: flex; gap: 12px; align-items: flex-start; margin-top: 8px;");
@@ -208,7 +254,7 @@ public class WComparePanel extends WContainerWidget
         row.addWidget(listColumn);
         detail.setAttributeValue("style", "flex: 1 1 55%; min-width: 0; max-height: 640px; overflow: auto;");
         row.addWidget(detail);
-        addWidget(row);
+        filesView.addWidget(row);
     }
 
     private CapoServer server()
@@ -219,6 +265,12 @@ public class WComparePanel extends WContainerWidget
     /** fills the client lists; this client on the left */
     public void setClient(String clientID)
     {
+        this.clientID = clientID;
+        packageCompare.setClient(clientID);
+        if (packageFilesView.isHidden() == false)
+        {
+            packageFiles.setClient(clientID);
+        }
         try
         {
             List<String> clients = server().getReleaseService().listClients();
@@ -241,6 +293,8 @@ public class WComparePanel extends WContainerWidget
     /** from the file browser: this client's path now, against the same path on another client now, compared at once */
     public void compareFrom(String clientID, String path)
     {
+        modeGroup.setCheckedButton(modeGroup.getButton(0));
+        showMode(0);
         setClient(clientID);
         leftChooser.set(clientID, Source.live, path);
         String right = rightChooser.client.getCurrentText().toString();
