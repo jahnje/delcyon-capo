@@ -381,16 +381,18 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
 
     /** an owner, group and mode the client put first: file root:root 0644 */
     private static final java.util.regex.Pattern FILE_META = java.util.regex.Pattern.compile("^(file|directory|symlink|other) (\\S+:\\S+) ([0-7]{3,4})$");
-    /** what the client quotes from the thing itself */
+    /** a package as the client saw it: name version-release (vendor) */
+    private static final java.util.regex.Pattern PACKAGE_SEEN = java.util.regex.Pattern.compile("^(\\S+) (\\S+)(?: \\((.*)\\))?$");
+        /** what the client quotes from the thing itself */
     private static final java.util.regex.Pattern QUOTED = java.util.regex.Pattern.compile("^(it reads|it has|has): (.*)$", java.util.regex.Pattern.DOTALL);
 
     /**
-     * What was seen, taken apart: a file's owner and mode as grey metadata, what was read from it in a code box,
-     * anything else as text - and, under them, why it failed.
+     * What was seen, as labelled fields rather than a sentence: a file's type, owner and mode, its content (what was
+     * read, or the line found) in a code box, anything else as a value - and, under them, why it failed.
      */
     private String seen(CheckResult check)
     {
-        StringBuilder html = new StringBuilder();
+        StringBuilder html = new StringBuilder("<div style='display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: flex-start;'>");
         String observed = check.observed;
         //"it reads: 0 - no line matches ^1": the reason is shown below, on its own
         if (check.message.isEmpty() == false && observed.endsWith(" - " + check.message))
@@ -407,24 +409,57 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
             java.util.regex.Matcher quoted = QUOTED.matcher(part.trim());
             if (meta.matches())
             {
-                html.append("<span style='font-size: 11px; color: ").append(MUTED).append("; margin-right: 8px; white-space: nowrap;' title='its type, owner:group and mode'>")
-                        .append(escape(meta.group(1) + " \u00b7 " + meta.group(2) + " \u00b7 " + meta.group(3))).append("</span>");
+                html.append(field("type", escape(meta.group(1)), false));
+                html.append(field("owner", escape(meta.group(2)), true));
+                html.append(field("mode", escape(meta.group(3)), true));
             }
             else if (quoted.matches())
             {
-                html.append("<span style='font-size: 11px; color: ").append(MUTED).append(";'>").append(quoted.group(1).equals("it reads") ? "reads" : "has").append("</span> ");
-                html.append("<code style='").append(CODE).append(" background: #f4f5f7; border: 1px solid #e1e4e8; border-radius: 3px; padding: 0 5px; color: ").append(INK).append("; white-space: pre-wrap; word-break: break-all;'>").append(escape(quoted.group(2))).append("</code> ");
+                String label = switch (quoted.group(1))
+                {
+                    case "it reads" -> "content";
+                    case "has" -> "matching line";
+                    default -> "line it shouldn't have";
+                };
+                html.append(field(label, "<code style='" + CODE + " background: #f4f5f7; border: 1px solid #e1e4e8; border-radius: 3px; padding: 0 5px; color: " + INK + "; white-space: pre-wrap; word-break: break-all;'>" + escape(quoted.group(2)) + "</code>", false));
+            }
+            else if (check.kind.equals("package") && part.trim().equals("not installed"))
+            {
+                html.append(field("installed", "no", false));
+            }
+            else if (check.kind.equals("package") && PACKAGE_SEEN.matcher(part.trim()).matches())
+            {
+                java.util.regex.Matcher seenPackage = PACKAGE_SEEN.matcher(part.trim());
+                seenPackage.matches();
+                html.append(field("version", escape(seenPackage.group(2)), true));
+                if (seenPackage.group(3) != null)
+                {
+                    html.append(field("vendor", escape(seenPackage.group(3)), false));
+                }
+            }
+            else if (check.kind.equals("service") && part.trim().matches("(enabled|disabled|static|masked|[a-z-]+), [a-z-]+"))
+            {
+                String[] states = part.trim().split(", ");
+                html.append(field("at boot", escape(states[0]), false));
+                html.append(field("now", escape(states[1]), false));
             }
             else
             {
-                html.append("<span style='color: ").append(INK).append(";'>").append(escape(part.trim())).append("</span> ");
+                html.append(field("seen", escape(part.trim()), false));
             }
         }
+        html.append("</div>");
         if (check.result.equals("pass") == false && check.message.isEmpty() == false)
         {
-            html.append("<div style='color: ").append(check.result.equals("fail") ? FAIL : WARN).append("; margin-top: 2px;'>").append(check.result.equals("fail") ? "\u2717 " : "! ").append(escape(check.message)).append("</div>");
+            html.append("<div style='color: ").append(check.result.equals("fail") ? FAIL : WARN).append("; margin-top: 3px;'>").append(check.result.equals("fail") ? "\u2717 " : "! ").append(escape(check.message)).append("</div>");
         }
         return html.toString();
+    }
+
+    /** a small grey label over its value */
+    private String field(String label, String valueHtml, boolean monospace)
+    {
+        return "<div><div style='font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: " + MUTED + ";'>" + escape(label) + "</div><div style='color: " + INK + ";" + (monospace ? " " + CODE : "") + "'>" + valueHtml + "</div></div>";
     }
 
     /** how conformant it is: of each policy's tests, how many passed - and all of them together */
