@@ -321,8 +321,8 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
         showTests(policies, results);
     }
 
-    /** which of a client's tests the tree shows: all, pass, fail, error or ignored */
-    private String filter = "all";
+    /** which of a client's tests the tree shows, ticked: pass, fail, error, ignored - any of them together */
+    private final java.util.Set<String> shownKinds = new java.util.HashSet<String>(List.of("pass", "fail", "error", "ignored"));
     /** the tree's rows opened or closed by hand (policy, or policy/test), kept while it's reloaded */
     private final java.util.Map<String, Boolean> opened = new java.util.HashMap<String, Boolean>();
 
@@ -384,38 +384,38 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
             }
             lines.put(policy, mine);
         }
-        //the filter, with how many of each
-        int[] counts = new int[5];
-        String[] kinds = { "all", "pass", "fail", "error", "ignored" };
-        String[] labels = { "All", "Passed", "Failed", "Couldn't be checked", "Ignored" };
+        //the filter: a box for each state, with how many - ticked ones show, any of them together
+        int[] counts = new int[4];
+        String[] kinds = { "pass", "fail", "error", "ignored" };
+        String[] labels = { "\u2713 Passed", "\u2717 Failed", "? Couldn't be checked", "\u2013 Ignored" };
         for (List<TestLine> mine : lines.values())
         {
             for (TestLine line : mine)
             {
-                counts[0]++;
-                counts[line.ignored() ? 4 : line.test().result.equals("pass") ? 1 : line.test().result.equals("fail") ? 2 : 3]++;
+                counts[line.ignored() ? 3 : line.test().result.equals("pass") ? 0 : line.test().result.equals("fail") ? 1 : 2]++;
             }
         }
         WContainerWidget filters = new WContainerWidget();
-        filters.addStyleClass("btn-group");
-        filters.setAttributeValue("style", "margin-bottom: 8px;");
+        filters.setAttributeValue("style", "margin-bottom: 8px; display: flex; gap: 16px; align-items: center;");
+        filters.addWidget(new WText("Show", TextFormat.Plain));
         for (int index = 0; index < kinds.length; index++)
         {
             String kind = kinds[index];
-            String marker = kind.equals("all") ? "" : kind.equals("ignored") ? "\u2013 " : kind.equals("pass") ? "\u2713 " : kind.equals("fail") ? "\u2717 " : "? ";
-            WPushButton button = new WPushButton(marker + labels[index] + " " + counts[index]);
-            button.addStyleClass("btn-sm");
-            if (kind.equals(filter))
-            {
-                button.addStyleClass("active");
-                button.addStyleClass("btn-primary");
-            }
-            button.setToolTip(kind.equals("all") ? "Every test" : kind.equals("ignored") ? "Its policies' tests ignored on " + clientID + " - they aren't run here" : "Just the tests that " + labels[index].toLowerCase());
-            button.clicked().addListener(this, () -> {
-                filter = kind;
+            eu.webtoolkit.jwt.WCheckBox box = new eu.webtoolkit.jwt.WCheckBox(labels[index] + " (" + counts[index] + ")");
+            box.setChecked(shownKinds.contains(kind));
+            box.setToolTip(kind.equals("ignored") ? "Its policies' tests ignored on " + clientID + " - they aren't run here" : "The tests that " + labels[index].substring(2).toLowerCase());
+            box.changed().addListener(this, () -> {
+                if (box.isChecked())
+                {
+                    shownKinds.add(kind);
+                }
+                else
+                {
+                    shownKinds.remove(kind);
+                }
                 load();
             });
-            filters.addWidget(button);
+            filters.addWidget(box);
         }
         body.addWidget(filters);
         eu.webtoolkit.jwt.WTreeTable tree = new eu.webtoolkit.jwt.WTreeTable();
@@ -436,7 +436,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
             List<TestLine> shown = new ArrayList<TestLine>();
             for (TestLine line : entry.getValue())
             {
-                if (filter.equals("all") || (filter.equals("ignored") ? line.ignored() : line.ignored() == false && line.test().result.equals(filter)))
+                if (shownKinds.contains(line.ignored() ? "ignored" : line.test().result.equals("pass") || line.test().result.equals("fail") ? line.test().result : "error"))
                 {
                     shown.add(line);
                 }
@@ -503,7 +503,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
         }
         else
         {
-            body.addWidget(html(muted(filter.equals("ignored") ? "No test is ignored on " + clientID + "." : "No test here is in that state.")));
+            body.addWidget(html(muted(shownKinds.isEmpty() ? "Tick a state above to see its tests." : shownKinds.equals(java.util.Set.of("ignored")) ? "No test is ignored on " + clientID + "." : "No test here is in those states.")));
         }
     }
 

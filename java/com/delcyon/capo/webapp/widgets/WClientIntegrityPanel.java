@@ -27,7 +27,7 @@ import eu.webtoolkit.jwt.WTimer;
  * One client's file integrity, on its node: bring it in (scan it and make that its baseline, then scan it every day),
  * scan it now, stop tracking it; how a scan is going, and the changes waiting since its baseline.
  */
-public class WClientIntegrityPanel extends WContainerWidget implements QuietRefresh
+public class WClientIntegrityPanel extends WContainerWidget implements QuietRefresh, com.delcyon.capo.util.PathGlobs
 {
     /** its scans, baseline or changes moved on: status and changes read again, ticks and the selected change kept */
     @Override
@@ -85,6 +85,12 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
     private final WPushButton lookUpPackages = new WPushButton("Look up packages");
     private final WPushButton approveMatching = new WPushButton("Approve those just as signed");
     private final WText packagesNote = new WText("", TextFormat.Plain);
+    /** which changes to list by what happened, ticked: added, removed, changed - any of them together */
+    private final java.util.Set<String> shownKinds = new java.util.HashSet<String>(List.of("added", "removed", "changed"));
+    private final WContainerWidget kindBoxes = new WContainerWidget();
+    private static final String[] KINDS = { "added", "removed", "changed" };
+    /** paths to list: globs (* within a name, ** across directories, ? one character), comma separated, ! to leave out */
+    private final eu.webtoolkit.jwt.WLineEdit pathFilter = new eu.webtoolkit.jwt.WLineEdit();
     /** the changes the filter lets through */
     private List<Element> shownChanges = new java.util.ArrayList<Element>();
     private List<Element> batches = new java.util.ArrayList<Element>();
@@ -160,6 +166,31 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         approveUnderButton.setMargin(4, Side.Left);
         approveUnderButton.clicked().addListener(this, () -> approveUnder(approveUnderPath.getText().trim()));
         waitingBar.addWidget(approveUnderButton);
+        //by what happened and where
+        WContainerWidget filterBar = new WContainerWidget();
+        filterBar.setMargin(6, Side.Top);
+        filterBar.setAttributeValue("style", "display: flex; align-items: center; gap: 6px; flex-wrap: wrap;");
+        filterBar.addWidget(new WText("Show", TextFormat.Plain));
+        filterBar.addWidget(kindBoxes);
+        filterBar.addWidget(new WText(" path ", TextFormat.Plain));
+        pathFilter.setPlaceholderText("/etc/**, **/*.conf, !/var/cache/** - or part of a path");
+        pathFilter.setToolTip("Only these paths: * is any name or part of one, ** any directories, ? one character; part of a path with no wildcards matches anywhere in it. Several, comma separated; one starting with ! leaves its paths out.");
+        pathFilter.setAttributeValue("style", "width: 380px; display: inline-block;");
+        pathFilter.enterPressed().addListener(this, this::loadChanges);
+        pathFilter.blurred().addListener(this, this::loadChanges);
+        filterBar.addWidget(pathFilter);
+        WText clearFilters = new WText("clear", TextFormat.Plain);
+        clearFilters.setAttributeValue("style", "cursor: pointer; color: #337ab7; text-decoration: underline; margin-left: 4px;");
+        clearFilters.setToolTip("Show every change again: no change, path or package filter");
+        clearFilters.clicked().addListener(this, () -> {
+            shownKinds.addAll(List.of(KINDS));
+            pathFilter.setText("");
+            packageFilter.setCurrentIndex(0);
+            packageName.setText("");
+            loadChanges();
+        });
+        filterBar.addWidget(clearFilters);
+        waitingBar.addWidget(filterBar);
         //by the package each is from
         WContainerWidget packagesBar = new WContainerWidget();
         packagesBar.setMargin(6, Side.Top);
@@ -379,7 +410,10 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
                 loadApprovals();
                 return;
             }
-            shownChanges = filterByPackage(changes);
+            //the package and path filters, then what happened - counted among what the others let through
+            List<Element> wherever = filterByPath(filterByPackage(changes));
+            showKindButtons(wherever);
+            shownChanges = shownKinds.size() == KINDS.length ? wherever : wherever.stream().filter(change -> shownKinds.contains(change.getAttribute("kind"))).collect(java.util.stream.Collectors.toList());
             long signed = changes.stream().filter(change -> "true".equals(change.getAttribute("packageVerified"))).count();
             long fromPackages = changes.stream().filter(change -> change.hasAttribute("packages")).count();
             boolean checkedSignatures = changes.stream().anyMatch(change -> change.hasAttribute("packageVerified"));
@@ -1021,8 +1055,93 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         {
             paths.add(change.getAttribute("path"));
         }
-        String how = filtered ? "approved " + paths.size() + " shown - " + PACKAGE_FILTERS[packageFilter.getCurrentIndex()].toLowerCase() + (packageName.getText().isBlank() ? "" : ", package " + packageName.getText().trim()) : "approved all " + paths.size();
+        List<String> filters = new java.util.ArrayList<String>();
+        if (shownKinds.size() != KINDS.length)
+        {
+            filters.add(shownKinds.isEmpty() ? "none" : String.join(" or ", java.util.Arrays.stream(KINDS).filter(shownKinds::contains).toList()));
+        }
+        if (pathFilter.getText().isBlank() == false)
+        {
+            filters.add("paths " + pathFilter.getText().trim());
+        }
+        if (packageFilter.getCurrentIndex() != 0)
+        {
+            filters.add(PACKAGE_FILTERS[packageFilter.getCurrentIndex()].toLowerCase());
+        }
+        if (packageName.getText().isBlank() == false)
+        {
+            filters.add("package " + packageName.getText().trim());
+        }
+        String how = filtered ? "approved " + paths.size() + " shown - " + String.join(", ", filters) : "approved all " + paths.size();
         act(new WText(), () -> service().approve(clientID, paths, List.of(), how));
+    }
+
+    /** Added / Removed / Changed boxes, each with how many of these there are; the ticked ones are listed */
+    private void showKindButtons(List<Element> changes)
+    {
+        //made once, then only relabelled: a reload (leaving the path box, say) mustn't swallow a click on one
+        if (kindBoxes.getCount() == 0)
+        {
+            kindBoxes.setAttributeValue("style", "display: inline-flex; gap: 14px; margin: 0 8px;");
+            for (String kind : KINDS)
+            {
+                eu.webtoolkit.jwt.WCheckBox box = new eu.webtoolkit.jwt.WCheckBox();
+                box.setToolTip("List the " + kind + " ones");
+                box.checked().addListener(this, () -> {
+                    shownKinds.add(kind);
+                    loadChanges();
+                });
+                box.unChecked().addListener(this, () -> {
+                    shownKinds.remove(kind);
+                    loadChanges();
+                });
+                kindBoxes.addWidget(box);
+            }
+        }
+        java.util.Map<String, Long> counts = changes.stream().collect(java.util.stream.Collectors.groupingBy(change -> change.getAttribute("kind"), java.util.stream.Collectors.counting()));
+        for (int index = 0; index < KINDS.length; index++)
+        {
+            String kind = KINDS[index];
+            eu.webtoolkit.jwt.WCheckBox box = (eu.webtoolkit.jwt.WCheckBox) kindBoxes.getWidget(index);
+            box.setText(kind.substring(0, 1).toUpperCase() + kind.substring(1) + " (" + String.format("%,d", counts.getOrDefault(kind, 0L)) + ")");
+            box.setChecked(shownKinds.contains(kind));
+        }
+    }
+
+    /** the changes the path filter lets through: any of its patterns (or none given), and none of its ! ones */
+    private List<Element> filterByPath(List<Element> changes)
+    {
+        List<java.util.regex.Pattern> wanted = new java.util.ArrayList<java.util.regex.Pattern>();
+        List<java.util.regex.Pattern> unwanted = new java.util.ArrayList<java.util.regex.Pattern>();
+        for (String pattern : pathFilter.getText().split(","))
+        {
+            pattern = pattern.trim();
+            if (pattern.startsWith("!"))
+            {
+                if (pattern.length() > 1)
+                {
+                    unwanted.add(pathPattern(pattern.substring(1).trim()));
+                }
+            }
+            else if (pattern.isEmpty() == false)
+            {
+                wanted.add(pathPattern(pattern));
+            }
+        }
+        if (wanted.isEmpty() && unwanted.isEmpty())
+        {
+            return changes;
+        }
+        List<Element> shown = new java.util.ArrayList<Element>();
+        for (Element change : changes)
+        {
+            String path = change.getAttribute("path");
+            if ((wanted.isEmpty() || wanted.stream().anyMatch(pattern -> pattern.matcher(path).matches())) && unwanted.stream().noneMatch(pattern -> pattern.matcher(path).matches()))
+            {
+                shown.add(change);
+            }
+        }
+        return shown;
     }
 
     /** the changes the package filter lets through */
