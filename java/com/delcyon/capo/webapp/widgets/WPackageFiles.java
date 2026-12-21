@@ -33,7 +33,7 @@ import eu.webtoolkit.jwt.WTimer;
  * are, config files only and path globs; the ones ticked are taken into the library, and - asked - kept on clients
  * with a copy rule each.
  */
-public class WPackageFiles extends WContainerWidget implements PathGlobs
+public class WPackageFiles extends WContainerWidget implements PathGlobs, com.delcyon.capo.util.LineDiff
 {
     private static final String PASS = "#3c763d";
     private static final String FAIL = "#a94442";
@@ -155,8 +155,8 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs
         //the list beside the file clicked
         WContainerWidget row = new WContainerWidget();
         row.setAttributeValue("style", "display: flex; gap: 12px; align-items: flex-start; margin-top: 6px;");
-        tableBox.setAttributeValue("style", "flex: 1 1 50%; min-width: 0; max-height: 720px; overflow: auto;");
-        detail.setAttributeValue("style", "flex: 1 1 50%; min-width: 0; max-height: 720px; overflow: auto; border-left: 3px solid #ddd; padding-left: 10px;");
+        tableBox.setAttributeValue("style", "flex: 1 1 38%; min-width: 0; max-height: 720px; overflow: auto;");
+        detail.setAttributeValue("style", "flex: 1 1 62%; min-width: 0; max-height: 720px; overflow: auto; border-left: 3px solid #ddd; padding-left: 10px;");
         detail.setHidden(true);
         row.addWidget(tableBox);
         row.addWidget(detail);
@@ -451,28 +451,88 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs
             buttons.addWidget(other);
         }
         detail.addWidget(buttons);
-        WText contents = new WText("", TextFormat.Plain);
-        contents.setInline(false);
+        WContainerWidget contents = new WContainerWidget();
         detail.addWidget(contents);
+        //changed contents: a diff with the package's own copy; otherwise the file as it is
+        boolean diffable = found.kind == Kind.differs && found.why.contains("contents") && found.packages.isEmpty() == false;
+        String nevra = found.packages.split(",")[0].trim();
         Runnable readIt = () -> {
             String client = clientID;
-            busy.run(read, "Reading it", () -> {
-                com.delcyon.capo.server.OnDemandService onDemand = ((CapoServer) CapoApplication.getApplication()).getOnDemandService();
+            busy.run(read, diffable ? "Reading it, and fetching " + nevra + " for its own copy" : "Reading it", () -> {
+                CapoServer server = (CapoServer) CapoApplication.getApplication();
+                com.delcyon.capo.server.OnDemandService onDemand = server.getOnDemandService();
                 byte[] content = onDemand.read(client, found.path, 1024 * 1024, 60000);
-                return new Object[] { content, onDemand.isText(content) };
+                byte[] original = null;
+                String problem = null;
+                if (diffable && onDemand.isText(content))
+                {
+                    try
+                    {
+                        original = server.getIntegrityService().packageOriginal(client, nevra, found.path, 1024 * 1024);
+                    }
+                    catch (Exception exception)
+                    {
+                        problem = exception.getMessage() == null ? exception.toString() : exception.getMessage();
+                    }
+                }
+                return new Object[] { content, onDemand.isText(content), original, problem };
             }, (Object[] done) -> {
+                contents.clear();
                 byte[] content = (byte[]) done[0];
+                byte[] original = (byte[]) done[2];
                 if ((Boolean) done[1] == false)
                 {
-                    contents.setText("Not text: " + String.format("%,d", content.length) + " bytes.");
-                    contents.setAttributeValue("style", "color: " + MUTED + ";");
+                    contents.addWidget(html("<div style='color: " + MUTED + ";'>" + escape("Not text: " + String.format("%,d", content.length) + " bytes.") + "</div>"));
                     return;
                 }
-                contents.setText(new String(content, java.nio.charset.StandardCharsets.UTF_8) + (content.length >= 1024 * 1024 ? "\n... (the first 1 MB)" : ""));
-                contents.setAttributeValue("style", "font-family: monospace; font-size: 12px; white-space: pre-wrap; background: #f8f8f8; border: 1px solid #ddd; padding: 6px; max-height: 560px; overflow: auto;");
+                if (done[3] != null)
+                {
+                    contents.addWidget(html("<div style='color: " + FAIL + ";'>" + escape("No diff with its package's copy: " + done[3]) + "</div>"));
+                }
+                WText whole = new WText(new String(content, java.nio.charset.StandardCharsets.UTF_8) + (content.length >= 1024 * 1024 ? "\n... (the first 1 MB)" : ""), TextFormat.Plain);
+                whole.setInline(false);
+                whole.setAttributeValue("style", "font-family: monospace; font-size: 12px; white-space: pre-wrap; background: #f8f8f8; border: 1px solid #ddd; padding: 6px; max-height: 560px; overflow: auto;");
+                if (original == null)
+                {
+                    contents.addWidget(whole);
+                    return;
+                }
+                //the changed lines, with a little around them; the whole files side by side, or the file now, on asking
+                contents.addWidget(html(changedLines(new String(original, java.nio.charset.StandardCharsets.UTF_8), new String(content, java.nio.charset.StandardCharsets.UTF_8), nevra + "'s copy (signed)", "on " + client + " now")));
+                WContainerWidget more = new WContainerWidget();
+                more.setMargin(6, Side.Top);
+                WContainerWidget extra = new WContainerWidget();
+                WText sideBySide = new WText("side by side, whole files", TextFormat.Plain);
+                WText showWhole = new WText("the file as it is now", TextFormat.Plain);
+                for (WText link : List.of(sideBySide, showWhole))
+                {
+                    link.setAttributeValue("style", "cursor: pointer; color: #337ab7; text-decoration: underline; margin-right: 14px;");
+                    more.addWidget(link);
+                }
+                sideBySide.clicked().addListener(this, () -> {
+                    extra.clear();
+                    try
+                    {
+                        com.delcyon.capo.util.diff.Diff diff = new com.delcyon.capo.util.diff.Diff(new java.io.ByteArrayInputStream(original), new java.io.ByteArrayInputStream(content), com.delcyon.capo.util.diff.InputStreamTokenizer.TokenList.NEW_LINE);
+                        WDiffWidget diffWidget = new WDiffWidget();
+                        diffWidget.setHeaders(nevra + "'s copy (signed)", "on " + client + " now");
+                        diffWidget.setDiff(diff.getDifferences(), WDiffWidget.DiffFormat.CAPO);
+                        extra.addWidget(diffWidget);
+                    }
+                    catch (Exception exception)
+                    {
+                        extra.addWidget(html("<div style='color: " + FAIL + ";'>" + escape("Couldn't compare them: " + exception.getMessage()) + "</div>"));
+                    }
+                });
+                showWhole.clicked().addListener(this, () -> {
+                    extra.clear();
+                    extra.addWidget(whole);
+                });
+                contents.addWidget(more);
+                contents.addWidget(extra);
             }, exception -> {
-                contents.setText("Couldn't read it: " + exception.getMessage());
-                contents.setAttributeValue("style", "color: " + FAIL + ";");
+                contents.clear();
+                contents.addWidget(html("<div style='color: " + FAIL + ";'>" + escape("Couldn't read it: " + exception.getMessage()) + "</div>"));
             });
         };
         read.clicked().addListener(this, readIt::run);

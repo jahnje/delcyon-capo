@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import org.junit.Test;
+import static org.junit.Assert.fail;
 
 /**
  * A real AlmaLinux 10 package's start (setup-2.14.5-7.el10.noarch: lead, signature header and header, as fetched by
@@ -71,5 +72,47 @@ public class PackageSignaturesTest
         checked = signatures.checkPackageStart("setup-2.14.5-7.el10.noarch", header(), List.of());
         assertFalse(checked.verified);
         assertTrue(checked.why, checked.why.contains("DEE5C11CC2A1E572, which isn't trusted"));
+    }
+
+    /** a newc entry: header, name padded to 4, data padded to 4 */
+    private void entry(java.io.ByteArrayOutputStream out, int inode, int links, String name, String data)
+    {
+        byte[] bytes = data.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        String header = String.format("070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X", inode, 0100644, 0, 0, links, 0, bytes.length, 0, 0, 0, 0, name.length() + 1, 0);
+        out.writeBytes(header.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        out.writeBytes((name + "\0").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        while (out.size() % 4 != 0)
+        {
+            out.write(0);
+        }
+        out.writeBytes(bytes);
+        while (out.size() % 4 != 0)
+        {
+            out.write(0);
+        }
+    }
+
+    @Test
+    public void takesOneFileFromAPayload() throws Exception
+    {
+        java.io.ByteArrayOutputStream cpio = new java.io.ByteArrayOutputStream();
+        entry(cpio, 1, 1, "./etc/a.conf", "first\n");
+        entry(cpio, 2, 2, "./etc/linked", "");
+        entry(cpio, 3, 1, "./etc/ssh/sshd_config", "Port 22\nPermitRootLogin no\n");
+        entry(cpio, 2, 2, "./etc/linked-too", "shared\n");
+        entry(cpio, 0, 1, "TRAILER!!!", "");
+        assertEquals("Port 22\nPermitRootLogin no\n", new String(signatures.fromPayload(new java.io.ByteArrayInputStream(cpio.toByteArray()), "./etc/ssh/sshd_config", 1 << 20)));
+        assertEquals("first\n", new String(signatures.fromPayload(new java.io.ByteArrayInputStream(cpio.toByteArray()), "./etc/a.conf", 1 << 20)));
+        //a hard link's content comes with its last link
+        assertEquals("shared\n", new String(signatures.fromPayload(new java.io.ByteArrayInputStream(cpio.toByteArray()), "./etc/linked", 1 << 20)));
+        try
+        {
+            signatures.fromPayload(new java.io.ByteArrayInputStream(cpio.toByteArray()), "./etc/missing", 1 << 20);
+            fail("no such file");
+        }
+        catch (IllegalStateException expected)
+        {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("no /etc/missing"));
+        }
     }
 }

@@ -72,4 +72,20 @@ public class PackageFilesTest
         Assert.assertFalse(in.test("/usr/bin/ls"));
         Assert.assertTrue("nothing given: everything", files.underPatterns(" , ").isEmpty());
     }
+
+    @Test
+    public void showsOnlyTheChangedLines() throws Exception
+    {
+        StringBuilder before = new StringBuilder();
+        for (int line = 1; line <= 40; line++)
+        {
+            before.append("line ").append(line).append("\n");
+        }
+        String after = before.toString().replace("line 20\n", "line twenty\n").replace("line 35\n", "");
+        String html = new com.delcyon.capo.util.LineDiff() {}.changedLines(before.toString(), after, "theirs", "ours");
+        Assert.assertTrue(html, html.contains("\u2212 line 20") && html.contains("+ line twenty") && html.contains("\u2212 line 35"));
+        Assert.assertTrue(html, html.contains("line 17") && html.contains("line 23") && html.contains("line 38"));
+        Assert.assertTrue("far from a change isn't shown", html.contains("line 5<") == false && html.contains("line 27<") == false);
+        Assert.assertTrue(html, html.contains("(2 lines)") && html.contains("(1 line)"));
+    }
 }

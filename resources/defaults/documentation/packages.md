@@ -31,6 +31,14 @@ The last result is kept, and shown again next time.
 - **symlinks** lists links too, such as services enabled and alternatives chosen. They're left out at first, because the library only takes files.
 - **path** takes globs: `*` within one name, `**` across directories, `?` one character. A glob that doesn't start with `/` matches the end of a path (`*.conf`), and plain text with no wildcards matches anywhere in the path. Separate several with commas. One starting with `!` leaves its paths out. The default leaves out capo itself, `/etc/alternatives`, caches, `*.pyc`, the CA bundle, SELinux's compiled policy and other generated files. Clear it to see everything.
 
+### Looking at a file
+
+Click a path to see it beside the list: what it is, which package it's from, what differs, and its owner, group and mode.
+
+- **Changed from its package** (contents): a diff with the package's own copy - only the changed lines, with three either side. The server fetches the package from its repository, checks its signature against the keys trusted under Integrity, takes the file out and checks it against the signed digest, so the left side is the distribution's file, not what the client says. It's kept, so the next look is quick. **side by side, whole files** and **the file as it is now** are below it. A package can't be checked if its key isn't trusted, or its repository no longer has that version.
+- Any other file: its contents, read from the client now (the first 1 MB).
+- **Compare with another client's copy** opens it in Files and directories, beside the same path on another client.
+
 ### Into the library
 
 Tick files, then click **Add the ticked to the library**. Each file is read from the client as it is now and kept under the usual name: `/etc/myapp.conf` becomes `etc/myapp.conf`, and `etc/myapp.conf@el10` when it's for a tag. A library file that already exists is never replaced; the file is listed as not added, with why.

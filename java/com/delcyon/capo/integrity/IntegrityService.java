@@ -1255,6 +1255,28 @@ public class IntegrityService implements RepositoryDocuments
     /** how many packages to ask a client where it got at once */
     private static final int LOCATIONS_PER_ASK = 300;
 
+    /**
+     * path as package (name-version-release.arch, as the client's package database gave it) installed it: from its
+     * repository, signed, checked against the signed digest (see PackageSignatures.original); the client only says
+     * where its repository has it
+     */
+    public byte[] packageOriginal(String clientID, String nevra, String path, long maximumBytes) throws Exception
+    {
+        String url = null;
+        Element answer = onDemandService.ask(clientID, session -> session.packageLocations(List.of(nevra)), ASK_TIMEOUT);
+        Element content = (Element) answer.getElementsByTagName("content").item(0);
+        String text = content == null ? "" : new String(Base64.getDecoder().decode(content.getTextContent().trim()), java.nio.charset.StandardCharsets.UTF_8);
+        for (String line : text.split("\n"))
+        {
+            String[] fields = line.split("\t");
+            if (fields.length == 2 && fields[0].equals(nevra))
+            {
+                url = fields[1];
+            }
+        }
+        return getPackageSignatures().original(nevra, url, path, maximumBytes);
+    }
+
     public PackageSignatures getPackageSignatures()
     {
         return signatures;

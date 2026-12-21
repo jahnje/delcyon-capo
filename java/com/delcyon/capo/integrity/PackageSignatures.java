@@ -491,6 +491,159 @@ public class PackageSignatures implements RepositoryDocuments
         return checked;
     }
 
+    public static final String ORIGINALS = "repo:/integrity/package-originals";
+    /** a package bigger than this isn't fetched whole for one file */
+    private static final long MAXIMUM_PACKAGE = 512L * 1024 * 1024;
+
+    /**
+     * A file as its package has it, to diff a changed file against: the whole package fetched from url, its header's
+     * signature checked against the keys trusted here, the file taken from its payload, and its digest checked
+     * against the signed one - so it's the distribution's file, not anything a client or a mirror says. Kept here
+     * after the first time (by its signed digest).
+     */
+    public byte[] original(String nevra, String url, String path, long maximumBytes) throws Exception
+    {
+        Checked signed = read(nevra);
+        SignedFile kept = signed == null ? null : signed.files.get(path);
+        if (kept != null && kept.digest.isEmpty() == false && exists(ORIGINALS + "/" + kept.digest))
+        {
+            return readBytes(ORIGINALS + "/" + kept.digest);
+        }
+        if (url == null || (url.startsWith("http://") == false && url.startsWith("https://") == false))
+        {
+            throw new IllegalStateException("its repositories don't have " + nevra + " where the server can fetch it" + (url == null || url.isEmpty() ? "" : " (" + url.replaceAll("/[^/]*$", "/") + ")"));
+        }
+        HttpRequest request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofMinutes(10)).GET().build();
+        HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        try (InputStream body = response.body())
+        {
+            if (response.statusCode() != 200)
+            {
+                throw new IllegalStateException("HTTP " + response.statusCode() + " from " + url);
+            }
+            long length = response.headers().firstValueAsLong("Content-Length").orElse(-1);
+            if (length > MAXIMUM_PACKAGE)
+            {
+                throw new IllegalStateException(nevra + " is " + (length >> 20) + " MB: too big to fetch for one file");
+            }
+            //the lead and both headers, then the payload
+            ByteArrayOutputStream start = new ByteArrayOutputStream();
+            start.write(body.readNBytes(96 + 16));
+            int signatureLength = headerLength(start.toByteArray(), 96);
+            start.write(body.readNBytes(96 + signatureLength - start.size()));
+            int headerStart = 96 + signatureLength;
+            headerStart += (8 - headerStart % 8) % 8;
+            start.write(body.readNBytes(headerStart + 16 - start.size()));
+            int headerLength = headerLength(start.toByteArray(), headerStart);
+            if (headerLength > MAXIMUM_HEADER)
+            {
+                throw new IllegalStateException("its header says it's " + headerLength + " bytes");
+            }
+            start.write(body.readNBytes(headerStart + headerLength - start.size()));
+            byte[] data = start.toByteArray();
+            if (data.length < headerStart + headerLength)
+            {
+                throw new IllegalStateException("the package is shorter than its header says");
+            }
+            Checked checked = checkPackageStart(nevra, data, trustedKeys());
+            if (checked.verified == false)
+            {
+                throw new IllegalStateException("its signature didn't check: " + checked.why);
+            }
+            SignedFile file = checked.files.get(path);
+            if (file == null || file.digest.isEmpty())
+            {
+                throw new IllegalStateException(nevra + " has no " + path + " with a digest");
+            }
+            byte[] header = new byte[headerLength];
+            System.arraycopy(data, headerStart, header, 0, headerLength);
+            String compressor = text(tags(header, 0, Map.of(1125, true)).get(1125));
+            byte[] content = fromPayload(payload(body, compressor), "." + path, maximumBytes);
+            String digest = HexFormat.of().formatHex(MessageDigest.getInstance(file.algorithm == 1 ? "MD5" : file.algorithm == 2 ? "SHA-1" : file.algorithm == 10 ? "SHA-512" : "SHA-256").digest(content));
+            if (digest.equalsIgnoreCase(file.digest) == false)
+            {
+                throw new IllegalStateException("the " + path + " in " + nevra + " doesn't match its signed digest");
+            }
+            writeBytes(ORIGINALS + "/" + file.digest, content);
+            return content;
+        }
+    }
+
+    /** the package's payload, uncompressed */
+    private InputStream payload(InputStream compressed, String compressor) throws Exception
+    {
+        InputStream buffered = new java.io.BufferedInputStream(compressed, 1 << 16);
+        return switch (compressor == null || compressor.isEmpty() ? "gzip" : compressor)
+        {
+            case "zstd" -> new com.github.luben.zstd.ZstdInputStream(buffered);
+            case "xz" -> new org.tukaani.xz.XZInputStream(buffered);
+            case "lzma" -> new org.tukaani.xz.LZMAInputStream(buffered);
+            case "gzip" -> new java.util.zip.GZIPInputStream(buffered, 1 << 16);
+            default -> throw new IllegalStateException("its payload is compressed with " + compressor + ", which capo can't read");
+        };
+    }
+
+    /** one file from a cpio (newc) payload; its content is in the last of its hard links */
+    byte[] fromPayload(InputStream cpio, String name, long maximumBytes) throws Exception
+    {
+        long at = 0;
+        String inode = null;
+        while (true)
+        {
+            byte[] intro = cpio.readNBytes(110);
+            if (intro.length < 110)
+            {
+                break;
+            }
+            String text = new String(intro, StandardCharsets.US_ASCII);
+            if (text.startsWith("070701") == false && text.startsWith("070702") == false)
+            {
+                throw new IllegalStateException("its payload isn't a cpio archive capo can read (" + text.substring(0, 6) + ")");
+            }
+            String entryInode = text.substring(6, 14);
+            long size = Long.parseLong(text.substring(54, 62), 16);
+            int nameSize = Integer.parseInt(text.substring(94, 102), 16);
+            at += 110;
+            byte[] nameBytes = cpio.readNBytes(nameSize);
+            at += nameSize;
+            String entry = new String(nameBytes, 0, Math.max(0, nameSize - 1), StandardCharsets.UTF_8);
+            skip(cpio, (4 - at % 4) % 4);
+            at += (4 - at % 4) % 4;
+            if (entry.equals("TRAILER!!!"))
+            {
+                break;
+            }
+            boolean wanted = entry.equals(name) || (inode != null && inode.equals(entryInode));
+            if (wanted && size > 0)
+            {
+                if (size > maximumBytes)
+                {
+                    throw new IllegalStateException(name.substring(1) + " is " + String.format("%,d", size) + " bytes in its package: too big to show");
+                }
+                return cpio.readNBytes((int) size);
+            }
+            if (entry.equals(name))
+            {
+                //a hard link: its content comes with a later link
+                inode = entryInode;
+            }
+            skip(cpio, size);
+            at += size;
+            skip(cpio, (4 - at % 4) % 4);
+            at += (4 - at % 4) % 4;
+        }
+        if (inode != null)
+        {
+            return new byte[0];
+        }
+        throw new IllegalStateException("its payload has no " + name.substring(1));
+    }
+
+    private void skip(InputStream inputStream, long count) throws Exception
+    {
+        inputStream.skipNBytes(count);
+    }
+
     /** bytes from..to (exclusive) of a url; a server that ignores ranges is read only as far as needed */
     private byte[] fetch(String url, long from, long to) throws Exception
     {
