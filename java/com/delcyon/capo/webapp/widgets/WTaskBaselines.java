@@ -43,6 +43,10 @@ public class WTaskBaselines extends WContainerWidget
     /** the tasks whose changes or approvals are open */
     private final Set<String> open = new LinkedHashSet<String>();
     private final Set<String> approvalsOpen = new LinkedHashSet<String>();
+    /** the tasks whose baselined records are showing */
+    private final Set<String> contentsOpen = new LinkedHashSet<String>();
+    /** what each showing task's records are filtered by, kept across reloads */
+    private final java.util.Map<String, String> contentsFilter = new java.util.HashMap<String, String>();
     private java.util.function.Consumer<String> openPath;
 
     public WTaskBaselines()
@@ -84,6 +88,8 @@ public class WTaskBaselines extends WContainerWidget
             message.setText("");
             open.clear();
             approvalsOpen.clear();
+            contentsOpen.clear();
+            contentsFilter.clear();
         }
         this.clientID = clientID;
     }
@@ -121,6 +127,10 @@ public class WTaskBaselines extends WContainerWidget
                 body.addWidget(table);
                 for (Baseline baseline : baselines)
                 {
+                    if (contentsOpen.contains(baseline.task))
+                    {
+                        showContents(baseline);
+                    }
                     if (open.contains(baseline.task) && baseline.changes.isEmpty() == false)
                     {
                         showChanges(baseline);
@@ -142,11 +152,12 @@ public class WTaskBaselines extends WContainerWidget
     private void showRow(WTable table, int row, Baseline baseline)
     {
         String task = baseline.task;
-        WText name = link(task + (baseline.title.equals(task) ? "" : " - " + baseline.title), "Open the task's Workbench", () -> {
-            if (openPath != null)
+        WText name = link(task + (baseline.title.equals(task) ? "" : " - " + baseline.title), "Show what's baselined: its records", () -> {
+            if (contentsOpen.remove(task) == false)
             {
-                openPath.accept("/tasks/" + task + ".xml");
+                contentsOpen.add(task);
             }
+            load();
         });
         table.getElementAt(row, 0).addWidget(name);
         table.getElementAt(row, 1).addWidget(html(baseline.baselineTime == 0 ? muted(baseline.running.isEmpty() ? "none yet" : "being taken...") : escape(baseline.baselineCount + " records") + muted(", " + when(baseline.baselineTime))));
@@ -218,6 +229,101 @@ public class WTaskBaselines extends WContainerWidget
         });
         actions.addWidget(stop);
         table.getElementAt(row, 4).addWidget(actions);
+    }
+
+    /**
+     * What's baselined for a task here: its baseline's records (or, before there is one, the last run's), a row each,
+     * a column for each field, with a filter - and the way to the task's Workbench, to change what it records.
+     */
+    private void showContents(Baseline baseline) throws Exception
+    {
+        String task = baseline.task;
+        boolean fromBaseline = baseline.baselineTime != 0;
+        java.util.Map<String, com.delcyon.capo.tasks.Records.Record> records = service().records(clientID, task, fromBaseline);
+        WContainerWidget box = new WContainerWidget();
+        box.setAttributeValue("style", "margin: 6px 0 14px 0;");
+        WContainerWidget heading = new WContainerWidget();
+        heading.setAttributeValue("style", "display: flex; align-items: baseline; gap: 12px; margin-bottom: 4px;");
+        String what = records == null ? "nothing recorded yet" : records.size() + (records.size() == 1 ? " record" : " records") + (fromBaseline ? " in its baseline, " + when(baseline.baselineTime) : " from its last run, " + when(baseline.latestTime) + " (no baseline yet)");
+        heading.addWidget(html("<span style='font-weight: 600;'>" + escape(task) + "</span> " + muted(what)));
+        heading.addWidget(link("Workbench", "Open the task's Workbench: how it runs and what it records", () -> {
+            if (openPath != null)
+            {
+                openPath.accept("/tasks/" + task + ".xml");
+            }
+        }));
+        WText close = link("close", "Hide these records", () -> {
+            contentsOpen.remove(task);
+            load();
+        });
+        heading.addWidget(close);
+        box.addWidget(heading);
+        if (records == null || records.isEmpty())
+        {
+            body.addWidget(box);
+            return;
+        }
+        List<String> fields = new ArrayList<String>();
+        records.values().forEach(record -> record.fields.keySet().stream().filter(field -> fields.contains(field) == false).forEach(fields::add));
+        eu.webtoolkit.jwt.WLineEdit filter = new eu.webtoolkit.jwt.WLineEdit();
+        filter.setPlaceholderText("filter");
+        filter.setText(contentsFilter.getOrDefault(task, ""));
+        filter.setAttributeValue("style", "width: 20em; margin-bottom: 4px;");
+        box.addWidget(filter);
+        WContainerWidget tableBox = new WContainerWidget();
+        box.addWidget(tableBox);
+        Runnable show = () -> {
+            tableBox.clear();
+            contentsFilter.put(task, filter.getText());
+            String needle = filter.getText().trim().toLowerCase();
+            WTable table = new WTable();
+            table.addStyleClass("table table-condensed table-striped");
+            table.setHeaderCount(1);
+            table.setAttributeValue("style", "font-size: 12px; max-width: 90em;");
+            table.getElementAt(0, 0).addWidget(new WText("Record", TextFormat.Plain));
+            for (int column = 0; column < fields.size(); column++)
+            {
+                table.getElementAt(0, column + 1).addWidget(new WText(fields.get(column), TextFormat.Plain));
+            }
+            int row = 1;
+            int matching = 0;
+            for (com.delcyon.capo.tasks.Records.Record record : records.values())
+            {
+                if (needle.isEmpty() == false && (record.key + " " + String.join(" ", record.fields.values())).toLowerCase().contains(needle) == false)
+                {
+                    continue;
+                }
+                matching++;
+                if (row > SHOWN)
+                {
+                    continue;
+                }
+                table.getElementAt(row, 0).addWidget(new WText(record.key + (record.count > 1 ? " (x" + record.count + ")" : ""), TextFormat.Plain));
+                for (int column = 0; column < fields.size(); column++)
+                {
+                    String value = record.fields.getOrDefault(fields.get(column), "");
+                    WText cell = new WText(value.length() > 160 ? value.substring(0, 160) + "..." : value, TextFormat.Plain);
+                    if (value.length() > 160)
+                    {
+                        cell.setToolTip(value);
+                    }
+                    table.getElementAt(row, column + 1).addWidget(cell);
+                }
+                row++;
+            }
+            tableBox.addWidget(table);
+            if (matching > SHOWN)
+            {
+                tableBox.addWidget(html(muted("The first " + SHOWN + " of " + matching + " shown; filter to see others.")));
+            }
+            else if (needle.isEmpty() == false)
+            {
+                tableBox.addWidget(html(muted(matching + " of " + records.size() + " match.")));
+            }
+        };
+        filter.textInput().addListener(this, show::run);
+        show.run();
+        body.addWidget(box);
     }
 
     private void showChanges(Baseline baseline)
