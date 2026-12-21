@@ -133,6 +133,12 @@ public class WCapoResourceEditor extends WTabWidget
         conformancePanel.setOpenClient(openClient);
     }
 
+    /** a client opened on one of its tabs, from a figure on the status page */
+    public void setOpenClientTab(java.util.function.BiConsumer<String, String> openClientTab)
+    {
+        statusPanel.setOpenClientTab(openClientTab);
+    }
+
     /** how clients are doing: every client's (the root, clients, by-tag), a tag's, or one client's */
     private final WStatusPanel statusPanel = new WStatusPanel();
     /** the nodes that show every client's status */
@@ -177,7 +183,23 @@ public class WCapoResourceEditor extends WTabWidget
      */
     public void setContent(String content, String contentType, ContentFormatType contentFormatType, String mimeType, Long length)
     {
+        settingUp++;
+        try
+        {
+            fillContent(content, contentType, contentFormatType, mimeType, length);
+        }
+        finally
+        {
+            settingUp--;
+        }
+    }
+
+    private void fillContent(String content, String contentType, ContentFormatType contentFormatType, String mimeType, Long length)
+    {
         this.content = content;
+        //the tab last chosen: the next node opens on it too when it has it (one client's Compliance, then another's)
+        String wasShowing = chosenTab;
+        openedOnItsOwnTab = false;
         createTabs();
 
         // what the Content and Edit tabs hold depends on the content, so empty them and put back what fits
@@ -361,28 +383,38 @@ public class WCapoResourceEditor extends WTabWidget
         {
             //the packages node is its client's packages
             setCurrentIndex(getIndexOf(packagesPanel));
+            openedOnItsOwnTab = true;
         }
         else if ((isTagNode || isAllClientsNode) && getCurrentIndex() != getIndexOf(statusPanel) && getCurrentIndex() != getIndexOf(groupPanel))
         {
             //clients, by-tag and a tag open on how their clients are doing
             setCurrentIndex(getIndexOf(statusPanel));
+            openedOnItsOwnTab = true;
         }
-        else if (clientID != null && getCurrentIndex() == getIndexOf(getDetailsContainerWidget()))
+        else if (clientID != null && getCurrentIndex() == getIndexOf(getDetailsContainerWidget()) && (wasShowing == null || wasShowing.equals("Details") || hasTab(wasShowing) == false))
         {
-            //a client opens on how it's doing, rather than its node's details
+            //a client opens on how it's doing, rather than its node's details (unless it was on another tab a client has)
             setCurrentIndex(getIndexOf(statusPanel));
+            openedOnItsOwnTab = true;
         }
         else if (isConfigurationNode && getCurrentIndex() != getIndexOf(configurationPanel))
         {
             setCurrentIndex(getIndexOf(configurationPanel));
+            openedOnItsOwnTab = true;
         }
         else if (isConformanceNode && getCurrentIndex() != getIndexOf(conformancePanel))
         {
             setCurrentIndex(getIndexOf(conformancePanel));
+            openedOnItsOwnTab = true;
         }
         else if (isTasksNode && getCurrentIndex() != getIndexOf(tasksPanel))
         {
             setCurrentIndex(getIndexOf(tasksPanel));
+            openedOnItsOwnTab = true;
+        }
+        else if (wasShowing != null && wasShowing.equals(getTabText(getCurrentIndex()).toString()) == false && hasTab(wasShowing))
+        {
+            selectTab(wasShowing);
         }
         else if (isTabHidden(getCurrentIndex()))
         {
@@ -725,11 +757,22 @@ public class WCapoResourceEditor extends WTabWidget
     /** the browser keeps the tab last looked at, so a new session (the server restarted) opens it again */
     public static final String TAB_COOKIE = "capoTab";
 
+    /** the tab last chosen by hand (or restored), which a newly selected node opens on when it has it */
+    private String chosenTab;
+    /** more than 0 while a node's tabs are being set up: the tab changes then aren't anyone's choice */
+    private int settingUp;
+    /** the node just set up opens on a tab of its own (the packages node on Packages, a tag on Status...) */
+    private boolean openedOnItsOwnTab;
+
     private void rememberTab(int index)
     {
         if (index < 0 || index >= getCount())
         {
             return;
+        }
+        if (settingUp == 0)
+        {
+            chosenTab = getTabText(index).toString();
         }
         try
         {
@@ -741,7 +784,7 @@ public class WCapoResourceEditor extends WTabWidget
         }
     }
 
-    /** shows the tab with this text, if the node has it showing; false if it doesn't */
+    /** shows the tab with this text, if the node has it showing (and other nodes open on it too); false if it doesn't */
     public boolean selectTab(String text)
     {
         for (int index = 0; index < getCount(); index++)
@@ -749,6 +792,20 @@ public class WCapoResourceEditor extends WTabWidget
             if (isTabHidden(index) == false && getTabText(index).toString().equals(text))
             {
                 setCurrentIndex(index);
+                chosenTab = text;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** whether the node has a tab with this text showing */
+    private boolean hasTab(String text)
+    {
+        for (int index = 0; index < getCount(); index++)
+        {
+            if (isTabHidden(index) == false && getTabText(index).toString().equals(text))
+            {
                 return true;
             }
         }
@@ -1052,10 +1109,22 @@ public class WCapoResourceEditor extends WTabWidget
         }
 
         setContent(content, contentType, contentFormatType, mimeType, length);
-        if (differentNode)
+        if (differentNode && openedOnItsOwnTab == false)
         {
-            //a node picked in the tree opens on its first tab, not whichever tab the last node was showing
-            showFirstTab();
+            //a node picked in the tree opens on the tab last chosen when it has it (one client's Compliance, then
+            //another's), else on its first tab
+            settingUp++;
+            try
+            {
+                if (chosenTab == null || hasTab(chosenTab) == false || selectTab(chosenTab) == false)
+                {
+                    showFirstTab();
+                }
+            }
+            finally
+            {
+                settingUp--;
+            }
         }
         //the tab showing gets its content even when it was already the current one
         showPendingWidget(getCurrentIndex());

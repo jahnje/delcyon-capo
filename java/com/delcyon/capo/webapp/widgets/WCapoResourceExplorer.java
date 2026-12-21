@@ -107,6 +107,7 @@ public class WCapoResourceExplorer extends WCompositeWidget implements QuietRefr
         {
             capoResourceEditor = new WCapoResourceEditor();
             capoResourceEditor.setOpenClient(this::openClient);
+            capoResourceEditor.setOpenClientTab(this::openClient);
             capoResourceEditor.setOpenPath(this::openPath);
         
         }
@@ -137,6 +138,13 @@ public class WCapoResourceExplorer extends WCompositeWidget implements QuietRefr
     public void openClient(String clientID)
     {
         openPath("/clients/" + clientID);
+    }
+
+    /** a client's node selected, on one of its tabs (or that tab shown, when it's already the client showing) */
+    public void openClient(String clientID, String tab)
+    {
+        openPath("/clients/" + clientID);
+        getResourceEditor().selectTab(tab);
     }
 
     /**

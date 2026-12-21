@@ -88,6 +88,27 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
         this.openClient = openClient;
     }
 
+    /** opens a client on one of its tabs (Integrity, Configuration, Compliance), when its figure there's clicked */
+    private java.util.function.BiConsumer<String, String> openClientTab;
+
+    public void setOpenClientTab(java.util.function.BiConsumer<String, String> openClientTab)
+    {
+        this.openClientTab = openClientTab;
+    }
+
+    /** a cell's figure, clickable to open the client on the tab it comes from */
+    private eu.webtoolkit.jwt.WWidget toTab(String html, String clientID, String tab)
+    {
+        WText figure = html(html);
+        if (openClientTab != null)
+        {
+            figure.setAttributeValue("style", "cursor: pointer;");
+            figure.setToolTip("Open " + clientID + "'s " + tab + " tab");
+            figure.clicked().addListener(this, () -> openClientTab.accept(clientID, tab));
+        }
+        return figure;
+    }
+
     /** every client */
     public void showAll()
     {
@@ -250,19 +271,19 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
             table.getElementAt(row, 6).addWidget(oneLine(summary.updates < 0
                     ? muted(summary.updatesProblem.isEmpty() ? "not checked" : "couldn't check", summary.updatesProblem)
                     : bar(summary.updates, maximumUpdates, plural(summary.updates, "update") + " waiting, checked " + ago(summary.updatesChecked)) + " " + muted(ago(summary.updatesChecked), "")));
-            table.getElementAt(row, 7).addWidget(html(summary.tracked == false
+            table.getElementAt(row, 7).addWidget(toTab(summary.tracked == false
                     ? muted("not tracked", "")
                     : bar(summary.changes, maximumChanges, plural(summary.changes, "change") + " since the baseline to approve" + (summary.taskChanges > 0 ? " (" + summary.taskChanges + " in task results)" : "") + (summary.lastScan > 0 ? ", last scanned " + ago(summary.lastScan) : "")) + (summary.lastScan > 0 ? " " + muted("scanned " + ago(summary.lastScan), "") : "")
-                    + (summary.taskHigh > 0 ? " <span style='color: #dc3c3d; font-weight: 600;' title='" + escape(summary.taskHigh + " high-severity changes in task results") + "'>" + summary.taskHigh + " high</span>" : "")));
+                    + (summary.taskHigh > 0 ? " <span style='color: #dc3c3d; font-weight: 600;' title='" + escape(summary.taskHigh + " high-severity changes in task results") + "'>" + summary.taskHigh + " high</span>" : ""), summary.clientID, "Integrity"));
             int percent = summary.checked == 0 ? -1 : (int) Math.floor(summary.inPlace * 100.0 / summary.checked);
-            table.getElementAt(row, 8).addWidget(html(summary.rules == 0 ? muted("no files", "") : percent < 0 ? muted(plural(summary.rules, "file") + ", not checked", "") : meter(percent, 120) + " <span title='" + escape(summary.inPlace + " of " + summary.checked + " checked files in place") + "'>" + mark(percent) + " " + percent + "%</span> " + muted(summary.inPlace + "/" + summary.checked, "")));
+            table.getElementAt(row, 8).addWidget(toTab(summary.rules == 0 ? muted("no files", "") : percent < 0 ? muted(plural(summary.rules, "file") + ", not checked", "") : meter(percent, 120) + " <span title='" + escape(summary.inPlace + " of " + summary.checked + " checked files in place") + "'>" + mark(percent) + " " + percent + "%</span> " + muted(summary.inPlace + "/" + summary.checked, ""), summary.clientID, "Configuration"));
             int tests = summary.testsPassed + summary.testsFailed + summary.testsErrors;
             int testsPercent = summary.testsConformance();
             String testsNote = summary.testsPassed + " of " + plural(tests, "test") + " passed" + (summary.testsFailed > 0 ? ", " + summary.testsFailed + " failed" : "") + (summary.testsErrors > 0 ? ", " + summary.testsErrors + " couldn't be checked" : "") + ", checked " + ago(summary.testsChecked);
-            table.getElementAt(row, 9).addWidget(html(summary.policies == 0 && tests == 0 ? muted("no policy", "No compliance policy applies to it") : summary.testsChecked == 0 ? muted("not checked", "")
+            table.getElementAt(row, 9).addWidget(toTab(summary.policies == 0 && tests == 0 ? muted("no policy", "No compliance policy applies to it") : summary.testsChecked == 0 ? muted("not checked", "")
                     : tests == 0 ? muted(summary.testsProblem.isEmpty() ? "no policy" : "couldn't check", summary.testsProblem)
                     : testsPercent < 0 ? muted("couldn't check", testsNote)
-                    : meter(testsPercent, 120) + " <span title='" + escape(testsNote) + "'>" + mark(testsPercent) + " " + testsPercent + "%</span> " + muted(summary.testsPassed + "/" + (summary.testsPassed + summary.testsFailed) + (summary.testsErrors > 0 ? " +" + summary.testsErrors + "?" : ""), testsNote)));
+                    : meter(testsPercent, 120) + " <span title='" + escape(testsNote) + "'>" + mark(testsPercent) + " " + testsPercent + "%</span> " + muted(summary.testsPassed + "/" + (summary.testsPassed + summary.testsFailed) + (summary.testsErrors > 0 ? " +" + summary.testsErrors + "?" : ""), testsNote), summary.clientID, "Compliance"));
             if (summary.standingBy)
             {
                 WPushButton check = new WPushButton("Check now");
