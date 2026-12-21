@@ -193,6 +193,7 @@ public class WComparePanel extends WContainerWidget
         }
         packagesView.addWidget(packageCompare);
         packageFilesView.addWidget(packageFiles);
+        packageFiles.setCompareFile(this::compareFrom);
         showMode(0);
         filesView.addWidget(new WText("Compare a file or a directory on two sides: a client, where its files come from (the machine now, its last scan, its baseline, or the copy kept in the repository) and a path.", TextFormat.Plain));
         WContainerWidget sides = new WContainerWidget();

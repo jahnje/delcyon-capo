@@ -65,6 +65,11 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs
     private final WContainerWidget forWhomBox = new WContainerWidget();
     private final WText result = new WText("", TextFormat.Plain);
     private final WContainerWidget tableBox = new WContainerWidget();
+    /** the file clicked: what it is, and its contents as they are on the client now */
+    private final WContainerWidget detail = new WContainerWidget();
+    private String selected;
+    /** opens a path in the Compare tab's files view, beside another client's copy */
+    private java.util.function.BiConsumer<String, String> compareFile;
     private final BusyButtons busy = new BusyButtons(this::say);
     private PackageFiles.Result latest;
     /** the files ticked to take into the library */
@@ -147,7 +152,15 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs
         shownText.setInline(false);
         shownText.setAttributeValue("style", "margin-top: 6px; color: " + MUTED + ";");
         addWidget(shownText);
-        addWidget(tableBox);
+        //the list beside the file clicked
+        WContainerWidget row = new WContainerWidget();
+        row.setAttributeValue("style", "display: flex; gap: 12px; align-items: flex-start; margin-top: 6px;");
+        tableBox.setAttributeValue("style", "flex: 1 1 50%; min-width: 0; max-height: 720px; overflow: auto;");
+        detail.setAttributeValue("style", "flex: 1 1 50%; min-width: 0; max-height: 720px; overflow: auto; border-left: 3px solid #ddd; padding-left: 10px;");
+        detail.setHidden(true);
+        row.addWidget(tableBox);
+        row.addWidget(detail);
+        addWidget(row);
         timer.setInterval(java.time.Duration.ofMillis(1000));
         timer.timeout().addListener(this, this::poll);
     }
@@ -162,10 +175,19 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs
         return ((CapoServer) CapoApplication.getApplication()).getConfigurationService();
     }
 
+    /** given: a file's "Compare with another client's copy" opens it in the Compare tab's files view */
+    public void setCompareFile(java.util.function.BiConsumer<String, String> compareFile)
+    {
+        this.compareFile = compareFile;
+    }
+
     public void setClient(String clientID)
     {
         if (clientID.equals(this.clientID) == false)
         {
+            selected = null;
+            detail.clear();
+            detail.setHidden(true);
             ticked.clear();
             result.setText("");
             this.clientID = clientID;
@@ -375,7 +397,15 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs
             }
             String color = found.kind == Kind.unpackaged ? FAIL : found.kind == Kind.differs ? WARN : MUTED;
             table.getElementAt(row, 1).addWidget(html("<span style='color: " + color + "; font-weight: 600; white-space: nowrap;'>" + escape(found.kind == Kind.unpackaged ? "no package" : found.kind == Kind.differs ? "changed" : "can't tell") + "</span>" + (found.config ? muted(" config") : "")));
-            table.getElementAt(row, 2).addWidget(new WText(found.path + ("file".equals(found.type) ? "" : " (" + found.type + ")"), TextFormat.Plain));
+            WText pathText = new WText(found.path + ("file".equals(found.type) ? "" : " (" + found.type + ")"), TextFormat.Plain);
+            pathText.setAttributeValue("style", "cursor: pointer; color: #337ab7;" + (found.path.equals(selected) ? " font-weight: bold;" : ""));
+            pathText.setToolTip("Show what it is and its contents now");
+            pathText.clicked().addListener(this, () -> select(found));
+            table.getElementAt(row, 2).addWidget(pathText);
+            if (found.path.equals(selected))
+            {
+                table.getRowAt(row).setStyleClass("info");
+            }
             table.getElementAt(row, 3).addWidget(new WText(found.packages.replace(",", ", "), TextFormat.Plain));
             table.getElementAt(row, 4).addWidget(new WText(found.kind == Kind.unpackaged ? "" : found.why, TextFormat.Plain));
             table.getElementAt(row, 5).addWidget(new WText(found.owner + ":" + found.group + " " + found.mode, TextFormat.Plain));
@@ -383,6 +413,73 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs
             row++;
         }
         tableBox.addWidget(table);
+    }
+
+    /** a file clicked: what it is, then its contents read from the client (off the request) */
+    private void select(Found found)
+    {
+        selected = found.path;
+        showTable();
+        detail.clear();
+        detail.setHidden(false);
+        WText heading = new WText(found.path, TextFormat.Plain);
+        heading.setInline(false);
+        heading.setAttributeValue("style", "font-family: monospace; font-weight: bold; font-size: 14px;");
+        detail.addWidget(heading);
+        String color = found.kind == Kind.unpackaged ? FAIL : found.kind == Kind.differs ? WARN : MUTED;
+        detail.addWidget(html("<div style='color: " + color + "; font-weight: 600;'>" + escape(label(found.kind) + (found.config ? " - a config file" : "")) + "</div>"));
+        if (found.packages.isEmpty() == false)
+        {
+            detail.addWidget(html("<div>" + escape("Package: " + found.packages.replace(",", ", ")) + "</div>"));
+        }
+        if (found.kind != Kind.unpackaged)
+        {
+            detail.addWidget(html("<div>" + escape("What differs: " + found.why) + "</div>"));
+        }
+        detail.addWidget(html("<div style='color: " + MUTED + ";'>" + escape(found.type + ", " + found.owner + ":" + found.group + " " + found.mode + ", " + String.format("%,d", found.size) + " bytes, when scanned") + "</div>"));
+        WContainerWidget buttons = new WContainerWidget();
+        buttons.setAttributeValue("style", "margin: 6px 0;");
+        WPushButton read = new WPushButton("Read it again");
+        read.setToolTip("Read the file from " + clientID + " now");
+        buttons.addWidget(read);
+        if (compareFile != null && "file".equals(found.type))
+        {
+            WPushButton other = new WPushButton("Compare with another client's copy");
+            other.setMargin(6, Side.Left);
+            other.setToolTip("Opens it in Files and directories, beside the same path on another client - a diff against a machine where it's as installed");
+            other.clicked().addListener(this, () -> compareFile.accept(clientID, found.path));
+            buttons.addWidget(other);
+        }
+        detail.addWidget(buttons);
+        WText contents = new WText("", TextFormat.Plain);
+        contents.setInline(false);
+        detail.addWidget(contents);
+        Runnable readIt = () -> {
+            String client = clientID;
+            busy.run(read, "Reading it", () -> {
+                com.delcyon.capo.server.OnDemandService onDemand = ((CapoServer) CapoApplication.getApplication()).getOnDemandService();
+                byte[] content = onDemand.read(client, found.path, 1024 * 1024, 60000);
+                return new Object[] { content, onDemand.isText(content) };
+            }, (Object[] done) -> {
+                byte[] content = (byte[]) done[0];
+                if ((Boolean) done[1] == false)
+                {
+                    contents.setText("Not text: " + String.format("%,d", content.length) + " bytes.");
+                    contents.setAttributeValue("style", "color: " + MUTED + ";");
+                    return;
+                }
+                contents.setText(new String(content, java.nio.charset.StandardCharsets.UTF_8) + (content.length >= 1024 * 1024 ? "\n... (the first 1 MB)" : ""));
+                contents.setAttributeValue("style", "font-family: monospace; font-size: 12px; white-space: pre-wrap; background: #f8f8f8; border: 1px solid #ddd; padding: 6px; max-height: 560px; overflow: auto;");
+            }, exception -> {
+                contents.setText("Couldn't read it: " + exception.getMessage());
+                contents.setAttributeValue("style", "color: " + FAIL + ";");
+            });
+        };
+        read.clicked().addListener(this, readIt::run);
+        if ("file".equals(found.type))
+        {
+            readIt.run();
+        }
     }
 
     private void updateTicked()
