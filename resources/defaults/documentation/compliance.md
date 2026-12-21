@@ -14,10 +14,11 @@ Tests run with each client's daily status check, or when you click **Check now**
   - Each policy shows whether it applies here, and how: named, by a tag, or every client.
   - **Assign** names the client in the policy, and **Take it off** removes that name. A policy that also applies by a tag or to every client still applies.
   - **Tests for it alone** are library tests checked on this client only, beside its policies' tests. They're kept in a policy of its own, `client-<id>`. Use **Add the test** and **Remove**.
-  - **Skipped here** lists its policies' tests that were removed on this client. **Put back** runs one here again.
-- **Its tests, one by one.** Each test shows whether it passed, what was seen, and each of its checks. **Remove** depends on where the test comes from:
-  - one added for this client alone is taken out of its own policy;
-  - one from a policy is skipped on this client only (`<skip name="..."/>` in `client-<id>`). The policy still runs it on its other clients.
+  - Its policies' tests ignored on this client are listed here too, with **Stop ignoring**.
+- **Its tests, one by one.** A tree: each policy, its tests, and each test's checks with what was seen. Click **+** or **−** to open or close a row; tests that didn't pass start open. The buttons above it filter the tree: **All**, **Passed**, **Failed**, **Couldn't be checked** or **Ignored**, each with how many. Each test has one button:
+  - **Remove**, for a test added for this client alone: it's taken out of its own policy.
+  - **Ignore**, for a policy's test: it isn't run on this client (`<skip name="..."/>` in `client-<id>`). The policy still runs it on its other clients.
+  - **Stop ignoring**, for an ignored test: it's run here again.
 
 Changes apply at the next check. Click **Check now** to see them straight away.
 

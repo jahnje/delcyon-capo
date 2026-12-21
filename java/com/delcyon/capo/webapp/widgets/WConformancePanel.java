@@ -318,50 +318,259 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
             body.addWidget(html("<div style='color: " + FAIL + "; margin-bottom: 8px;'>" + escape(results.problem) + "</div>"));
         }
         heading("Its tests, one by one");
-        Set<String> skipped = service().skippedTests(clientID);
+        showTests(policies, results);
+    }
+
+    /** which of a client's tests the tree shows: all, pass, fail, error or ignored */
+    private String filter = "all";
+    /** the tree's rows opened or closed by hand (policy, or policy/test), kept while it's reloaded */
+    private final java.util.Map<String, Boolean> opened = new java.util.HashMap<String, Boolean>();
+
+    /** one test's line in the tree: how it did (or ignored here), from the results or, ignored, from its policy */
+    private record TestLine(PolicyResult policy, TestResult test, boolean ignored) {}
+
+    /**
+     * A client's tests as a tree table: each policy, its tests, and each test's checks, opened and closed with +/-, and
+     * filtered by how they did - or the policies' tests ignored on this client.
+     */
+    private void showTests(List<Policy> policies, Results results) throws Exception
+    {
+        Set<String> ignored = service().skippedTests(clientID);
         Set<String> ownTests = service().ownTests(clientID);
         String ownPolicy = service().clientPolicyName(clientID);
-        body.addWidget(html("<div style='margin-bottom: 8px;'>" + counts(results) + "</div>"));
+        java.util.Map<String, Policy> byName = new java.util.HashMap<String, Policy>();
+        policies.forEach(policy -> byName.put(policy.name, policy));
+        //each policy's lines: its checked tests (less those since removed) and its tests ignored here
+        java.util.Map<PolicyResult, List<TestLine>> lines = new java.util.LinkedHashMap<PolicyResult, List<TestLine>>();
         for (PolicyResult policy : results.policies)
         {
-            String uri = ConformanceService.POLICIES + "/" + policy.name + ".xml";
-            WContainerWidget policyHeading = new WContainerWidget();
-            policyHeading.setAttributeValue("style", "font-weight: 600; margin: 12px 0 4px 0;");
-            policyHeading.addWidget(link(policy.name + (policy.title.equals(policy.name) ? "" : " - " + policy.title), "Edit the policy " + policy.name, () -> open(uri)));
-            body.addWidget(policyHeading);
-            WTable testTable = table("", "Test", "Severity", "What was seen", "");
-            int row = 1;
+            List<TestLine> mine = new ArrayList<TestLine>();
+            Set<String> listed = new LinkedHashSet<String>();
             for (TestResult test : policy.tests)
             {
-                //removed since it was checked: skipped here, or taken out of its own tests
-                if (skipped.contains(test.name) || (policy.name.equals(ownPolicy) && ownTests.contains(test.name) == false))
+                if (policy.name.equals(ownPolicy) && ownTests.contains(test.name) == false)
                 {
                     continue;
                 }
-                WPushButton remove = new WPushButton("Remove");
-                remove.addStyleClass("btn-xs");
-                remove.setToolTip(policy.name.equals(ownPolicy) ? "Take " + test.name + " out of " + clientID + "'s own tests" : "Don't run " + test.name + " on " + clientID + " - " + policy.name + " keeps it for its other clients");
-                remove.clicked().addListener(this, () -> busy.run(remove, "Removing", () -> service().removeTest(clientID, test.name, policy.name), (String said) -> {
-                    load();
-                    message.setText(said);
-                }, exception -> message.setText("Couldn't remove it: " + exception.getMessage())));
-                testTable.getElementAt(row, 4).addWidget(remove);
-                testTable.getElementAt(row, 0).addWidget(html(mark(test.result)));
-                WText testLink = link(test.title.isEmpty() ? test.name : test.title, "Edit the test " + test.name, () -> open(ConformanceService.TESTS + "/" + test.name + ".xml"));
-                testLink.setToolTip(test.name + (test.description.isEmpty() ? "" : "\n" + test.description) + "\n\nClick to edit it.");
-                testTable.getElementAt(row, 1).addWidget(testLink);
-                testTable.getElementAt(row, 2).addWidget(text(test.severity));
-                testTable.getElementAt(row, 3).addWidget(html(test.result.equals("pass") ? muted("passed") : "<span style='color: " + (test.result.equals("fail") ? FAIL : WARN) + ";'>" + escape(test.message) + "</span>"));
-                row++;
-                for (CheckResult one : test.checks)
+                boolean ignoredHere = ignored.contains(test.name) && policy.name.equals(ownPolicy) == false;
+                mine.add(new TestLine(policy, test, ignoredHere));
+                listed.add(test.name);
+            }
+            Policy definition = byName.get(policy.name);
+            if (definition != null && policy.name.equals(ownPolicy) == false)
+            {
+                //ignored since before its last check: not in its results, so from the policy and the library
+                for (String name : definition.tests.keySet())
                 {
-                    testTable.getElementAt(row, 0).addWidget(html(""));
-                    testTable.getElementAt(row, 1).addWidget(html("<div style='padding-left: 1.5em;'>" + mark(one.result) + " " + checkWhat(one) + "</div>"));
-                    testTable.getElementAt(row, 3).addWidget(html(seen(one)));
-                    row++;
+                    if (ignored.contains(name) && listed.contains(name) == false)
+                    {
+                        TestResult test = new TestResult();
+                        test.name = name;
+                        try
+                        {
+                            Test library = service().getTest(name);
+                            test.title = library.title;
+                            test.severity = library.severity;
+                            test.description = library.description;
+                        }
+                        catch (Exception exception)
+                        {
+                            test.title = name;
+                        }
+                        test.result = "";
+                        mine.add(new TestLine(policy, test, true));
+                    }
                 }
             }
+            lines.put(policy, mine);
         }
+        //the filter, with how many of each
+        int[] counts = new int[5];
+        String[] kinds = { "all", "pass", "fail", "error", "ignored" };
+        String[] labels = { "All", "Passed", "Failed", "Couldn't be checked", "Ignored" };
+        for (List<TestLine> mine : lines.values())
+        {
+            for (TestLine line : mine)
+            {
+                counts[0]++;
+                counts[line.ignored() ? 4 : line.test().result.equals("pass") ? 1 : line.test().result.equals("fail") ? 2 : 3]++;
+            }
+        }
+        WContainerWidget filters = new WContainerWidget();
+        filters.addStyleClass("btn-group");
+        filters.setAttributeValue("style", "margin-bottom: 8px;");
+        for (int index = 0; index < kinds.length; index++)
+        {
+            String kind = kinds[index];
+            String marker = kind.equals("all") ? "" : kind.equals("ignored") ? "\u2013 " : kind.equals("pass") ? "\u2713 " : kind.equals("fail") ? "\u2717 " : "? ";
+            WPushButton button = new WPushButton(marker + labels[index] + " " + counts[index]);
+            button.addStyleClass("btn-sm");
+            if (kind.equals(filter))
+            {
+                button.addStyleClass("active");
+                button.addStyleClass("btn-primary");
+            }
+            button.setToolTip(kind.equals("all") ? "Every test" : kind.equals("ignored") ? "Its policies' tests ignored on " + clientID + " - they aren't run here" : "Just the tests that " + labels[index].toLowerCase());
+            button.clicked().addListener(this, () -> {
+                filter = kind;
+                load();
+            });
+            filters.addWidget(button);
+        }
+        body.addWidget(filters);
+        WTable tree = table("Test", "Severity", "What was seen", "");
+        tree.setAttributeValue("style", "width: 100%;");
+        int row = 1;
+        boolean any = false;
+        for (java.util.Map.Entry<PolicyResult, List<TestLine>> entry : lines.entrySet())
+        {
+            PolicyResult policy = entry.getKey();
+            List<TestLine> shown = new ArrayList<TestLine>();
+            for (TestLine line : entry.getValue())
+            {
+                if (filter.equals("all") || (filter.equals("ignored") ? line.ignored() : line.ignored() == false && line.test().result.equals(filter)))
+                {
+                    shown.add(line);
+                }
+            }
+            if (shown.isEmpty())
+            {
+                continue;
+            }
+            any = true;
+            //the policy's row
+            String policyKey = policy.name;
+            boolean policyOpen = opened.getOrDefault(policyKey, true);
+            int policyRow = row++;
+            List<Integer> policyRows = new ArrayList<Integer>();
+            WContainerWidget policyCell = new WContainerWidget();
+            WText policyToggle = toggle(policyOpen);
+            policyCell.addWidget(policyToggle);
+            WText policyLink = link(policy.name + (policy.title.equals(policy.name) ? "" : " - " + policy.title), "Edit the policy " + policy.name, () -> open(ConformanceService.POLICIES + "/" + policy.name + ".xml"));
+            policyLink.setAttributeValue("style", LINK + " font-weight: 600;");
+            policyCell.addWidget(policyLink);
+            tree.getElementAt(policyRow, 0).addWidget(policyCell);
+            int passed = 0, failed = 0, errors = 0, ignoring = 0;
+            for (TestLine line : entry.getValue())
+            {
+                if (line.ignored())
+                {
+                    ignoring++;
+                }
+                else if (line.test().result.equals("pass"))
+                {
+                    passed++;
+                }
+                else if (line.test().result.equals("fail"))
+                {
+                    failed++;
+                }
+                else
+                {
+                    errors++;
+                }
+            }
+            tree.getElementAt(policyRow, 2).addWidget(html(counts(passed, failed, errors) + (ignoring > 0 ? " &#160; " + muted("\u2013 " + ignoring + " ignored") : "")));
+            tree.getElementAt(policyRow, 2).setColumnSpan(2);
+            for (TestLine line : shown)
+            {
+                TestResult test = line.test();
+                String testKey = policy.name + "/" + test.name;
+                //open: a test that didn't pass, unless closed by hand
+                boolean testOpen = opened.getOrDefault(testKey, line.ignored() == false && test.result.equals("pass") == false);
+                int testRow = row++;
+                policyRows.add(testRow);
+                List<Integer> checkRows = new ArrayList<Integer>();
+                WContainerWidget testCell = new WContainerWidget();
+                testCell.setAttributeValue("style", "padding-left: 1.6em;");
+                WText testToggle = toggle(testOpen);
+                if (line.ignored() || test.checks.isEmpty())
+                {
+                    testToggle.setAttributeValue("style", "visibility: hidden; display: inline-block; width: 1.4em;");
+                }
+                testCell.addWidget(testToggle);
+                testCell.addWidget(html((line.ignored() ? "<span style='color: " + MUTED + "; font-weight: 600;' title='ignored here'>\u2013</span>" : mark(test.result)) + " "));
+                WText testLink = link(test.title.isEmpty() ? test.name : test.title, "Edit the test " + test.name, () -> open(ConformanceService.TESTS + "/" + test.name + ".xml"));
+                testLink.setToolTip(test.name + (test.description.isEmpty() ? "" : "\n" + test.description) + "\n\nClick to edit it.");
+                if (line.ignored())
+                {
+                    testLink.setAttributeValue("style", LINK + " color: " + MUTED + ";");
+                }
+                testCell.addWidget(testLink);
+                tree.getElementAt(testRow, 0).addWidget(testCell);
+                tree.getElementAt(testRow, 1).addWidget(text(test.severity));
+                tree.getElementAt(testRow, 2).addWidget(html(line.ignored() ? muted("ignored on " + clientID + " - " + policy.name + " still runs it on its other clients")
+                        : test.result.equals("pass") ? muted("passed") : "<span style='color: " + (test.result.equals("fail") ? FAIL : WARN) + ";'>" + escape(test.message) + "</span>"));
+                tree.getElementAt(testRow, 3).addWidget(testAction(line, ownPolicy));
+                if (line.ignored() == false)
+                {
+                    for (CheckResult one : test.checks)
+                    {
+                        int checkRow = row++;
+                        checkRows.add(checkRow);
+                        policyRows.add(checkRow);
+                        tree.getElementAt(checkRow, 0).addWidget(html("<div style='padding-left: 4.6em;'>" + mark(one.result) + " " + checkWhat(one) + "</div>"));
+                        tree.getElementAt(checkRow, 2).addWidget(html(seen(one)));
+                        tree.getElementAt(checkRow, 2).setColumnSpan(2);
+                        tree.getRowAt(checkRow).setHidden(policyOpen == false || testOpen == false);
+                    }
+                }
+                tree.getRowAt(testRow).setHidden(policyOpen == false);
+                testToggle.clicked().addListener(this, () -> {
+                    boolean open = opened.getOrDefault(testKey, testOpen) == false;
+                    opened.put(testKey, open);
+                    testToggle.setText(open ? "\u2212" : "+");
+                    checkRows.forEach(checkRow -> tree.getRowAt(checkRow).setHidden(open == false));
+                });
+            }
+            policyToggle.clicked().addListener(this, () -> {
+                boolean open = opened.getOrDefault(policyKey, true) == false;
+                opened.put(policyKey, open);
+                policyToggle.setText(open ? "\u2212" : "+");
+                if (open == false)
+                {
+                    policyRows.forEach(hidden -> tree.getRowAt(hidden).setHidden(true));
+                }
+                else
+                {
+                    //the tests, and the checks of the tests that are open
+                    load();
+                }
+            });
+        }
+        if (any == false)
+        {
+            tree.getElementAt(1, 0).addWidget(html(muted(filter.equals("ignored") ? "No test is ignored on " + clientID + "." : "No test here is in that state.")));
+            tree.getElementAt(1, 0).setColumnSpan(4);
+        }
+    }
+
+    /** a tree row's +/- */
+    private WText toggle(boolean open)
+    {
+        WText toggle = new WText(open ? "\u2212" : "+", TextFormat.Plain);
+        toggle.setAttributeValue("style", "display: inline-block; width: 1.4em; font-weight: 600; cursor: pointer; color: #337ab7;");
+        toggle.setToolTip("Open or close it");
+        return toggle;
+    }
+
+    /** Remove for a test added for the client alone; Ignore for a policy's; Stop ignoring for one ignored */
+    private WPushButton testAction(TestLine line, String ownPolicy)
+    {
+        String test = line.test().name;
+        String policy = line.policy().name;
+        boolean own = policy.equals(ownPolicy);
+        WPushButton button = new WPushButton(line.ignored() ? "Stop ignoring" : own ? "Remove" : "Ignore");
+        button.addStyleClass("btn-xs");
+        button.setToolTip(line.ignored() ? "Run " + test + " on " + clientID + " again"
+                : own ? "Take " + test + " out of " + clientID + "'s own tests"
+                : "Don't run " + test + " on " + clientID + " - " + policy + " keeps it for its other clients");
+        button.clicked().addListener(this, () -> busy.run(button, line.ignored() ? "Putting it back" : own ? "Removing" : "Ignoring",
+                () -> line.ignored() ? service().skip(clientID, test, false) : service().removeTest(clientID, test, policy), (String said) -> {
+                    load();
+                    message.setText(said);
+                }, exception -> message.setText("Couldn't change it: " + exception.getMessage())));
+        return button;
     }
 
     private static final String CODE = "font-family: monospace; font-size: 12px;";
@@ -597,13 +806,13 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
                 tests.addWidget(line);
             }
         }
-        //its policies' tests removed here: skipped on it alone
+        //its policies' tests ignored here, on it alone
         for (String test : service().skippedTests(clientID))
         {
             WContainerWidget line = new WContainerWidget();
             line.setAttributeValue("style", "margin: 2px 0;");
-            line.addWidget(html("<span style='text-decoration: line-through; color: " + MUTED + ";'>" + escape(test) + "</span> " + muted("skipped here - its policies still have it for their other clients")));
-            WPushButton back = new WPushButton("Put back");
+            line.addWidget(html("<span style='text-decoration: line-through; color: " + MUTED + ";'>" + escape(test) + "</span> " + muted("ignored here - its policies still run it on their other clients")));
+            WPushButton back = new WPushButton("Stop ignoring");
             back.addStyleClass("btn-xs");
             back.setAttributeValue("style", "margin-left: 8px;");
             back.clicked().addListener(this, () -> busy.run(back, "Putting it back", () -> service().skip(clientID, test, false), (String said) -> {

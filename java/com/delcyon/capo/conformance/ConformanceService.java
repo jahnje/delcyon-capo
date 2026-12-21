@@ -385,15 +385,15 @@ public class ConformanceService implements RepositoryDocuments
         return skip(clientID, testName, true);
     }
 
-    /** skips a policy's test on one client, or puts it back */
+    /** ignores a policy's test on one client (a skip in its own policy), or stops ignoring it */
     public String skip(String clientID, String testName, boolean skip) throws Exception
     {
         String uri = ownPolicy(clientID, skip);
         if (uri == null || editOwnPolicy(uri, "skip", testName, skip) != null)
         {
-            return skip ? testName + " is already skipped on " + clientID : testName + " isn't skipped on " + clientID;
+            return skip ? testName + " is already ignored on " + clientID : testName + " isn't ignored on " + clientID;
         }
-        return (skip ? testName + " won't be run on " + clientID + " (its policies still have it for their other clients)" : testName + " is run on " + clientID + " again") + ". Check now to see how it does.";
+        return (skip ? testName + " is ignored on " + clientID + " (its policies still run it on their other clients)" : testName + " isn't ignored on " + clientID + " any more") + ". Check now to see how it does.";
     }
 
     /** the tests added for a client alone (its own policy's) */
