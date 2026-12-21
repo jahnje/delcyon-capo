@@ -1053,21 +1053,51 @@ public class TaskService implements RepositoryDocuments
             throw new IllegalArgumentException("no task called " + taskName);
         }
         ClientPolicyCopy copy = clientPolicy(clientID);
-        String changed = allowIn(copy.content, taskName);
-        writeBytes("repo:/clients/" + clientName(clientID) + "/" + DESIRED_POLICY, changed.getBytes(StandardCharsets.UTF_8));
+        return sendPolicy(clientID, copy.path, allowIn(copy.content, taskName), clientID + " now allows " + taskName, "Allowing task " + taskName);
+    }
+
+    /**
+     * A client's policy as it is on the client now, kept as clients/&lt;id&gt;/policy.xml to edit there (with its
+     * schema): saving it sends it to the client. Returns where it's kept.
+     */
+    public String fetchPolicy(String clientID) throws Exception
+    {
+        ClientPolicyCopy copy = clientPolicy(clientID);
+        if (copy.content.isBlank())
+        {
+            throw new IllegalStateException(clientID + " didn't send its policy" + (copy.path.isEmpty() ? "" : " (" + copy.path + ")"));
+        }
+        String uri = "repo:/clients/" + clientName(clientID) + "/" + DESIRED_POLICY;
+        writeBytes(uri, copy.content.getBytes(StandardCharsets.UTF_8));
+        return uri;
+    }
+
+    /** an edited policy (clients/&lt;id&gt;/policy.xml, saved) sent to its client, at the path the client reads it from */
+    public Allowed sendPolicy(String clientID, String policyXML) throws Exception
+    {
+        return sendPolicy(clientID, clientPolicy(clientID).path, policyXML, clientID + " has the policy as saved", "Sending its edited policy");
+    }
+
+    /**
+     * A new policy for a client: kept as clients/&lt;id&gt;/policy.xml - what capo-client policy update fetches - and
+     * written to the client where its policy lets the server write it (it reads it at once).
+     */
+    private Allowed sendPolicy(String clientID, String path, String policyXML, String done, String doing) throws Exception
+    {
+        writeBytes("repo:/clients/" + clientName(clientID) + "/" + DESIRED_POLICY, policyXML.getBytes(StandardCharsets.UTF_8));
         Allowed allowed = new Allowed();
-        allowed.path = copy.path;
+        allowed.path = path;
         try
         {
-            onDemandService.write(clientID, copy.path, changed.getBytes(StandardCharsets.UTF_8), ASK_MILLIS);
+            onDemandService.write(clientID, path, policyXML.getBytes(StandardCharsets.UTF_8), ASK_MILLIS);
             allowed.written = true;
-            allowed.message = clientID + " now allows " + taskName + " (written to " + copy.path + "; it reads it at once).";
+            allowed.message = done + " (written to " + path + "; it reads it at once).";
         }
         catch (Exception exception)
         {
             allowed.message = (exception.getMessage() == null ? exception.toString() : exception.getMessage());
         }
-        CapoApplication.logger.log(Level.INFO, "Allowing task " + taskName + " on " + clientID + ": " + (allowed.written ? "written" : "kept for capo-client policy update - " + allowed.message));
+        CapoApplication.logger.log(Level.INFO, doing + " on " + clientID + ": " + (allowed.written ? "written" : "kept for capo-client policy update - " + allowed.message));
         return allowed;
     }
 

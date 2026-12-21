@@ -124,6 +124,7 @@ public class WCapoResourceEditor extends WTabWidget
     {
         conformancePanel.setOpenPath(openPath);
         tasksPanel.setOpenPath(openPath);
+        taskWorkbench.setOpenPath(openPath);
         clientIntegrityPanel.setOpenPath(openPath);
     }
     /** a client named on a page opened in the tree (its node selected) */
@@ -154,6 +155,8 @@ public class WCapoResourceEditor extends WTabWidget
     private static final Pattern CONFIGURATION_FILE = Pattern.compile("repo:/+configuration/+configuration\\.xml$");
     /** a client's policy kept in the library (any variant): .../config/policy.xml, policy.xml@el10 */
     private static final Pattern CLIENT_POLICY_FILE = Pattern.compile("repo:/+(configuration/+library/.*/config|clients/+[^/]+)/+policy\\.xml(@[^/]*)?$");
+    /** a client's own policy, kept to edit: repo:/clients/<client>/policy.xml - saved, it's sent to the client */
+    private static final Pattern CLIENT_OWN_POLICY = Pattern.compile("repo:/+clients/+([^/]+)/+policy\\.xml$");
     /** a client's file kept in the repository: repo:/clients/<client>/resources/<path on the client> */
     private static final Pattern CLIENT_FILE = Pattern.compile("repo:/+clients/+([^/]+)/+resources(/.+)$");
     /** a client's kept package lists: repo:/clients/<client>/packages - opens as its Packages tab */
@@ -410,6 +413,12 @@ public class WCapoResourceEditor extends WTabWidget
         else if (isTasksNode && getCurrentIndex() != getIndexOf(tasksPanel))
         {
             setCurrentIndex(getIndexOf(tasksPanel));
+            openedOnItsOwnTab = true;
+        }
+        else if (schemaEditor != null && this.model instanceof ResourceDescriptor && CLIENT_OWN_POLICY.matcher(((ResourceDescriptor) this.model).getResourceURI().getResourceURIString()).matches() && getCurrentIndex() != getIndexOf(editContainerWidget))
+        {
+            //a client's own policy is there to be edited (and sent when saved)
+            setCurrentIndex(getIndexOf(editContainerWidget));
             openedOnItsOwnTab = true;
         }
         else if (wasShowing != null && wasShowing.equals(getTabText(getCurrentIndex()).toString()) == false && hasTab(wasShowing))
@@ -734,7 +743,18 @@ public class WCapoResourceEditor extends WTabWidget
                     return;
                 }
                 save(text);
-                schemaEditor.setStatus("Saved.", false);
+                Matcher clientPolicy = CLIENT_OWN_POLICY.matcher(uri);
+                if (clientPolicy.matches())
+                {
+                    //a client's own policy: saved, it goes to the client
+                    com.delcyon.capo.tasks.TaskService.Allowed sent = ((com.delcyon.capo.server.CapoServer) CapoApplication.getApplication()).getTaskService().sendPolicy(clientPolicy.group(1), text);
+                    schemaEditor.setStatus(sent.written ? "Saved, and sent: " + sent.message
+                            : "Saved here, but not sent - the server can't write " + clientPolicy.group(1) + "'s policy (" + sent.message + "). On " + clientPolicy.group(1) + ", as root, take it with " + sent.path.replaceFirst("/config/policy\\.xml$", "") + "/bin/capo-client.sh policy update", sent.written == false);
+                }
+                else
+                {
+                    schemaEditor.setStatus("Saved.", false);
+                }
             }
             this.content = text;
         }

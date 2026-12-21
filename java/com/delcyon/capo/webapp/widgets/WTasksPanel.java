@@ -463,7 +463,7 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
         cancel.setHidden(run.isFinished());
         if (run.status.equals("denied") && allowBox.getCount() == 0)
         {
-            showAllow(run.task);
+            showAllow(run.task, run.message);
         }
         if (run.isFinished())
         {
@@ -482,7 +482,7 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
             case "done":
                 return "<b style='color: " + PASS + ";'>\u2713 " + what + " - done</b> in " + seconds + " s";
             case "denied":
-                return "<b style='color: " + FAIL + ";'>\u2717 " + what + " - denied by " + escape(clientID) + "'s policy</b><div style='color: " + MUTED + ";'>" + escape(run.message) + "</div>";
+                return "<b style='color: " + FAIL + ";'>\u2717 " + what + " - denied by " + escape(clientID) + "'s policy</b>";
             case "cancelled":
                 return "<b style='color: " + WARN + ";'>" + what + " - cancelled</b> after " + seconds + " s";
             case "failed":
@@ -492,37 +492,12 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
         }
     }
 
-    /** a denied task: allow it on this client - written to it, or what to run on the machine when it can't be */
-    private void showAllow(String task)
+    /** a denied task: what the client said, a link to its policy */
+    private void showAllow(String task, String denial)
     {
         allowBox.clear();
-        allowBox.setAttributeValue("style", "margin-top: 8px;");
-        WPushButton allow = new WPushButton("Allow " + task + " on " + clientID);
-        allow.setToolTip("Changes " + clientID + "'s policy so it may run " + task + ": its deny for it taken out, or an allow added - written to it where the server may write there, otherwise kept for capo-client.sh policy update");
-        allow.clicked().addListener(this, () -> busy.run(allow, "Changing its policy", () -> service().allow(clientID, task), (TaskService.Allowed allowed) -> {
-            allowBox.clear();
-            if (allowed.written)
-            {
-                allowBox.addWidget(html("<div style='color: " + PASS + ";'>\u2713 " + escape(allowed.message) + " Run it again.</div>"));
-                return;
-            }
-            String webURL = WApplication.getInstance().getEnvironment().getUrlScheme() + "://" + WApplication.getInstance().getEnvironment().getHostName().replaceFirst(":443$", "");
-            String directory = allowed.path.replaceFirst("/config/policy\\.xml$", "");
-            allowBox.addWidget(html("<div style='margin-bottom: 4px;'>" + escape("The server can't write " + clientID + "'s policy (" + allowed.message + "). The new one is kept here; on " + clientID + ", as root, take it with:") + "</div>"));
-            command(directory + "/bin/capo-client.sh policy update");
-            allowBox.addWidget(html("<div style='margin: 4px 0;'>" + muted("or, on a client installed before capo-client.sh had it:") + "</div>"));
-            command("curl -sk " + webURL + "/install/capo-client-policy.sh | sh -s -- update --dir " + directory);
-            allowBox.addWidget(html("<div style='margin-top: 4px;'>" + muted("It shows what changes and asks first (-y doesn't), keeps the old one as policy.xml.before-update, and the client reads it at once.") + "</div>"));
-        }, exception -> message.setText("Couldn't change its policy: " + exception.getMessage())));
-        allowBox.addWidget(allow);
-    }
-
-    private void command(String text)
-    {
-        WText command = new WText(text, TextFormat.Plain);
-        command.setInline(false);
-        command.setAttributeValue("style", "font-family: monospace; font-size: 12px; background: #f8f8f8; border: 1px solid #ddd; padding: 6px; user-select: all; max-width: 70em;");
-        allowBox.addWidget(command);
+        allowBox.setAttributeValue("style", "margin-top: 4px;");
+        allowBox.addWidget(new WTaskDenied(clientID, denial, said -> allowBox.addWidget(html("<div>" + said + "</div>")), openPath));
     }
 
     /** the client's recent runs: what, when, by whom, how it went; one opens to watch again */

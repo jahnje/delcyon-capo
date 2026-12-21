@@ -155,11 +155,16 @@ public class WTaskBaselines extends WContainerWidget
         {
             last += muted(" - running now");
         }
-        if (baseline.problem.isEmpty() == false)
+        if (baseline.problem.isEmpty() == false && baseline.problem.contains(" denied: ") == false)
         {
             last += "<div style='color: " + FAIL + ";'>" + escape(baseline.problem) + "</div>";
         }
         table.getElementAt(row, 2).addWidget(html(last));
+        //its policy refused the task: what it said, a link to the policy
+        if (baseline.problem.contains(" denied: "))
+        {
+            table.getElementAt(row, 2).addWidget(new WTaskDenied(clientID, baseline.problem, message::setText, openPath));
+        }
         if (baseline.changes.isEmpty())
         {
             table.getElementAt(row, 3).addWidget(html(baseline.baselineTime == 0 ? "" : "<span style='color: " + PASS + ";'>\u2713 none</span>"));

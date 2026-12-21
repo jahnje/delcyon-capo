@@ -73,7 +73,15 @@ public class WTaskWorkbench extends WContainerWidget
     private WLineEdit expect;
     private WContainerWidget ruleResult;
     private WContainerWidget baselineBox;
-    /** a run the client's policy denied: allow it there */
+    /** opens a repository path in the tree: a client's policy to edit */
+    private java.util.function.Consumer<String> openPath;
+
+    public void setOpenPath(java.util.function.Consumer<String> openPath)
+    {
+        this.openPath = openPath;
+    }
+
+    /** a run the client's policy denied: what it said, a link to its policy */
     private WContainerWidget allowBox = new WContainerWidget();
     private String watching;
     private String watchingClient;
@@ -295,7 +303,7 @@ public class WTaskWorkbench extends WContainerWidget
         int stepNumber = number(step.getText(), 0);
         String output = run.stepOutput(stepNumber);
         String how = run.status.equals("done") ? "<span style='color: " + PASS + ";'>\u2713 " : "<span style='color: " + (run.status.equals("denied") ? FAIL : WARN) + ";'>";
-        message.setText(how + escape(taskName + " on " + run.clientID + " - " + run.status + (run.status.equals("failed") ? " (exit " + run.exit + ")" : "") + (run.message.isEmpty() ? "" : ": " + run.message)) + "</span>"
+        message.setText(how + escape(taskName + " on " + run.clientID + " - " + run.status + (run.status.equals("failed") ? " (exit " + run.exit + ")" : "") + (run.message.isEmpty() || run.status.equals("denied") ? "" : ": " + run.message)) + "</span>"
                 + (output == null ? escape(" - it has no step " + (stepNumber == 0 ? "" : stepNumber) + " output") : muted(" - " + (stepNumber == 0 ? "the last step's" : "step " + stepNumber + "'s") + " output, " + output.lines().count() + " lines")));
         if (output != null)
         {
@@ -305,15 +313,7 @@ public class WTaskWorkbench extends WContainerWidget
         allowBox.clear();
         if (run.status.equals("denied"))
         {
-            String clientID = run.clientID;
-            WPushButton allow = new WPushButton("Allow " + taskName + " on " + clientID);
-            allow.setToolTip("Changes " + clientID + "'s policy so it may run " + taskName + " (where the server can't write it, its Tasks tab says what to run there)");
-            allow.clicked().addListener(this, () -> busy.run(allow, "Changing its policy", () -> service().allow(clientID, taskName), (TaskService.Allowed allowed) -> {
-                allowBox.clear();
-                message.setText(allowed.written ? "<span style='color: " + PASS + ";'>\u2713 " + escape(allowed.message + " Run it again.") + "</span>"
-                        : escape("The server can't write " + clientID + "'s policy (" + allowed.message + "): its Tasks tab shows the command to take the new one on the machine."));
-            }, exception -> message.setText(escape("Couldn't change its policy: " + exception.getMessage()))));
-            allowBox.addWidget(allow);
+            allowBox.addWidget(new WTaskDenied(run.clientID, run.message, message::setText, openPath));
         }
     }
 
