@@ -740,22 +740,8 @@ public class SchemaModel
                 case "sequence":
                 case "choice":
                 case "all":
-                    int minimum = child.getLocalName().equals("choice") ? 0 : occurs(child.getAttribute("minOccurs"), 1) * groupMinimum;
-                    int maximum = multiply(occurs(child.getAttribute("maxOccurs"), 1), groupMaximum);
-                    for (Element particle : children(child, null))
-                    {
-                        if (particle.getLocalName().equals("element"))
-                        {
-                            ElementDefinition childDefinition = definitionFor(particle);
-                            definition.children.put(childDefinition.name, new ChildDefinition(childDefinition, occurs(particle.getAttribute("minOccurs"), 1) * minimum, multiply(occurs(particle.getAttribute("maxOccurs"), 1), maximum)));
-                        }
-                        else if (particle.getLocalName().matches("sequence|choice|all"))
-                        {
-                            Element wrapper = schemaDocument.createElementNS(XSD, "xsd:complexType");
-                            wrapper.appendChild(particle.cloneNode(true));
-                            collect(wrapper, definition, minimum, maximum);
-                        }
-                    }
+                case "group":
+                    particles(child, definition, groupMinimum, groupMaximum);
                     break;
                 case "complexContent":
                     for (Element extension : children(child, null))
@@ -770,6 +756,47 @@ public class SchemaModel
                     break;
                 default:
                     break;
+            }
+        }
+    }
+
+    /**
+     * a sequence's, choice's or all's elements (and those of the sequences, choices and groups in it), or a group
+     * reference's group's: the schema's own elements, never copies, so a recursive one (and inside or inside and) is
+     * found as already defined
+     */
+    private void particles(Element compositor, ElementDefinition definition, int groupMinimum, int groupMaximum)
+    {
+        if (compositor.getLocalName().equals("group"))
+        {
+            Element group = namedType("group", compositor.getAttribute("ref"));
+            if (group == null)
+            {
+                return;
+            }
+            int minimum = occurs(compositor.getAttribute("minOccurs"), 1) * groupMinimum;
+            int maximum = multiply(occurs(compositor.getAttribute("maxOccurs"), 1), groupMaximum);
+            for (Element inside : children(group, null))
+            {
+                if (inside.getLocalName().matches("sequence|choice|all"))
+                {
+                    particles(inside, definition, minimum, maximum);
+                }
+            }
+            return;
+        }
+        int minimum = compositor.getLocalName().equals("choice") ? 0 : occurs(compositor.getAttribute("minOccurs"), 1) * groupMinimum;
+        int maximum = multiply(occurs(compositor.getAttribute("maxOccurs"), 1), groupMaximum);
+        for (Element particle : children(compositor, null))
+        {
+            if (particle.getLocalName().equals("element"))
+            {
+                ElementDefinition childDefinition = definitionFor(particle);
+                definition.children.put(childDefinition.name, new ChildDefinition(childDefinition, occurs(particle.getAttribute("minOccurs"), 1) * minimum, multiply(occurs(particle.getAttribute("maxOccurs"), 1), maximum)));
+            }
+            else if (particle.getLocalName().matches("sequence|choice|all|group"))
+            {
+                particles(particle, definition, minimum, maximum);
             }
         }
     }

@@ -300,7 +300,13 @@ public class ClientChecks
 
     // ===================================== services and processes =====================================
 
-    /** name (a systemd unit); enabled and active (true or false) */
+    /** where SysV init keeps its scripts: Debian's and others', then Red Hat's */
+    private static final List<String> INIT_DIRECTORIES = List.of("/etc/init.d", "/etc/rc.d/init.d");
+
+    /**
+     * name (a systemd unit, or an init.d script where there's no systemd); enabled and active (true or false). Seen as
+     * "enabled, active" - with "; init.d" when SysV init was asked.
+     */
     private void service(Element check) throws Exception
     {
         if (policy.isAllowed(ClientPolicy.Permission.onDemand) == false)
@@ -308,17 +314,45 @@ public class ClientChecks
             error(check, "this client's policy doesn't allow on-demand requests");
             return;
         }
-        String systemctl = new File("/usr/bin/systemctl").canExecute() ? "/usr/bin/systemctl" : "/bin/systemctl";
-        if (new File(systemctl).canExecute() == false)
-        {
-            error(check, "no systemctl here to ask");
-            return;
-        }
         String name = check.getAttribute("name");
-        String enabled = probe(List.of(systemctl, "is-enabled", name), PROBE_SECONDS).output.trim();
-        String active = probe(List.of(systemctl, "is-active", name), PROBE_SECONDS).output.trim();
-        enabled = enabled.isEmpty() ? "not found" : enabled.split("\n")[0];
-        active = active.isEmpty() ? "unknown" : active.split("\n")[0];
+        String systemctl = new File("/usr/bin/systemctl").canExecute() ? "/usr/bin/systemctl" : "/bin/systemctl";
+        //systemd is running when /run/systemd/system is there: an installed systemctl on a SysV machine can't answer
+        boolean systemd = new File(systemctl).canExecute() && new File("/run/systemd/system").isDirectory();
+        String enabled;
+        String active;
+        boolean sysv = false;
+        if (systemd)
+        {
+            //a SysV script under systemd says it's redirecting to systemd-sysv-install first: its state is the last line
+            enabled = lastLine(probe(List.of(systemctl, "is-enabled", name), PROBE_SECONDS).output);
+            active = lastLine(probe(List.of(systemctl, "is-active", name), PROBE_SECONDS).output);
+            if (enabled.startsWith("Failed to get unit file state") || enabled.contains("No such file"))
+            {
+                enabled = "not-found";
+            }
+            enabled = enabled.isEmpty() ? "not-found" : enabled;
+            active = active.isEmpty() ? "unknown" : active;
+        }
+        else
+        {
+            File script = initScript(name);
+            if (script == null)
+            {
+                if (new File(systemctl).canExecute() == false && INIT_DIRECTORIES.stream().noneMatch(directory -> new File(directory).isDirectory()))
+                {
+                    error(check, "neither systemd nor SysV init here to ask");
+                    return;
+                }
+                enabled = "not-found";
+                active = "inactive";
+            }
+            else
+            {
+                enabled = sysvEnabled(name) ? "enabled" : "disabled";
+                active = sysvActive(script) ? "active" : "inactive";
+            }
+            sysv = true;
+        }
         List<String> wrong = new ArrayList<String>();
         if (check.getAttribute("enabled").isEmpty() == false)
         {
@@ -336,7 +370,81 @@ public class ClientChecks
                 wrong.add(isActive ? "it's running" : "it isn't running (" + active + ")");
             }
         }
-        result(check, wrong.isEmpty(), enabled + ", " + active, String.join("; ", wrong));
+        result(check, wrong.isEmpty(), enabled + ", " + active + (sysv ? "; init.d" : ""), String.join("; ", wrong));
+    }
+
+    private String lastLine(String output)
+    {
+        String[] lines = output.trim().split("\n");
+        return lines[lines.length - 1].trim();
+    }
+
+    /** a SysV service's script, or null */
+    private File initScript(String name)
+    {
+        if (name.contains("/"))
+        {
+            return null;
+        }
+        for (String directory : INIT_DIRECTORIES)
+        {
+            File script = new File(directory, name);
+            if (script.isFile() && script.canExecute())
+            {
+                return script;
+            }
+        }
+        return null;
+    }
+
+    /** running, by its script's status: LSB says 0 is running (3 stopped, 4 unknown) */
+    private boolean sysvActive(File script) throws Exception
+    {
+        Probe status = probe(List.of(script.getPath(), "status"), PROBE_SECONDS);
+        return status.timedOut == false && status.exit == 0;
+    }
+
+    /**
+     * started at boot: chkconfig where there is one (Red Hat's: it answers for the runlevel it's booted to), otherwise a
+     * start link in /etc/rc&lt;n&gt;.d (or /etc/rc.d/rc&lt;n&gt;.d) for the default runlevel - inittab's initdefault, else any of
+     * 2 to 5
+     */
+    private boolean sysvEnabled(String name) throws Exception
+    {
+        for (String chkconfig : List.of("/sbin/chkconfig", "/usr/sbin/chkconfig"))
+        {
+            if (new File(chkconfig).canExecute())
+            {
+                Probe probe = probe(List.of(chkconfig, name), PROBE_SECONDS);
+                return probe.timedOut == false && probe.exit == 0;
+            }
+        }
+        List<String> runlevels = new ArrayList<String>(List.of("2", "3", "4", "5"));
+        File inittab = new File("/etc/inittab");
+        if (inittab.canRead())
+        {
+            for (String line : Files.readAllLines(inittab.toPath(), java.nio.charset.StandardCharsets.UTF_8))
+            {
+                String[] fields = line.trim().split(":");
+                if (line.startsWith("#") == false && fields.length >= 3 && fields[2].equals("initdefault") && fields[1].matches("[0-6]"))
+                {
+                    runlevels = List.of(fields[1]);
+                }
+            }
+        }
+        java.util.regex.Pattern start = java.util.regex.Pattern.compile("S\\d*" + java.util.regex.Pattern.quote(name));
+        for (String runlevel : runlevels)
+        {
+            for (String directory : List.of("/etc/rc" + runlevel + ".d", "/etc/rc.d/rc" + runlevel + ".d"))
+            {
+                String[] links = new File(directory).list();
+                if (links != null && java.util.Arrays.stream(links).anyMatch(link -> start.matcher(link).matches()))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**

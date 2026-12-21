@@ -3,7 +3,7 @@
     Capo compliance: tests (<test>) and the policies (<policy>) that choose them.
 
     It follows XCCDF and OVAL in spirit - a test is an XCCDF Rule with its OVAL definition inline (every check has to
-    pass, as OVAL's AND criteria), a parameter is an XCCDF Value, a policy is a Profile that selects Rules and sets their
+    pass, as OVAL's AND criteria; <and>, <or> and <xor> group checks as OVAL's criteria operators do), a parameter is an XCCDF Value, a policy is a Profile that selects Rules and sets their
     Values - and extends them with checks OVAL hasn't got: a task's result (commands run as a library task), and a process's
     user and SELinux context. Checks only look; they never change anything.
 
@@ -94,7 +94,7 @@
     </xsd:complexType>
 
     <xsd:complexType name="service">
-        <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A systemd unit: enabled at boot, running now (or not).</xsd:documentation></xsd:annotation>
+        <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A service: enabled at boot, running now (or not). A systemd unit, or where there's no systemd an /etc/init.d script (its status; chkconfig or the /etc/rc?.d links for at boot).</xsd:documentation></xsd:annotation>
         <xsd:attribute name="name" type="xsd:string" use="required"><xsd:annotation><xsd:appinfo><ui:attribute order="1" placeholder="sshd"/></xsd:appinfo></xsd:annotation></xsd:attribute>
         <xsd:attribute name="enabled" type="xsd:boolean"><xsd:annotation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation></xsd:attribute>
         <xsd:attribute name="active" type="xsd:boolean"><xsd:annotation><xsd:documentation>Running now.</xsd:documentation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation></xsd:attribute>
@@ -107,6 +107,34 @@
         <xsd:attribute name="running" type="xsd:boolean"><xsd:annotation><xsd:documentation>true (the default): some have to be running; false: none may be.</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation></xsd:attribute>
         <xsd:attribute name="user" type="xsd:string"><xsd:annotation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation></xsd:attribute>
         <xsd:attribute name="context" type="regex"><xsd:annotation><xsd:documentation>Each one's SELinux context (ps -Z) has to match this, e.g. :jetty_t: or :httpd_t:.</xsd:documentation><xsd:appinfo><ui:attribute order="4"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+    </xsd:complexType>
+
+    <!-- ===================================== and, or, xor ===================================== -->
+
+    <xsd:group name="checks">
+        <xsd:choice>
+            <xsd:element name="file" type="file"/>
+            <xsd:element name="package" type="package"/>
+            <xsd:element name="service" type="service"/>
+            <xsd:element name="process" type="process"/>
+            <xsd:element name="task" type="task"/>
+            <xsd:element name="and" type="checkGroup">
+                <xsd:annotation><xsd:appinfo><ui:element label="all of"/></xsd:appinfo><xsd:documentation>Passes when every check in it passes (a test's own checks already have to): for an and inside an or or xor.</xsd:documentation></xsd:annotation>
+            </xsd:element>
+            <xsd:element name="or" type="checkGroup">
+                <xsd:annotation><xsd:appinfo><ui:element label="at least one of"/></xsd:appinfo><xsd:documentation>Passes when at least one check in it passes: firewalld, nftables or iptables running.</xsd:documentation></xsd:annotation>
+            </xsd:element>
+            <xsd:element name="xor" type="checkGroup">
+                <xsd:annotation><xsd:appinfo><ui:element label="exactly one of"/></xsd:appinfo><xsd:documentation>Passes when exactly one check in it passes: one firewall, not two fighting over the rules. (OVAL's XOR is an odd number passing; for two checks they're the same.)</xsd:documentation></xsd:annotation>
+            </xsd:element>
+        </xsd:choice>
+    </xsd:group>
+
+    <xsd:complexType name="checkGroup">
+        <xsd:annotation><xsd:documentation>Checks whose results make one: and, or and xor nest.</xsd:documentation></xsd:annotation>
+        <xsd:sequence>
+            <xsd:group ref="checks" minOccurs="1" maxOccurs="unbounded"/>
+        </xsd:sequence>
     </xsd:complexType>
 
     <xsd:complexType name="task">
@@ -145,13 +173,7 @@
                         <xsd:attribute name="description" type="xsd:string"/>
                     </xsd:complexType>
                 </xsd:element>
-                <xsd:choice maxOccurs="unbounded">
-                    <xsd:element name="file" type="file"/>
-                    <xsd:element name="package" type="package"/>
-                    <xsd:element name="service" type="service"/>
-                    <xsd:element name="process" type="process"/>
-                    <xsd:element name="task" type="task"/>
-                </xsd:choice>
+                <xsd:group ref="checks" maxOccurs="unbounded"/>
             </xsd:sequence>
             <xsd:attribute name="name" type="name" use="required"><xsd:annotation><xsd:documentation>Its name: the file's, and what policies use it by.</xsd:documentation><xsd:appinfo><ui:attribute order="1"/></xsd:appinfo></xsd:annotation></xsd:attribute>
             <xsd:attribute name="title" type="xsd:string" use="required"><xsd:annotation><xsd:documentation>What it checks, as a person would say it: "PostgreSQL comes from PGDG".</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation></xsd:attribute>

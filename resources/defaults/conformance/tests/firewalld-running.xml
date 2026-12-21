@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <test name="firewalld-running" title="The firewall is on" severity="high">
-    <description>firewalld enabled at boot and running.</description>
-    <service name="firewalld" enabled="true" active="true"/>
+    <description>A firewall is running now and starts at boot: firewalld, nftables or iptables - any one of them. Start and enable one (systemctl enable --now firewalld; chkconfig iptables on and service iptables start on an older one).</description>
+    <or>
+        <service name="firewalld" enabled="true" active="true"/>
+        <service name="nftables" enabled="true" active="true"/>
+        <service name="iptables" enabled="true" active="true"/>
+    </or>
 </test>

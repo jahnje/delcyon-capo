@@ -46,7 +46,9 @@ public class ConformanceService implements RepositoryDocuments
     private static final String DECLARATION = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     private static final Pattern PLACEHOLDER = Pattern.compile("@@([A-Z][A-Z0-9_]*)@@");
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9._\\-]+");
-    private static final Set<String> CHECKS = Set.of("file", "package", "service", "process", "task");
+    private static final Set<String> CHECKS = Set.of("file", "package", "service", "process", "task", "and", "or", "xor");
+    /** checks made of checks: all of them pass (and), at least one (or), exactly one (xor) */
+    private static final Set<String> GROUPS = Set.of("and", "or", "xor");
     private static final long TIMEOUT = 5 * 60 * 1000L;
 
     private final OnDemandService onDemandService;
@@ -545,6 +547,8 @@ public class ConformanceService implements RepositoryDocuments
         public String result = "error";
         public String observed = "";
         public String message = "";
+        /** an and, or or xor check's checks, which its result comes from */
+        public final List<CheckResult> parts = new ArrayList<CheckResult>();
     }
 
     /**
@@ -611,26 +615,7 @@ public class ConformanceService implements RepositoryDocuments
                 for (Element check : test.checks)
                 {
                     Element copy = (Element) request.importNode(check, true);
-                    fill(copy, values, configured, missing);
-                    if (copy.getNodeName().equals("task"))
-                    {
-                        List<Element> rules = new ArrayList<Element>();
-                        for (Element rule : children(copy))
-                        {
-                            if (rule.getNodeName().equals("record"))
-                            {
-                                fill(rule, values, configured, missing);
-                                rules.add(rule);
-                                copy.removeChild(rule);
-                            }
-                        }
-                        if (rules.isEmpty() == false)
-                        {
-                            recordRules.put(copy, rules);
-                            copy.setAttribute("records", "true");
-                        }
-                        expandTask(copy, clientID, values, missing);
-                    }
+                    prepare(copy, clientID, values, configured, missing, recordRules);
                     filled.add(copy);
                 }
                 if (missing.isEmpty() == false)
@@ -640,19 +625,7 @@ public class ConformanceService implements RepositoryDocuments
                 }
                 for (Element copy : filled)
                 {
-                    CheckResult checkResult = new CheckResult();
-                    checkResult.kind = copy.getNodeName();
-                    checkResult.what = describe(copy);
-                    describeParts(copy, checkResult);
-                    for (Element rule : recordRules.getOrDefault(copy, List.of()))
-                    {
-                        checkResult.what += "; record" + (rule.getAttribute("where").isEmpty() ? "s" : " where " + rule.getAttribute("where")) + (rule.getAttribute("count").isEmpty() ? "" : ", count " + rule.getAttribute("count")) + (rule.getAttribute("expect").isEmpty() ? "" : ", expect " + rule.getAttribute("expect"));
-                        checkResult.conditions.add("records=" + (rule.getAttribute("where").isEmpty() ? "all" : "where " + rule.getAttribute("where")) + (rule.getAttribute("count").isEmpty() ? "" : ", count " + rule.getAttribute("count")) + (rule.getAttribute("expect").isEmpty() ? "" : ", expect " + rule.getAttribute("expect")));
-                    }
-                    testResult.checks.add(checkResult);
-                    copy.setAttribute("ref", sent.size() + "");
-                    checks.appendChild(copy);
-                    sent.add(new Object[] { copy, checkResult });
+                    testResult.checks.add(send(copy, checks, sent, recordRules));
                 }
             }
         }
@@ -701,6 +674,7 @@ public class ConformanceService implements RepositoryDocuments
         {
             for (TestResult test : policy.tests)
             {
+                test.checks.forEach(this::judgeGroup);
                 if (test.checks.isEmpty())
                 {
                     continue;
@@ -723,6 +697,152 @@ public class ConformanceService implements RepositoryDocuments
         writeResults(results);
         CapoApplication.logger.log(Level.INFO, "Conformance of " + clientID + ": " + results.count("pass") + " passed, " + results.count("fail") + " failed, " + results.count("error") + " couldn't be checked" + (results.problem.isEmpty() ? "" : " (" + results.problem + ")"));
         return results;
+    }
+
+    /** a check filled in for a client: its values, and a task check's steps and record rules */
+    private void prepare(Element copy, String clientID, Map<String, String> values, Map<String, String> configured, Set<String> missing, Map<Element, List<Element>> recordRules) throws Exception
+    {
+        if (GROUPS.contains(copy.getNodeName()))
+        {
+            for (Element part : children(copy))
+            {
+                prepare(part, clientID, values, configured, missing, recordRules);
+            }
+            return;
+        }
+        fill(copy, values, configured, missing);
+        if (copy.getNodeName().equals("task"))
+        {
+            List<Element> rules = new ArrayList<Element>();
+            for (Element rule : children(copy))
+            {
+                if (rule.getNodeName().equals("record"))
+                {
+                    fill(rule, values, configured, missing);
+                    rules.add(rule);
+                    copy.removeChild(rule);
+                }
+            }
+            if (rules.isEmpty() == false)
+            {
+                recordRules.put(copy, rules);
+                copy.setAttribute("records", "true");
+            }
+            expandTask(copy, clientID, values, missing);
+        }
+    }
+
+    /** what an and, or or xor check asks of its checks */
+    private static final Map<String, String> GROUP_TARGETS = Map.of("and", "all of these", "or", "at least one of these", "xor", "exactly one of these");
+
+    /**
+     * puts a check in the request to the client, with the result it will get; an and, or or xor check's checks are
+     * each sent as their own, and its result is worked out from theirs (judgeGroup)
+     */
+    private CheckResult send(Element copy, Element checks, List<Object[]> sent, Map<Element, List<Element>> recordRules)
+    {
+        if (GROUPS.contains(copy.getNodeName()))
+        {
+            CheckResult group = new CheckResult();
+            group.kind = copy.getNodeName();
+            group.target = GROUP_TARGETS.get(group.kind);
+            List<String> whats = new ArrayList<String>();
+            for (Element part : children(copy))
+            {
+                copy.removeChild(part);
+                CheckResult one = send(part, checks, sent, recordRules);
+                group.parts.add(one);
+                whats.add(one.what);
+            }
+            group.what = group.kind + " (" + String.join(" | ", whats) + ")";
+            return group;
+        }
+        CheckResult checkResult = new CheckResult();
+        checkResult.kind = copy.getNodeName();
+        checkResult.what = describe(copy);
+        describeParts(copy, checkResult);
+        for (Element rule : recordRules.getOrDefault(copy, List.of()))
+        {
+            checkResult.what += "; record" + (rule.getAttribute("where").isEmpty() ? "s" : " where " + rule.getAttribute("where")) + (rule.getAttribute("count").isEmpty() ? "" : ", count " + rule.getAttribute("count")) + (rule.getAttribute("expect").isEmpty() ? "" : ", expect " + rule.getAttribute("expect"));
+            checkResult.conditions.add("records=" + (rule.getAttribute("where").isEmpty() ? "all" : "where " + rule.getAttribute("where")) + (rule.getAttribute("count").isEmpty() ? "" : ", count " + rule.getAttribute("count")) + (rule.getAttribute("expect").isEmpty() ? "" : ", expect " + rule.getAttribute("expect")));
+        }
+        copy.setAttribute("ref", sent.size() + "");
+        checks.appendChild(copy);
+        sent.add(new Object[] { copy, checkResult });
+        return checkResult;
+    }
+
+    /**
+     * An and, or or xor check's result from its checks' (each group in it judged first):
+     * <ul>
+     * <li>and passes when they all pass; it fails when one fails, else it couldn't be checked when one couldn't;</li>
+     * <li>or passes when one passes; otherwise it fails when one failed, and couldn't be checked when none could be;</li>
+     * <li>xor passes when exactly one passes; it fails when more than one does, or when none does and all could be
+     * checked; otherwise it couldn't be checked (one that couldn't might have been the one).</li>
+     * </ul>
+     * A check that isn't a group is left as it is.
+     */
+    void judgeGroup(CheckResult group)
+    {
+        if (GROUPS.contains(group.kind) == false)
+        {
+            return;
+        }
+        group.parts.forEach(this::judgeGroup);
+        List<String> passing = new ArrayList<String>();
+        List<String> messages = new ArrayList<String>();
+        int failed = 0;
+        int errors = 0;
+        for (CheckResult one : group.parts)
+        {
+            String name = one.target.isEmpty() ? one.kind : (GROUPS.contains(one.kind) ? one.kind + " " : "") + one.target;
+            if (one.result.equals("pass"))
+            {
+                passing.add(name);
+                continue;
+            }
+            failed += one.result.equals("fail") ? 1 : 0;
+            errors += one.result.equals("fail") ? 0 : 1;
+            if (one.message.isEmpty() == false)
+            {
+                messages.add(name + ": " + one.message);
+            }
+        }
+        String why = String.join("; ", messages);
+        group.observed = passing.isEmpty() ? "" : "passed: " + String.join(", ", passing);
+        group.message = "";
+        if (group.parts.isEmpty())
+        {
+            group.result = "error";
+            group.message = "it has no checks";
+            return;
+        }
+        switch (group.kind)
+        {
+            case "and":
+                group.result = failed > 0 ? "fail" : errors > 0 ? "error" : "pass";
+                group.message = group.result.equals("pass") ? "" : why;
+                break;
+            case "or":
+                group.result = passing.isEmpty() == false ? "pass" : failed > 0 ? "fail" : "error";
+                group.message = group.result.equals("pass") ? "" : "none of them passed - " + why;
+                break;
+            default:
+                if (passing.size() == 1)
+                {
+                    group.result = "pass";
+                }
+                else if (passing.size() > 1)
+                {
+                    group.result = "fail";
+                    group.message = "only one should pass, but " + passing.size() + " did: " + String.join(", ", passing);
+                }
+                else
+                {
+                    group.result = errors > 0 ? "error" : "fail";
+                    group.message = "none of them passed - " + why;
+                }
+        }
     }
 
     /** fills @@NAME@@ in a check's attributes: the test's values, then any configured value; what's neither is missing */
@@ -918,24 +1038,34 @@ public class ConformanceService implements RepositoryDocuments
                 policyElement.appendChild(testElement);
                 for (CheckResult check : test.checks)
                 {
-                    Element checkElement = document.createElement("check");
-                    checkElement.setAttribute("kind", check.kind);
-                    checkElement.setAttribute("what", check.what);
-                    checkElement.setAttribute("target", check.target);
-                    for (String condition : check.conditions)
-                    {
-                        Element conditionElement = document.createElement("condition");
-                        conditionElement.setTextContent(condition);
-                        checkElement.appendChild(conditionElement);
-                    }
-                    checkElement.setAttribute("result", check.result);
-                    checkElement.setAttribute("observed", check.observed);
-                    checkElement.setAttribute("message", check.message);
-                    testElement.appendChild(checkElement);
+                    testElement.appendChild(checkElement(document, check));
                 }
             }
         }
         writeDocument(resultsURI(results.clientID), document);
+    }
+
+    /** a check's result as XML: an and, or or xor check's checks inside it */
+    private Element checkElement(Document document, CheckResult check)
+    {
+        Element checkElement = document.createElement("check");
+        checkElement.setAttribute("kind", check.kind);
+        checkElement.setAttribute("what", check.what);
+        checkElement.setAttribute("target", check.target);
+        for (String condition : check.conditions)
+        {
+            Element conditionElement = document.createElement("condition");
+            conditionElement.setTextContent(condition);
+            checkElement.appendChild(conditionElement);
+        }
+        checkElement.setAttribute("result", check.result);
+        checkElement.setAttribute("observed", check.observed);
+        checkElement.setAttribute("message", check.message);
+        for (CheckResult part : check.parts)
+        {
+            checkElement.appendChild(checkElement(document, part));
+        }
+        return checkElement;
     }
 
     /** a client's last results, or null if it's never been checked */
@@ -972,23 +1102,35 @@ public class ConformanceService implements RepositoryDocuments
                         test.description = checkElement.getTextContent();
                         continue;
                     }
-                    CheckResult check = new CheckResult();
-                    check.kind = checkElement.getAttribute("kind");
-                    check.what = checkElement.getAttribute("what");
-                    check.target = checkElement.getAttribute("target");
-                    org.w3c.dom.NodeList conditionNodes = checkElement.getElementsByTagName("condition");
-                    for (int conditionIndex = 0; conditionIndex < conditionNodes.getLength(); conditionIndex++)
-                    {
-                        check.conditions.add(conditionNodes.item(conditionIndex).getTextContent());
-                    }
-                    check.result = checkElement.getAttribute("result");
-                    check.observed = checkElement.getAttribute("observed");
-                    check.message = checkElement.getAttribute("message");
-                    test.checks.add(check);
+                    test.checks.add(readCheck(checkElement));
                 }
             }
         }
         return results;
+    }
+
+    /** a check's result from XML, an and, or or xor check's checks with it */
+    private CheckResult readCheck(Element checkElement)
+    {
+        CheckResult check = new CheckResult();
+        check.kind = checkElement.getAttribute("kind");
+        check.what = checkElement.getAttribute("what");
+        check.target = checkElement.getAttribute("target");
+        for (Element child : children(checkElement))
+        {
+            if (child.getNodeName().equals("condition"))
+            {
+                check.conditions.add(child.getTextContent());
+            }
+            else if (child.getNodeName().equals("check"))
+            {
+                check.parts.add(readCheck(child));
+            }
+        }
+        check.result = checkElement.getAttribute("result");
+        check.observed = checkElement.getAttribute("observed");
+        check.message = checkElement.getAttribute("message");
+        return check;
     }
 
     // ===================================== repository =====================================

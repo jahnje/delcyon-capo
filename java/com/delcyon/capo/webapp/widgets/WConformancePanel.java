@@ -490,11 +490,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
                 {
                     for (CheckResult one : test.checks)
                     {
-                        eu.webtoolkit.jwt.WTreeTableNode checkNode = new eu.webtoolkit.jwt.WTreeTableNode("", null, testNode);
-                        checkNode.addStyleClass("ct-check");
-                        checkNode.getLabel().setTextFormat(TextFormat.UnsafeXHTML);
-                        checkNode.getLabel().setText(mark(one.result) + " " + checkWhat(one));
-                        checkNode.setColumnWidget(2, html(seen(one)));
+                        checkNode(testNode, one);
                     }
                 }
                 //open: a test that didn't pass, unless closed by hand
@@ -508,6 +504,23 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
         else
         {
             body.addWidget(html(muted(filter.equals("ignored") ? "No test is ignored on " + clientID + "." : "No test here is in that state.")));
+        }
+    }
+
+    /**
+     * a check's row in the tree, an and, or or xor check's checks under it - closed: a node's expanding closes its
+     * children (JWt's WTreeNode), and the group's row says which passed, or why none did
+     */
+    private void checkNode(eu.webtoolkit.jwt.WTreeTableNode parent, CheckResult check)
+    {
+        eu.webtoolkit.jwt.WTreeTableNode checkNode = new eu.webtoolkit.jwt.WTreeTableNode("", null, parent);
+        checkNode.addStyleClass("ct-check");
+        checkNode.getLabel().setTextFormat(TextFormat.UnsafeXHTML);
+        checkNode.getLabel().setText(mark(check.result) + " " + checkWhat(check));
+        checkNode.setColumnWidget(2, html(seen(check)));
+        for (CheckResult part : check.parts)
+        {
+            checkNode(checkNode, part);
         }
     }
 
@@ -643,6 +656,14 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
                 {
                     html.append(field("vendor", escape(seenPackage.group(3)), false));
                 }
+            }
+            else if (check.kind.equals("service") && part.trim().equals("init.d"))
+            {
+                html.append(field("started by", "SysV init (init.d)", false));
+            }
+            else if (part.trim().startsWith("passed: ") && check.parts.isEmpty() == false)
+            {
+                html.append(field("passed", escape(part.trim().substring("passed: ".length())), false));
             }
             else if (check.kind.equals("service") && part.trim().matches("(enabled|disabled|static|masked|[a-z-]+), [a-z-]+"))
             {

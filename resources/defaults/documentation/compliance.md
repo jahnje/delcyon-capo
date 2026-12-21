@@ -7,6 +7,33 @@ Compliance checks that machines are what they should be, by looking. The [librar
 
 Tests run with each client's daily status check, or when you click **Check now**. A check only looks.
 
+## And, or, xor
+
+Every check in a test has to pass. To say otherwise, group checks; groups nest.
+
+- `<and>` passes when every check in it passes. Use it inside an `<or>` or `<xor>`.
+- `<or>` passes when at least one check in it passes.
+- `<xor>` passes when exactly one check in it passes. Two passing is a failure: two firewalls fighting over the rules, say. (OVAL's XOR means an odd number pass; for two checks it's the same.)
+
+When none of an `<or>`'s checks pass, it fails if one of them failed, and couldn't be checked if none could be. The [firewall test](capo:/compliance/tests/firewalld-running.xml) is one:
+
+```xml
+<or>
+    <service name="firewalld" enabled="true" active="true"/>
+    <service name="nftables" enabled="true" active="true"/>
+    <service name="iptables" enabled="true" active="true"/>
+</or>
+```
+
+## Services
+
+A `<service>` check asks systemd (`systemctl is-enabled` and `is-active`). On a machine without systemd it asks SysV init instead:
+
+- running: the `/etc/init.d` (or `/etc/rc.d/init.d`) script's `status` exits 0;
+- at boot: `chkconfig` where there is one, otherwise a start link (`S..name`) in the default runlevel's `/etc/rc<n>.d`.
+
+What was seen then says it was started by SysV init. A SysV script on a systemd machine is answered by systemd.
+
 ## A client's Compliance tab
 
 - **How compliant it is.** The share of its tests that passed, overall and for each policy. A test that couldn't be checked counts against it.
