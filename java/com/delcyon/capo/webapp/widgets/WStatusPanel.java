@@ -35,7 +35,8 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
 
     private final WText title = new WText("", TextFormat.Plain);
     private final WText introduction = new WText("", TextFormat.Plain);
-    private final WText tiles = new WText("", TextFormat.UnsafeXHTML);
+    /** the figures across the top: one client's open its tabs when clicked */
+    private final WContainerWidget tiles = new WContainerWidget();
     private final WPushButton checkAll = new WPushButton("Check them all now");
     private final WText message = new WText("", TextFormat.Plain);
     private final WTable table = new WTable();
@@ -54,7 +55,7 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
         introduction.setInline(false);
         introduction.setAttributeValue("style", "color: " + MUTED + "; margin-bottom: 12px;");
         addWidget(introduction);
-        tiles.setInline(false);
+        tiles.setAttributeValue("style", "display: flex; flex-wrap: wrap; gap: 12px;");
         addWidget(tiles);
         WContainerWidget actions = new WContainerWidget();
         actions.setAttributeValue("style", "margin: 12px 0;");
@@ -194,16 +195,32 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
             lastChecked = Math.max(lastChecked, summary.updatesChecked);
         }
         int count = summaries.size();
-        StringBuilder html = new StringBuilder("<div style='display: flex; flex-wrap: wrap; gap: 12px;'>");
-        tile(html, "Updates waiting", updatesKnown == 0 ? "\u2014" : String.format("%,d", updates), updatesKnown == 0 ? "not checked yet" : "on " + updatesKnown + " of " + plural(count, "client") + " checked" + (lastChecked > 0 ? ", last " + ago(lastChecked) : ""), null);
-        tile(html, "Changes to approve", tracked == 0 ? "\u2014" : String.format("%,d", changes), tracked == 0 ? "none tracked for integrity" : "since the baselines of " + tracked + " of " + plural(count, "client"), null);
+        //one client's figures open its tabs
+        String client = count == 1 ? summaries.get(0).clientID : null;
+        tiles.clear();
+        tileWidget("Updates waiting", updatesKnown == 0 ? "\u2014" : String.format("%,d", updates), updatesKnown == 0 ? "not checked yet" : "on " + updatesKnown + " of " + plural(count, "client") + " checked" + (lastChecked > 0 ? ", last " + ago(lastChecked) : ""), null, client, "Packages");
+        tileWidget("Changes to approve", tracked == 0 ? "\u2014" : String.format("%,d", changes), tracked == 0 ? "none tracked for integrity" : "since the baselines of " + tracked + " of " + plural(count, "client"), null, client, "Integrity");
         int percent = checked == 0 ? -1 : (int) Math.floor(inPlace * 100.0 / checked);
-        tile(html, "Configuration in place", percent < 0 ? "\u2014" : percent + "%", rules == 0 ? "no configuration files" : checked == 0 ? plural(rules, "file") + ", not checked yet" : inPlace + " of " + plural(checked, "file") + " checked" + (checked < rules ? " (" + (rules - checked) + " not yet)" : ""), percent < 0 ? null : meter(percent, 200));
+        tileWidget("Configuration in place", percent < 0 ? "\u2014" : percent + "%", rules == 0 ? "no configuration files" : checked == 0 ? plural(rules, "file") + ", not checked yet" : inPlace + " of " + plural(checked, "file") + " checked" + (checked < rules ? " (" + (rules - checked) + " not yet)" : ""), percent < 0 ? null : meter(percent, 200), client, "Configuration");
         int testsPercent = passed + failed == 0 ? -1 : (int) Math.floor(passed * 100.0 / (passed + failed));
-        tile(html, "Policy tests passing", testsPercent < 0 ? "\u2014" : testsPercent + "%", testsChecked == 0 ? "not checked yet" : passed + failed + errors == 0 ? "no policies apply" : passed + " of " + plural(passed + failed, "test") + " passed" + (errors > 0 ? ", " + errors + " couldn't be checked" : ""), testsPercent < 0 ? null : meter(testsPercent, 200));
-        tile(html, "Connected", standingBy + " of " + count, standingBy == count ? "every one connected" : (count - standingBy) + " not connected now", null);
-        html.append("</div>");
-        tiles.setText(html.toString());
+        tileWidget("Policy tests passing", testsPercent < 0 ? "\u2014" : testsPercent + "%", testsChecked == 0 ? "not checked yet" : passed + failed + errors == 0 ? "no policies apply" : passed + " of " + plural(passed + failed, "test") + " passed" + (errors > 0 ? ", " + errors + " couldn't be checked" : ""), testsPercent < 0 ? null : meter(testsPercent, 200), client, "Compliance");
+        tileWidget("Connected", standingBy + " of " + count, standingBy == count ? "every one connected" : (count - standingBy) + " not connected now", null, null, null);
+    }
+
+    /** a figure across the top; given a client and a tab, clicking it opens the client on that tab */
+    private void tileWidget(String label, String value, String note, String figure, String clientID, String tab)
+    {
+        StringBuilder html = new StringBuilder();
+        tile(html, label, value, note, figure);
+        WText tile = new WText(html.toString(), TextFormat.UnsafeXHTML);
+        tile.setInline(false);
+        if (clientID != null && tab != null && openClientTab != null)
+        {
+            tile.setAttributeValue("style", "cursor: pointer;");
+            tile.setToolTip("Open " + clientID + "'s " + tab + " tab");
+            tile.clicked().addListener(this, () -> openClientTab.accept(clientID, tab));
+        }
+        tiles.addWidget(tile);
     }
 
     private void tile(StringBuilder html, String label, String value, String note, String figure)
@@ -268,9 +285,9 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
             table.getElementAt(row, 4).addWidget(oneLine(memory < 0 ? muted("\u2014", "") : usage(memory, 70, bytes(facts.memoryTotal - facts.memoryAvailable) + " of " + bytes(facts.memoryTotal) + " in use" + (facts.swapTotal > 0 ? ", swap " + bytes(facts.swapTotal - facts.swapFree) + " of " + bytes(facts.swapTotal) : "") + ", " + factsAge)));
             SystemFacts.Disk fullest = facts == null ? null : facts.fullestDisk();
             table.getElementAt(row, 5).addWidget(oneLine(fullest == null ? muted("\u2014", "") : usage(fullest.percent(), 70, fullest.mount + " (" + fullest.device + "): " + bytes(fullest.used) + " of " + bytes(fullest.used + fullest.available) + " used, " + bytes(fullest.available) + " free, " + factsAge) + " " + muted(fullest.mount, "")));
-            table.getElementAt(row, 6).addWidget(oneLine(summary.updates < 0
+            table.getElementAt(row, 6).addWidget(toTab(oneLineHtml(summary.updates < 0
                     ? muted(summary.updatesProblem.isEmpty() ? "not checked" : "couldn't check", summary.updatesProblem)
-                    : bar(summary.updates, maximumUpdates, plural(summary.updates, "update") + " waiting, checked " + ago(summary.updatesChecked)) + " " + muted(ago(summary.updatesChecked), "")));
+                    : bar(summary.updates, maximumUpdates, plural(summary.updates, "update") + " waiting, checked " + ago(summary.updatesChecked)) + " " + muted(ago(summary.updatesChecked), "")), summary.clientID, "Packages"));
             table.getElementAt(row, 7).addWidget(toTab(summary.tracked == false
                     ? muted("not tracked", "")
                     : bar(summary.changes, maximumChanges, plural(summary.changes, "change") + " since the baseline to approve" + (summary.taskChanges > 0 ? " (" + summary.taskChanges + " in task results)" : "") + (summary.lastScan > 0 ? ", last scanned " + ago(summary.lastScan) : "")) + (summary.lastScan > 0 ? " " + muted("scanned " + ago(summary.lastScan), "") : "")
@@ -396,7 +413,12 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
     /** a cell kept on one line */
     private WText oneLine(String html)
     {
-        return html("<span style='white-space: nowrap;'>" + html + "</span>");
+        return html(oneLineHtml(html));
+    }
+
+    private String oneLineHtml(String html)
+    {
+        return "<span style='white-space: nowrap;'>" + html + "</span>";
     }
 
     /** a use meter with its percentage */
