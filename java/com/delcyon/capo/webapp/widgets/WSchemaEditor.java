@@ -193,7 +193,50 @@ public class WSchemaEditor extends WContainerWidget
 
     private void save()
     {
+        if (busy.isBusy())
+        {
+            setStatus("Still " + doing + " - wait for that first.", true);
+            return;
+        }
         saveListener.accept(getText());
+    }
+
+    /** the Edit and Raw tabs' Save buttons: work after a save shows on the first, both wait for it */
+    private final List<WPushButton> saveButtons = new java.util.ArrayList<>();
+    /** work after a save (sending it somewhere), off the request, so the page says what it's doing */
+    private final BusyButtons busy = new BusyButtons(text -> {});
+    private String doing = "";
+
+    /**
+     * Slow work after a save - sending it to a client, say: the status says what's going on, with the seconds so far,
+     * and Save waits, until done gets the answer (or failed the exception).
+     */
+    public <T> void afterSave(String doing, java.util.concurrent.Callable<T> work, Consumer<T> done, Consumer<Exception> failed)
+    {
+        this.doing = doing.substring(0, 1).toLowerCase() + doing.substring(1);
+        long started = System.currentTimeMillis();
+        //the save itself is done: only what follows it is under way
+        unsaved = false;
+        updateBadges();
+        setWorking(doing + "...");
+        saveButtons.forEach(button -> button.setDisabled(true));
+        busy.run(saveButtons.get(0), doing, work, answer -> {
+            saveButtons.forEach(button -> button.setDisabled(false));
+            done.accept(answer);
+        }, exception -> {
+            saveButtons.forEach(button -> button.setDisabled(false));
+            failed.accept(exception);
+        }, () -> setWorking(doing + "... " + (System.currentTimeMillis() - started) / 1000 + " s"));
+    }
+
+    /** something under way after Save, in the status beside the buttons */
+    private void setWorking(String text)
+    {
+        for (WText statusText : List.of(status, rawStatus))
+        {
+            statusText.setText(text);
+            statusText.setAttributeValue("style", "font-weight: bold; white-space: pre-wrap; margin-left: 10px; color: #8a6d3b;");
+        }
     }
 
     // ===================================== tabs =====================================
@@ -302,6 +345,7 @@ public class WSchemaEditor extends WContainerWidget
         WPushButton saveButton = new WPushButton("Save");
         saveButton.addStyleClass("btn-primary");
         saveButton.clicked().addListener(this, this::save);
+        saveButtons.add(saveButton);
         toolbar.addWidget(saveButton);
         problemBadge.clicked().addListener(this, () -> problemList.setHidden(problemList.isHidden() == false));
         toolbar.addWidget(problemBadge);
@@ -1086,6 +1130,7 @@ public class WSchemaEditor extends WContainerWidget
         WPushButton saveButton = new WPushButton("Save");
         saveButton.addStyleClass("btn-primary");
         saveButton.clicked().addListener(this, this::save);
+        saveButtons.add(saveButton);
         toolbar.addWidget(saveButton);
         eu.webtoolkit.jwt.WMemoryResource schemaFile = new eu.webtoolkit.jwt.WMemoryResource("application/xml");
         schemaFile.setData(schema.getBytes());

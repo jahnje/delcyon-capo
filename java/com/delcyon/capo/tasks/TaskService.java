@@ -1053,7 +1053,7 @@ public class TaskService implements RepositoryDocuments
             throw new IllegalArgumentException("no task called " + taskName);
         }
         ClientPolicyCopy copy = clientPolicy(clientID);
-        return sendPolicy(clientID, copy.path, allowIn(copy.content, taskName), clientID + " now allows " + taskName, "Allowing task " + taskName);
+        return sendPolicy(clientID, copy.path, allowIn(copy.content, taskName), clientID + " now allows " + taskName, "Allowing task " + taskName, true);
     }
 
     /**
@@ -1072,19 +1072,25 @@ public class TaskService implements RepositoryDocuments
         return uri;
     }
 
-    /** an edited policy (clients/&lt;id&gt;/policy.xml, saved) sent to its client, at the path the client reads it from */
-    public Allowed sendPolicy(String clientID, String policyXML) throws Exception
+    /**
+     * An edited policy sent to its client, at the path the client reads it from; keep: written to
+     * clients/&lt;id&gt;/policy.xml too (false when that's where it was just saved)
+     */
+    public Allowed sendPolicy(String clientID, String policyXML, boolean keep) throws Exception
     {
-        return sendPolicy(clientID, clientPolicy(clientID).path, policyXML, clientID + " has the policy as saved", "Sending its edited policy");
+        return sendPolicy(clientID, clientPolicy(clientID).path, policyXML, clientID + " has the policy as saved", "Sending its edited policy", keep);
     }
 
     /**
      * A new policy for a client: kept as clients/&lt;id&gt;/policy.xml - what capo-client policy update fetches - and
      * written to the client where its policy lets the server write it (it reads it at once).
      */
-    private Allowed sendPolicy(String clientID, String path, String policyXML, String done, String doing) throws Exception
+    private Allowed sendPolicy(String clientID, String path, String policyXML, String done, String doing, boolean keep) throws Exception
     {
-        writeBytes("repo:/clients/" + clientName(clientID) + "/" + DESIRED_POLICY, policyXML.getBytes(StandardCharsets.UTF_8));
+        if (keep)
+        {
+                writeBytes("repo:/clients/" + clientName(clientID) + "/" + DESIRED_POLICY, policyXML.getBytes(StandardCharsets.UTF_8));
+        }
         Allowed allowed = new Allowed();
         allowed.path = path;
         try

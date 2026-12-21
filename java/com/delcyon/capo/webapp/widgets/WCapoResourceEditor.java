@@ -415,7 +415,7 @@ public class WCapoResourceEditor extends WTabWidget
             setCurrentIndex(getIndexOf(tasksPanel));
             openedOnItsOwnTab = true;
         }
-        else if (schemaEditor != null && this.model instanceof ResourceDescriptor && CLIENT_OWN_POLICY.matcher(((ResourceDescriptor) this.model).getResourceURI().getResourceURIString()).matches() && getCurrentIndex() != getIndexOf(editContainerWidget))
+        else if (schemaEditor != null && this.model instanceof ResourceDescriptor && CLIENT_OWN_POLICY.matcher(((ResourceDescriptor) this.model).getResourceURI().getResourceURIString()).matches() && getCurrentIndex() != getIndexOf(editContainerWidget) && (wasShowing == null || hasTab(wasShowing) == false))
         {
             //a client's own policy is there to be edited (and sent when saved)
             setCurrentIndex(getIndexOf(editContainerWidget));
@@ -746,10 +746,14 @@ public class WCapoResourceEditor extends WTabWidget
                 Matcher clientPolicy = CLIENT_OWN_POLICY.matcher(uri);
                 if (clientPolicy.matches())
                 {
-                    //a client's own policy: saved, it goes to the client
-                    com.delcyon.capo.tasks.TaskService.Allowed sent = ((com.delcyon.capo.server.CapoServer) CapoApplication.getApplication()).getTaskService().sendPolicy(clientPolicy.group(1), text);
-                    schemaEditor.setStatus(sent.written ? "Saved, and sent: " + sent.message
-                            : "Saved here, but not sent - the server can't write " + clientPolicy.group(1) + "'s policy (" + sent.message + "). On " + clientPolicy.group(1) + ", as root, take it with " + sent.path.replaceFirst("/config/policy\\.xml$", "") + "/bin/capo-client.sh policy update", sent.written == false);
+                    //a client's own policy: saved, it goes to the client - which can take a while, so it says so
+                    String clientID = clientPolicy.group(1);
+                    //save() refreshed the view: the editor showing now is a new one
+                    WSchemaEditor editor = schemaEditor;
+                    editor.afterSave("Saved here; sending it to " + clientID, () -> ((com.delcyon.capo.server.CapoServer) CapoApplication.getApplication()).getTaskService().sendPolicy(clientID, text, false),
+                            (com.delcyon.capo.tasks.TaskService.Allowed sent) -> editor.setStatus(sent.written ? "Saved, and sent: " + sent.message
+                                    : "Saved here, but not sent - the server can't write " + clientID + "'s policy (" + sent.message + "). On " + clientID + ", as root, take it with " + sent.path.replaceFirst("/config/policy\\.xml$", "") + "/bin/capo-client.sh policy update", sent.written == false),
+                            exception -> editor.setStatus("Saved here, but couldn't send it to " + clientID + ": " + exception.getMessage(), true));
                 }
                 else
                 {
