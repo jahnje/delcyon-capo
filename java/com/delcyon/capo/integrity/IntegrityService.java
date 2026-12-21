@@ -1173,12 +1173,23 @@ public class IntegrityService implements RepositoryDocuments
     }
 
     /** the pending changes, remembering when each was first seen */
+    /** what a change knows of its package, kept while the same scan's changes are written again */
+    private static final List<String> PACKAGE_ATTRIBUTES = List.of("packages", "packageHeaders", "packageMatch", "packageWhy", "packageConfig", "packageVerified", "packageVerifiedWhy");
+
     private void writeChanges(String clientID, String scanID, List<Change> pending) throws Exception
     {
         Map<String, String> firstSeen = new HashMap<String, String>();
+        //the same scan's changes written again (some approved): what was found about their packages still holds
+        Map<String, Element> sameScan = new HashMap<String, Element>();
+        Document earlierDocument = readDocument(clientURI(clientID) + "/" + CHANGES);
+        boolean rewriting = earlierDocument != null && scanID != null && scanID.equals(earlierDocument.getDocumentElement().getAttribute("scan"));
         for (Element earlier : getPendingChanges(clientID))
         {
             firstSeen.put(earlier.getAttribute("kind") + " " + earlier.getAttribute("path"), earlier.getAttribute("firstSeen"));
+            if (rewriting)
+            {
+                sameScan.put(earlier.getAttribute("kind") + " " + earlier.getAttribute("path"), earlier);
+            }
         }
         Document document = CapoApplication.getDocumentBuilder().newDocument();
         Element changes = document.createElement("changes");
@@ -1195,6 +1206,17 @@ public class IntegrityService implements RepositoryDocuments
             element.setAttribute("severity", change.getSeverity() + "");
             //when it was first seen (ms; older records hold the scan's id)
             element.setAttribute("firstSeen", firstSeen.getOrDefault(change.kind + " " + change.path, System.currentTimeMillis() + ""));
+            Element earlier = sameScan.get(change.kind + " " + change.path);
+            if (earlier != null)
+            {
+                for (String attribute : PACKAGE_ATTRIBUTES)
+                {
+                    if (earlier.hasAttribute(attribute))
+                    {
+                        element.setAttribute(attribute, earlier.getAttribute(attribute));
+                    }
+                }
+            }
             ScanEntry entry = change.after != null ? change.after : change.before;
             element.setAttribute("type", entry.type);
             if (change.after != null)

@@ -169,6 +169,25 @@ public class WPackageKeys extends WContainerWidget
                 trustedFingerprints.add(key.fingerprint);
             }
             java.util.Set<String> shown = new java.util.HashSet<String>();
+            //the keys its repositories name (gpgkey=): a file on it, or an address the server fetches itself
+            for (String[] named : repositoryKeys(clientID))
+            {
+                try
+                {
+                    byte[] content = named[1].startsWith("file://") ? server().getOnDemandService().read(clientID, named[1].substring("file://".length()), 256 * 1024, TIMEOUT) : fetch(named[1]);
+                    for (PackageSignatures.Key key : signatures().parseKeys(new String(content, StandardCharsets.UTF_8)))
+                    {
+                        if (shown.add(key.fingerprint))
+                        {
+                            found.addWidget(keyRow(key, "repository " + named[0] + ": " + named[1], trustedFingerprints));
+                        }
+                    }
+                }
+                catch (Exception exception)
+                {
+                    found.addWidget(new WText("repository " + named[0] + ": couldn't get " + named[1] + " - " + exception.getMessage(), TextFormat.Plain));
+                }
+            }
             NodeList entries = listing.getElementsByTagName(ListElement.ENTRY);
             for (int entry = 0; entry < entries.getLength(); entry++)
             {
@@ -185,13 +204,7 @@ public class WPackageKeys extends WContainerWidget
                     {
                         continue;
                     }
-                    WPushButton trust = null;
-                    if (trustedFingerprints.contains(key.fingerprint) == false && key.isUsable())
-                    {
-                        trust = new WPushButton("Trust");
-                        trust.clicked().addListener(this, () -> act(() -> signatures().trust(key)));
-                    }
-                    found.addWidget(row(key, path + (trustedFingerprints.contains(key.fingerprint) ? " - trusted" : ""), trust));
+                    found.addWidget(keyRow(key, path, trustedFingerprints));
                 }
             }
             if (shown.isEmpty())
@@ -203,6 +216,84 @@ public class WPackageKeys extends WContainerWidget
         {
             found.addWidget(new WText("Couldn't read " + clientID + "'s keys: " + exception.getMessage(), TextFormat.Plain));
         }
+    }
+
+    /** a key found, with Trust if it isn't yet */
+    private WContainerWidget keyRow(PackageSignatures.Key key, String from, java.util.Set<String> trustedFingerprints)
+    {
+        WPushButton trust = null;
+        if (trustedFingerprints.contains(key.fingerprint) == false && key.isUsable())
+        {
+            trust = new WPushButton("Trust");
+            trust.clicked().addListener(this, () -> act(() -> signatures().trust(key)));
+        }
+        return row(key, from + (trustedFingerprints.contains(key.fingerprint) ? " - trusted" : ""), trust);
+    }
+
+    /** [repository, key address] for each gpgkey= in the client's /etc/yum.repos.d/*.repo */
+    private List<String[]> repositoryKeys(String clientID) throws Exception
+    {
+        List<String[]> keys = new java.util.ArrayList<String[]>();
+        Element listing = server().getOnDemandService().list(clientID, "/etc/yum.repos.d", TIMEOUT);
+        NodeList entries = listing.getElementsByTagName(ListElement.ENTRY);
+        java.util.Set<String> seen = new java.util.HashSet<String>();
+        for (int entry = 0; entry < entries.getLength(); entry++)
+        {
+            String name = ((Element) entries.item(entry)).getAttribute(ListElement.Attributes.name.toString());
+            if (name.endsWith(".repo") == false)
+            {
+                continue;
+            }
+            String text = new String(server().getOnDemandService().read(clientID, "/etc/yum.repos.d/" + name, 256 * 1024, TIMEOUT), StandardCharsets.UTF_8);
+            String section = name;
+            boolean inKeys = false;
+            for (String line : text.split("\n"))
+            {
+                String trimmed = line.trim();
+                if (trimmed.startsWith("[") && trimmed.endsWith("]"))
+                {
+                    section = trimmed.substring(1, trimmed.length() - 1);
+                    inKeys = false;
+                    continue;
+                }
+                String values;
+                if (trimmed.startsWith("gpgkey"))
+                {
+                    values = trimmed.replaceFirst("^gpgkey\\s*=", "");
+                    inKeys = true;
+                }
+                else if (inKeys && line.startsWith(" ") || inKeys && line.startsWith("\t"))
+                {
+                    //a list continued on the next lines
+                    values = trimmed;
+                }
+                else
+                {
+                    inKeys = false;
+                    continue;
+                }
+                for (String address : values.split("[\\s,]+"))
+                {
+                    //only the plain addresses: one with $releasever or the like isn't fetched
+                    if ((address.startsWith("file:///") || address.startsWith("https://") || address.startsWith("http://")) && address.contains("$") == false && seen.add(address))
+                    {
+                        keys.add(new String[] { section, address });
+                    }
+                }
+            }
+        }
+        return keys;
+    }
+
+    private byte[] fetch(String address) throws Exception
+    {
+        java.net.http.HttpClient http = java.net.http.HttpClient.newBuilder().followRedirects(java.net.http.HttpClient.Redirect.NORMAL).connectTimeout(java.time.Duration.ofSeconds(15)).build();
+        java.net.http.HttpResponse<byte[]> response = http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(address)).timeout(java.time.Duration.ofSeconds(30)).GET().build(), java.net.http.HttpResponse.BodyHandlers.ofByteArray());
+        if (response.statusCode() != 200)
+        {
+            throw new IllegalStateException("HTTP " + response.statusCode());
+        }
+        return response.body();
     }
 
     private void act(java.util.concurrent.Callable<String> action)
