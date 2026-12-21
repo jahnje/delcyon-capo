@@ -19,6 +19,7 @@ import com.delcyon.capo.util.PathGlobs;
 import eu.webtoolkit.jwt.Side;
 import eu.webtoolkit.jwt.TextFormat;
 import eu.webtoolkit.jwt.WCheckBox;
+import eu.webtoolkit.jwt.WComboBox;
 import eu.webtoolkit.jwt.WContainerWidget;
 import eu.webtoolkit.jwt.WLineEdit;
 import eu.webtoolkit.jwt.WPushButton;
@@ -68,8 +69,6 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
     /** the file clicked: what it is, and its contents as they are on the client now */
     private final WContainerWidget detail = new WContainerWidget();
     private String selected;
-    /** opens a path in the Compare tab's files view, beside another client's copy */
-    private java.util.function.BiConsumer<String, String> compareFile;
     private final BusyButtons busy = new BusyButtons(this::say);
     private PackageFiles.Result latest;
     /** the files ticked to take into the library */
@@ -173,12 +172,6 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
     private ConfigurationService configuration()
     {
         return ((CapoServer) CapoApplication.getApplication()).getConfigurationService();
-    }
-
-    /** given: a file's "Compare with another client's copy" opens it in the Compare tab's files view */
-    public void setCompareFile(java.util.function.BiConsumer<String, String> compareFile)
-    {
-        this.compareFile = compareFile;
     }
 
     public void setClient(String clientID)
@@ -437,49 +430,129 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
             detail.addWidget(html("<div>" + escape("What differs: " + found.why) + "</div>"));
         }
         detail.addWidget(html("<div style='color: " + MUTED + ";'>" + escape(found.type + ", " + found.owner + ":" + found.group + " " + found.mode + ", " + String.format("%,d", found.size) + " bytes, when scanned") + "</div>"));
-        WContainerWidget buttons = new WContainerWidget();
-        buttons.setAttributeValue("style", "margin: 6px 0;");
-        WPushButton read = new WPushButton("Read it again");
-        read.setToolTip("Read the file from " + clientID + " now");
-        buttons.addWidget(read);
-        if (compareFile != null && "file".equals(found.type))
+        if ("file".equals(found.type) == false)
         {
-            WPushButton other = new WPushButton("Compare with another client's copy");
-            other.setMargin(6, Side.Left);
-            other.setToolTip("Opens it in Files and directories, beside the same path on another client - a diff against a machine where it's as installed");
-            other.clicked().addListener(this, () -> compareFile.accept(clientID, found.path));
-            buttons.addWidget(other);
+            return;
         }
-        detail.addWidget(buttons);
+        //compare with: its package's copy, the library's, another client's - or just show it
+        List<String> labels = new ArrayList<String>();
+        List<String[]> sources = new ArrayList<String[]>();
+        String nevra = found.packages.split(",")[0].trim();
+        if (found.kind != Kind.unpackaged && nevra.isEmpty() == false)
+        {
+            labels.add(nevra + "'s copy (signed)");
+            sources.add(new String[] { "package", nevra });
+        }
+        try
+        {
+            ConfigurationService configuration = configuration();
+            ConfigurationService.Rule rule = configuration.ruleForPath(clientID, found.path);
+            String base = configuration.suggestLibraryName(found.path);
+            List<String> names = new ArrayList<String>();
+            if (rule != null)
+            {
+                names.add(rule.file);
+            }
+            for (String name : configuration.listLibrary())
+            {
+                if ((name.equals(base) || name.startsWith(base + "@")) && names.contains(name) == false)
+                {
+                    names.add(name);
+                }
+            }
+            for (String name : names)
+            {
+                labels.add("the library's " + name + (rule != null && name.equals(rule.file) ? " (its copy rule)" : ""));
+                sources.add(new String[] { "library", name });
+            }
+            com.delcyon.capo.server.ReleaseService releases = ((CapoServer) CapoApplication.getApplication()).getReleaseService();
+            for (String client : releases.listClients())
+            {
+                if (client.equals(clientID) == false)
+                {
+                    String hostname = releases.getHostname(client);
+                    labels.add((hostname.isEmpty() ? client : hostname + " (" + client + ")") + "'s, now");
+                    sources.add(new String[] { "client", client });
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.WARNING, "listing what to compare " + found.path + " with", exception);
+        }
+        labels.add("nothing - just show it");
+        sources.add(new String[] { "none", "" });
+        WContainerWidget bar = new WContainerWidget();
+        bar.setAttributeValue("style", "display: flex; align-items: center; gap: 8px; margin: 6px 0;");
+        bar.addWidget(new WText("Compare with", TextFormat.Plain));
+        WComboBox with = new WComboBox();
+        with.setAttributeValue("style", "width: auto; max-width: 60%; display: inline-block;");
+        for (String label : labels)
+        {
+            with.addItem(label);
+        }
+        //a changed file starts beside its package's copy, else the library's, else just shown
+        int first = labels.size() - 1;
+        boolean contentsDiffer = found.kind == Kind.differs && found.why.contains("contents");
+        for (int index = 0; index < sources.size(); index++)
+        {
+            if ((sources.get(index)[0].equals("package") && contentsDiffer) || (sources.get(index)[0].equals("library") && first == labels.size() - 1 && contentsDiffer == false))
+            {
+                first = index;
+                break;
+            }
+        }
+        with.setCurrentIndex(first);
+        bar.addWidget(with);
+        WPushButton read = new WPushButton("Read again");
+        read.setToolTip("Read both sides again");
+        bar.addWidget(read);
+        detail.addWidget(bar);
         WContainerWidget contents = new WContainerWidget();
         detail.addWidget(contents);
-        //changed contents: a diff with the package's own copy; otherwise the file as it is
-        boolean diffable = found.kind == Kind.differs && found.why.contains("contents") && found.packages.isEmpty() == false;
-        String nevra = found.packages.split(",")[0].trim();
-        Runnable readIt = () -> {
+        Runnable compare = () -> {
             String client = clientID;
-            busy.run(read, diffable ? "Reading it, and fetching " + nevra + " for its own copy" : "Reading it", () -> {
+            String[] source = sources.get(Math.max(0, with.getCurrentIndex()));
+            String label = labels.get(Math.max(0, with.getCurrentIndex()));
+            String doing = switch (source[0])
+            {
+                case "package" -> "Reading it, and fetching " + source[1] + " for its own copy";
+                case "library" -> "Reading it, and the library's " + source[1];
+                case "client" -> "Reading it here and on " + source[1];
+                default -> "Reading it";
+            };
+            busy.run(read, doing, () -> {
                 CapoServer server = (CapoServer) CapoApplication.getApplication();
                 com.delcyon.capo.server.OnDemandService onDemand = server.getOnDemandService();
                 byte[] content = onDemand.read(client, found.path, 1024 * 1024, 60000);
-                byte[] original = null;
+                byte[] other = null;
                 String problem = null;
-                if (diffable && onDemand.isText(content))
+                if (onDemand.isText(content))
                 {
                     try
                     {
-                        original = server.getIntegrityService().packageOriginal(client, nevra, found.path, 1024 * 1024);
+                        other = switch (source[0])
+                        {
+                            case "package" -> server.getIntegrityService().packageOriginal(client, source[1], found.path, 1024 * 1024);
+                            case "library" -> configuration().getLibraryFile(source[1]);
+                            case "client" -> onDemand.read(source[1], found.path, 1024 * 1024, 60000);
+                            default -> null;
+                        };
+                        if (other == null && source[0].equals("library"))
+                        {
+                            problem = "the library has no " + source[1] + " now";
+                        }
                     }
                     catch (Exception exception)
                     {
                         problem = exception.getMessage() == null ? exception.toString() : exception.getMessage();
                     }
                 }
-                return new Object[] { content, onDemand.isText(content), original, problem };
+                return new Object[] { content, onDemand.isText(content), other, problem };
             }, (Object[] done) -> {
                 contents.clear();
                 byte[] content = (byte[]) done[0];
-                byte[] original = (byte[]) done[2];
+                byte[] other = (byte[]) done[2];
                 if ((Boolean) done[1] == false)
                 {
                     contents.addWidget(html("<div style='color: " + MUTED + ";'>" + escape("Not text: " + String.format("%,d", content.length) + " bytes.") + "</div>"));
@@ -487,18 +560,27 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
                 }
                 if (done[3] != null)
                 {
-                    contents.addWidget(html("<div style='color: " + FAIL + ";'>" + escape("No diff with its package's copy: " + done[3]) + "</div>"));
+                    contents.addWidget(html("<div style='color: " + FAIL + ";'>" + escape("Couldn't get " + label + ": " + done[3]) + "</div>"));
                 }
                 WText whole = new WText(new String(content, java.nio.charset.StandardCharsets.UTF_8) + (content.length >= 1024 * 1024 ? "\n... (the first 1 MB)" : ""), TextFormat.Plain);
                 whole.setInline(false);
                 whole.setAttributeValue("style", "font-family: monospace; font-size: 12px; white-space: pre-wrap; background: #f8f8f8; border: 1px solid #ddd; padding: 6px; max-height: 560px; overflow: auto;");
-                if (original == null)
+                if (other == null)
                 {
                     contents.addWidget(whole);
                     return;
                 }
-                //the changed lines, with a little around them; the whole files side by side, or the file now, on asking
-                contents.addWidget(html(changedLines(new String(original, java.nio.charset.StandardCharsets.UTF_8), new String(content, java.nio.charset.StandardCharsets.UTF_8), nevra + "'s copy (signed)", "on " + client + " now")));
+                String otherText = new String(other, java.nio.charset.StandardCharsets.UTF_8);
+                String nowText = new String(content, java.nio.charset.StandardCharsets.UTF_8);
+                if (otherText.equals(nowText))
+                {
+                    contents.addWidget(html("<div style='color: " + PASS + "; font-weight: 600;'>" + escape("\u2713 The same as " + label + ".") + "</div>"));
+                }
+                else
+                {
+                    //the changed lines, with a little around them; the whole files side by side, or the file now, on asking
+                    contents.addWidget(html(changedLines(otherText, nowText, label, "on " + client + " now")));
+                }
                 WContainerWidget more = new WContainerWidget();
                 more.setMargin(6, Side.Top);
                 WContainerWidget extra = new WContainerWidget();
@@ -513,9 +595,9 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
                     extra.clear();
                     try
                     {
-                        com.delcyon.capo.util.diff.Diff diff = new com.delcyon.capo.util.diff.Diff(new java.io.ByteArrayInputStream(original), new java.io.ByteArrayInputStream(content), com.delcyon.capo.util.diff.InputStreamTokenizer.TokenList.NEW_LINE);
+                        com.delcyon.capo.util.diff.Diff diff = new com.delcyon.capo.util.diff.Diff(new java.io.ByteArrayInputStream(other), new java.io.ByteArrayInputStream(content), com.delcyon.capo.util.diff.InputStreamTokenizer.TokenList.NEW_LINE);
                         WDiffWidget diffWidget = new WDiffWidget();
-                        diffWidget.setHeaders(nevra + "'s copy (signed)", "on " + client + " now");
+                        diffWidget.setHeaders(label, "on " + client + " now");
                         diffWidget.setDiff(diff.getDifferences(), WDiffWidget.DiffFormat.CAPO);
                         extra.addWidget(diffWidget);
                     }
@@ -535,11 +617,9 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
                 contents.addWidget(html("<div style='color: " + FAIL + ";'>" + escape("Couldn't read it: " + exception.getMessage()) + "</div>"));
             });
         };
-        read.clicked().addListener(this, readIt::run);
-        if ("file".equals(found.type))
-        {
-            readIt.run();
-        }
+        with.changed().addListener(this, compare::run);
+        read.clicked().addListener(this, compare::run);
+        compare.run();
     }
 
     private void updateTicked()
