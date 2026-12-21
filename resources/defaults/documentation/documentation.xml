@@ -23,6 +23,7 @@
     <page name="variables" title="Variable references"/>
     <page name="tasks" title="Tasks"/>
     <page name="compliance" title="Compliance"/>
+    <page name="packages" title="Packages"/>
     <page name="elements" title="XML Element Reference" elements="true"/>
     <page name="developer" title="Developer Documentation"/>
 </documentation>

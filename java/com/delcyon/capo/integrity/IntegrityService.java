@@ -1533,24 +1533,7 @@ public class IntegrityService implements RepositoryDocuments
             Element change = (Element) nodes.item(index);
             byPath.computeIfAbsent(change.getAttribute("path"), path -> new ArrayList<Element>()).add(change);
         }
-        //path -> its package's lines: package, header digest, algorithm, digest, mode, user, group, config
-        Map<String, List<String[]>> owners = new HashMap<String, List<String[]>>();
-        List<String> paths = new ArrayList<String>(byPath.keySet());
-        for (int start = 0; start < paths.size(); start += OWNERS_PER_ASK)
-        {
-            List<String> some = paths.subList(start, Math.min(paths.size(), start + OWNERS_PER_ASK));
-            Element answer = onDemandService.ask(clientID, session -> session.packageOwners(some), ASK_TIMEOUT);
-            Element content = (Element) answer.getElementsByTagName("content").item(0);
-            String text = content == null ? "" : new String(Base64.getDecoder().decode(content.getTextContent().trim()), java.nio.charset.StandardCharsets.UTF_8);
-            for (String line : text.split("\n"))
-            {
-                String[] fields = line.split("\t", -1);
-                if (fields.length >= 9)
-                {
-                    owners.computeIfAbsent(fields[0], path -> new ArrayList<String[]>()).add(fields);
-                }
-            }
-        }
+        Map<String, List<String[]>> owners = owners(clientID, new ArrayList<String>(byPath.keySet()), null);
         int fromPackages = 0;
         int matching = 0;
         //changes recorded before they kept how the file is now: the last scan has it
@@ -1627,6 +1610,48 @@ public class IntegrityService implements RepositoryDocuments
         document.getDocumentElement().setAttribute("packagesLookedUp", System.currentTimeMillis() + "");
         writeDocument(clientURI(clientID) + "/" + CHANGES, document);
         return fromPackages + " from packages, " + matching + " as their package installed them";
+    }
+
+    /**
+     * Which installed packages these paths are from, as the client's package database says, asked a batch at a time:
+     * path -> its packages' lines (path, package, header digest, algorithm, digest, mode, user, group, config). done,
+     * when given, is told how many paths have been asked about so far.
+     */
+    Map<String, List<String[]>> owners(String clientID, List<String> paths, java.util.function.IntConsumer done) throws Exception
+    {
+        Map<String, List<String[]>> owners = new HashMap<String, List<String[]>>();
+        for (int start = 0; start < paths.size(); start += OWNERS_PER_ASK)
+        {
+            List<String> some = paths.subList(start, Math.min(paths.size(), start + OWNERS_PER_ASK));
+            Element answer = onDemandService.ask(clientID, session -> session.packageOwners(some), ASK_TIMEOUT);
+            Element content = (Element) answer.getElementsByTagName("content").item(0);
+            String text = content == null ? "" : new String(Base64.getDecoder().decode(content.getTextContent().trim()), java.nio.charset.StandardCharsets.UTF_8);
+            for (String line : text.split("\n"))
+            {
+                String[] fields = line.split("\t", -1);
+                if (fields.length >= 9)
+                {
+                    owners.computeIfAbsent(fields[0], path -> new ArrayList<String[]>()).add(fields);
+                }
+            }
+            if (done != null)
+            {
+                done.accept(Math.min(paths.size(), start + OWNERS_PER_ASK));
+            }
+        }
+        return owners;
+    }
+
+    /** files beside what their packages say they should be: a client's whole scan, not just what's changed */
+    private PackageFiles packageFiles;
+
+    public synchronized PackageFiles getPackageFiles()
+    {
+        if (packageFiles == null)
+        {
+            packageFiles = new PackageFiles(this);
+        }
+        return packageFiles;
     }
 
     /** a change beside one package's line for its path: [PackageMatch, what differs] */
