@@ -365,9 +365,19 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
             }
             return statuses;
         }, (List<Status> statuses) -> {
+            //onto the rows as they are now: they may have been read again (a reload) while it checked
+            Map<String, Status> found = new java.util.HashMap<String, Status>();
             for (int index = 0; index < toCheck.size(); index++)
             {
                 toCheck.get(index).status = statuses.get(index);
+                found.put(toCheck.get(index).key(), statuses.get(index));
+            }
+            for (Pair pair : pairs)
+            {
+                if (found.containsKey(pair.key()))
+                {
+                    pair.status = found.get(pair.key());
+                }
             }
             long notSame = statuses.stream().filter(status -> status.state != Status.State.same).count();
             message.setText(before + (notSame == 0 ? (statuses.size() == 1 ? "It's in place." : "Every file is in place.") : notSame + " of " + statuses.size() + " aren't as the library has them."));
@@ -399,6 +409,11 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         }
         pushChecked.removeStyleClass("btn-danger");
         busy.run(pushChecked, "Pushing " + toPush.size(), () -> push(toPush), (List<String> results) -> {
+            //what each is now, onto the rows as they are now (they may have been read again meanwhile)
+            for (Pair pushed : toPush)
+            {
+                pairs.stream().filter(pair -> pair.key().equals(pushed.key())).forEach(pair -> pair.status = pushed.status);
+            }
             checked.clear();
             message.setText(String.join("\n", results));
             message.setAttributeValue("style", "margin-top: 6px; font-weight: bold; white-space: pre-wrap;");

@@ -666,11 +666,11 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         box.addWidget(line("Managed by copy rule " + rule.name + " (library file " + rule.file + ")" + (change != null ? " - this change is drift from the library." : "."), "font-weight: bold;"));
         WPushButton pushBack = new WPushButton("Put the library's version back");
         pushBack.setToolTip("Write the library file (filled in for " + clientID + ") to " + path + " again, and approve it");
-        pushBack.clicked().addListener(this, () -> act(feedback, () -> configuration.push(clientID, rule)));
+        pushBack.clicked().addListener(this, () -> onClient(pushBack, "Writing it on " + clientID, feedback, path, () -> configuration.push(clientID, rule)));
         WPushButton takeIn = new WPushButton("Take this into the library");
         takeIn.setMargin(6, Side.Left);
         takeIn.setToolTip("Make " + clientID + "'s copy the library's new version of " + rule.file + " (every client the rule applies to gets it on its next push), and approve it here");
-        takeIn.clicked().addListener(this, () -> act(feedback, () -> {
+        takeIn.clicked().addListener(this, () -> onClient(takeIn, "Reading it from " + clientID, feedback, path, () -> {
             configuration.takeIntoLibrary(clientID, rule);
             String approved = change != null ? "; " + service().approve(clientID, List.of(path), java.util.Set.of(), "taken into the library (copy rule " + rule.name + ")") : "";
             return "Took " + clientID + "'s " + path + " into the library as " + rule.file + approved;
@@ -1002,6 +1002,39 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         buttons.addWidget(setSeverity);
         box.addWidget(buttons);
         return box;
+    }
+
+    /** work that waits on the client (writing a file there, reading one), off the request */
+    private final BusyButtons busy = new BusyButtons(text -> {
+        if (text.isEmpty() == false)
+        {
+            message.setText(text);
+        }
+    });
+
+    /**
+     * Something done on the client for the selected path (Put the library's version back, Take this into the library):
+     * the button says what's going on, with the seconds, while it waits; then the path stays shown - approved now,
+     * not waiting - with what happened at the top of its detail, rather than moving on to the next change.
+     */
+    private void onClient(WPushButton button, String doing, WText feedback, String path, java.util.concurrent.Callable<String> action)
+    {
+        feedback.setText(doing + "...");
+        feedback.setAttributeValue("style", "color: #8a6d3b; font-weight: bold; margin-top: 6px;");
+        busy.run(button, doing, action, (String result) -> {
+            selectedPath = path;
+            loadChanges();
+            changeDetail.insertWidget(0, line("\u2713 " + result, "color: #3c763d; font-weight: bold; margin-bottom: 6px; white-space: pre-wrap;"));
+            message.setText(result);
+            refreshStatus();
+        }, exception -> {
+            if (exception instanceof IllegalArgumentException == false && exception instanceof IllegalStateException == false)
+            {
+                CapoApplication.logger.log(Level.WARNING, "Integrity action on " + clientID + " failed", exception);
+            }
+            feedback.setText("Couldn't: " + exception.getMessage());
+            feedback.setAttributeValue("style", "color: #a94442; font-weight: bold; margin-top: 6px; white-space: pre-wrap;");
+        });
     }
 
     /** runs an action that returns a summary, says how it went, and shows the changes as they are now */
