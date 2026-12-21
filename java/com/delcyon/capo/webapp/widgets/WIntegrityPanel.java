@@ -135,7 +135,10 @@ public class WIntegrityPanel extends WContainerWidget implements QuietRefresh
         tabs.addTab(policiesTab(), "Policies", eu.webtoolkit.jwt.ContentLoading.Eager);
         tabs.addTab(modificationsTab(), "Modifications", eu.webtoolkit.jwt.ContentLoading.Eager);
         tabs.addTab(effectiveTab(), "Effective policy", eu.webtoolkit.jwt.ContentLoading.Eager);
+        tabs.addTab(packageKeys, "Package keys", eu.webtoolkit.jwt.ContentLoading.Eager);
     }
+
+    private final WPackageKeys packageKeys = new WPackageKeys();
 
     private IntegrityPolicyService service()
     {
@@ -148,6 +151,7 @@ public class WIntegrityPanel extends WContainerWidget implements QuietRefresh
         loadPolicies();
         loadModificationTargets();
         loadClients();
+        packageKeys.load();
     }
 
     // ===================================== clients =====================================

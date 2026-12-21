@@ -79,11 +79,11 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
     private final java.util.Set<String> checkedPaths = new java.util.LinkedHashSet<String>();
     /** which changes to list, by the package they're from */
     private final eu.webtoolkit.jwt.WComboBox packageFilter = new eu.webtoolkit.jwt.WComboBox();
-    private static final String[] PACKAGE_FILTERS = { "Every change", "From a package", "As their package installed them", "From a package, but changed from it", "From no package" };
+    private static final String[] PACKAGE_FILTERS = { "Every change", "From a package", "Just as their signed package has them", "As the client's package database has them", "From a package, but changed from it", "From no package" };
     /** a package's name (or part of one) to list only its changes */
     private final eu.webtoolkit.jwt.WLineEdit packageName = new eu.webtoolkit.jwt.WLineEdit();
     private final WPushButton lookUpPackages = new WPushButton("Look up packages");
-    private final WPushButton approveMatching = new WPushButton("Approve those as their package installed them");
+    private final WPushButton approveMatching = new WPushButton("Approve those just as signed");
     private final WText packagesNote = new WText("", TextFormat.Plain);
     /** the changes the filter lets through */
     private List<Element> shownChanges = new java.util.ArrayList<Element>();
@@ -178,12 +178,18 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         packageName.blurred().addListener(this, this::loadChanges);
         packagesBar.addWidget(packageName);
         approveMatching.setMargin(8, Side.Left);
-        approveMatching.setToolTip("Every waiting change whose file is just as its package installed it - the same contents, mode, owner and group - as the client's package database says");
+        approveMatching.setToolTip("Every waiting change whose file is just as its package's signed header has it - the same contents, mode, owner and group - the header fetched from the repository and its signature checked with a trusted key");
         approveMatching.clicked().addListener(this, this::approveMatchingPackages);
         packagesBar.addWidget(approveMatching);
         lookUpPackages.setMargin(4, Side.Left);
-        lookUpPackages.setToolTip("Ask the client which package each waiting change is from (each scan does this itself)");
-        lookUpPackages.clicked().addListener(this, () -> act(new WText(), () -> service().lookUpPackages(clientID)));
+        lookUpPackages.setToolTip("Ask the client which package each waiting change is from, then check them against the packages' signed headers (each scan does this itself)");
+        lookUpPackages.clicked().addListener(this, () -> {
+            act(new WText(), () -> service().lookUpAndVerifyPackages(clientID));
+            if (timer.isActive() == false)
+            {
+                timer.start();
+            }
+        });
         packagesBar.addWidget(lookUpPackages);
         packagesNote.setMargin(8, Side.Left);
         packagesNote.setAttributeValue("style", "color: #6c757d; font-size: 12px;");
@@ -296,7 +302,12 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
             stopTracking.setHidden(tracked == false);
             cancelScan.setHidden(running == false);
             cancelScan.setDisabled(running && progress.cancelRequested);
-            if (running)
+            String checking = service().getVerifying(clientID);
+            if (checking != null)
+            {
+                packagesNote.setText("Checking signatures: " + checking);
+            }
+            if (running || checking != null)
             {
                 if (timer.isActive() == false)
                 {
@@ -369,11 +380,12 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
                 return;
             }
             shownChanges = filterByPackage(changes);
-            long matching = changes.stream().filter(change -> "matches".equals(change.getAttribute("packageMatch"))).count();
+            long signed = changes.stream().filter(change -> "true".equals(change.getAttribute("packageVerified"))).count();
             long fromPackages = changes.stream().filter(change -> change.hasAttribute("packages")).count();
-            approveMatching.setText("Approve the " + String.format("%,d", matching) + " as their package installed them");
-            approveMatching.setDisabled(matching == 0);
-            packagesNote.setText(changes.stream().anyMatch(change -> change.hasAttribute("packageMatch") || change.hasAttribute("packages")) ? String.format("%,d", fromPackages) + " from packages" : "packages not looked up yet");
+            boolean checkedSignatures = changes.stream().anyMatch(change -> change.hasAttribute("packageVerified"));
+            approveMatching.setText("Approve the " + String.format("%,d", signed) + " just as signed");
+            approveMatching.setDisabled(signed == 0);
+            packagesNote.setText(changes.stream().anyMatch(change -> change.hasAttribute("packageMatch") || change.hasAttribute("packages")) ? String.format("%,d", fromPackages) + " from packages" + (checkedSignatures ? ", " + String.format("%,d", signed) + " just as signed" : ", signatures not checked yet") : "packages not looked up yet");
             listedChanges = shownChanges.subList(0, Math.min(shownChanges.size(), MAXIMUM_ROWS));
             java.util.Set<String> waiting = new java.util.HashSet<String>();
             for (Element change : changes)
@@ -548,7 +560,12 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
             {
                 String match = change.getAttribute("packageMatch");
                 String color = "matches".equals(match) ? "#006c10" : "differs".equals(match) ? "#8a5d00" : "#6c757d";
-                changeDetail.addWidget(line("Package: " + change.getAttribute("packages").replace(",", ", ") + ("true".equals(change.getAttribute("packageConfig")) ? " (a config file)" : "") + " - " + change.getAttribute("packageWhy"), "color: " + color + ";"));
+                changeDetail.addWidget(line("Package: " + change.getAttribute("packages").replace(",", ", ") + ("true".equals(change.getAttribute("packageConfig")) ? " (a config file)" : "") + " - " + change.getAttribute("packageWhy") + " (the client's package database)", "color: " + color + ";"));
+                if (change.hasAttribute("packageVerified"))
+                {
+                    boolean signedMatch = "true".equals(change.getAttribute("packageVerified"));
+                    changeDetail.addWidget(line("Signed: " + change.getAttribute("packageVerifiedWhy"), "color: " + (signedMatch ? "#006c10" : change.getAttribute("packageVerifiedWhy").startsWith("differs") ? "#a94442" : "#6c757d") + ";"));
+                }
             }
             else if (change.hasAttribute("packageMatch") == false && allChanges.stream().anyMatch(other -> other.hasAttribute("packages")))
             {
@@ -1021,9 +1038,10 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
             boolean wanted = switch (filter)
             {
                 case 1 -> packages.isEmpty() == false;
-                case 2 -> "matches".equals(match);
-                case 3 -> packages.isEmpty() == false && "matches".equals(match) == false;
-                case 4 -> packages.isEmpty();
+                case 2 -> "true".equals(change.getAttribute("packageVerified"));
+                case 3 -> "matches".equals(match);
+                case 4 -> packages.isEmpty() == false && "matches".equals(match) == false;
+                case 5 -> packages.isEmpty();
                 default -> true;
             };
             if (wanted && name.isEmpty() == false)
@@ -1053,7 +1071,8 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
             case "differs" -> "\u2260 ";
             default -> "? ";
         };
-        return mark + packageName(first) + (packages.contains(",") ? " +" + (packages.split(",").length - 1) : "") + ("true".equals(change.getAttribute("packageConfig")) ? " (config)" : "");
+        String signed = "true".equals(change.getAttribute("packageVerified")) ? " \u00b7 signed" : change.getAttribute("packageVerifiedWhy").startsWith("differs") ? " \u00b7 not as signed" : "";
+        return mark + packageName(first) + (packages.contains(",") ? " +" + (packages.split(",").length - 1) : "") + ("true".equals(change.getAttribute("packageConfig")) ? " (config)" : "") + signed;
     }
 
     /** openssh-server from openssh-server-9.9p1-23.el10_2.alma.1.x86_64 */
@@ -1063,18 +1082,18 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         return matcher.matches() ? matcher.group(1) : nevra;
     }
 
-    /** every waiting change just as its package installed it, as one approval */
+    /** every waiting change just as its signed package has it, as one approval */
     private void approveMatchingPackages()
     {
         List<String> paths = new java.util.ArrayList<String>();
         for (Element change : allChanges)
         {
-            if ("matches".equals(change.getAttribute("packageMatch")))
+            if ("true".equals(change.getAttribute("packageVerified")))
             {
                 paths.add(change.getAttribute("path"));
             }
         }
-        act(new WText(), () -> service().approve(clientID, paths, List.of(), "approved " + paths.size() + " as their package installed them"));
+        act(new WText(), () -> service().approve(clientID, paths, List.of(), "approved " + paths.size() + " just as their signed package has them"));
     }
 
     /** the path as the baseline has it beside how the last scan found it, the differences marked */

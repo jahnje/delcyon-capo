@@ -624,6 +624,7 @@ public class IntegrityService implements RepositoryDocuments
             {
                 String packages = lookUpPackages(clientID);
                 result += "; " + packages;
+                result += "; " + verifyPackages(clientID);
             }
             catch (Exception exception)
             {
@@ -1220,6 +1221,264 @@ public class IntegrityService implements RepositoryDocuments
 
     /** how many paths to ask a client about at once */
     private static final int OWNERS_PER_ASK = 2000;
+
+    private final PackageSignatures signatures = new PackageSignatures();
+    /** a client's packages being checked now: what it's got to */
+    private final Map<String, String> verifying = new ConcurrentHashMap<String, String>();
+    private final ExecutorService verifier = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "package signatures");
+        thread.setDaemon(true);
+        return thread;
+    });
+    /** how many packages to ask a client where it got at once */
+    private static final int LOCATIONS_PER_ASK = 300;
+
+    public PackageSignatures getPackageSignatures()
+    {
+        return signatures;
+    }
+
+    /** where checking a client's packages has got to, or null when it isn't */
+    public String getVerifying(String clientID)
+    {
+        return verifying.get(clientID);
+    }
+
+    /** looks up the packages, then checks their signatures in the background */
+    public String lookUpAndVerifyPackages(String clientID) throws Exception
+    {
+        String found = lookUpPackages(clientID);
+        if (verifying.containsKey(clientID))
+        {
+            return found + "; their signatures are being checked already";
+        }
+        verifying.put(clientID, "starting");
+        verifier.submit(() -> {
+            try
+            {
+                String result = verifyPackages(clientID);
+                CapoApplication.logger.log(Level.INFO, "Package signatures for " + clientID + ": " + result);
+            }
+            catch (Exception exception)
+            {
+                CapoApplication.logger.log(Level.WARNING, "Couldn't check " + clientID + "'s package signatures", exception);
+            }
+            finally
+            {
+                verifying.remove(clientID);
+            }
+        });
+        return found + "; checking their signatures now";
+    }
+
+    /**
+     * Checks each waiting change's package against what its distribution signed: where the client's repositories
+     * have it (the client says - the address needn't be trusted, what's there is checked), its header fetched by
+     * range and its signature checked with the keys trusted here, then the change's file set beside the signed file
+     * list. Marks each change packageVerified (true: just as signed) and packageVerifiedWhy, and - as the integrity
+     * policy says (packages autoApprove, true when left out) - approves those that are. The client's own package
+     * database only says which package; a database that differs from the signed header is said so.
+     */
+    public String verifyPackages(String clientID) throws Exception
+    {
+        verifying.put(clientID, "finding its packages");
+        try
+        {
+            Document document = readDocument(clientURI(clientID) + "/" + CHANGES);
+            if (document == null)
+            {
+                return "no changes waiting";
+            }
+            NodeList nodes = document.getDocumentElement().getElementsByTagName("change");
+            //package -> the client's header digest for it
+            Map<String, String> packages = new java.util.TreeMap<String, String>();
+            for (int index = 0; index < nodes.getLength(); index++)
+            {
+                Element change = (Element) nodes.item(index);
+                String[] names = change.getAttribute("packages").split(",");
+                String[] headers = change.getAttribute("packageHeaders").split(",", -1);
+                for (int one = 0; one < names.length; one++)
+                {
+                    if (names[one].isEmpty() == false)
+                    {
+                        packages.putIfAbsent(names[one], one < headers.length ? headers[one] : "");
+                    }
+                }
+            }
+            if (packages.isEmpty())
+            {
+                return "no package files waiting";
+            }
+            if (signatures.trustedKeys().isEmpty())
+            {
+                return "no package signing keys trusted yet - trust them under Integrity";
+            }
+            Map<String, PackageSignatures.Checked> checked = new ConcurrentHashMap<String, PackageSignatures.Checked>();
+            List<String> toFetch = new ArrayList<String>();
+            for (Map.Entry<String, String> entry : packages.entrySet())
+            {
+                PackageSignatures.Checked known = signatures.known(entry.getKey(), entry.getValue());
+                if (known != null)
+                {
+                    checked.put(entry.getKey(), known);
+                }
+                else
+                {
+                    toFetch.add(entry.getKey());
+                }
+            }
+            Map<String, String> urls = new HashMap<String, String>();
+            for (int start = 0; start < toFetch.size(); start += LOCATIONS_PER_ASK)
+            {
+                verifying.put(clientID, "asking where " + toFetch.size() + " packages come from (" + start + " so far)");
+                List<String> some = toFetch.subList(start, Math.min(toFetch.size(), start + LOCATIONS_PER_ASK));
+                Element answer = onDemandService.ask(clientID, session -> session.packageLocations(some), ASK_TIMEOUT);
+                Element content = (Element) answer.getElementsByTagName("content").item(0);
+                String text = content == null ? "" : new String(Base64.getDecoder().decode(content.getTextContent().trim()), java.nio.charset.StandardCharsets.UTF_8);
+                for (String line : text.split("\n"))
+                {
+                    String[] fields = line.split("\t");
+                    if (fields.length == 2)
+                    {
+                        urls.put(fields[0], fields[1]);
+                    }
+                }
+            }
+            ExecutorService fetchers = Executors.newFixedThreadPool(6);
+            java.util.concurrent.atomic.AtomicInteger done = new java.util.concurrent.atomic.AtomicInteger();
+            try
+            {
+                List<java.util.concurrent.Future<?>> futures = new ArrayList<java.util.concurrent.Future<?>>();
+                for (String nevra : toFetch)
+                {
+                    futures.add(fetchers.submit(() -> {
+                        checked.put(nevra, signatures.check(nevra, urls.get(nevra), packages.get(nevra)));
+                        verifying.put(clientID, "checking signed headers: " + done.incrementAndGet() + " of " + toFetch.size());
+                        return null;
+                    }));
+                }
+                for (java.util.concurrent.Future<?> future : futures)
+                {
+                    future.get();
+                }
+            }
+            finally
+            {
+                fetchers.shutdown();
+            }
+            verifying.put(clientID, "comparing files with what was signed");
+            //read again: approvals may have changed it while headers were fetched
+            document = readDocument(clientURI(clientID) + "/" + CHANGES);
+            nodes = document.getDocumentElement().getElementsByTagName("change");
+            List<String> verified = new ArrayList<String>();
+            int differ = 0;
+            for (int index = 0; index < nodes.getLength(); index++)
+            {
+                Element change = (Element) nodes.item(index);
+                change.removeAttribute("packageVerified");
+                change.removeAttribute("packageVerifiedWhy");
+                if (change.getAttribute("packages").isEmpty())
+                {
+                    continue;
+                }
+                String[] verdict = judgeSigned(change, checked);
+                change.setAttribute("packageVerified", verdict[0]);
+                change.setAttribute("packageVerifiedWhy", verdict[1]);
+                if ("true".equals(verdict[0]))
+                {
+                    verified.add(change.getAttribute("path"));
+                }
+                else if (verdict[1].startsWith("differs"))
+                {
+                    differ++;
+                }
+            }
+            long verifiedPackages = checked.values().stream().filter(one -> one.verified).count();
+            document.getDocumentElement().setAttribute("packagesVerified", System.currentTimeMillis() + "");
+            writeDocument(clientURI(clientID) + "/" + CHANGES, document);
+            String result = verifiedPackages + " of " + packages.size() + " packages' signed headers checked, " + verified.size() + " files just as signed" + (differ > 0 ? ", " + differ + " not as signed" : "");
+            IntegrityPolicy policy = policyService.getEffectivePolicy(clientID);
+            if (verified.isEmpty() == false && policy.approveSignedPackageFiles)
+            {
+                verifying.put(clientID, "approving " + verified.size() + " files just as signed");
+                java.util.Set<String> chosen = new java.util.HashSet<String>(verified);
+                judge(clientID, chosen::contains, "auto-approved " + verified.size() + " just as their signed package installed them");
+                result += ", auto-approved";
+            }
+            return result;
+        }
+        finally
+        {
+            verifying.remove(clientID);
+        }
+    }
+
+    /** a change beside its packages' signed headers: ["true"|"false", why] */
+    String[] judgeSigned(Element change, Map<String, PackageSignatures.Checked> checked)
+    {
+        String path = change.getAttribute("path");
+        String[] names = change.getAttribute("packages").split(",");
+        String[] headers = change.getAttribute("packageHeaders").split(",", -1);
+        String why = "";
+        for (int one = 0; one < names.length; one++)
+        {
+            PackageSignatures.Checked signed = checked.get(names[one]);
+            if (signed == null || signed.verified == false)
+            {
+                why = why.isEmpty() ? names[one] + ": " + (signed == null ? "not checked" : signed.why) : why;
+                continue;
+            }
+            if (one < headers.length && headers[one].isEmpty() == false && headers[one].equalsIgnoreCase(signed.headerDigest) == false)
+            {
+                return new String[] { "false", "differs: the client's package database doesn't hold what " + names[one] + "'s signer signed (its header digest is " + headers[one] + ")" };
+            }
+            PackageSignatures.SignedFile file = signed.files.get(path);
+            if (file == null)
+            {
+                why = names[one] + "'s signed header doesn't list it";
+                continue;
+            }
+            if ("removed".equals(change.getAttribute("kind")))
+            {
+                return new String[] { "false", "differs: it's gone, and " + names[one] + " installed it" };
+            }
+            if (change.hasAttribute("now.mode") == false)
+            {
+                return new String[] { "false", "scanned before capo kept how it is now; the next scan says" };
+            }
+            List<String> differs = new ArrayList<String>();
+            String type = change.getAttribute("type");
+            if ("directory".equals(type) == false && "symlink".equals(type) == false && file.digest.isEmpty() == false)
+            {
+                if (file.algorithm != 8 || change.getAttribute("now.sha256").isEmpty())
+                {
+                    return new String[] { "false", "its contents can't be compared (" + (file.algorithm != 8 ? "signed as md5" : "not hashed") + ")" };
+                }
+                if (file.digest.equalsIgnoreCase(change.getAttribute("now.sha256")) == false)
+                {
+                    differs.add("contents");
+                }
+            }
+            if ("symlink".equals(type) == false && file.mode.isEmpty() == false && file.mode.equals(change.getAttribute("now.mode")) == false)
+            {
+                differs.add("mode " + change.getAttribute("now.mode") + ", signed " + file.mode);
+            }
+            if (file.owner.isEmpty() == false && file.owner.equals(change.getAttribute("now.owner")) == false)
+            {
+                differs.add("owner " + change.getAttribute("now.owner") + ", signed " + file.owner);
+            }
+            if (file.group.isEmpty() == false && file.group.equals(change.getAttribute("now.group")) == false)
+            {
+                differs.add("group " + change.getAttribute("now.group") + ", signed " + file.group);
+            }
+            if (differs.isEmpty())
+            {
+                return new String[] { "true", "just as " + names[one] + " was signed (" + signed.key.substring(Math.max(0, signed.key.length() - 16)) + ")" };
+            }
+            return new String[] { "false", "differs from what " + names[one] + " signed: " + String.join("; ", differs) + (file.config ? " (a config file)" : "") };
+        }
+        return new String[] { "false", why };
+    }
 
     /** what a change is to its package */
     public enum PackageMatch

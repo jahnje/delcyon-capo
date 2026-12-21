@@ -187,6 +187,14 @@ public class IntegrityPolicy
     private final List<Rule> rules = new ArrayList<Rule>();
     private final List<Pattern> secrets = new ArrayList<Pattern>();
     private final List<Pattern> excludes = new ArrayList<Pattern>();
+    /**
+     * &lt;packages autoApprove="true|false"/&gt; (true when left out): a waiting change whose file is just as its
+     * package's signed header has it - contents, mode, owner, group - is approved without asking. Kept on the server: a
+     * client's scan doesn't need it.
+     */
+    public boolean approveSignedPackageFiles = true;
+    public String approveSignedPackageFilesSource = "";
+
     /** what happened while modifications were applied: what changed and any conflicts */
     private final List<String> notes = new ArrayList<String>();
 
@@ -232,6 +240,9 @@ public class IntegrityPolicy
                     break;
                 case "rule":
                     addOrReplaceRule(readRule(element, "", DEFAULT_SEVERITY, source));
+                    break;
+                case "packages":
+                    readPackages(element, source);
                     break;
                 default:
                     throw new IllegalArgumentException("A policy doesn't have <" + element.getNodeName() + ">");
@@ -391,6 +402,10 @@ public class IntegrityPolicy
                     notes.add(source + ": " + (secrets.removeIf(pattern -> pattern.glob.equals(path)) ? "removed secret " : "no secret to remove: ") + path);
                     break;
                 }
+                case "packages":
+                    readPackages(element, source);
+                    notes.add(source + ": package files " + (approveSignedPackageFiles ? "" : "not ") + "auto-approved");
+                    break;
                 default:
                     throw new IllegalArgumentException("A modification doesn't have <" + element.getNodeName() + ">");
             }
@@ -515,6 +530,17 @@ public class IntegrityPolicy
     // ===================================== output =====================================
 
     /** the policy as XML; withSources adds where each piece came from (the effective policy's view) */
+    private void readPackages(Element element, String source)
+    {
+        String value = element.getAttribute("autoApprove");
+        if (value.isEmpty() == false && value.equals("true") == false && value.equals("false") == false)
+        {
+            throw new IllegalArgumentException("<packages autoApprove> is true or false, not '" + value + "'");
+        }
+        approveSignedPackageFiles = value.isEmpty() || Boolean.parseBoolean(value);
+        approveSignedPackageFilesSource = source;
+    }
+
     public Element toElement(Document document, boolean withSources)
     {
         Element policyElement = document.createElement("policy");

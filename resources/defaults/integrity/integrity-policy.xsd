@@ -113,6 +113,13 @@
         </xsd:assert>
     </xsd:complexType>
 
+    <xsd:complexType name="packages">
+        <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>Files from packages: a change whose file is just as its package's signed header has it (contents, mode, owner, group) - the header fetched from the package's repository and its signature checked with a key trusted under Integrity - is approved without asking.</xsd:documentation></xsd:annotation>
+        <xsd:attribute name="autoApprove" type="xsd:boolean" default="true">
+            <xsd:annotation><xsd:documentation>true (the default): approve them without asking. false: they wait like any change.</xsd:documentation></xsd:annotation>
+        </xsd:attribute>
+    </xsd:complexType>
+
     <xsd:complexType name="secret">
         <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>A secret: listed and compared by its other attributes, but never read, hashed or archived. Private keys, password files, credentials.</xsd:documentation></xsd:annotation>
         <xsd:attribute name="path" type="secretPath" use="required">
@@ -208,6 +215,7 @@
         <xsd:complexType>
             <xsd:choice minOccurs="0" maxOccurs="unbounded">
                 <xsd:element name="criteria" type="criteria"/>
+                <xsd:element name="packages" type="packages"/>
                 <xsd:element name="secret" type="secret"/>
                 <xsd:element name="exclude" type="pattern">
                     <xsd:annotation><xsd:documentation>Not watched anywhere: paths matching the glob (editor swap files, *.tmp).</xsd:documentation></xsd:annotation>
@@ -341,6 +349,7 @@
                 <xsd:element name="removeInclude" type="pattern">
                     <xsd:annotation><xsd:documentation>Takes out an include with this glob.</xsd:documentation></xsd:annotation>
                 </xsd:element>
+                <xsd:element name="packages" type="packages"/>
                 <xsd:element name="secret" type="secret"/>
                 <xsd:element name="removeSecret">
                     <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>Takes out a secret, so the file is read and hashed again.</xsd:documentation></xsd:annotation>

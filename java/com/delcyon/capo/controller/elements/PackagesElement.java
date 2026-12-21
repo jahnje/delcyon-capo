@@ -36,6 +36,9 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * path, package (name-epoch:version-release.arch), the package's header digest (SHA256HEADER, to check against the
  * package's signed header), the digest algorithm (8 sha256, 1 md5), the file's digest, mode (octal), user, group and
  * whether it's a config file (true/false). A path from more than one package has a line for each; one from none, none.
+ * Locations - &lt;client:packages action="locations"&gt;&lt;content&gt;base64 packages (name-version-release.arch), one a
+ * line&lt;/content&gt;&lt;/client:packages&gt; - where its repositories have those packages (dnf repoquery --location),
+ * answering no to anything it asks; read-only. It answers with lines: package, url. One no repository has, none.
  * Old kernels - &lt;client:packages action="kernels"/&gt; - the install-only packages older than the newest installed
  * (dnf repoquery --installonly --latest-limit=-1), one per line, with running= (uname -r) and runningOld= when the
  * kernel running is one of them; read-only. A status also says javaReplaced= when a change updated the JDK this
@@ -170,6 +173,12 @@ public class PackagesElement extends AbstractClientSideControl implements Client
             if ("updates".equals(getAttributeValue(Attributes.action)))
             {
                 updates(packagesElement, content);
+                packagesElement.appendChild(content);
+                return (Element) packagesElement.cloneNode(true);
+            }
+            if ("locations".equals(getAttributeValue(Attributes.action)))
+            {
+                locations(packagesElement, content);
                 packagesElement.appendChild(content);
                 return (Element) packagesElement.cloneNode(true);
             }
@@ -531,6 +540,68 @@ public class PackagesElement extends AbstractClientSideControl implements Client
                 nodes.item(index).getParentNode().removeChild(nodes.item(index));
             }
         }
+    }
+
+    /** the package names a location is asked for: name-[epoch:]version-release.arch */
+    private static final java.util.regex.Pattern NEVRA = java.util.regex.Pattern.compile("[A-Za-z0-9_+][A-Za-z0-9._+~^-]*-([0-9]+:)?[A-Za-z0-9._+~^]+-[A-Za-z0-9._+~^]+\\.[A-Za-z0-9_]+");
+
+    /**
+     * Where the repositories have these packages (content: base64, one a line): dnf repoquery --location, so the server
+     * can fetch and check each one's signed header. Answers no to any question (a repository's key to import).
+     */
+    private void locations(Element packagesElement, Element content) throws Exception
+    {
+        Element asked = (Element) packagesElement.getElementsByTagName(CONTENT).item(0);
+        String text = asked == null ? "" : new String(Base64.getDecoder().decode(asked.getTextContent().trim()), StandardCharsets.UTF_8);
+        if (asked != null)
+        {
+            packagesElement.removeChild(asked);
+        }
+        //the file a repository has it in -> the name asked (the file leaves out an epoch)
+        java.util.Map<String, String> wanted = new java.util.LinkedHashMap<String, String>();
+        for (String nevra : text.split("\n"))
+        {
+            nevra = nevra.trim();
+            if (NEVRA.matcher(nevra).matches())
+            {
+                wanted.put(nevra.replaceFirst("-[0-9]+:", "-"), nevra);
+            }
+        }
+        String dnf = executable("/usr/bin/dnf", "/bin/dnf");
+        String yum = executable("/usr/bin/yum", "/bin/yum");
+        String repoquery = executable("/usr/bin/repoquery", "/bin/repoquery");
+        if (dnf == null && (yum == null || repoquery == null))
+        {
+            throw new IllegalStateException("there's no dnf (or yum's repoquery) on this machine");
+        }
+        packagesElement.setAttribute(Attributes.manager.toString(), dnf != null ? "dnf" : "yum");
+        StringBuilder lines = new StringBuilder();
+        java.util.Set<String> found = new java.util.HashSet<String>();
+        List<String> names = new java.util.ArrayList<String>(wanted.values());
+        for (int start = 0; start < names.size(); start += OWNERS_PER_COMMAND)
+        {
+            List<String> command = new java.util.ArrayList<String>();
+            if (dnf != null)
+            {
+                command.addAll(List.of(dnf, "-q", "--assumeno", SKIP_UNUSABLE_REPOSITORIES, "repoquery", "--location", "--"));
+            }
+            else
+            {
+                command.addAll(List.of(repoquery, "-q", "--location"));
+            }
+            command.addAll(names.subList(start, Math.min(names.size(), start + OWNERS_PER_COMMAND)));
+            for (String line : run(command, java.util.stream.IntStream.range(1, 256).toArray()).split("\n"))
+            {
+                String url = line.trim();
+                String file = url.replaceAll("^.*/", "").replaceAll("\\.rpm$", "");
+                if (url.contains("://") && wanted.containsKey(file) && found.add(file))
+                {
+                    lines.append(wanted.get(file)).append('\t').append(url).append('\n');
+                }
+            }
+        }
+        packagesElement.setAttribute(Attributes.count.toString(), found.size() + "");
+        content.setTextContent(Base64.getEncoder().encodeToString(lines.toString().getBytes(StandardCharsets.UTF_8)));
     }
 
     /** at most this many paths to an rpm command line */

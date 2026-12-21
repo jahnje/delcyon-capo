@@ -67,4 +67,47 @@ public class PackageMatchTest
         md5[3] = "1";
         assertEquals("unknown", service.judge(change("changed", "file", "f6b3", "0644", "root", "root"), md5)[0]);
     }
+
+    /** a verified header for setup with /etc/bashrc as signed */
+    private java.util.Map<String, PackageSignatures.Checked> signed()
+    {
+        PackageSignatures.Checked checked = new PackageSignatures.Checked();
+        checked.nevra = "setup-2.14.5-7.el10.noarch";
+        checked.verified = true;
+        checked.key = "EE6DB7B98F5BF5EDD9DA0DE5DEE5C11CC2A1E572";
+        checked.headerDigest = "cd45";
+        checked.files.put("/etc/bashrc", new PackageSignatures.SignedFile("f6b3", 8, "0644", "root", "root", true));
+        return java.util.Map.of(checked.nevra, checked);
+    }
+
+    private Element fromSetup(Element change, String headerDigest)
+    {
+        change.setAttribute("path", "/etc/bashrc");
+        change.setAttribute("packages", "setup-2.14.5-7.el10.noarch");
+        change.setAttribute("packageHeaders", headerDigest);
+        return change;
+    }
+
+    @Test
+    public void aFileJustAsSignedIsVerified() throws Exception
+    {
+        String[] verdict = service.judgeSigned(fromSetup(change("changed", "file", "f6b3", "0644", "root", "root"), "cd45"), signed());
+        assertEquals(verdict[1], "true", verdict[0]);
+        assertTrue(verdict[1], verdict[1].contains("C2A1E572"));
+    }
+
+    @Test
+    public void notAsSignedOrADatabaseThatDiffersIsNot() throws Exception
+    {
+        String[] verdict = service.judgeSigned(fromSetup(change("changed", "file", "aaaa", "0644", "root", "root"), "cd45"), signed());
+        assertEquals("false", verdict[0]);
+        assertTrue(verdict[1], verdict[1].startsWith("differs from what setup-2.14.5-7.el10.noarch signed: contents"));
+        //the client's database names a header that isn't the signed one: its file list can't be taken from it
+        verdict = service.judgeSigned(fromSetup(change("changed", "file", "f6b3", "0644", "root", "root"), "beef"), signed());
+        assertEquals("false", verdict[0]);
+        assertTrue(verdict[1], verdict[1].contains("doesn't hold what"));
+        //no verified header for it
+        verdict = service.judgeSigned(fromSetup(change("changed", "file", "f6b3", "0644", "root", "root"), "cd45"), java.util.Map.of());
+        assertEquals("false", verdict[0]);
+    }
 }

@@ -483,6 +483,34 @@ public class OnDemandElement extends AbstractControl
         return answer;
     }
 
+    /** where the client's repositories have these packages (client:packages action="locations"): lines of package, url */
+    public Element packageLocations(java.util.Collection<String> packages) throws Exception
+    {
+        Element packagesElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:packages");
+        packagesElement.setAttribute("action", "locations");
+        Element content = packagesElement.getOwnerDocument().createElement("content");
+        content.setTextContent(java.util.Base64.getEncoder().encodeToString(String.join("\n", packages).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        packagesElement.appendChild(content);
+        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(packagesElement);
+        if (answer != null && "packages".equals(answer.getLocalName()) == false)
+        {
+            answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "packages").item(0);
+        }
+        if (answer == null)
+        {
+            throw new Exception("The client didn't say where its packages come from");
+        }
+        if (answer.hasAttribute("error"))
+        {
+            throw new IllegalArgumentException(answer.getAttribute("error"));
+        }
+        if (answer.hasAttribute("questionId"))
+        {
+            throw new IllegalStateException("its package manager asked: " + answer.getAttribute("question"));
+        }
+        return answer;
+    }
+
     /** the old kernels the client could remove, and the one it's running (client:packages action="kernels") */
     public Element oldKernels() throws Exception
     {

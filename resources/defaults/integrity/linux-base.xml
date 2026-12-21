@@ -13,6 +13,9 @@
     <criteria name="Growing" attributes="type mode owner group size inode" growing="true"/>
     <criteria name="Existence" attributes="type"/>
 
+    <!-- a change whose file is just as its package's signed header has it is approved without asking -->
+    <packages autoApprove="true"/>
+
     <!-- listed and compared by their other attributes, but never read or hashed -->
     <secret path="/etc/shadow"/>
     <secret path="/etc/shadow-"/>
