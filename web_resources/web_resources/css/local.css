@@ -229,3 +229,38 @@ border-width: 0 1px 0 0;
     /* word-wrap: normal; */
     white-space: pre;
 }
+/* a client's compliance tests (WConformancePanel): a tree table whose levels show - policies as bands, tests striped (each with its checks), checks ruled off (not smaller: the columns are in em) */
+.compliance-tree .Wt-header
+{
+    background-color: #d4d8dd;
+    font-weight: 600;
+    padding: 4px 0;
+}
+.compliance-tree li.ct-policy > .Wt-item
+{
+    background-color: #dbe6f0;
+    border-top: 1px solid #b9cadb;
+    border-bottom: 1px solid #b9cadb;
+    padding: 4px 0;
+}
+.compliance-tree li.ct-policy
+{
+    margin-bottom: 6px;
+}
+.compliance-tree li.ct-test
+{
+    border-top: 1px solid #e3e6ea;
+}
+.compliance-tree li.ct-test:nth-child(even)
+{
+    background-color: #f2f4f6;
+}
+.compliance-tree li.ct-test > .Wt-item
+{
+    padding: 3px 0;
+}
+.compliance-tree li.ct-check > .Wt-item
+{
+    padding: 2px 0;
+    border-top: 1px dotted #dfe2e6;
+}

@@ -469,6 +469,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
             eu.webtoolkit.jwt.WTreeTableNode policyNode = node(root, "<b>" + escape(policy.name + (policy.title.equals(policy.name) ? "" : " - " + policy.title)) + "</b>", "Edit the policy " + policy.name,
                     () -> open(ConformanceService.POLICIES + "/" + policy.name + ".xml"));
             policyNode.setColumnWidget(2, html(counts(passed, failed, errors) + (ignoring > 0 ? " &#160; " + muted("\u2013 " + ignoring + " ignored") : "")));
+            policyNode.addStyleClass("ct-policy");
             remember(policyNode, policy.name, true);
             for (TestLine line : shown)
             {
@@ -477,6 +478,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
                 String name = escape(test.title.isEmpty() ? test.name : test.title);
                 eu.webtoolkit.jwt.WTreeTableNode testNode = node(policyNode, mark + " " + (line.ignored() ? "<span style='color: " + MUTED + ";'>" + name + "</span>" : name),
                         test.name + (test.description.isEmpty() ? "" : "\n" + test.description) + "\n\nClick to edit it.", () -> open(ConformanceService.TESTS + "/" + test.name + ".xml"));
+                testNode.addStyleClass("ct-test");
                 testNode.setColumnWidget(1, text(test.severity));
                 testNode.setColumnWidget(2, html(line.ignored() ? muted("ignored on " + clientID + " - " + policy.name + " still runs it on its other clients")
                         : test.result.equals("pass") ? muted("passed") : "<span style='color: " + (test.result.equals("fail") ? FAIL : WARN) + ";'>" + escape(test.message) + "</span>"));
@@ -489,6 +491,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
                     for (CheckResult one : test.checks)
                     {
                         eu.webtoolkit.jwt.WTreeTableNode checkNode = new eu.webtoolkit.jwt.WTreeTableNode("", null, testNode);
+                        checkNode.addStyleClass("ct-check");
                         checkNode.getLabel().setTextFormat(TextFormat.UnsafeXHTML);
                         checkNode.getLabel().setText(mark(one.result) + " " + checkWhat(one));
                         checkNode.setColumnWidget(2, html(seen(one)));
