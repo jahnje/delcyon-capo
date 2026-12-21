@@ -418,9 +418,17 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
             filters.addWidget(button);
         }
         body.addWidget(filters);
-        WTable tree = table("Test", "Severity", "What was seen", "");
-        tree.setAttributeValue("style", "width: 100%;");
-        int row = 1;
+        eu.webtoolkit.jwt.WTreeTable tree = new eu.webtoolkit.jwt.WTreeTable();
+        tree.addStyleClass("compliance-tree");
+        tree.addColumn("Severity", new eu.webtoolkit.jwt.WLength(6, eu.webtoolkit.jwt.LengthUnit.FontEm));
+        tree.addColumn("What was seen", new eu.webtoolkit.jwt.WLength(40, eu.webtoolkit.jwt.LengthUnit.FontEm));
+        tree.addColumn("", new eu.webtoolkit.jwt.WLength(9, eu.webtoolkit.jwt.LengthUnit.FontEm));
+        eu.webtoolkit.jwt.WTreeTableNode root = new eu.webtoolkit.jwt.WTreeTableNode(clientID);
+        tree.setTreeRoot(root, "Test");
+        //the policies are the top rows
+        root.setNodeVisible(false);
+        root.expand();
+        tree.getTree().setSelectionMode(eu.webtoolkit.jwt.SelectionMode.None);
         boolean any = false;
         for (java.util.Map.Entry<PolicyResult, List<TestLine>> entry : lines.entrySet())
         {
@@ -438,18 +446,6 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
                 continue;
             }
             any = true;
-            //the policy's row
-            String policyKey = policy.name;
-            boolean policyOpen = opened.getOrDefault(policyKey, true);
-            int policyRow = row++;
-            List<Integer> policyRows = new ArrayList<Integer>();
-            WContainerWidget policyCell = new WContainerWidget();
-            WText policyToggle = toggle(policyOpen);
-            policyCell.addWidget(policyToggle);
-            WText policyLink = link(policy.name + (policy.title.equals(policy.name) ? "" : " - " + policy.title), "Edit the policy " + policy.name, () -> open(ConformanceService.POLICIES + "/" + policy.name + ".xml"));
-            policyLink.setAttributeValue("style", LINK + " font-weight: 600;");
-            policyCell.addWidget(policyLink);
-            tree.getElementAt(policyRow, 0).addWidget(policyCell);
             int passed = 0, failed = 0, errors = 0, ignoring = 0;
             for (TestLine line : entry.getValue())
             {
@@ -470,88 +466,69 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
                     errors++;
                 }
             }
-            tree.getElementAt(policyRow, 2).addWidget(html(counts(passed, failed, errors) + (ignoring > 0 ? " &#160; " + muted("\u2013 " + ignoring + " ignored") : "")));
-            tree.getElementAt(policyRow, 2).setColumnSpan(2);
+            eu.webtoolkit.jwt.WTreeTableNode policyNode = node(root, "<b>" + escape(policy.name + (policy.title.equals(policy.name) ? "" : " - " + policy.title)) + "</b>", "Edit the policy " + policy.name,
+                    () -> open(ConformanceService.POLICIES + "/" + policy.name + ".xml"));
+            policyNode.setColumnWidget(2, html(counts(passed, failed, errors) + (ignoring > 0 ? " &#160; " + muted("\u2013 " + ignoring + " ignored") : "")));
+            remember(policyNode, policy.name, true);
             for (TestLine line : shown)
             {
                 TestResult test = line.test();
-                String testKey = policy.name + "/" + test.name;
-                //open: a test that didn't pass, unless closed by hand
-                boolean testOpen = opened.getOrDefault(testKey, line.ignored() == false && test.result.equals("pass") == false);
-                int testRow = row++;
-                policyRows.add(testRow);
-                List<Integer> checkRows = new ArrayList<Integer>();
-                WContainerWidget testCell = new WContainerWidget();
-                testCell.setAttributeValue("style", "padding-left: 1.6em;");
-                WText testToggle = toggle(testOpen);
-                if (line.ignored() || test.checks.isEmpty())
-                {
-                    testToggle.setAttributeValue("style", "visibility: hidden; display: inline-block; width: 1.4em;");
-                }
-                testCell.addWidget(testToggle);
-                testCell.addWidget(html((line.ignored() ? "<span style='color: " + MUTED + "; font-weight: 600;' title='ignored here'>\u2013</span>" : mark(test.result)) + " "));
-                WText testLink = link(test.title.isEmpty() ? test.name : test.title, "Edit the test " + test.name, () -> open(ConformanceService.TESTS + "/" + test.name + ".xml"));
-                testLink.setToolTip(test.name + (test.description.isEmpty() ? "" : "\n" + test.description) + "\n\nClick to edit it.");
-                if (line.ignored())
-                {
-                    testLink.setAttributeValue("style", LINK + " color: " + MUTED + ";");
-                }
-                testCell.addWidget(testLink);
-                tree.getElementAt(testRow, 0).addWidget(testCell);
-                tree.getElementAt(testRow, 1).addWidget(text(test.severity));
-                tree.getElementAt(testRow, 2).addWidget(html(line.ignored() ? muted("ignored on " + clientID + " - " + policy.name + " still runs it on its other clients")
+                String mark = line.ignored() ? "<span style='color: " + MUTED + "; font-weight: 600;' title='ignored here'>\u2013</span>" : mark(test.result);
+                String name = escape(test.title.isEmpty() ? test.name : test.title);
+                eu.webtoolkit.jwt.WTreeTableNode testNode = node(policyNode, mark + " " + (line.ignored() ? "<span style='color: " + MUTED + ";'>" + name + "</span>" : name),
+                        test.name + (test.description.isEmpty() ? "" : "\n" + test.description) + "\n\nClick to edit it.", () -> open(ConformanceService.TESTS + "/" + test.name + ".xml"));
+                testNode.setColumnWidget(1, text(test.severity));
+                testNode.setColumnWidget(2, html(line.ignored() ? muted("ignored on " + clientID + " - " + policy.name + " still runs it on its other clients")
                         : test.result.equals("pass") ? muted("passed") : "<span style='color: " + (test.result.equals("fail") ? FAIL : WARN) + ";'>" + escape(test.message) + "</span>"));
-                tree.getElementAt(testRow, 3).addWidget(testAction(line, ownPolicy));
+                //in a holder: a column's widget is made the column's width
+                WContainerWidget action = new WContainerWidget();
+                action.addWidget(testAction(line, ownPolicy));
+                testNode.setColumnWidget(3, action);
                 if (line.ignored() == false)
                 {
                     for (CheckResult one : test.checks)
                     {
-                        int checkRow = row++;
-                        checkRows.add(checkRow);
-                        policyRows.add(checkRow);
-                        tree.getElementAt(checkRow, 0).addWidget(html("<div style='padding-left: 4.6em;'>" + mark(one.result) + " " + checkWhat(one) + "</div>"));
-                        tree.getElementAt(checkRow, 2).addWidget(html(seen(one)));
-                        tree.getElementAt(checkRow, 2).setColumnSpan(2);
-                        tree.getRowAt(checkRow).setHidden(policyOpen == false || testOpen == false);
+                        eu.webtoolkit.jwt.WTreeTableNode checkNode = new eu.webtoolkit.jwt.WTreeTableNode("", null, testNode);
+                        checkNode.getLabel().setTextFormat(TextFormat.UnsafeXHTML);
+                        checkNode.getLabel().setText(mark(one.result) + " " + checkWhat(one));
+                        checkNode.setColumnWidget(2, html(seen(one)));
                     }
                 }
-                tree.getRowAt(testRow).setHidden(policyOpen == false);
-                testToggle.clicked().addListener(this, () -> {
-                    boolean open = opened.getOrDefault(testKey, testOpen) == false;
-                    opened.put(testKey, open);
-                    testToggle.setText(open ? "\u2212" : "+");
-                    checkRows.forEach(checkRow -> tree.getRowAt(checkRow).setHidden(open == false));
-                });
+                //open: a test that didn't pass, unless closed by hand
+                remember(testNode, policy.name + "/" + test.name, line.ignored() == false && test.result.equals("pass") == false);
             }
-            policyToggle.clicked().addListener(this, () -> {
-                boolean open = opened.getOrDefault(policyKey, true) == false;
-                opened.put(policyKey, open);
-                policyToggle.setText(open ? "\u2212" : "+");
-                if (open == false)
-                {
-                    policyRows.forEach(hidden -> tree.getRowAt(hidden).setHidden(true));
-                }
-                else
-                {
-                    //the tests, and the checks of the tests that are open
-                    load();
-                }
-            });
         }
-        if (any == false)
+        if (any)
         {
-            tree.getElementAt(1, 0).addWidget(html(muted(filter.equals("ignored") ? "No test is ignored on " + clientID + "." : "No test here is in that state.")));
-            tree.getElementAt(1, 0).setColumnSpan(4);
+            body.addWidget(tree);
+        }
+        else
+        {
+            body.addWidget(html(muted(filter.equals("ignored") ? "No test is ignored on " + clientID + "." : "No test here is in that state.")));
         }
     }
 
-    /** a tree row's +/- */
-    private WText toggle(boolean open)
+    /** a tree table row whose label (HTML) opens a file when clicked */
+    private eu.webtoolkit.jwt.WTreeTableNode node(eu.webtoolkit.jwt.WTreeTableNode parent, String labelHtml, String tip, Runnable action)
     {
-        WText toggle = new WText(open ? "\u2212" : "+", TextFormat.Plain);
-        toggle.setAttributeValue("style", "display: inline-block; width: 1.4em; font-weight: 600; cursor: pointer; color: #337ab7;");
-        toggle.setToolTip("Open or close it");
-        return toggle;
+        eu.webtoolkit.jwt.WTreeTableNode node = new eu.webtoolkit.jwt.WTreeTableNode("", null, parent);
+        node.getLabel().setTextFormat(TextFormat.UnsafeXHTML);
+        node.getLabel().setText(labelHtml);
+        node.getLabel().setToolTip(tip);
+        node.getLabel().setAttributeValue("style", "cursor: pointer;");
+        node.getLabel().clicked().addListener(this, action::run);
+        return node;
+    }
+
+    /** opens a row as it was left (or as it starts), and remembers it being opened or closed by hand */
+    private void remember(eu.webtoolkit.jwt.WTreeTableNode node, String key, boolean startOpen)
+    {
+        if (opened.getOrDefault(key, startOpen))
+        {
+            node.expand();
+        }
+        node.expanded().addListener(this, () -> opened.put(key, true));
+        node.collapsed().addListener(this, () -> opened.put(key, false));
     }
 
     /** Remove for a test added for the client alone; Ignore for a policy's; Stop ignoring for one ignored */
@@ -562,6 +539,8 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
         boolean own = policy.equals(ownPolicy);
         WPushButton button = new WPushButton(line.ignored() ? "Stop ignoring" : own ? "Remove" : "Ignore");
         button.addStyleClass("btn-xs");
+        //no taller than the tree's rows
+        button.setAttributeValue("style", "padding: 0 8px; font-size: 12px; line-height: 1.5;");
         button.setToolTip(line.ignored() ? "Run " + test + " on " + clientID + " again"
                 : own ? "Take " + test + " out of " + clientID + "'s own tests"
                 : "Don't run " + test + " on " + clientID + " - " + policy + " keeps it for its other clients");
