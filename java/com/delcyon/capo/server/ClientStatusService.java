@@ -141,7 +141,7 @@ public class ClientStatusService implements RepositoryDocuments
             lines.add(policies == 0 && tests == 0 ? "Policy tests: no policy applies" : testsChecked == 0 ? "Policy tests: not checked yet" : tests == 0 ? "Policy tests: none" + (testsProblem.isEmpty() ? "" : " (" + testsProblem + ")") : "Policy tests: " + testsPassed + " of " + tests + " passed" + (testsFailed > 0 ? ", " + testsFailed + " failed" : "") + (testsErrors > 0 ? ", " + testsErrors + " couldn't be checked" : ""));
             if (conformance() >= 0)
             {
-                lines.add("Conformance: " + conformance() + "%");
+                lines.add("Compliance: " + conformance() + "%");
             }
             return String.join("\n", lines);
         }
@@ -204,7 +204,7 @@ public class ClientStatusService implements RepositoryDocuments
     public void start(RepositoryChanges repositoryChanges)
     {
         repositoryChanges.subscribe(changes -> {
-            if (changes.touches("/configuration", "/conformance"))
+            if (changes.touches("/configuration", "/compliance"))
             {
                 summaries.clear();
             }

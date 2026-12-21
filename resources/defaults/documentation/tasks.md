@@ -11,7 +11,7 @@ A task is a named list of commands in the server's [task library](capo:/tasks) (
 </task>
 ```
 
-- `kind` - `read-only` (it only looks) or `functional` (it changes things). A task that doesn't say is taken as functional. Conformance tests only run read-only tasks, and a client's policy can allow or deny each kind.
+- `kind` - `read-only` (it only looks) or `functional` (it changes things). A task that doesn't say is taken as functional. Compliance tests only run read-only tasks, and a client's policy can allow or deny each kind.
 - `parameter` - a `@@NAME@@` used in the steps, with an optional `default`. A value comes from what's given when it's run, else the client's or its tags' value in `configuration.xml`, else the default.
 - `step` - `exec` runs with `/bin/sh -c` on the client, in order. `exit` is the exit code it should end with (0 by default), and `timeout` is in seconds (600 by default). A step that ends any other way stops the task, and the task fails.
 - `schedule` - optional. `every` is a time like `30m`, `12h` or `1d` (at least a minute), for `all="true"`, `tags` or `clients` (comma separated). The server runs it on those clients by itself.
@@ -65,7 +65,7 @@ It shows what changes and asks first (`-y` doesn't ask), and keeps the old polic
 A task's `<records>` make one step's output (the last, unless `step` says) into records: one for each process, port, service or line. The records can be:
 
 - **baselined** on a client: changes since the baseline wait in its Integrity tab to be approved, the way changed files do;
-- **checked** by conformance tests' rules.
+- **checked** by compliance tests' rules.
 
 ```xml
 <records key="user,program" compare="label" count="false" severity="6000">
@@ -101,7 +101,7 @@ Open a task in the [task library](capo:/tasks) and use its **Workbench** tab to 
 
 1. **Some output.** Pick a client and **Run it there**, take a recent run's output, or paste some.
 2. **Records.** Choose to parse by grammar, regex or lines. Set the key, compare and drops, and a stylesheet (**Start a stylesheet** gives a starting point). **Preview** shows the records as a baseline would keep them (compared fields are marked), and the XML they're made from, which is what `select`, `drop` and the rules see. **Save** puts the `<records>` into the task file and keeps the rest of the file as it is.
-3. **Rules.** Try a conformance rule on the records, and copy the `<record/>` it writes into a test.
+3. **Rules.** Try a compliance rule on the records, and copy the `<record/>` it writes into a test.
 4. **Baseline.** Start baselining the task on the chosen client.
 
 ### Baselines
@@ -118,7 +118,7 @@ The Status page counts these changes with the files' changes to approve.
 
 Baselines are kept under `clients/<id>/task-baselines`. The client's policy has to allow the task.
 
-## In conformance tests
+## In compliance tests
 
 A test's `<task name="..." output="..."/>` check runs a task's steps and checks what they wrote. See [check](element:check).
 
@@ -137,7 +137,7 @@ Rules on a task's records go inside the check:
 
 The client sends back what the task wrote, and the server makes the records and checks them, so a client needs release 0.1.18.35 or later. A task with no `<records>` gives one record a line, `@line`. Try rules in the task's Workbench first.
 
-The shipped tests [sshd-confined](capo:/conformance/tests/sshd-confined.xml) and `no-unconfined-services` use rules like these.
+The shipped tests [sshd-confined](capo:/compliance/tests/sshd-confined.xml) and `no-unconfined-services` use rules like these.
 
 ## Shipped tasks
 

@@ -36,7 +36,7 @@ import com.delcyon.capo.server.RepositoryDocuments;
  */
 public class ConformanceService implements RepositoryDocuments
 {
-    public static final String CONFORMANCE = "repo:/conformance";
+    public static final String CONFORMANCE = "repo:/compliance";
     public static final String TESTS = CONFORMANCE + "/tests";
     public static final String POLICIES = CONFORMANCE + "/policies";
     public static final String RESULTS = "conformance.xml";
@@ -64,9 +64,35 @@ public class ConformanceService implements RepositoryDocuments
         this.taskService = taskService;
     }
 
-    /** makes /conformance, with the shipped tests and policies, the first time */
+    /** where the library was before it was called compliance */
+    private static final String OLD_FOLDER = "/conformance";
+
+    /**
+     * Once: the library at /conformance moves to /compliance (the repository's own move, so edits and history go with
+     * it), and shipped.xml's records of the files capo shipped there follow, so none comes back where it was deleted.
+     */
+    private void moveFromConformance() throws Exception
+    {
+        javax.jcr.Session session = com.delcyon.capo.server.jackrabbit.CapoJcrServer.getSession();
+        String target = CONFORMANCE.substring("repo:".length());
+        if (session.nodeExists(OLD_FOLDER) == false || session.nodeExists(target))
+        {
+            return;
+        }
+        session.move(OLD_FOLDER, target);
+        session.save();
+        if (exists(SHIPPED))
+        {
+            String text = new String(readBytes(SHIPPED), StandardCharsets.UTF_8);
+            writeBytes(SHIPPED, text.replace("\"repo:" + OLD_FOLDER + "/", "\"" + CONFORMANCE + "/").getBytes(StandardCharsets.UTF_8));
+        }
+        CapoApplication.logger.log(Level.INFO, "Moved the library from " + OLD_FOLDER + " to " + target + " (conformance is called compliance now)");
+    }
+
+    /** makes /compliance, with the shipped tests and policies, the first time */
     public void ensureConformanceNode() throws Exception
     {
+        moveFromConformance();
         node(TESTS);
         node(POLICIES);
         //each shipped test and policy it's never had (one deleted stays deleted)
@@ -181,6 +207,8 @@ public class ConformanceService implements RepositoryDocuments
         public final Set<String> clients = new LinkedHashSet<String>();
         /** test name -> the values this policy gives its parameters */
         public final Map<String, Map<String, String>> tests = new LinkedHashMap<String, Map<String, String>>();
+        /** tests other policies have that aren't run on the clients this one is for (&lt;skip name=""/&gt;) */
+        public final Set<String> skips = new LinkedHashSet<String>();
 
         public boolean appliesTo(String clientID, List<String> clientTags)
         {
@@ -243,6 +271,10 @@ public class ConformanceService implements RepositoryDocuments
                     }
                 }
                 policy.tests.put(child.getAttribute("name"), values);
+            }
+            else if (child.getNodeName().equals("skip"))
+            {
+                policy.skips.add(child.getAttribute("name"));
             }
         }
         return policy;
@@ -322,46 +354,128 @@ public class ConformanceService implements RepositoryDocuments
     public String chooseTest(String clientID, String testName, boolean add) throws Exception
     {
         getTest(testName);
+        String uri = ownPolicy(clientID, add);
+        if (uri == null)
+        {
+            return clientID + " has no tests of its own";
+        }
+        if (add)
+        {
+            //added back: no longer skipped here
+            editOwnPolicy(uri, "skip", testName, false);
+        }
+        String result = editOwnPolicy(uri, "test", testName, add);
+        if (result != null)
+        {
+            return result.equals("there") ? testName + " is already one of " + clientID + "'s tests" : testName + " isn't one of " + clientID + "'s own tests";
+        }
+        return (add ? testName + " is one of " + clientID + "'s tests now" : testName + " isn't one of " + clientID + "'s tests any more") + ". Check now to see how it does.";
+    }
+
+    /**
+     * Removes a test from a client, as listed under a policy: one added for it alone (its own policy's) is taken out of
+     * its own policy; one another policy gives it is skipped on it (&lt;skip name=""/&gt; in its own policy) - the policy is the same for its other clients.
+     */
+    public String removeTest(String clientID, String testName, String fromPolicy) throws Exception
+    {
+        if (fromPolicy.equals(clientPolicyName(clientID)) && ownTests(clientID).contains(testName))
+        {
+            return chooseTest(clientID, testName, false);
+        }
+        return skip(clientID, testName, true);
+    }
+
+    /** skips a policy's test on one client, or puts it back */
+    public String skip(String clientID, String testName, boolean skip) throws Exception
+    {
+        String uri = ownPolicy(clientID, skip);
+        if (uri == null || editOwnPolicy(uri, "skip", testName, skip) != null)
+        {
+            return skip ? testName + " is already skipped on " + clientID : testName + " isn't skipped on " + clientID;
+        }
+        return (skip ? testName + " won't be run on " + clientID + " (its policies still have it for their other clients)" : testName + " is run on " + clientID + " again") + ". Check now to see how it does.";
+    }
+
+    /** the tests added for a client alone (its own policy's) */
+    public Set<String> ownTests(String clientID) throws Exception
+    {
+        return exists(POLICIES + "/" + clientPolicyName(clientID) + ".xml") ? getPolicy(clientPolicyName(clientID)).tests.keySet() : Set.of();
+    }
+
+    /** the tests its policies have that are skipped on a client */
+    public Set<String> skippedTests(String clientID) throws Exception
+    {
+        Set<String> skipped = new LinkedHashSet<String>();
+        for (Policy policy : policiesFor(clientID))
+        {
+            skipped.addAll(policy.skips);
+        }
+        return skipped;
+    }
+
+    /** a client's own policy's address, made if asked and it isn't there (null if it isn't and wasn't made) */
+    private String ownPolicy(String clientID, boolean make) throws Exception
+    {
         String policyName = clientPolicyName(clientID);
         String uri = POLICIES + "/" + policyName + ".xml";
         if (exists(uri) == false)
         {
-            if (add == false)
+            if (make == false)
             {
-                return clientID + " has no tests of its own";
+                return null;
             }
             String hostname = releaseService.getHostname(clientID);
             writeBytes(uri, (DECLARATION + "<policy name=\"" + policyName + "\" title=\"Just for " + escapeAttribute(hostname.isEmpty() ? clientID : hostname) + "\" clients=\"" + clientID + "\">\n"
-                    + "    <description>The tests chosen for " + escapeAttribute(clientID) + " alone, on its Conformance tab.</description>\n</policy>\n").getBytes(StandardCharsets.UTF_8));
+                    + "    <description>The tests chosen for " + escapeAttribute(clientID) + " alone, and those skipped on it, on its Compliance tab.</description>\n</policy>\n").getBytes(StandardCharsets.UTF_8));
         }
+        return uri;
+    }
+
+    /**
+     * Adds (or takes out) a &lt;test name=""/&gt; or &lt;skip name=""/&gt; line in a client's own policy, the rest kept as
+     * it is. Null when done; "there" or "not there" when there was nothing to do.
+     */
+    private String editOwnPolicy(String uri, String element, String testName, boolean add) throws Exception
+    {
         String text = new String(readBytes(uri), StandardCharsets.UTF_8);
-        Pattern existing = Pattern.compile("[ \\t]*<test\\s+name=\"" + Pattern.quote(testName) + "\"(?:\\s*/>|.*?</test>)[ \\t]*\\r?\\n?", Pattern.DOTALL);
+        Pattern existing = Pattern.compile("[ \\t]*<" + element + "\\s+name=\"" + Pattern.quote(testName) + "\"(?:\\s*/>|.*?</" + element + ">)[ \\t]*\\r?\\n?", Pattern.DOTALL);
         Matcher matcher = existing.matcher(text);
         if (add)
         {
             if (matcher.find())
             {
-                return testName + " is already one of " + clientID + "'s tests";
+                return "there";
             }
             int end = text.lastIndexOf("</policy>");
             if (end < 0)
             {
-                throw new IllegalArgumentException(policyName + " has no </policy>");
+                throw new IllegalArgumentException(uri + " has no </policy>");
             }
             int lineStart = text.lastIndexOf('\n', end - 1) + 1;
             String before = text.substring(lineStart, end).isBlank() ? text.substring(0, lineStart) : text.substring(0, end) + "\n";
-            text = before + "    <test name=\"" + testName + "\"/>\n" + text.substring(end);
+            //the schema has a policy's tests before its skips
+            if (element.equals("test"))
+            {
+                Matcher firstSkip = Pattern.compile("[ \\t]*<skip\\s").matcher(text);
+                if (firstSkip.find())
+                {
+                    text = text.substring(0, firstSkip.start()) + "    <test name=\"" + testName + "\"/>\n" + text.substring(firstSkip.start());
+                    writeBytes(uri, text.getBytes(StandardCharsets.UTF_8));
+                    return null;
+                }
+            }
+            text = before + "    <" + element + " name=\"" + testName + "\"/>\n" + text.substring(end);
         }
         else
         {
             if (matcher.find() == false)
             {
-                return testName + " isn't one of " + clientID + "'s own tests";
+                return "not there";
             }
             text = text.substring(0, matcher.start()) + text.substring(matcher.end());
         }
         writeBytes(uri, text.getBytes(StandardCharsets.UTF_8));
-        return (add ? testName + " is one of " + clientID + "'s tests now" : testName + " isn't one of " + clientID + "'s tests any more") + ". Check now to see how it does.";
+        return null;
     }
 
     private String escapeAttribute(String text)
@@ -450,7 +564,10 @@ public class ConformanceService implements RepositoryDocuments
         //task checks' record rules, kept here: the client sends what the task wrote, and they're checked against it here
         Map<Element, List<Element>> recordRules = new java.util.IdentityHashMap<Element, List<Element>>();
         Map<String, Test> tests = new LinkedHashMap<String, Test>();
-        for (Policy policy : policiesFor(clientID))
+        List<Policy> applying = policiesFor(clientID);
+        Set<String> skipped = new LinkedHashSet<String>();
+        applying.forEach(policy -> skipped.addAll(policy.skips));
+        for (Policy policy : applying)
         {
             PolicyResult policyResult = new PolicyResult();
             policyResult.name = policy.name;
@@ -458,6 +575,11 @@ public class ConformanceService implements RepositoryDocuments
             results.policies.add(policyResult);
             for (Map.Entry<String, Map<String, String>> chosen : policy.tests.entrySet())
             {
+                if (skipped.contains(chosen.getKey()))
+                {
+                    //removed on this client: not run here
+                    continue;
+                }
                 Test test = tests.containsKey(chosen.getKey()) ? tests.get(chosen.getKey()) : getTest(chosen.getKey());
                 tests.put(chosen.getKey(), test);
                 TestResult testResult = new TestResult();
@@ -644,7 +766,7 @@ public class ConformanceService implements RepositoryDocuments
             //a test only looks: a task that changes things isn't run for one
             if (task.isReadOnly() == false)
             {
-                check.setAttribute("problem", "the task " + task.name + " is functional (it changes things, or doesn't say it only looks): conformance tests only run read-only tasks - mark it kind=\"read-only\" if it only looks");
+                check.setAttribute("problem", "the task " + task.name + " is functional (it changes things, or doesn't say it only looks): compliance tests only run read-only tasks - mark it kind=\"read-only\" if it only looks");
                 return;
             }
             check.setAttribute("kind", task.kind);

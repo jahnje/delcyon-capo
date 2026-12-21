@@ -330,12 +330,12 @@ public class OnDemandElement extends AbstractControl
         }
         if (answer == null)
         {
-            throw new Exception("The client didn't answer the checks (a release from before conformance checks? update it)");
+            throw new Exception("The client didn't answer the checks (a release from before compliance checks? update it)");
         }
         if (answer.hasAttribute("refused"))
         {
             //a release from before conformance checks takes client:check for a command
-            throw new SecurityException("its release doesn't do conformance checks yet - update it (" + answer.getAttribute("refused") + ")");
+            throw new SecurityException("its release doesn't do compliance checks yet - update it (" + answer.getAttribute("refused") + ")");
         }
         if (answer.hasAttribute("error"))
         {

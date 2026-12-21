@@ -107,7 +107,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
     @Override
     public void changed(Changes changes)
     {
-        if (isVisible() && busy.isBusy() == false && (changes.touches("/conformance") || (clientID == null ? changes.getClients().isEmpty() == false : changes.touchesClient(clientID))))
+        if (isVisible() && busy.isBusy() == false && (changes.touches("/compliance") || (clientID == null ? changes.getClients().isEmpty() == false : changes.touchesClient(clientID))))
         {
             load();
         }
@@ -129,7 +129,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
         }
         catch (Exception exception)
         {
-            message.setText("Couldn't read conformance: " + exception.getMessage());
+            message.setText("Couldn't read compliance: " + exception.getMessage());
         }
     }
 
@@ -137,7 +137,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
 
     private void loadLibrary() throws Exception
     {
-        title.setText("Conformance");
+        title.setText("Compliance");
         introduction.setText("Tests are things a machine should be, checked by looking: a file's contents and permissions, a package and who it's from, a service, a process's user and SELinux context, or a command's result. A policy picks tests for every client, tags or clients, with values for their parameters (@@NAME@@ - the policy's, else the client's or its tags' in configuration.xml, else the test's default). Checks only look; a command check runs only where the client's policy allows commands. Each client is checked with its daily status check, or now.");
         List<String> clients = server().getReleaseService().listClients();
         Map<String, Results> results = new LinkedHashMap<String, Results>();
@@ -296,13 +296,13 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
     private void loadClient() throws Exception
     {
         String hostname = server().getReleaseService().getHostname(clientID);
-        title.setText("Conformance of " + (hostname.isEmpty() ? clientID : hostname + " (" + clientID + ")"));
+        title.setText("Compliance of " + (hostname.isEmpty() ? clientID : hostname + " (" + clientID + ")"));
         List<Policy> policies = service().policiesFor(clientID);
         Results results = service().getResults(clientID);
         List<String> names = new ArrayList<String>();
         policies.forEach(policy -> names.add(policy.name));
         introduction.setText(policies.isEmpty()
-                ? "No policy applies to " + clientID + ". A policy applies to it when it names " + clientID + ", one of its tags, or every client - see Conformance at the top of the tree."
+                ? "No policy applies to " + clientID + ". A policy applies to it when it names " + clientID + ", one of its tags, or every client - see Compliance at the top of the tree."
                 : clientID + "'s policies: " + String.join(", ", names) + ". Their tests are run with its daily status check, or now; checks only look." + (results == null ? "" : " Last checked " + ago(results.time) + "."));
         check.setText("Check now");
         check.setToolTip("Runs " + clientID + "'s policies' tests now - only looking");
@@ -318,6 +318,9 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
             body.addWidget(html("<div style='color: " + FAIL + "; margin-bottom: 8px;'>" + escape(results.problem) + "</div>"));
         }
         heading("Its tests, one by one");
+        Set<String> skipped = service().skippedTests(clientID);
+        Set<String> ownTests = service().ownTests(clientID);
+        String ownPolicy = service().clientPolicyName(clientID);
         body.addWidget(html("<div style='margin-bottom: 8px;'>" + counts(results) + "</div>"));
         for (PolicyResult policy : results.policies)
         {
@@ -326,10 +329,23 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
             policyHeading.setAttributeValue("style", "font-weight: 600; margin: 12px 0 4px 0;");
             policyHeading.addWidget(link(policy.name + (policy.title.equals(policy.name) ? "" : " - " + policy.title), "Edit the policy " + policy.name, () -> open(uri)));
             body.addWidget(policyHeading);
-            WTable testTable = table("", "Test", "Severity", "What was seen");
+            WTable testTable = table("", "Test", "Severity", "What was seen", "");
             int row = 1;
             for (TestResult test : policy.tests)
             {
+                //removed since it was checked: skipped here, or taken out of its own tests
+                if (skipped.contains(test.name) || (policy.name.equals(ownPolicy) && ownTests.contains(test.name) == false))
+                {
+                    continue;
+                }
+                WPushButton remove = new WPushButton("Remove");
+                remove.addStyleClass("btn-xs");
+                remove.setToolTip(policy.name.equals(ownPolicy) ? "Take " + test.name + " out of " + clientID + "'s own tests" : "Don't run " + test.name + " on " + clientID + " - " + policy.name + " keeps it for its other clients");
+                remove.clicked().addListener(this, () -> busy.run(remove, "Removing", () -> service().removeTest(clientID, test.name, policy.name), (String said) -> {
+                    load();
+                    message.setText(said);
+                }, exception -> message.setText("Couldn't remove it: " + exception.getMessage())));
+                testTable.getElementAt(row, 4).addWidget(remove);
                 testTable.getElementAt(row, 0).addWidget(html(mark(test.result)));
                 WText testLink = link(test.title.isEmpty() ? test.name : test.title, "Edit the test " + test.name, () -> open(ConformanceService.TESTS + "/" + test.name + ".xml"));
                 testLink.setToolTip(test.name + (test.description.isEmpty() ? "" : "\n" + test.description) + "\n\nClick to edit it.");
@@ -471,14 +487,14 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
         }
         if (results == null)
         {
-            body.addWidget(html("<div style='margin-bottom: 10px;'>" + muted("Not checked yet: Check now to see how conformant it is.") + "</div>"));
+            body.addWidget(html("<div style='margin-bottom: 10px;'>" + muted("Not checked yet: Check now to see how compliant it is.") + "</div>"));
             return;
         }
         int passed = results.count("pass"), failed = results.count("fail"), errors = results.count("error");
         int total = passed + failed + errors;
         StringBuilder html = new StringBuilder("<div style='display: flex; align-items: baseline; gap: 14px; margin-bottom: 6px;'>");
         html.append("<span style='font-size: 2em; font-weight: 600; color: ").append(INK).append(";'>").append(total == 0 ? "\u2014" : percent(passed, total) + "%").append("</span>");
-        html.append("<span>").append(escape("conformant: " + passed + " of " + total + " tests passed")).append(errors > 0 ? muted(" (" + errors + " couldn't be checked - they count against it)") : "").append(muted(", checked " + ago(results.time))).append("</span></div>");
+        html.append("<span>").append(escape("compliant: " + passed + " of " + total + " tests passed")).append(errors > 0 ? muted(" (" + errors + " couldn't be checked - they count against it)") : "").append(muted(", checked " + ago(results.time))).append("</span></div>");
         //rows of divs, not a table: the site's tables are grey
         html.append("<div style='display: grid; grid-template-columns: max-content 190px max-content max-content; gap: 4px 12px; align-items: center; margin-bottom: 14px;'>");
         for (PolicyResult policy : results.policies)
@@ -556,7 +572,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
         }
         if (row == 1)
         {
-            table.getElementAt(1, 0).addWidget(html(muted("No policies yet - add one under Conformance at the top of the tree.")));
+            table.getElementAt(1, 0).addWidget(html(muted("No policies yet - add one under Compliance at the top of the tree.")));
         }
         //tests for it alone: its own policy
         Policy mine = service().listPolicies().contains(own) ? service().getPolicy(own) : null;
@@ -580,6 +596,22 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
                 line.addWidget(remove);
                 tests.addWidget(line);
             }
+        }
+        //its policies' tests removed here: skipped on it alone
+        for (String test : service().skippedTests(clientID))
+        {
+            WContainerWidget line = new WContainerWidget();
+            line.setAttributeValue("style", "margin: 2px 0;");
+            line.addWidget(html("<span style='text-decoration: line-through; color: " + MUTED + ";'>" + escape(test) + "</span> " + muted("skipped here - its policies still have it for their other clients")));
+            WPushButton back = new WPushButton("Put back");
+            back.addStyleClass("btn-xs");
+            back.setAttributeValue("style", "margin-left: 8px;");
+            back.clicked().addListener(this, () -> busy.run(back, "Putting it back", () -> service().skip(clientID, test, false), (String said) -> {
+                load();
+                message.setText(said);
+            }, exception -> message.setText("Couldn't put it back: " + exception.getMessage())));
+            line.addWidget(back);
+            tests.addWidget(line);
         }
         Set<String> already = new LinkedHashSet<String>();
         applying.forEach(policy -> already.addAll(policy.tests.keySet()));

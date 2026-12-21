@@ -5,7 +5,7 @@
     each task by its name (all of them, unless it says otherwise).
 
     Records: a task's <records> make a step's output into records (a grammar, a regex, line by line; then an XSLT
-    stylesheet), for baselines (Integrity: Task baselines) and conformance tests' record rules.
+    stylesheet), for baselines (Integrity: Task baselines) and compliance tests' record rules.
 
     Values: @@NAME@@ in a step is filled in, for each client, from (first found) what whoever runs it gives, the
     client's and its tags' values in configuration/configuration.xml, then the parameter's default.
@@ -59,7 +59,7 @@
                     </xsd:complexType>
                 </xsd:element>
                 <xsd:element name="records" minOccurs="0">
-                    <xsd:annotation><xsd:documentation>What a step's output means: it's made into records - by a grammar, a regex or line by line, then a stylesheet if it has one - that can be baselined for a client (Integrity, Task baselines: a record added, gone or changed is a change to approve) and checked by conformance tests (&lt;record where expect count/&gt;). Try it on a client in the task's Workbench.</xsd:documentation></xsd:annotation>
+                    <xsd:annotation><xsd:documentation>What a step's output means: it's made into records - by a grammar, a regex or line by line, then a stylesheet if it has one - that can be baselined for a client (Integrity, Task baselines: a record added, gone or changed is a change to approve) and checked by compliance tests (&lt;record where expect count/&gt;). Try it on a client in the task's Workbench.</xsd:documentation></xsd:annotation>
                     <xsd:complexType>
                         <xsd:sequence>
                             <xsd:choice minOccurs="0">
@@ -115,7 +115,7 @@
             </xsd:sequence>
             <xsd:attribute name="name" type="name" use="required"><xsd:annotation><xsd:documentation>Its name: the file's, and what client policies allow or deny.</xsd:documentation><xsd:appinfo><ui:attribute order="1"/></xsd:appinfo></xsd:annotation></xsd:attribute>
             <xsd:attribute name="kind">
-                <xsd:annotation><xsd:documentation>read-only: it only looks (conformance tests may use it); functional: it changes things. Clients' policies can allow or deny each kind (both allowed by default). Left out, it's taken as functional.</xsd:documentation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation>
+                <xsd:annotation><xsd:documentation>read-only: it only looks (compliance tests may use it); functional: it changes things. Clients' policies can allow or deny each kind (both allowed by default). Left out, it's taken as functional.</xsd:documentation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation>
                 <xsd:simpleType><xsd:restriction base="xsd:string"><xsd:enumeration value="read-only"/><xsd:enumeration value="functional"/></xsd:restriction></xsd:simpleType>
             </xsd:attribute>
             <xsd:attribute name="title" type="xsd:string" use="required"><xsd:annotation><xsd:documentation>What it does: "Restart a service".</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation></xsd:attribute>

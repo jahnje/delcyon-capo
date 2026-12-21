@@ -109,8 +109,8 @@ public class WCapoResourceEditor extends WTabWidget
     private final WConfigurationPanel configurationPanel = new WConfigurationPanel();
     /** tests and policies (/conformance), or a client's results */
     private final WConformancePanel conformancePanel = new WConformancePanel();
-    private static final Pattern CONFORMANCE_NODE = Pattern.compile("repo:/+conformance/?$");
-    private static final Pattern CONFORMANCE_FILE = Pattern.compile("repo:/+conformance/+(tests|policies)/+[^/]+\\.xml$");
+    private static final Pattern CONFORMANCE_NODE = Pattern.compile("repo:/+compliance/?$");
+    private static final Pattern CONFORMANCE_FILE = Pattern.compile("repo:/+compliance/+(tests|policies)/+[^/]+\\.xml$");
     /** the task library (/tasks), or running tasks on a client */
     private final WTasksPanel tasksPanel = new WTasksPanel();
     private static final Pattern TASKS_NODE = Pattern.compile("repo:/+tasks/?$");
@@ -447,7 +447,7 @@ public class WCapoResourceEditor extends WTabWidget
         this.addTab(packagesPanel, "Packages");
         this.addTab(configurationPanel, "Configuration");
         //its policies' tests, or on /conformance the library
-        this.addTab(conformancePanel, "Conformance");
+        this.addTab(conformancePanel, "Compliance");
         //running tasks from the library on it, or on /tasks the library
         this.addTab(tasksPanel, "Tasks");
         this.addTab(taskWorkbench, "Workbench");
@@ -654,7 +654,7 @@ public class WCapoResourceEditor extends WTabWidget
             }
             catch (Exception exception)
             {
-                CapoWebApplication.exception(Level.WARNING, "Couldn't load the conformance schema", exception);
+                CapoWebApplication.exception(Level.WARNING, "Couldn't load the compliance schema", exception);
             }
         }
         if (CLIENT_POLICY_FILE.matcher(uri).matches())

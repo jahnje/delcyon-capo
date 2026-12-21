@@ -9,7 +9,7 @@ The original layout kept the server's scripts and data in directories. Capo now 
 - `clients/<client id>/` - each client:
   - `identity.xml` - what it's known by (hostname, MAC);
   - `status.xml` - when it last connected;
-  - `health/` - `updates.xml`, `configuration.xml`, `conformance.xml`, `system.xml` (its facts);
+  - `health/` - `updates.xml`, `configuration.xml`, `conformance.xml` (its compliance), `system.xml` (its facts);
   - `packages/` - its package lists;
   - `resources/` - copies of its files kept here;
   - `tasks/` - its own tasks.
@@ -17,7 +17,7 @@ The original layout kept the server's scripts and data in directories. Capo now 
 - `releases/` - published client releases.
 - `integrity/` - `policies/`, `modifications/` (tags' and clients'), and per client baselines and scans.
 - `configuration/` - `configuration.xml` (the rules and values) and `library/` (the files).
-- `conformance/` - `tests/` and `policies/`.
+- `compliance/` - `tests/` and `policies/`.
 - `documentation/` - these pages.
 - `modules/`, `resources/`, `public/`.
 

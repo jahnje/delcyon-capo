@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-    Capo conformance: tests (<test>) and the policies (<policy>) that choose them.
+    Capo compliance: tests (<test>) and the policies (<policy>) that choose them.
 
     It follows XCCDF and OVAL in spirit - a test is an XCCDF Rule with its OVAL definition inline (every check has to
     pass, as OVAL's AND criteria), a parameter is an XCCDF Value, a policy is a Profile that selects Rules and sets their
@@ -167,7 +167,7 @@
             <xsd:sequence>
                 <xsd:element name="description" type="xsd:string" minOccurs="0"/>
                 <xsd:element name="test" minOccurs="0" maxOccurs="unbounded">
-                    <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A test from the library (conformance/tests), and values for its parameters.</xsd:documentation></xsd:annotation>
+                    <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A test from the library (compliance/tests), and values for its parameters.</xsd:documentation></xsd:annotation>
                     <xsd:complexType>
                         <xsd:sequence>
                             <xsd:element name="value" minOccurs="0" maxOccurs="unbounded">
@@ -178,6 +178,12 @@
                                 </xsd:complexType>
                             </xsd:element>
                         </xsd:sequence>
+                        <xsd:attribute name="name" type="name" use="required"><xsd:annotation><xsd:appinfo><ui:attribute suggestFrom="//test/@name"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                    </xsd:complexType>
+                </xsd:element>
+                <xsd:element name="skip" minOccurs="0" maxOccurs="unbounded">
+                    <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>A test another policy has that isn't run on the clients this policy is for: a client's own policy (client-&lt;id&gt;) skips tests here when they're removed on its Compliance tab.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
                         <xsd:attribute name="name" type="name" use="required"><xsd:annotation><xsd:appinfo><ui:attribute suggestFrom="//test/@name"/></xsd:appinfo></xsd:annotation></xsd:attribute>
                     </xsd:complexType>
                 </xsd:element>

@@ -119,7 +119,7 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
     @Override
     public void changed(Changes changes)
     {
-        if (isVisible() && (changes.getClients().isEmpty() == false || changes.touches("/configuration", "/conformance")))
+        if (isVisible() && (changes.getClients().isEmpty() == false || changes.touches("/configuration", "/compliance")))
         {
             load();
         }
@@ -259,7 +259,7 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
             int tests = summary.testsPassed + summary.testsFailed + summary.testsErrors;
             int testsPercent = summary.testsConformance();
             String testsNote = summary.testsPassed + " of " + plural(tests, "test") + " passed" + (summary.testsFailed > 0 ? ", " + summary.testsFailed + " failed" : "") + (summary.testsErrors > 0 ? ", " + summary.testsErrors + " couldn't be checked" : "") + ", checked " + ago(summary.testsChecked);
-            table.getElementAt(row, 9).addWidget(html(summary.policies == 0 && tests == 0 ? muted("no policy", "No conformance policy applies to it") : summary.testsChecked == 0 ? muted("not checked", "")
+            table.getElementAt(row, 9).addWidget(html(summary.policies == 0 && tests == 0 ? muted("no policy", "No compliance policy applies to it") : summary.testsChecked == 0 ? muted("not checked", "")
                     : tests == 0 ? muted(summary.testsProblem.isEmpty() ? "no policy" : "couldn't check", summary.testsProblem)
                     : testsPercent < 0 ? muted("couldn't check", testsNote)
                     : meter(testsPercent, 120) + " <span title='" + escape(testsNote) + "'>" + mark(testsPercent) + " " + testsPercent + "%</span> " + muted(summary.testsPassed + "/" + (summary.testsPassed + summary.testsFailed) + (summary.testsErrors > 0 ? " +" + summary.testsErrors + "?" : ""), testsNote)));

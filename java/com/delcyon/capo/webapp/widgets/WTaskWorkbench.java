@@ -84,7 +84,7 @@ public class WTaskWorkbench extends WContainerWidget
         title.setInline(false);
         title.setAttributeValue("style", "font-size: 1.3em; font-weight: 600; margin-bottom: 4px;");
         addWidget(title);
-        WText introduction = new WText("What this task's output means. Get some output - run it on a client, take a recent run's, or paste some - then make records of it: a grammar (capo's BNF parser) or a regex with named groups or one record a line, then an XSLT stylesheet if you want one. Preview shows the XML and the records a baseline would keep. Try rules on them for conformance tests; Save puts the records in the task; Baseline on a client tracks its results there (Integrity, Task baselines).", TextFormat.Plain);
+        WText introduction = new WText("What this task's output means. Get some output - run it on a client, take a recent run's, or paste some - then make records of it: a grammar (capo's BNF parser) or a regex with named groups or one record a line, then an XSLT stylesheet if you want one. Preview shows the XML and the records a baseline would keep. Try rules on them for compliance tests; Save puts the records in the task; Baseline on a client tracks its results there (Integrity, Task baselines).", TextFormat.Plain);
         introduction.setInline(false);
         introduction.setAttributeValue("style", "color: " + MUTED + "; margin-bottom: 10px; max-width: 80em;");
         addWidget(introduction);
@@ -597,8 +597,8 @@ public class WTaskWorkbench extends WContainerWidget
 
     private void showRules()
     {
-        heading("3. Rules (for conformance tests)");
-        WText help = new WText("A conformance test's <task name=\"" + taskName + "\"> holds rules on these records: the records where picks (an XPath 2.0 test on each: @user = 'jetty', matches(@arg, 'jetty'), contains(@label, ':httpd_t:')), how many there should be (1, 0, 1+, 2-5), and what each should be (expect). Try one here, then copy it into a test.", TextFormat.Plain);
+        heading("3. Rules (for compliance tests)");
+        WText help = new WText("A compliance test's <task name=\"" + taskName + "\"> holds rules on these records: the records where picks (an XPath 2.0 test on each: @user = 'jetty', matches(@arg, 'jetty'), contains(@label, ':httpd_t:')), how many there should be (1, 0, 1+, 2-5), and what each should be (expect). Try one here, then copy it into a test.", TextFormat.Plain);
         help.setInline(false);
         help.setAttributeValue("style", "color: " + MUTED + "; margin-bottom: 4px; max-width: 80em;");
         body.addWidget(help);
@@ -640,7 +640,7 @@ public class WTaskWorkbench extends WContainerWidget
             rule.append("/>\n</task>");
             WText xml = new WText(rule.toString(), TextFormat.Plain);
             xml.setInline(false);
-            xml.setToolTip("Copy it into a conformance test");
+            xml.setToolTip("Copy it into a compliance test");
             xml.setAttributeValue("style", "white-space: pre; font-family: monospace; font-size: 12px; background: #f8f8f8; border: 1px solid #ddd; padding: 6px; user-select: all; max-width: 80em;");
             ruleResult.addWidget(xml);
         }

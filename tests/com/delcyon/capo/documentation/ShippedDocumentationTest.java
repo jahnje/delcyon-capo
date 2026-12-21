@@ -80,9 +80,9 @@ public class ShippedDocumentationTest
             while (tree.find())
             {
                 String path = tree.group(1);
-                boolean shipped = path.matches("/(tasks|conformance|configuration|clients|releases|integrity|documentation)/?")
+                boolean shipped = path.matches("/(tasks|compliance|configuration|clients|releases|integrity|documentation)/?")
                         || (path.startsWith("/tasks/") && new java.io.File("resources/defaults" + path).exists())
-                        || (path.startsWith("/conformance/") && new java.io.File("resources/defaults" + path).exists());
+                        || (path.startsWith("/compliance/") && new java.io.File("resources/defaults/conformance" + path.substring("/compliance".length())).exists());
                 assertTrue(file + " links to " + path + " in the tree, which capo doesn't ship", shipped);
             }
         }
