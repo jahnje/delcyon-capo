@@ -385,8 +385,9 @@ public class OnDemandElement extends AbstractControl
         }
         if (answer.hasAttribute("refused"))
         {
-            //a release from before tasks takes client:runTask for a command, which its policy decides on
-            throw new SecurityException("its release doesn't run tasks yet - update it (" + answer.getAttribute("refused") + ")");
+            //a release from before tasks takes client:runTask for a bare command and refuses it as one, whatever its
+            //policy says about tasks - it's the release, not the policy
+            throw new SecurityException("its release is from before tasks: it refuses one as a bare command (\"" + answer.getAttribute("refused") + "\"), whatever its policy allows - update it to a release with tasks (0.1.18.34 or later)");
         }
         if (answer.hasAttribute("error"))
         {

@@ -632,6 +632,13 @@ public class TaskService implements RepositoryDocuments
         {
             run.status = "couldn't start";
             run.message = exception.getMessage() == null ? exception.toString() : exception.getMessage();
+            if (run.message.contains("from before tasks"))
+            {
+                //which release it runs, and what it should
+                Element update = releaseService.getLastUpdate(clientID);
+                String running = update == null ? "" : update.getAttribute("running");
+                run.message = clientID + (running.isEmpty() ? "'s release" : " runs " + running + ", a release") + run.message.substring(run.message.indexOf(" is from before tasks"));
+            }
             run.finished = System.currentTimeMillis();
         }
         keep(run);
