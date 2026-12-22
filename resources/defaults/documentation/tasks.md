@@ -14,6 +14,8 @@ A task is a named list of commands in the server's [task library](capo:/tasks) (
 - `kind` - `read-only` (it only looks) or `functional` (it changes things). A task that doesn't say is taken as functional. Compliance tests only run read-only tasks, and a client's policy can allow or deny each kind.
 - `parameter` - a `@@NAME@@` used in the steps, with an optional `default`. A value comes from what's given when it's run, else the client's or its tags' value in `configuration.xml`, else the default.
 - `step` - `exec` runs with `/bin/sh -c` on the client, in order. `exit` is the exit code it should end with (0 by default), and `timeout` is in seconds (600 by default). A step that ends any other way stops the task, and the task fails.
+- `restore` - optional, before the steps: `<restore path="..." if-different="restore"/>`. The client's copy of the file is compared (sha256) with the one stored on the server for that client. If they differ, or the client's is gone, `if-different` says what happens: `restore` (the default) puts the stored copy back and goes on; `stop` doesn't run the task, and says why; `client` goes on with the client's copy. If nothing is stored yet, the task doesn't run (except with `client`). Either way, the run says what it found.
+- `store` - optional, after the steps: `<store path="..."/>`. When every step ended as it should, the file is read from the client and kept on the server, as a new version, under `clients/<id>/stored/<path>` (up to 128 MB). The run says what was stored, with its size and digest.
 - `schedule` - optional. `every` is a time like `30m`, `12h` or `1d` (at least a minute), for `all="true"`, `tags` or `clients` (comma separated). The server runs it on those clients by itself.
 
 The schema (`tasks.xsd`) is attached when a task is edited.
@@ -151,5 +153,26 @@ These four only look, and have records ready for baselines and rules:
 - `listening-ports` (`ss`): protocol, address, port and program.
 - `enabled-services` (`systemctl`): each service unit and its state.
 - `kernel-modules` (`lsmod`).
+
+### AIDE
+
+Five tasks run AIDE and keep its database on the server, where the client can't change it:
+
+1. `aide-install` installs AIDE with `dnf`, `yum` or `apt-get`, if it isn't installed already.
+2. `aide-init` builds the database (`aide --init`), puts it in place, and stores it on the server.
+3. `aide-check` puts the stored database back if the client's differs (see `IF_DIFFERENT` below), then runs `aide --check`. Each added, removed or changed path is a record (`change`, `path`, and AIDE's summary of what changed), so the Workbench, a baseline or a compliance rule can use them. AIDE finding differences isn't a failure; an error from AIDE (exit 14 and up) is.
+4. `aide-update` accepts what AIDE found: it checks, writes a new database (`aide --update`), puts it in place, and stores it. Its records are what was accepted. Run `aide-check` first and look at what it found.
+5. `aide-store` stores the client's database as it is now: for one built by hand, or to keep the client's.
+
+Their values:
+
+- `CONFIG` - `/etc/aide.conf` (`/etc/aide/aide.conf` on Debian).
+- `DATABASE` and `NEW_DATABASE` - where the configuration's `database_in` and `database_out` are: `/var/lib/aide/aide.db.gz` and `/var/lib/aide/aide.db.new.gz`.
+- `AIDE` - the program, `aide`.
+- `IF_DIFFERENT` - `restore` (the default), `stop` or `client`. It decides what `aide-check` and `aide-update` do when the client's database isn't the one stored.
+
+Set different values for a tag or client in `configuration.xml`. `/etc/aide.conf` itself can be kept in the library with a copy rule.
+
+Checking every day is a compliance policy's job: the shipped `aide` policy's `aide-database-stored` test checks that each client's database is the one stored on the server. Apply it to every client or to tags (see [Compliance](page:compliance)).
 
 A newer capo's new shipped tasks and tests are put in the library at its first start. One you delete stays deleted; `configuration/shipped.xml` lists what's been shipped.

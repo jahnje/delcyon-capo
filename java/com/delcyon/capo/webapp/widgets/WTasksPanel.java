@@ -475,20 +475,23 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
     {
         long seconds = ((run.isFinished() ? run.finished : System.currentTimeMillis()) - run.started) / 1000;
         String what = escape(run.task + (run.title.equals(run.task) ? "" : " - " + run.title));
+        //what was put back or stored around its steps, or why it didn't run
+        String message = run.message.isEmpty() || run.status.equals("denied") ? "" : "<div style='color: " + MUTED + ";'>" + escape(run.message) + "</div>";
         switch (run.status)
         {
             case "running":
-                return "<b>" + what + "</b>: running step " + (run.step + 1) + " of " + run.commands.size() + " - " + seconds + " s";
+                return "<b>" + what + "</b>: running step " + (run.step + 1) + " of " + run.commands.size() + " - " + seconds + " s" + message;
             case "done":
-                return "<b style='color: " + PASS + ";'>\u2713 " + what + " - done</b> in " + seconds + " s";
+                return "<b style='color: " + PASS + ";'>\u2713 " + what + " - done</b> in " + seconds + " s" + message;
             case "denied":
                 return "<b style='color: " + FAIL + ";'>\u2717 " + what + " - denied by " + escape(clientID) + "'s policy</b>";
             case "cancelled":
-                return "<b style='color: " + WARN + ";'>" + what + " - cancelled</b> after " + seconds + " s";
+                return "<b style='color: " + WARN + ";'>" + what + " - cancelled</b> after " + seconds + " s" + message;
             case "failed":
-                return "<b style='color: " + FAIL + ";'>\u2717 " + what + " - failed</b> at step " + (run.step + 1) + " (exit " + run.exit + ")";
+                //a run stopped before its first step (a stored file that differs) never reached the client
+                return "<b style='color: " + FAIL + ";'>\u2717 " + what + " - " + (run.output.isEmpty() && run.stepOutputs.isEmpty() && run.exit == 0 ? "not run" : "failed</b> at step " + (run.step + 1) + " (exit " + run.exit + ")<b>") + "</b>" + message;
             default:
-                return "<b style='color: " + WARN + ";'>" + what + " - " + escape(run.status) + "</b><div style='color: " + MUTED + ";'>" + escape(run.message) + "</div>";
+                return "<b style='color: " + WARN + ";'>" + what + " - " + escape(run.status) + "</b>" + message;
         }
     }
 

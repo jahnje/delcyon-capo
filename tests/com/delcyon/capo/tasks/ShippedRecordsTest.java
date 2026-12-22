@@ -83,4 +83,24 @@ public class ShippedRecordsTest
         Assert.assertEquals("the header is skipped", 14, modules.size());
         Assert.assertNotEquals("Module", modules.get(0).key);
     }
+
+    /** an AIDE report as 0.18 and 0.19 write one (made up in its format, not taken from a machine): each path under Added, Removed and Changed entries */
+    @Test
+    public void aideCheck() throws Exception
+    {
+        List<Record> changes = parsed("aide-check");
+        Assert.assertEquals(5, changes.size());
+        Map<String, Record> byKey = records("aide-check").byKey(changes);
+        Assert.assertTrue(byKey.keySet().toString(), byKey.containsKey("added | /etc/sudoers.d/admins"));
+        Assert.assertTrue(byKey.containsKey("added | /root/setupScripts"));
+        Assert.assertTrue(byKey.containsKey("removed | /etc/cron.d/old-job"));
+        Assert.assertEquals("f ... .C...", byKey.get("changed | /etc/ssh/sshd_config").fields.get("what"));
+        Assert.assertEquals("f ... p ....", byKey.get("changed | /etc/login.defs").fields.get("what"));
+        for (Record change : changes)
+        {
+            Assert.assertFalse("the detail section's File: lines aren't changes", change.fields.get("path").contains("File"));
+        }
+        //aide-update's records are the same
+        Assert.assertEquals(5, records("aide-update").records(Files.readString(new File("tests/com/delcyon/capo/tasks/samples/aide-check.txt").toPath())).size());
+    }
 }

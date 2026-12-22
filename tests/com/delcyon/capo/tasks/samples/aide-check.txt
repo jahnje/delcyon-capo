@@ -1,0 +1,48 @@
+Start timestamp: 2026-12-22 10:00:01 -0600 (AIDE 0.19.2)
+AIDE found differences between database and filesystem!!
+
+Summary:
+  Total number of entries:	45312
+  Added entries:		2
+  Removed entries:		1
+  Changed entries:		2
+
+---------------------------------------------------
+Added entries:
+---------------------------------------------------
+
+f++++++++++++++++: /etc/sudoers.d/admins
+d++++++++++++++++: /root/setupScripts
+
+---------------------------------------------------
+Removed entries:
+---------------------------------------------------
+
+f----------------: /etc/cron.d/old-job
+
+---------------------------------------------------
+Changed entries:
+---------------------------------------------------
+
+f   ...    .C... : /etc/ssh/sshd_config
+f   ... p  .... : /etc/login.defs
+
+---------------------------------------------------
+Detailed information about changes:
+---------------------------------------------------
+
+File: /etc/ssh/sshd_config
+  SHA512    : 3q2+7w0aYgE1mPq9 | 9ZvXk1fQ0n2c7Lr4
+
+File: /etc/login.defs
+  Perm      : -rw-r--r--                       | -rw-------
+
+---------------------------------------------------
+The attributes of the (uncompressed) database(s):
+---------------------------------------------------
+
+/var/lib/aide/aide.db.gz
+  SHA512    : Gk1x0m2b3n4v5c6x7z8a
+
+End timestamp: 2026-12-22 10:03:12 -0600 (run time: 3m 11s)
+(aide exit 7)

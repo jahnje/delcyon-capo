@@ -109,9 +109,15 @@ public class OnDemandService
     /** as write, giving the file this owner, group and mode (octal); "" leaves each as the file had it */
     public Element write(String clientID, String path, byte[] content, String owner, String group, String mode, long timeoutMillis) throws Exception
     {
-        if (content.length > MAXIMUM_PUSH_BYTES)
+        return write(clientID, path, content, owner, group, mode, MAXIMUM_PUSH_BYTES, timeoutMillis);
+    }
+
+    /** as write, up to maximumBytes rather than a push's limit: a stored file put back (an AIDE database) */
+    public Element write(String clientID, String path, byte[] content, String owner, String group, String mode, long maximumBytes, long timeoutMillis) throws Exception
+    {
+        if (content.length > maximumBytes)
         {
-            throw new IllegalArgumentException("It's " + content.length + " bytes; a push takes up to " + MAXIMUM_PUSH_BYTES);
+            throw new IllegalArgumentException("It's " + content.length + " bytes; this takes up to " + maximumBytes);
         }
         return ask(clientID, session -> session.write(path, content, owner, group, mode), timeoutMillis);
     }

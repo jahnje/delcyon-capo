@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="aide-init" kind="functional" title="Build AIDE's database">
+    <description>Builds AIDE's database of the files its configuration names, as they are now, puts it in place, and stores it on the server - where aide-check puts it back from, and the aide-database-stored compliance test checks the client's against. Run aide-install first. Building can take a while on a big machine.</description>
+    <parameter name="CONFIG" default="/etc/aide.conf" description="AIDE's configuration (/etc/aide/aide.conf on Debian)"/>
+    <parameter name="DATABASE" default="/var/lib/aide/aide.db.gz" description="The database it checks against: the configuration's database_in"/>
+    <parameter name="NEW_DATABASE" default="/var/lib/aide/aide.db.new.gz" description="Where it writes a new database: the configuration's database_out"/>
+    <parameter name="AIDE" default="aide" description="The aide program"/>
+    <step title="Build the database" exec="@@AIDE@@ --config=@@CONFIG@@ --init" timeout="7200"/>
+    <step title="Put it in place" exec="mv -f @@NEW_DATABASE@@ @@DATABASE@@ &amp;&amp; chmod 0600 @@DATABASE@@ &amp;&amp; ls -l @@DATABASE@@"/>
+    <store path="@@DATABASE@@"/>
+</task>

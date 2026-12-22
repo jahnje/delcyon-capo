@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policy name="aide" title="AIDE's database kept on the server">
+    <description>For the clients whose files AIDE checks: their database is checked against the server's copy each time their compliance is. Not applied to anyone yet: tick Every client, or give it tags.</description>
+    <test name="aide-database-stored"/>
+</policy>

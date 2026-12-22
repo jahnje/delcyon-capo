@@ -109,6 +109,11 @@
         <xsd:attribute name="context" type="regex"><xsd:annotation><xsd:documentation>Each one's SELinux context (ps -Z) has to match this, e.g. :jetty_t: or :httpd_t:.</xsd:documentation><xsd:appinfo><ui:attribute order="4"/></xsd:appinfo></xsd:annotation></xsd:attribute>
     </xsd:complexType>
 
+    <xsd:complexType name="stored">
+        <xsd:annotation><xsd:appinfo><ui:element label="{@path}"/></xsd:appinfo><xsd:documentation>The client's copy of a file is the one a task stored on the server for it (a task's &lt;store&gt;: aide-init, aide-update and aide-store keep AIDE's database). Checked by the server: it reads the client's copy and compares their sha256. Fails when they differ, the client's is gone, or nothing is stored yet. A capo extension.</xsd:documentation></xsd:annotation>
+        <xsd:attribute name="path" type="xsd:string" use="required"><xsd:annotation><xsd:appinfo><ui:attribute order="1" placeholder="/var/lib/aide/aide.db.gz"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+    </xsd:complexType>
+
     <!-- ===================================== and, or, xor ===================================== -->
 
     <xsd:group name="checks">
@@ -118,6 +123,7 @@
             <xsd:element name="service" type="service"/>
             <xsd:element name="process" type="process"/>
             <xsd:element name="task" type="task"/>
+            <xsd:element name="stored" type="stored"/>
             <xsd:element name="and" type="checkGroup">
                 <xsd:annotation><xsd:appinfo><ui:element label="all of"/></xsd:appinfo><xsd:documentation>Passes when every check in it passes (a test's own checks already have to): for an and inside an or or xor.</xsd:documentation></xsd:annotation>
             </xsd:element>

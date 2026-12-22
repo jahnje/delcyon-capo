@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="aide-check" kind="read-only" title="Check files with AIDE">
+    <description>Checks the files against AIDE's database, and lists what was added, removed or changed - each one a record. First the client's database is compared with the one stored on the server: when they differ, IF_DIFFERENT says whether the stored one is put back (the default), the check stops, or the client's is used - and the run says so. AIDE finding differences isn't a failure here; an error of AIDE's is. Only looks.</description>
+    <parameter name="CONFIG" default="/etc/aide.conf" description="AIDE's configuration (/etc/aide/aide.conf on Debian)"/>
+    <parameter name="DATABASE" default="/var/lib/aide/aide.db.gz" description="The database it checks against: the configuration's database_in"/>
+    <parameter name="AIDE" default="aide" description="The aide program"/>
+    <parameter name="IF_DIFFERENT" default="restore" description="When the client's database isn't the one stored on the server: restore (put the stored one back and go on), stop (don't run), or client (use the client's)"/>
+    <restore path="@@DATABASE@@" if-different="@@IF_DIFFERENT@@"/>
+    <!-- aide's exit status is a sum of 1 (added), 2 (removed) and 4 (changed); 14 and up is an error -->
+    <step title="Check the files against it" exec="@@AIDE@@ --config=@@CONFIG@@ --check; status=$?; echo &quot;(aide exit $status)&quot;; [ $status -lt 8 ]" timeout="7200"/>
+    <!-- AIDE's report: each line under "Added entries:", "Removed entries:" or "Changed entries:" is one path, after its
+         summary of what changed (f++++++++++++++++, f   ...    .C... : the attributes that differ) -->
+    <records key="change,path" compare="what" count="false" severity="7000" step="1">
+        <transform>
+            <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="2.0">
+                <xsl:template match="/">
+                    <changes>
+                        <xsl:for-each select="*/record">
+                            <xsl:variable name="section" select="(preceding-sibling::record[matches(@line, '^[A-Z][A-Za-z ()]*:\s*$')])[last()]/@line"/>
+                            <xsl:if test="matches($section, '^(Added|Removed|Changed) entries:') and matches(@line, '^\S.*: /')">
+                                <change change="{lower-case(substring-before($section, ' '))}" path="{replace(@line, '^[^:]*: ', '')}" what="{normalize-space(replace(@line, ': /.*$', ''))}"/>
+                            </xsl:if>
+                        </xsl:for-each>
+                    </changes>
+                </xsl:template>
+            </xsl:stylesheet>
+        </transform>
+    </records>
+</task>

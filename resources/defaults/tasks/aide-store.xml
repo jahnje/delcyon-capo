@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="aide-store" kind="read-only" title="Store AIDE's database on the server">
+    <description>Stores the client's AIDE database on the server as it is now - for a database built by hand, or to take the client's as the one to keep. aide-init and aide-update store theirs already. Only looks at the client.</description>
+    <parameter name="CONFIG" default="/etc/aide.conf" description="AIDE's configuration (/etc/aide/aide.conf on Debian)"/>
+    <parameter name="DATABASE" default="/var/lib/aide/aide.db.gz" description="The database it checks against: the configuration's database_in"/>
+    <step title="Look at it" exec="ls -l @@DATABASE@@"/>
+    <store path="@@DATABASE@@"/>
+</task>

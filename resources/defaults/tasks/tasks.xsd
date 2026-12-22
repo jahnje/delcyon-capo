@@ -49,6 +49,13 @@
                         <xsd:attribute name="description" type="xsd:string"/>
                     </xsd:complexType>
                 </xsd:element>
+                <xsd:element name="restore" minOccurs="0" maxOccurs="unbounded">
+                    <xsd:annotation><xsd:appinfo><ui:element label="{@path}"/></xsd:appinfo><xsd:documentation>Before the first step: the client's copy of a file is compared with the one stored on the server for it (by a &lt;store&gt;), and if they differ, if-different says what happens. Nothing stored yet stops the task (unless if-different is client).</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:attribute name="path" type="xsd:string" use="required"><xsd:annotation><xsd:appinfo><ui:attribute order="1" placeholder="/var/lib/aide/aide.db.gz"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                        <xsd:attribute name="if-different" type="xsd:string"><xsd:annotation><xsd:documentation>restore (the default): put the stored copy back and go on; stop: don't run, and say so; client: go on with the client's. Can be a @@VALUE@@.</xsd:documentation><xsd:appinfo><ui:attribute order="2" placeholder="restore"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                    </xsd:complexType>
+                </xsd:element>
                 <xsd:element name="step" maxOccurs="unbounded">
                     <xsd:annotation><xsd:appinfo><ui:element label="{@exec}"/></xsd:appinfo><xsd:documentation>A command, run by /bin/sh on the client, with nothing on its input (so it can't wait for an answer).</xsd:documentation></xsd:annotation>
                     <xsd:complexType>
@@ -101,6 +108,12 @@
                             <xsd:simpleType><xsd:restriction base="xsd:int"><xsd:minInclusive value="0"/><xsd:maxInclusive value="10000"/></xsd:restriction></xsd:simpleType>
                         </xsd:attribute>
                         <xsd:attribute name="every" type="duration"><xsd:annotation><xsd:documentation>How often a client baselining it runs it again and compares (1d when left out).</xsd:documentation><xsd:appinfo><ui:attribute group="Details"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+                    </xsd:complexType>
+                </xsd:element>
+                <xsd:element name="store" minOccurs="0" maxOccurs="unbounded">
+                    <xsd:annotation><xsd:appinfo><ui:element label="{@path}"/></xsd:appinfo><xsd:documentation>After the last step, when every step ended as it should: a file read from the client and kept on the server for it, as a new version - where a &lt;restore&gt; puts it back from, and what compliance's &lt;stored&gt; check compares the client's with.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:attribute name="path" type="xsd:string" use="required"><xsd:annotation><xsd:appinfo><ui:attribute order="1" placeholder="/var/lib/aide/aide.db.gz"/></xsd:appinfo></xsd:annotation></xsd:attribute>
                     </xsd:complexType>
                 </xsd:element>
                 <xsd:element name="schedule" minOccurs="0">

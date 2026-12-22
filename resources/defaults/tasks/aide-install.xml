@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="aide-install" kind="functional" title="Install AIDE">
+    <description>Installs AIDE (the file integrity checker) with the machine's package manager - dnf, yum or apt-get - and says which version it has. Nothing happens if it's already installed. Then aide-init builds its database.</description>
+    <step title="Install it" exec="if command -v aide &gt;/dev/null 2&gt;&amp;1; then echo 'AIDE is already installed'; elif command -v dnf &gt;/dev/null 2&gt;&amp;1; then dnf -y install aide; elif command -v yum &gt;/dev/null 2&gt;&amp;1; then yum -y install aide; elif command -v apt-get &gt;/dev/null 2&gt;&amp;1; then DEBIAN_FRONTEND=noninteractive apt-get -y install aide; else echo 'no dnf, yum or apt-get here to install it with'; exit 1; fi" timeout="1800"/>
+    <step title="Say which version" exec="aide --version 2&gt;&amp;1 | head -1"/>
+</task>

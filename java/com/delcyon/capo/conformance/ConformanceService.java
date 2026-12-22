@@ -41,12 +41,12 @@ public class ConformanceService implements RepositoryDocuments
     public static final String POLICIES = CONFORMANCE + "/policies";
     public static final String RESULTS = "conformance.xml";
     public static final String SCHEMA = "defaults/conformance/conformance.xsd";
-    private static final String[] SHIPPED_TESTS = { "selinux-enforcing", "sshd-no-root-password", "firewalld-running", "time-synchronized", "postgres-from-pgdg", "jetty-confined", "webapp-responds", "sshd-confined", "no-unconfined-services" };
-    private static final String[] SHIPPED_POLICIES = { "linux-baseline", "web-jetty", "postgres-pgdg" };
+    private static final String[] SHIPPED_TESTS = { "selinux-enforcing", "sshd-no-root-password", "firewalld-running", "time-synchronized", "postgres-from-pgdg", "jetty-confined", "webapp-responds", "sshd-confined", "no-unconfined-services", "aide-database-stored" };
+    private static final String[] SHIPPED_POLICIES = { "linux-baseline", "web-jetty", "postgres-pgdg", "aide" };
     private static final String DECLARATION = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     private static final Pattern PLACEHOLDER = Pattern.compile("@@([A-Z][A-Z0-9_]*)@@");
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9._\\-]+");
-    private static final Set<String> CHECKS = Set.of("file", "package", "service", "process", "task", "and", "or", "xor");
+    private static final Set<String> CHECKS = Set.of("file", "package", "service", "process", "task", "stored", "and", "or", "xor");
     /** checks made of checks: all of them pass (and), at least one (or), exactly one (xor) */
     private static final Set<String> GROUPS = Set.of("and", "or", "xor");
     private static final long TIMEOUT = 5 * 60 * 1000L;
@@ -64,7 +64,11 @@ public class ConformanceService implements RepositoryDocuments
         this.releaseService = releaseService;
         this.configurationService = configurationService;
         this.taskService = taskService;
+        this.storedFiles = new com.delcyon.capo.tasks.StoredFiles(onDemandService);
     }
+
+    /** what tasks stored on the server for clients, for stored checks */
+    private final com.delcyon.capo.tasks.StoredFiles storedFiles;
 
     /** where the library was before it was called compliance */
     private static final String OLD_FOLDER = "/conformance";
@@ -567,6 +571,8 @@ public class ConformanceService implements RepositoryDocuments
         List<Object[]> sent = new ArrayList<Object[]>();
         //task checks' record rules, kept here: the client sends what the task wrote, and they're checked against it here
         Map<Element, List<Element>> recordRules = new java.util.IdentityHashMap<Element, List<Element>>();
+        //stored checks: the server checks them itself
+        List<Object[]> serverSide = new ArrayList<Object[]>();
         Map<String, Test> tests = new LinkedHashMap<String, Test>();
         List<Policy> applying = policiesFor(clientID);
         Set<String> skipped = new LinkedHashSet<String>();
@@ -625,7 +631,7 @@ public class ConformanceService implements RepositoryDocuments
                 }
                 for (Element copy : filled)
                 {
-                    testResult.checks.add(send(copy, checks, sent, recordRules));
+                    testResult.checks.add(send(copy, checks, sent, recordRules, serverSide));
                 }
             }
         }
@@ -669,6 +675,10 @@ public class ConformanceService implements RepositoryDocuments
                     ((CheckResult) one[1]).message = results.problem;
                 }
             }
+        }
+        for (Object[] one : serverSide)
+        {
+            checkStored(clientID, ((Element) one[0]).getAttribute("path"), (CheckResult) one[1]);
         }
         for (PolicyResult policy : results.policies)
         {
@@ -739,8 +749,19 @@ public class ConformanceService implements RepositoryDocuments
      * puts a check in the request to the client, with the result it will get; an and, or or xor check's checks are
      * each sent as their own, and its result is worked out from theirs (judgeGroup)
      */
-    private CheckResult send(Element copy, Element checks, List<Object[]> sent, Map<Element, List<Element>> recordRules)
+    private CheckResult send(Element copy, Element checks, List<Object[]> sent, Map<Element, List<Element>> recordRules, List<Object[]> serverSide)
     {
+        if (copy.getNodeName().equals("stored"))
+        {
+            //the server's to check, not the client's: its copy beside what's stored here
+            CheckResult checkResult = new CheckResult();
+            checkResult.kind = "stored";
+            checkResult.what = "stored " + copy.getAttribute("path");
+            checkResult.target = copy.getAttribute("path");
+            checkResult.conditions.add("matches=the copy stored on the server");
+            serverSide.add(new Object[] { copy, checkResult });
+            return checkResult;
+        }
         if (GROUPS.contains(copy.getNodeName()))
         {
             CheckResult group = new CheckResult();
@@ -750,7 +771,7 @@ public class ConformanceService implements RepositoryDocuments
             for (Element part : children(copy))
             {
                 copy.removeChild(part);
-                CheckResult one = send(part, checks, sent, recordRules);
+                CheckResult one = send(part, checks, sent, recordRules, serverSide);
                 group.parts.add(one);
                 whats.add(one.what);
             }
@@ -977,6 +998,44 @@ public class ConformanceService implements RepositoryDocuments
             }
         }
         result.target = String.join(" ", targets);
+    }
+
+    /** a stored check: the client's copy of path is the one a task stored on the server for it */
+    void checkStored(String clientID, String path, CheckResult checkResult)
+    {
+        try
+        {
+            com.delcyon.capo.tasks.StoredFiles.Stored stored = storedFiles.stored(clientID, path);
+            if (stored == null)
+            {
+                checkResult.result = "fail";
+                checkResult.message = "nothing is stored on the server for " + path + " yet";
+                return;
+            }
+            String when = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").format(new java.util.Date(stored.time));
+            String client = storedFiles.clientSha256(clientID, path);
+            checkResult.observed = client == null ? "missing" : "sha256 " + client.substring(0, 12) + "...";
+            if (client == null)
+            {
+                checkResult.result = "fail";
+                checkResult.message = path + " isn't on the client (one was stored " + when + ")";
+            }
+            else if (client.equals(stored.sha256))
+            {
+                checkResult.result = "pass";
+                checkResult.message = "the one stored " + when;
+            }
+            else
+            {
+                checkResult.result = "fail";
+                checkResult.message = path + " isn't the one stored on the server " + when;
+            }
+        }
+        catch (Exception exception)
+        {
+            checkResult.result = "error";
+            checkResult.message = "couldn't check " + path + ": " + (exception.getMessage() == null ? exception.toString() : exception.getMessage());
+        }
     }
 
     private String describe(Element check)

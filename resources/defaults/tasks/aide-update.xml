@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="aide-update" kind="functional" title="Accept the changes AIDE found">
+    <description>Checks the files against AIDE's database (put back from the server first, as aide-check does), then makes a new database of them as they are now - accepting every change - puts it in place, and stores it on the server. Its records are what was accepted. Run aide-check first and look at what it found.</description>
+    <parameter name="CONFIG" default="/etc/aide.conf" description="AIDE's configuration (/etc/aide/aide.conf on Debian)"/>
+    <parameter name="DATABASE" default="/var/lib/aide/aide.db.gz" description="The database it checks against: the configuration's database_in"/>
+    <parameter name="NEW_DATABASE" default="/var/lib/aide/aide.db.new.gz" description="Where it writes a new database: the configuration's database_out"/>
+    <parameter name="AIDE" default="aide" description="The aide program"/>
+    <parameter name="IF_DIFFERENT" default="restore" description="When the client's database isn't the one stored on the server: restore (put the stored one back and go on), stop (don't run), or client (use the client's)"/>
+    <restore path="@@DATABASE@@" if-different="@@IF_DIFFERENT@@"/>
+    <step title="Check, and write a database of the files as they are" exec="@@AIDE@@ --config=@@CONFIG@@ --update; status=$?; echo &quot;(aide exit $status)&quot;; [ $status -lt 8 ]" timeout="7200"/>
+    <step title="Put it in place" exec="mv -f @@NEW_DATABASE@@ @@DATABASE@@ &amp;&amp; chmod 0600 @@DATABASE@@ &amp;&amp; ls -l @@DATABASE@@"/>
+    <!-- AIDE's report: each line under "Added entries:", "Removed entries:" or "Changed entries:" is one path, after its
+         summary of what changed (f++++++++++++++++, f   ...    .C... : the attributes that differ) -->
+    <records key="change,path" compare="what" count="false" severity="7000" step="1">
+        <transform>
+            <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="2.0">
+                <xsl:template match="/">
+                    <changes>
+                        <xsl:for-each select="*/record">
+                            <xsl:variable name="section" select="(preceding-sibling::record[matches(@line, '^[A-Z][A-Za-z ()]*:\s*$')])[last()]/@line"/>
+                            <xsl:if test="matches($section, '^(Added|Removed|Changed) entries:') and matches(@line, '^\S.*: /')">
+                                <change change="{lower-case(substring-before($section, ' '))}" path="{replace(@line, '^[^:]*: ', '')}" what="{normalize-space(replace(@line, ': /.*$', ''))}"/>
+                            </xsl:if>
+                        </xsl:for-each>
+                    </changes>
+                </xsl:template>
+            </xsl:stylesheet>
+        </transform>
+    </records>
+    <store path="@@DATABASE@@"/>
+</task>

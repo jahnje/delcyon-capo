@@ -53,7 +53,7 @@ public class TaskService implements RepositoryDocuments
     public static final String SCHEMA = "defaults/tasks/tasks.xsd";
     public static final String RUNS = "task-runs";
     public static final String DESIRED_POLICY = "policy.xml";
-    private static final String[] SHIPPED_TASKS = { "restart-service", "webapp-probe", "reload-postgresql", "processes", "listening-ports", "enabled-services", "kernel-modules" };
+    private static final String[] SHIPPED_TASKS = { "restart-service", "webapp-probe", "reload-postgresql", "processes", "listening-ports", "enabled-services", "kernel-modules", "aide-install", "aide-init", "aide-check", "aide-update", "aide-store" };
     private static final String DECLARATION = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     private static final Pattern PLACEHOLDER = Pattern.compile("@@([A-Z][A-Z0-9_]*)@@");
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9._\\-]+");
@@ -87,6 +87,15 @@ public class TaskService implements RepositoryDocuments
         this.onDemandService = onDemandService;
         this.releaseService = releaseService;
         this.configurationService = configurationService;
+        this.storedFiles = new StoredFiles(onDemandService);
+    }
+
+    /** files tasks keep on the server for clients (&lt;store&gt;, &lt;restore&gt;) */
+    private final StoredFiles storedFiles;
+
+    public StoredFiles getStoredFiles()
+    {
+        return storedFiles;
     }
 
     // ===================================== the library =====================================
@@ -163,6 +172,10 @@ public class TaskService implements RepositoryDocuments
         public long baselineEveryMillis = 24 * 60 * 60 * 1000L;
         /** why it can't be used ("" when it can) */
         public String problem = "";
+        /** files put back from what's stored on the server before its first step: each path, and if-different */
+        public List<String[]> restores = new ArrayList<String[]>();
+        /** files stored on the server once its steps have all ended as they should */
+        public List<String> stores = new ArrayList<String>();
     }
 
     /** makes /tasks, and puts in it each shipped task it's never had (one deleted stays deleted) */
@@ -317,6 +330,12 @@ public class TaskService implements RepositoryDocuments
                     }
                     break;
                 }
+                case "restore":
+                    task.restores.add(new String[] { child.getAttribute("path"), child.getAttribute("if-different").isEmpty() ? "restore" : child.getAttribute("if-different") });
+                    break;
+                case "store":
+                    task.stores.add(child.getAttribute("path"));
+                    break;
                 case "schedule":
                 {
                     Schedule schedule = new Schedule();
@@ -498,6 +517,8 @@ public class TaskService implements RepositoryDocuments
         public List<String> commands = new ArrayList<String>();
         /** what each step's command wrote, once it's finished (from a client that says: 0.1.18.35 on) */
         public List<String> stepOutputs = new ArrayList<String>();
+        /** the files to store on the server when it's done (its task's &lt;store&gt;, filled in), until they are */
+        public List<String> toStore = new ArrayList<String>();
 
         public boolean isFinished()
         {
@@ -553,7 +574,11 @@ public class TaskService implements RepositoryDocuments
         }
         Document document = CapoApplication.getDocumentBuilder().newDocument();
         Set<String> missing = new LinkedHashSet<String>();
-        List<Element> steps = steps(task, values(task, clientID, given), missing, document);
+        Map<String, String> values = values(task, clientID, given);
+        List<Element> steps = steps(task, values, missing, document);
+        //the paths a task stores and puts back can use its values too
+        task.stores.forEach(path -> fill(path, values, missing));
+        task.restores.forEach(restore -> fill(restore[0] + " " + restore[1], values, missing));
         if (missing.isEmpty() == false)
         {
             throw new IllegalArgumentException("no value for " + String.join(", ", missing) + " - give it here, or set it for " + clientID + " or a tag of its in configuration.xml's values");
@@ -566,6 +591,29 @@ public class TaskService implements RepositoryDocuments
         run.by = by == null ? "" : by;
         run.started = System.currentTimeMillis();
         steps.forEach(step -> run.commands.add(step.getAttribute("exec")));
+        for (String path : task.stores)
+        {
+            run.toStore.add(fill(path, values, missing));
+        }
+        //put back what's stored, as the task says, before anything runs
+        List<String> notes = new ArrayList<String>();
+        for (String[] restore : task.restores)
+        {
+            String path = fill(restore[0], values, missing);
+            String ifDifferent = fill(restore[1], values, missing).trim();
+            String stopped = restore(clientID, path, ifDifferent, notes);
+            if (stopped != null)
+            {
+                run.status = "failed";
+                run.message = String.join("; ", notes);
+                run.finished = System.currentTimeMillis();
+                run.toStore.clear();
+                keep(run);
+                CapoApplication.logger.log(Level.INFO, "Task " + taskName + " on " + clientID + " (" + run.id + ", by " + run.by + "): not run - " + run.message);
+                return run;
+            }
+        }
+        run.message = String.join("; ", notes);
         try
         {
             Element answer = onDemandService.ask(clientID, session -> session.runTask("start", run.id, taskName, task.kind, steps), ASK_MILLIS);
@@ -694,6 +742,88 @@ public class TaskService implements RepositoryDocuments
         {
             run.finished = System.currentTimeMillis();
         }
+        if (run.isFinished() && run.toStore.isEmpty() == false)
+        {
+            storeAfter(run);
+        }
+    }
+
+    /**
+     * Before a task's first step: the client's copy of path beside what's stored. When they differ - or the client's is
+     * gone - ifDifferent says what happens: restore (put the stored copy back, the default), stop (don't run), or
+     * client (run with the client's). Notes what it found and did; returns why it stopped, or null to go on.
+     */
+    String restore(String clientID, String path, String ifDifferent, List<String> notes) throws Exception
+    {
+        if (List.of("restore", "stop", "client").contains(ifDifferent) == false)
+        {
+            throw new IllegalArgumentException("if-different is restore, stop or client, not " + ifDifferent);
+        }
+        StoredFiles.Stored stored = storedFiles.stored(clientID, path);
+        if (stored == null)
+        {
+            if (ifDifferent.equals("client"))
+            {
+                notes.add("nothing stored here for " + path + " yet: the client's used");
+                return null;
+            }
+            notes.add("nothing is stored here for " + path + " yet - store it first (aide-init or aide-store for AIDE)");
+            return notes.get(notes.size() - 1);
+        }
+        String client = storedFiles.clientSha256(clientID, path);
+        String when = new SimpleDateFormat("yyyy-MM-dd HH:mm").format(new Date(stored.time));
+        if (stored.sha256.equals(client))
+        {
+            notes.add(path + " is the one stored here (" + when + ")");
+            return null;
+        }
+        String differs = client == null ? clientID + " has no " + path : clientID + "'s " + path + " isn't the one stored here (" + when + ")";
+        switch (ifDifferent)
+        {
+            case "stop":
+                notes.add(differs + ": not run (if-different stop)");
+                return notes.get(notes.size() - 1);
+            case "client":
+                notes.add(differs + ": the client's used (if-different client)");
+                return null;
+            default:
+                storedFiles.restore(clientID, path);
+                notes.add(differs + ": the stored one was put back");
+                CapoApplication.logger.log(Level.WARNING, "Stored file differed: " + differs + "; put back");
+                return null;
+        }
+    }
+
+    /** a run that's finished: if it's done, its files stored here; noted in its message either way */
+    private void storeAfter(Run run)
+    {
+        List<String> paths = new ArrayList<String>(run.toStore);
+        run.toStore.clear();
+        List<String> notes = new ArrayList<String>();
+        if (run.message.isEmpty() == false)
+        {
+            notes.add(run.message);
+        }
+        for (String path : paths)
+        {
+            if (run.status.equals("done") == false)
+            {
+                notes.add(path + " not stored: the run " + run.status);
+                continue;
+            }
+            try
+            {
+                StoredFiles.Stored stored = storedFiles.store(run.clientID, path, run.id);
+                notes.add("stored " + path + " here (" + String.format("%,d", stored.size) + " bytes, sha256 " + stored.sha256.substring(0, 12) + "...)");
+            }
+            catch (Exception exception)
+            {
+                notes.add("couldn't store " + path + ": " + (exception.getMessage() == null ? exception.toString() : exception.getMessage()));
+                run.status = "failed";
+                CapoApplication.logger.log(Level.WARNING, "Couldn't store " + path + " from " + run.clientID + " after " + run.id, exception);
+            }
+        }
+        run.message = String.join("; ", notes);
     }
 
     private String runsURI(String clientID)
@@ -767,6 +897,12 @@ public class TaskService implements RepositoryDocuments
         root.setAttribute("exit", run.exit + "");
         root.setAttribute("step", run.step + "");
         root.setAttribute("message", run.message);
+        for (String path : run.toStore)
+        {
+            Element store = document.createElement("toStore");
+            store.setAttribute("path", path);
+            root.appendChild(store);
+        }
         for (String command : run.commands)
         {
             Element step = document.createElement("step");
@@ -828,6 +964,10 @@ public class TaskService implements RepositoryDocuments
             else if (child.getNodeName().equals("stepOutput"))
             {
                 run.stepOutputs.add(child.getTextContent());
+            }
+            else if (child.getNodeName().equals("toStore"))
+            {
+                run.toStore.add(child.getAttribute("path"));
             }
         }
         return run;

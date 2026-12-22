@@ -117,6 +117,25 @@ public interface RepositoryDocuments
         child(node(parent), lastSegment(uri)).writeBlock(null, content);
     }
 
+    /** writes a file as a new version, so the ones before it are kept (the library's files, files stored from clients) */
+    default void writeVersioned(String uri, byte[] content) throws Exception
+    {
+        String parent = uri.substring(0, uri.lastIndexOf('/'));
+        ResourceDescriptor target = child(node(parent), lastSegment(uri));
+        if (target instanceof com.delcyon.capo.resourcemanager.types.Versionable && ((com.delcyon.capo.resourcemanager.types.Versionable) target).isVersioned())
+        {
+            ((com.delcyon.capo.resourcemanager.types.Versionable) target).checkout();
+            target.writeBlock(null, content);
+            ((com.delcyon.capo.resourcemanager.types.Versionable) target).checkin();
+        }
+        else
+        {
+            target.writeBlock(null, content);
+            target.performAction(null, Action.CHECKOUT);
+            target.performAction(null, Action.CHECKIN);
+        }
+    }
+
     /** where the library files capo has shipped are listed, so each is put in once: one deleted on purpose stays deleted */
     String SHIPPED = "repo:/configuration/shipped.xml";
 

@@ -49,6 +49,10 @@ What was seen then says it was started by SysV init. A SysV script on a systemd 
 
 Changes apply at the next check. Click **Check now** to see them straight away.
 
+## Files stored on the server
+
+`<stored path="..."/>` passes when the client's copy of the file is the one a task stored on the server for it (a task's `<store>`). The server checks it: it reads the client's copy and compares sha256s. It fails when they differ, when the client's is gone, or when nothing is stored yet. The shipped `aide-database-stored` test uses it for AIDE's database, and the shipped `aide` policy holds that test, applied to nobody until you choose clients or tags. Its result says when the stored copy was made. Put a failure right with `aide-check`, which puts the stored database back, or with `aide-store` if the client's is the one to keep.
+
 ## Tests that use tasks
 
 A test's `<task name="..."/>` check runs a task from the library. Only read-only tasks (`kind="read-only"`) run for a test. The client's policy has to allow the task, and can refuse all read-only tasks with `<tasks readOnly="deny">`.

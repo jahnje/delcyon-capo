@@ -23,8 +23,6 @@ import com.delcyon.capo.integrity.IntegrityService;
 import com.delcyon.capo.integrity.ScanArchive;
 import com.delcyon.capo.integrity.ScanEntry;
 import com.delcyon.capo.resourcemanager.ResourceDescriptor;
-import com.delcyon.capo.resourcemanager.ResourceDescriptor.Action;
-import com.delcyon.capo.resourcemanager.types.Versionable;
 import com.delcyon.capo.server.OnDemandService;
 import com.delcyon.capo.server.ReleaseService;
 import com.delcyon.capo.server.RepositoryDocuments;
@@ -161,21 +159,7 @@ public class ConfigurationService implements RepositoryDocuments
     /** writes a library file as a new version */
     public void saveLibraryFile(String name, byte[] content) throws Exception
     {
-        String uri = libraryURI(name);
-        String parent = uri.substring(0, uri.lastIndexOf('/'));
-        ResourceDescriptor target = child(node(parent), lastSegment(uri));
-        if (target instanceof Versionable && ((Versionable) target).isVersioned())
-        {
-            ((Versionable) target).checkout();
-            target.writeBlock(null, content);
-            ((Versionable) target).checkin();
-        }
-        else
-        {
-            target.writeBlock(null, content);
-            target.performAction(null, Action.CHECKOUT);
-            target.performAction(null, Action.CHECKIN);
-        }
+        writeVersioned(libraryURI(name), content);
     }
 
     /** reads a text file from a client into the library */

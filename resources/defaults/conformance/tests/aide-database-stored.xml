@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="aide-database-stored" title="AIDE's database is the one stored on the server" severity="high">
+    <description>The client's AIDE database is the one aide-init, aide-update or aide-store last stored on the server - so nobody rebuilt it on the machine to hide a change. Put it right by running aide-check (which puts the stored one back), or aide-store if the client's is the one to keep.</description>
+    <parameter name="DATABASE" default="/var/lib/aide/aide.db.gz"/>
+    <stored path="@@DATABASE@@"/>
+</test>
