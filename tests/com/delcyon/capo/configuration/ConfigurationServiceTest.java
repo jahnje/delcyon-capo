@@ -13,7 +13,8 @@ import com.delcyon.capo.server.OnDemandService;
 
 /**
  * FB24955: copy rules - a library file filled in per client (@@NAME@@ placeholders, the ones without a value
- * reported and left as they were), who a rule applies to (every client, a tag's, named clients), and library names.
+ * reported and left as they were), who a rule applies to (every client, a tag's, named clients), and library names;
+ * a client's imported file winning over any rule, which side changed a file, and what auto-update does about it.
  */
 public class ConfigurationServiceTest
 {
@@ -133,5 +134,98 @@ public class ConfigurationServiceTest
                 //refused
             }
         }
+    }
+
+    @Test
+    public void aClientsImportedFileWinsOverEveryRule()
+    {
+        Rule hosts = rule("hosts", "/etc/hosts", "etc/hosts", true, List.of(), List.of());
+        Rule hostsClient = rule("hosts-capo.client.10", "/etc/hosts", "etc/hosts@capo.client.10", false, List.of(), List.of("capo.client.10"));
+        Rule imported = rule("imported:/etc/hosts", "/etc/hosts", "", false, List.of(), List.of("capo.client.10"));
+        imported.imported = "repo:/clients/capo.client.10/resources/etc/hosts";
+        List<ConfigurationService.Applied> applied = service.appliedFor("capo.client.10", List.of("el6"), List.of(hosts, hostsClient, imported));
+        Assert.assertEquals(1, applied.size());
+        Assert.assertSame(imported, applied.get(0).rule);
+        Assert.assertTrue(applied.get(0).tied.isEmpty());
+        Assert.assertEquals(List.of(hosts, hostsClient), applied.get(0).overridden);
+        Assert.assertEquals("this client only (imported)", imported.appliesTo());
+        //another client doesn't get it
+        Assert.assertSame(hosts, service.appliedFor("capo.client.3", List.of(), List.of(hosts, imported)).get(0).rule);
+    }
+
+    @Test
+    public void theSideThatChangedAFileIsToldFromWhatWasLastInPlace()
+    {
+        ConfigurationService.Status.State differs = ConfigurationService.Status.State.differs;
+        Assert.assertEquals(ConfigurationService.Side.client, service.side("s1", "c2", "s1", differs));
+        Assert.assertEquals(ConfigurationService.Side.server, service.side("s2", "s1", "s1", differs));
+        Assert.assertEquals(ConfigurationService.Side.both, service.side("s2", "c2", "s1", differs));
+        //never known in place: no telling, unless it isn't there at all (a new file)
+        Assert.assertEquals(ConfigurationService.Side.unknown, service.side("s1", "c1", null, differs));
+        Assert.assertEquals(ConfigurationService.Side.server, service.side("s1", null, null, ConfigurationService.Status.State.missing));
+        //removed on the client since it was in place
+        Assert.assertEquals(ConfigurationService.Side.client, service.side("s1", null, "s1", ConfigurationService.Status.State.missing));
+        //the content's the server's but the owner or mode isn't
+        Assert.assertEquals(ConfigurationService.Side.client, service.side("s1", "s1", "s1", ConfigurationService.Status.State.details));
+        Assert.assertEquals(ConfigurationService.Side.none, service.side("s1", "s1", "s1", ConfigurationService.Status.State.same));
+    }
+
+    private ConfigurationService.Status status(ConfigurationService.Update update, ConfigurationService.Status.State state, ConfigurationService.Side side, boolean held)
+    {
+        ConfigurationService.Status status = new ConfigurationService.Status(rule("r", "/etc/r", "etc/r", true, List.of(), List.of()));
+        status.update = update;
+        status.state = state;
+        status.side = side;
+        if (held)
+        {
+            status.hold = new ConfigurationService.Hold();
+        }
+        return status;
+    }
+
+    @Test
+    public void autoUpdateWritesWhatItsModeSays()
+    {
+        ConfigurationService.Status.State differs = ConfigurationService.Status.State.differs;
+        //manual: never
+        Assert.assertNotNull(service.whyNotPushed(status(ConfigurationService.Update.manual, differs, ConfigurationService.Side.server, false)));
+        //keep client changes: the server's changes only
+        Assert.assertNull(service.whyNotPushed(status(ConfigurationService.Update.keep, differs, ConfigurationService.Side.server, false)));
+        Assert.assertNull(service.whyNotPushed(status(ConfigurationService.Update.keep, ConfigurationService.Status.State.missing, ConfigurationService.Side.server, false)));
+        Assert.assertEquals("changed on the client", service.whyNotPushed(status(ConfigurationService.Update.keep, differs, ConfigurationService.Side.client, false)));
+        Assert.assertNotNull(service.whyNotPushed(status(ConfigurationService.Update.keep, differs, ConfigurationService.Side.both, false)));
+        Assert.assertNotNull(service.whyNotPushed(status(ConfigurationService.Update.keep, differs, ConfigurationService.Side.unknown, false)));
+        //server always wins: whichever side
+        Assert.assertNull(service.whyNotPushed(status(ConfigurationService.Update.server, differs, ConfigurationService.Side.client, false)));
+        Assert.assertNull(service.whyNotPushed(status(ConfigurationService.Update.server, ConfigurationService.Status.State.details, ConfigurationService.Side.client, false)));
+        //held, in place, or not knowable: never
+        Assert.assertTrue(service.whyNotPushed(status(ConfigurationService.Update.server, differs, ConfigurationService.Side.server, true)).startsWith("held"));
+        Assert.assertEquals("in place", service.whyNotPushed(status(ConfigurationService.Update.server, ConfigurationService.Status.State.same, ConfigurationService.Side.none, false)));
+        Assert.assertNotNull(service.whyNotPushed(status(ConfigurationService.Update.server, ConfigurationService.Status.State.unknown, ConfigurationService.Side.none, false)));
+        Assert.assertNotNull(service.whyNotPushed(status(ConfigurationService.Update.server, ConfigurationService.Status.State.unfilled, ConfigurationService.Side.none, false)));
+    }
+
+    @Test
+    public void aHoldLastsThroughItsLastDay()
+    {
+        ConfigurationService.Hold hold = new ConfigurationService.Hold();
+        java.time.LocalDate today = java.time.LocalDate.of(2026, 12, 22);
+        Assert.assertTrue(hold.isActive(today));
+        hold.until = today;
+        Assert.assertTrue(hold.isActive(today));
+        Assert.assertFalse(hold.isActive(today.plusDays(1)));
+        hold.by = "admin";
+        hold.note = "testing a mirror";
+        Assert.assertEquals("held by admin, until 2026-12-22: testing a mirror", hold.describe());
+    }
+
+    @Test
+    public void updateModesAreReadAsWritten()
+    {
+        Assert.assertEquals(ConfigurationService.Update.keep, ConfigurationService.Update.of("keep-client-changes"));
+        Assert.assertEquals(ConfigurationService.Update.server, ConfigurationService.Update.of("server-wins"));
+        Assert.assertEquals(ConfigurationService.Update.manual, ConfigurationService.Update.of("manual"));
+        Assert.assertNull(ConfigurationService.Update.of(""));
+        Assert.assertNull(ConfigurationService.Update.of("sometimes"));
     }
 }

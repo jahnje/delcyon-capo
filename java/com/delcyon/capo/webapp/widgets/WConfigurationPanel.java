@@ -48,7 +48,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         List<Pair> stale = new ArrayList<Pair>();
         for (Pair pair : pairs)
         {
-            if (pair.status != null && changes.touches("/configuration/library/" + pair.rule.file))
+            if (pair.status != null && (pair.rule.isImported() ? changes.touches(pair.rule.imported.replaceFirst("^repo:", "")) : changes.touches("/configuration/library/" + pair.rule.file)))
             {
                 pair.status = null;
                 stale.add(pair);
@@ -102,6 +102,14 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
     private final BusyButtons busy = new BusyButtons(this::notice);
     private final WPushButton newRule = new WPushButton("New rule\u2026");
     private final WContainerWidget ruleForm = new WContainerWidget();
+    /** show only these (none ticked: all) */
+    private final WCheckBox showNotInPlace = new WCheckBox("Not in place");
+    private final WCheckBox showChangedOnClient = new WCheckBox("Changed on the client");
+    private final WCheckBox showHeld = new WCheckBox("Held");
+    private final WCheckBox showAutomatic = new WCheckBox("Updated automatically");
+    private final WCheckBox showImported = new WCheckBox("Imported (this client only)");
+    /** the default update mode (on the every-client view) */
+    private final WContainerWidget defaultMode = new WContainerWidget();
 
     public WConfigurationPanel()
     {
@@ -127,6 +135,19 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         bar.addWidget(pushChecked);
         bar.addWidget(newRule);
         addWidget(bar);
+        WContainerWidget filters = new WContainerWidget();
+        filters.setMargin(6, Side.Top);
+        filters.addWidget(new WText("Show only: ", TextFormat.Plain));
+        for (WCheckBox filter : List.of(showNotInPlace, showChangedOnClient, showHeld, showAutomatic, showImported))
+        {
+            filter.setMargin(12, Side.Right);
+            filter.checked().addListener(this, this::showTable);
+            filter.unChecked().addListener(this, this::showTable);
+            filters.addWidget(filter);
+        }
+        addWidget(filters);
+        defaultMode.setMargin(6, Side.Top);
+        addWidget(defaultMode);
         ruleForm.setAttributeValue("style", "border: 1px solid #ddd; background: #fafbfc; padding: 8px 12px; margin: 6px 0;");
         ruleForm.setHidden(true);
         addWidget(ruleForm);
@@ -165,10 +186,11 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
     public void load()
     {
         loadRules();
-        //one client's few rules: check them straight away
-        if (clientID != null && pairs.isEmpty() == false && pairs.stream().allMatch(pair -> pair.status == null))
+        //one client's few files: check the ones not checked yet straight away (all of them the first time)
+        List<Pair> notChecked = pairs.stream().filter(pair -> pair.status == null).toList();
+        if (clientID != null && notChecked.isEmpty() == false && busy.isBusy() == false)
         {
-            checkAll();
+            check(new ArrayList<Pair>(notChecked), "");
         }
     }
 
@@ -177,8 +199,9 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
     {
         title.setText(clientID == null ? "Configuration" : "Configuration of " + clientID);
         introduction.setText(clientID == null
-                ? "Every copy rule, on every client it applies to. Rules and values are in configuration.xml (its Edit tab); the files are under library. Add a file from a client's Files tab (Add to library)."
-                : "The copy rules that apply to " + clientID + ": a library file, where it goes, and its owner, group and mode. Add one from the Files tab (Add to library); edit them in configuration/configuration.xml.");
+                ? "Every managed file on every client: copy rules (a library file for every client, a tag or some clients) and files imported from a client, managed for it alone. Rules and values are in configuration.xml (its Edit tab); the files are under library. From a client's Files tab: Import (this client only) or Add to library (a tag, everyone)."
+                : "The files managed on " + clientID + ": copy rules from the library, and the files imported from it (managed for it alone, ahead of any rule). From the Files tab: Import (this client only) or Add to library (a tag, everyone). Each has an update mode; Hold leaves one alone here, as a local override.");
+        showDefaultMode();
         Map<String, Status> known = new java.util.HashMap<String, Status>();
         for (Pair pair : pairs)
         {
@@ -203,9 +226,25 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         {
             fail("Couldn't read the rules", exception);
         }
-        for (Pair pair : pairs)
+        try
         {
-            pair.status = known.get(pair.key());
+            //what was found stays; its mode and hold are as they are now
+            ConfigurationService.Update byDefault = service().getDefaultUpdate();
+            Map<String, ConfigurationService.Hold> holds = service().activeHolds();
+            for (Pair pair : pairs)
+            {
+                pair.status = known.get(pair.key());
+                if (pair.status != null)
+                {
+                    ConfigurationService.Update own = ConfigurationService.Update.of(pair.rule.update);
+                    pair.status.update = own == null ? byDefault : own;
+                    pair.status.hold = holds.get(pair.clientID + "|" + pair.rule.path);
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            fail("Couldn't read the update modes and holds", exception);
         }
         checked.retainAll(pairs.stream().map(Pair::key).toList());
         showTable();
@@ -380,7 +419,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
                 }
             }
             long notSame = statuses.stream().filter(status -> status.state != Status.State.same).count();
-            message.setText(before + (notSame == 0 ? (statuses.size() == 1 ? "It's in place." : "Every file is in place.") : notSame + " of " + statuses.size() + " aren't as the library has them."));
+            message.setText(before + (notSame == 0 ? (statuses.size() == 1 ? "It's in place." : "Every file is in place.") : notSame + " of " + statuses.size() + " aren't in place."));
             message.setAttributeValue("style", "margin-top: 6px; font-weight: bold; color: " + (notSame == 0 ? "#3c763d" : "#8a6d3b") + ";");
             showTable();
             showDetail();
@@ -446,7 +485,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
     private void showTable()
     {
         table.clear();
-        String[] headers = clientID == null ? new String[] { "", "Path", "Client", "Rule", "For", "Library file", "Owner, mode", "Status" } : new String[] { "", "Path", "Rule", "For", "Library file", "Owner, mode", "Status" };
+        String[] headers = clientID == null ? new String[] { "", "Path", "Client", "Rule", "For", "Library file", "Owner, mode", "Updates", "Status" } : new String[] { "", "Path", "Rule", "For", "Library file", "Owner, mode", "Updates", "Status" };
         for (int column = 0; column < headers.length; column++)
         {
             table.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
@@ -460,6 +499,10 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         int row = 1;
         for (Pair pair : pairs)
         {
+            if (shown(pair) == false)
+            {
+                continue;
+            }
             WCheckBox check = new WCheckBox();
             check.setChecked(checked.contains(pair.key()));
             eu.webtoolkit.jwt.Signal.Listener toggled = () -> {
@@ -481,11 +524,12 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
             {
                 texts.add(pair.clientID);
             }
-            texts.add(pair.rule.name);
+            texts.add(pair.rule.isImported() ? "imported" : pair.rule.name);
             texts.add(pair.rule.appliesTo() + (pair.applied.tied.isEmpty() ? "" : " \u26a0 ties with " + pair.applied.tied.get(0).name));
-            texts.add(pair.rule.file);
+            texts.add(pair.rule.isImported() ? "its own copy" : pair.rule.file);
             texts.add(pair.rule.ownership().isEmpty() ? "as it is" : pair.rule.ownership());
-            texts.add(pair.status == null ? "not checked" : pair.status.state.label + (pair.status.state == Status.State.details ? " (" + String.join(", ", pair.status.differences) + ")" : ""));
+            texts.add(updateText(pair.rule));
+            texts.add(pair.status == null ? "not checked" : pair.status.describe() + (pair.status.state == Status.State.details ? " (" + String.join(", ", pair.status.differences) + ")" : ""));
             boolean isSelected = pair.key().equals(selected);
             String background = isSelected ? "#d9edf7" : row % 2 == 0 ? "#f4f6f8" : "#ffffff";
             table.getElementAt(row, 0).addWidget(check);
@@ -507,11 +551,117 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         updatePushButton();
     }
 
+    /** whether a row passes the ticked filters (any of them) */
+    private boolean shown(Pair pair)
+    {
+        List<WCheckBox> filters = List.of(showNotInPlace, showChangedOnClient, showHeld, showAutomatic, showImported);
+        if (filters.stream().noneMatch(WCheckBox::isChecked))
+        {
+            return true;
+        }
+        Status status = pair.status;
+        boolean notInPlace = status != null && status.state != Status.State.same;
+        boolean changedOnClient = notInPlace && (status.side == ConfigurationService.Side.client || status.side == ConfigurationService.Side.both);
+        boolean automatic = false;
+        try
+        {
+            automatic = service().updateFor(pair.rule) != ConfigurationService.Update.manual;
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.FINE, "Couldn't read " + pair.rule.name + "'s update mode", exception);
+        }
+        return (showNotInPlace.isChecked() && notInPlace) || (showChangedOnClient.isChecked() && changedOnClient) || (showHeld.isChecked() && status != null && status.hold != null)
+                || (showAutomatic.isChecked() && automatic) || (showImported.isChecked() && pair.rule.isImported());
+    }
+
+    /** "Manual (default)", "Server always wins" */
+    private String updateText(Rule rule)
+    {
+        try
+        {
+            return service().updateFor(rule).label + (ConfigurationService.Update.of(rule.update) == null ? " (default)" : "");
+        }
+        catch (Exception exception)
+        {
+            return "?";
+        }
+    }
+
+    /** on the every-client view: the default update mode, changeable */
+    private void showDefaultMode()
+    {
+        defaultMode.clear();
+        if (clientID != null)
+        {
+            return;
+        }
+        try
+        {
+            defaultMode.addWidget(new WText("Update mode of every rule and imported file without its own: ", TextFormat.Plain));
+            defaultMode.addWidget(updateChooser(service().getDefaultUpdate(), false, chosen -> {
+                service().setDefaultUpdate(chosen);
+                return "The default update mode is now " + chosen.label + ".";
+            }));
+        }
+        catch (Exception exception)
+        {
+            defaultMode.addWidget(line("Couldn't read the default update mode: " + exception.getMessage(), "color: #a94442;"));
+        }
+    }
+
+    /** what a mode chooser does with a choice (null: the default); returns what to say */
+    private interface UpdateChoice
+    {
+        String choose(ConfigurationService.Update update) throws Exception;
+    }
+
+    /** the modes, with "the default" first when offered; choosing one saves it */
+    private eu.webtoolkit.jwt.WComboBox updateChooser(ConfigurationService.Update current, boolean offerDefault, UpdateChoice choice) throws Exception
+    {
+        eu.webtoolkit.jwt.WComboBox chooser = new eu.webtoolkit.jwt.WComboBox();
+        List<ConfigurationService.Update> options = new ArrayList<ConfigurationService.Update>();
+        if (offerDefault)
+        {
+            chooser.addItem("The default (" + service().getDefaultUpdate().label + ")");
+            options.add(null);
+        }
+        List<String> about = new ArrayList<String>();
+        for (ConfigurationService.Update update : ConfigurationService.Update.values())
+        {
+            chooser.addItem(update.label);
+            options.add(update);
+            about.add(update.label + ": " + update.about + ".");
+        }
+        chooser.setToolTip(String.join("\n", about));
+        chooser.setCurrentIndex(options.indexOf(current));
+        chooser.changed().addListener(this, () -> {
+            ConfigurationService.Update chosen = options.get(chooser.getCurrentIndex());
+            try
+            {
+                String said = choice.choose(chosen);
+                message.setText(said);
+                message.setAttributeValue("style", "margin-top: 6px; font-weight: bold; color: #3c763d;");
+                loadRules();
+                showDetail();
+            }
+            catch (Exception exception)
+            {
+                fail("Couldn't change the update mode", exception);
+            }
+        });
+        return chooser;
+    }
+
     private String color(Status status)
     {
         if (status == null)
         {
             return "#6c757d";
+        }
+        if (status.hold != null)
+        {
+            return "#31708f";
         }
         switch (status.state)
         {
@@ -554,11 +704,12 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         }
         Rule rule = pair.rule;
         Status status = pair.status;
-        WText heading = new WText(rule.name + ": " + rule.file + " \u2192 " + pair.clientID + ":" + rule.path, TextFormat.Plain);
+        WText heading = new WText(rule.isImported() ? pair.clientID + ":" + rule.path + " (imported, managed for it alone)" : rule.name + ": " + rule.file + " \u2192 " + pair.clientID + ":" + rule.path, TextFormat.Plain);
         heading.setInline(false);
         heading.setAttributeValue("style", "font-weight: bold; font-size: 15px; font-family: monospace;");
         detail.addWidget(heading);
         detail.addWidget(line("For " + rule.appliesTo() + (rule.ownership().isEmpty() ? "" : "; " + rule.ownership()), "color: #6c757d;"));
+        showUpdateAndHold(pair);
         if (pair.applied.tied.isEmpty() == false)
         {
             List<String> tied = new ArrayList<String>();
@@ -600,7 +751,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         }
         else
         {
-            detail.addWidget(line(status.state.label + (status.problem.isEmpty() ? "" : " - " + status.problem) + (status.differences.isEmpty() ? "" : " - " + String.join(", ", status.differences)), "font-weight: bold; color: " + color(status) + ";"));
+            detail.addWidget(line(status.describe() + (status.problem.isEmpty() ? "" : " - " + status.problem) + (status.differences.isEmpty() ? "" : " - " + String.join(", ", status.differences)), "font-weight: bold; color: " + color(status) + ";"));
         }
         if (status != null && status.followed.isEmpty() == false)
         {
@@ -612,7 +763,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         buttons.setMargin(6, Side.Top);
         WPushButton push = new WPushButton("Push to " + pair.clientID);
         push.addStyleClass("btn-primary");
-        push.setToolTip("Write the library's version, filled in for " + pair.clientID + ", to " + rule.path + " with the rule's owner, group and mode; the old copy is kept in the client's backups");
+        push.setToolTip(rule.isImported() ? "Write the imported copy back to " + rule.path + " on " + pair.clientID + " with its owner, group and mode; the old copy is kept in the client's backups" : "Write the library's version, filled in for " + pair.clientID + ", to " + rule.path + " with the rule's owner, group and mode; the old copy is kept in the client's backups");
         push.clicked().addListener(this, () -> {
             if (push.getText().toString().startsWith("Push"))
             {
@@ -628,7 +779,24 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
             }, exception -> fail("Couldn't push", exception));
         });
         buttons.addWidget(push);
-        if (status != null && status.onClient != null && status.state != Status.State.same)
+        if (status != null && status.onClient != null && status.state != Status.State.same && rule.isImported())
+        {
+            WPushButton takeIn = new WPushButton("Take " + pair.clientID + "'s copy");
+            takeIn.setMargin(6, Side.Left);
+            takeIn.setToolTip("Import the client's file again, as the kept copy's new version: what's there now becomes what's managed");
+            takeIn.clicked().addListener(this, () -> busy.run(takeIn, "Taking it", () -> {
+                service().takeIntoLibrary(pair.clientID, rule);
+                pair.status = service().status(pair.clientID, rule);
+                return "Took " + pair.clientID + "'s " + rule.path + " as its kept copy's new version.";
+            }, (String result) -> {
+                message.setText(result);
+                message.setAttributeValue("style", "margin-top: 6px; font-weight: bold; color: #3c763d;");
+                showTable();
+                showDetail();
+            }, exception -> fail("Couldn't take it", exception)));
+            buttons.addWidget(takeIn);
+        }
+        else if (status != null && status.onClient != null && status.state != Status.State.same)
         {
             WPushButton takeIn = new WPushButton("Take " + pair.clientID + "'s copy into the library");
             takeIn.setMargin(6, Side.Left);
@@ -652,7 +820,52 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
             }, exception -> fail("Couldn't take it in", exception)));
             buttons.addWidget(takeIn);
         }
+        //where it's kept, in the tree
+        String keptURI = rule.isImported() ? rule.imported : service().libraryURI(rule.file);
+        WPushButton open = new WPushButton(rule.isImported() ? "Open the imported copy" : "Open the library file");
+        open.setMargin(6, Side.Left);
+        open.setToolTip("In the tree: " + keptURI.replaceFirst("^repo:", "") + " - edit it there, then push");
+        open.clicked().addListener(this, () -> ((com.delcyon.capo.webapp.servlets.CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance()).openInTree(keptURI));
+        buttons.addWidget(open);
+        WContainerWidget libraryForm = new WContainerWidget();
+        if (rule.isImported())
+        {
+            WPushButton toLibrary = new WPushButton("Add to library\u2026");
+            toLibrary.setMargin(6, Side.Left);
+            toLibrary.setToolTip("Make it a library file with a copy rule, for a tag or every client; this client's own copy still wins here until you stop managing it");
+            toLibrary.clicked().addListener(this, () -> {
+                libraryForm.clear();
+                libraryForm.addWidget(new WAddToLibraryForm(pair.clientID, rule.path));
+            });
+            buttons.addWidget(toLibrary);
+            WPushButton stop = new WPushButton("Stop managing");
+            stop.setMargin(6, Side.Left);
+            stop.setToolTip("Forget the kept copy (and its versions), its settings and any hold; the file on " + pair.clientID + " stays as it is");
+            stop.clicked().addListener(this, () -> {
+                if (stop.getText().toString().startsWith("Stop"))
+                {
+                    stop.setText("Really forget the kept copy of " + rule.path + "?");
+                    stop.addStyleClass("btn-danger");
+                    return;
+                }
+                try
+                {
+                    service().stopManaging(pair.clientID, rule.path);
+                    selected = null;
+                    message.setText("No longer managing " + rule.path + " on " + pair.clientID + "; the file there is as it was.");
+                    message.setAttributeValue("style", "margin-top: 6px; font-weight: bold; color: #3c763d;");
+                    loadRules();
+                    showDetail();
+                }
+                catch (Exception exception)
+                {
+                    fail("Couldn't stop managing it", exception);
+                }
+            });
+            buttons.addWidget(stop);
+        }
         detail.addWidget(buttons);
+        detail.addWidget(libraryForm);
         detail.addWidget(feedback);
         if (status != null && status.filled != null)
         {
@@ -677,6 +890,112 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         }
     }
 
+    /** its update mode (changeable), what auto-update does with it now, and its hold here */
+    private void showUpdateAndHold(Pair pair)
+    {
+        Rule rule = pair.rule;
+        Status status = pair.status;
+        try
+        {
+            WContainerWidget modeRow = new WContainerWidget();
+            modeRow.setMargin(6, Side.Top);
+            modeRow.addWidget(new WText("Updates: ", TextFormat.Plain));
+            modeRow.addWidget(updateChooser(ConfigurationService.Update.of(rule.update), true, chosen -> {
+                service().setUpdate(pair.clientID, rule, chosen);
+                return (rule.isImported() ? rule.path + " on " + pair.clientID : "Rule " + rule.name) + ": " + service().updateFor(rule).label + (chosen == null ? " (the default)" : "") + ".";
+            }));
+            if (rule.isImported() == false)
+            {
+                modeRow.addWidget(new WText(" - for every client the rule applies to", TextFormat.Plain));
+            }
+            detail.addWidget(modeRow);
+            if (status != null && service().updateFor(rule) != ConfigurationService.Update.manual)
+            {
+                String why = service().whyNotPushed(status);
+                detail.addWidget(line(why == null ? "Auto-update writes it on its next pass." : "Auto-update leaves it: " + why + ".", "color: " + (why == null ? "#8a6d3b" : "#6c757d") + ";"));
+            }
+        }
+        catch (Exception exception)
+        {
+            detail.addWidget(line("Couldn't read its update mode: " + exception.getMessage(), "color: #a94442;"));
+        }
+        WContainerWidget holdRow = new WContainerWidget();
+        holdRow.setMargin(4, Side.Top);
+        try
+        {
+            ConfigurationService.Hold hold = status != null ? status.hold : service().holdOn(pair.clientID, rule.path);
+            if (hold != null)
+            {
+                holdRow.addWidget(new WText("\u23f8 " + hold.describe().substring(0, 1).toUpperCase() + hold.describe().substring(1) + " on " + pair.clientID + " - a local override auto-update leaves alone. ", TextFormat.Plain));
+                WPushButton lift = new WPushButton("Lift the hold");
+                lift.clicked().addListener(this, () -> holdChanged(pair, () -> service().release(pair.clientID, rule.path), "Lifted the hold on " + rule.path + " on " + pair.clientID + "."));
+                holdRow.addWidget(lift);
+            }
+            else
+            {
+                WCheckBox holdIt = new WCheckBox("Hold on " + pair.clientID + " (a local override: auto-update leaves it alone)");
+                WContainerWidget form = new WContainerWidget();
+                form.setHidden(true);
+                form.setMargin(20, Side.Left);
+                eu.webtoolkit.jwt.WLineEdit until = new eu.webtoolkit.jwt.WLineEdit();
+                until.setPlaceholderText("yyyy-mm-dd, or empty");
+                until.setWidth(new eu.webtoolkit.jwt.WLength(130));
+                eu.webtoolkit.jwt.WLineEdit note = new eu.webtoolkit.jwt.WLineEdit();
+                note.setPlaceholderText("why (optional)");
+                note.setWidth(new eu.webtoolkit.jwt.WLength(300));
+                WPushButton save = new WPushButton("Hold it");
+                save.setMargin(6, Side.Left);
+                form.addWidget(new WText("Until ", TextFormat.Plain));
+                form.addWidget(until);
+                form.addWidget(new WText(" (the last day; empty: until lifted) ", TextFormat.Plain));
+                form.addWidget(note);
+                form.addWidget(save);
+                holdIt.checked().addListener(this, () -> form.setHidden(false));
+                holdIt.unChecked().addListener(this, () -> form.setHidden(true));
+                save.clicked().addListener(this, () -> {
+                    java.time.LocalDate day;
+                    try
+                    {
+                        day = until.getText().isBlank() ? null : java.time.LocalDate.parse(until.getText().trim());
+                    }
+                    catch (java.time.format.DateTimeParseException exception)
+                    {
+                        fail("Not a day", new IllegalArgumentException(until.getText() + " - write it as yyyy-mm-dd"));
+                        return;
+                    }
+                    holdChanged(pair, () -> service().hold(pair.clientID, rule.path, day, note.getText()), "Holding " + rule.path + " on " + pair.clientID + (day == null ? " until it's lifted." : " until " + day + "."));
+                });
+                holdRow.addWidget(holdIt);
+                holdRow.addWidget(form);
+            }
+        }
+        catch (Exception exception)
+        {
+            holdRow.addWidget(line("Couldn't read its hold: " + exception.getMessage(), "color: #a94442;"));
+        }
+        detail.addWidget(holdRow);
+    }
+
+    private interface Change
+    {
+        void make() throws Exception;
+    }
+
+    /** holds or lifts, then the row's status as it is now */
+    private void holdChanged(Pair pair, Change change, String said)
+    {
+        busy.run(checkAll, "Saving", () -> {
+            change.make();
+            return service().status(pair.clientID, pair.rule);
+        }, (Status status) -> {
+            pair.status = status;
+            message.setText(said);
+            message.setAttributeValue("style", "margin-top: 6px; font-weight: bold; color: #3c763d;");
+            showTable();
+            showDetail();
+        }, exception -> fail("Couldn't change the hold", exception));
+    }
+
     /** the client's copy beside the library's (filled in) */
     private void showDifference(Pair pair, Status status)
     {
@@ -692,7 +1011,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         try
         {
             WDiffWidget diff = new WDiffWidget();
-            diff.setHeaders("On " + pair.clientID, "The library's, filled in");
+            diff.setHeaders("On " + pair.clientID, pair.rule.isImported() ? "The imported copy" : "The library's, filled in");
             diff.setDiff(new Diff(new ByteArrayInputStream(status.clientContent), new ByteArrayInputStream(status.filled.content), TokenList.NEW_LINE).getDifferences(), WDiffWidget.DiffFormat.CAPO);
             diff.setMargin(6, Side.Top);
             detail.addWidget(diff);

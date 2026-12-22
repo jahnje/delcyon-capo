@@ -203,6 +203,7 @@ public class WRemoteFileBrowser extends WContainerWidget
             if (onDemandService().isText(content))
             {
                 WPushButton importButton = new WPushButton("Import");
+                importButton.setToolTip("Keep it on the server for " + clientID + " alone and manage it there from now on (its Configuration tab: checked, pushed back, held); Add to library is for a tag or every client");
                 importButton.setMargin(10, eu.webtoolkit.jwt.Side.Left);
                 WText importResult = new WText();
                 importResult.setMargin(10, eu.webtoolkit.jwt.Side.Left);
@@ -353,8 +354,8 @@ public class WRemoteFileBrowser extends WContainerWidget
     {
         try
         {
-            ResourceDescriptor stored = onDemandService().importFile(clientID, path, clientNode, TIMEOUT);
-            result.setText("Imported to " + stored.getResourceURI().getResourceURIString() + " as a new version");
+            ResourceDescriptor stored = ((com.delcyon.capo.server.CapoServer) CapoApplication.getApplication()).getConfigurationService().importForClient(clientID, path);
+            result.setText("Imported to " + stored.getResourceURI().getResourceURIString().replaceFirst("^repo:", "") + " as a new version: managed for " + clientID + " (its Configuration tab)");
             //and the way to it, now it's there
             preview(path);
         }
@@ -372,31 +373,24 @@ public class WRemoteFileBrowser extends WContainerWidget
     private WContainerWidget whereItsKept(String path)
     {
         WContainerWidget kept = new WContainerWidget();
-        kept.setAttributeValue("style", "display: inline-flex; gap: 6px; margin-left: 10px; vertical-align: middle;");
+        kept.setAttributeValue("style", "display: inline-flex; gap: 6px; margin-left: 10px; vertical-align: middle; align-items: center;");
         com.delcyon.capo.webapp.servlets.CapoWebApplication application = (com.delcyon.capo.webapp.servlets.CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance();
         try
         {
-            if (clientNode != null)
-            {
-                String importedURI = clientNode.getResourceURI().getResourceURIString().replaceFirst("/+$", "") + "/" + CapoApplication.getConfiguration().getValue(com.delcyon.capo.Configuration.PREFERENCE.RESOURCE_DIR) + (path.startsWith("/") ? path : "/" + path);
-                if (CapoApplication.getDataManager().getResourceDescriptor(null, importedURI).getResourceMetaData(null).exists())
-                {
-                    WPushButton imported = new WPushButton("Open the imported copy");
-                    imported.setToolTip("The copy imported from " + clientID + ", in the tree: " + importedURI.replaceFirst("^repo:", ""));
-                    imported.clicked().addListener(this, () -> application.openInTree(importedURI));
-                    kept.addWidget(imported);
-                }
-            }
             com.delcyon.capo.configuration.ConfigurationService configuration = ((com.delcyon.capo.server.CapoServer) CapoApplication.getApplication()).getConfigurationService();
             com.delcyon.capo.configuration.ConfigurationService.Rule rule = configuration.ruleForPath(clientID, path);
-            if (rule != null)
+            if (rule == null)
             {
-                String libraryURI = configuration.libraryURI(rule.file);
-                WPushButton library = new WPushButton("Open the library file");
-                library.setToolTip("Managed: copy rule " + rule.name + " puts the library's " + rule.file + " here. Open it in the tree: " + libraryURI.replaceFirst("^repo:", ""));
-                library.clicked().addListener(this, () -> application.openInTree(libraryURI));
-                kept.addWidget(library);
+                return kept;
             }
+            WText managed = new WText(rule.isImported() ? "Managed for this client (imported)" : "Managed by copy rule " + rule.name + " (" + rule.appliesTo() + ")", TextFormat.Plain);
+            managed.setAttributeValue("style", "color: #3c763d; font-weight: normal;");
+            kept.addWidget(managed);
+            String keptURI = rule.isImported() ? rule.imported : configuration.libraryURI(rule.file);
+            WPushButton open = new WPushButton(rule.isImported() ? "Open the imported copy" : "Open the library file");
+            open.setToolTip("In the tree: " + keptURI.replaceFirst("^repo:", ""));
+            open.clicked().addListener(this, () -> application.openInTree(keptURI));
+            kept.addWidget(open);
         }
         catch (Exception exception)
         {

@@ -38,6 +38,12 @@ import com.delcyon.capo.server.RepositoryDocuments;
  * A rule's status on a client compares the filled-in file with the client's copy now (content, and the owner, group
  * and mode the rule gives); a push writes it there, where the client's policy allows, and approves it in the
  * client's integrity baseline.
+ * <p>
+ * A file imported from a client (kept under clients/&lt;client&gt;/resources by its path) is managed for that client
+ * alone: a rule of its own, aimed more closely than any library rule. Each managed file has an update mode (manual,
+ * keep client changes, server always wins - see Update) and may be held on a client (a local override that's left
+ * alone). What was last known to be in place on each client - pushed, imported or found so - is kept by its SHA-256 in
+ * clients/&lt;client&gt;/configuration-sync.xml, which is how a difference is told to be the client's or the server's.
  */
 public class ConfigurationService implements RepositoryDocuments, com.delcyon.capo.security.Secured
 {
@@ -241,7 +247,19 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         public boolean all;
         public final Set<String> tags = new LinkedHashSet<String>();
         public final Set<String> clients = new LinkedHashSet<String>();
+        /** its update mode as set on it ("" for configuration.xml's default) */
+        public String update = "";
+        /** for a file imported from a client: where it's kept (repo:/clients/&lt;client&gt;/resources/...); "" for a library rule */
+        public String imported = "";
 
+        /** imported from its one client and managed for it alone, not a library file */
+        public boolean isImported()
+        {
+            return imported.isEmpty() == false;
+        }
+
+        /** a client's own imported copy: closer than any rule from the library */
+        public static final int IMPORTED = 4;
         /** the client itself */
         public static final int CLIENT = 3;
         /** a tag the client has */
@@ -257,7 +275,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         {
             if (clients.contains(clientID))
             {
-                return CLIENT;
+                return isImported() ? IMPORTED : CLIENT;
             }
             for (String tag : clientTags)
             {
@@ -288,6 +306,10 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         /** "everyone", "tags web, db; capo.client.3" */
         public String appliesTo()
         {
+            if (isImported())
+            {
+                return "this client only (imported)";
+            }
             if (all)
             {
                 return "every client";
@@ -370,9 +392,23 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             rule.all = element.getAttribute("all").equals("true") || element.getAttribute("all").equals("1");
             rule.tags.addAll(names(element.getAttribute("tags")));
             rule.clients.addAll(names(element.getAttribute("clients")));
+            rule.update = element.getAttribute("update").trim();
             rules.add(rule);
         }
         return rules;
+    }
+
+    /** a rule by name - a library rule, or (named imported:&lt;path&gt;) one of the client's imported files */
+    public Rule getRule(String clientID, String name) throws Exception
+    {
+        for (Rule rule : rulesFor(clientID))
+        {
+            if (rule.name.equals(name))
+            {
+                return rule;
+            }
+        }
+        return getRule(name);
     }
 
     public Rule getRule(String name) throws Exception
@@ -408,7 +444,9 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
      */
     public List<Applied> appliedFor(String clientID) throws Exception
     {
-        return appliedFor(clientID, releaseService.getTags(clientID), getRules());
+        List<Rule> rules = getRules();
+        rules.addAll(importedFor(clientID));
+        return appliedFor(clientID, releaseService.getTags(clientID), rules);
     }
 
     List<Applied> appliedFor(String clientID, List<String> tags, List<Rule> rules)
@@ -493,10 +531,10 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         if (element == null)
         {
             element = document.createElementNS(null, "rule");
-            //rules before the values
-            Node values = children(root, "values").isEmpty() ? null : children(root, "values").get(0);
-            root.insertBefore(element, values);
-            root.insertBefore(document.createTextNode("\n    "), values);
+            //rules first: before the imported files' settings, the holds and the values
+            Node after = firstAfterRules(root);
+            root.insertBefore(element, after);
+            root.insertBefore(document.createTextNode("\n    "), after);
         }
         for (String attribute : List.of("owner", "group", "mode", "all", "tags", "clients"))
         {
@@ -514,6 +552,8 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         }
         setIfThere(element, "tags", String.join(",", rule.tags));
         setIfThere(element, "clients", String.join(",", rule.clients));
+        element.removeAttribute("update");
+        setIfThere(element, "update", rule.update);
         saveDocument(document);
         //a rule for a client's tag overrides one for every client, and one for the client itself both; two as closely
         //aimed at a client (for two tags it has) would fight
@@ -636,6 +676,17 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
     /** the rule's library file with its placeholders filled in for the client */
     public Filled fill(Rule rule, String clientID) throws Exception
     {
+        if (rule.isImported())
+        {
+            //the client's own copy: as it was taken, nothing filled in
+            Filled filled = new Filled();
+            filled.content = readBytes(rule.imported);
+            if (filled.content == null)
+            {
+                throw new IllegalArgumentException("The imported copy of " + rule.path + " isn't there");
+            }
+            return filled;
+        }
         byte[] content = getLibraryFile(rule.file);
         if (content == null)
         {
@@ -700,6 +751,17 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         /** owner, group, mode: what differs from the rule */
         public final List<String> differences = new ArrayList<String>();
         public String problem = "";
+        /** where it isn't in place: which side changed since it last was */
+        public Side side = Side.none;
+        /** its update mode, and a hold on it on this client (null: none) */
+        public Update update = Update.manual;
+        public Hold hold;
+
+        /** "Content differs - changed on the client", "In place" */
+        public String describe()
+        {
+            return state.label + (side.words.isEmpty() ? "" : " - " + side.words) + (hold != null ? " (held)" : "");
+        }
 
         Status(Rule rule)
         {
@@ -767,6 +829,8 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         Status status = new Status(rule);
         try
         {
+            status.update = updateFor(rule);
+            status.hold = holdOn(clientID, rule.path);
             status.filled = fill(rule, clientID);
             if (status.filled.missing.isEmpty() == false)
             {
@@ -810,7 +874,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             {
                 return status;
             }
-            String sha256 = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(status.filled.content));
+            String sha256 = hash(status.filled.content);
             status.state = sha256.equals(status.onClient.sha256) == false ? Status.State.differs : status.differences.isEmpty() ? Status.State.same : Status.State.details;
         }
         catch (Exception exception)
@@ -818,7 +882,56 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             status.state = Status.State.unknown;
             status.problem = exception.getMessage() == null ? exception.toString() : exception.getMessage();
         }
+        try
+        {
+            whichSide(clientID, status);
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(java.util.logging.Level.WARNING, "Couldn't tell which side changed " + rule.path + " on " + clientID, exception);
+        }
         return status;
+    }
+
+    /** which side changed a file that isn't in place; one that is, is remembered as in sync */
+    private void whichSide(String clientID, Status status) throws Exception
+    {
+        if (status.state == Status.State.unknown || status.state == Status.State.unfilled || status.filled == null)
+        {
+            return;
+        }
+        String server = hash(status.filled.content);
+        if (status.state == Status.State.same)
+        {
+            recordSynced(clientID, status.rule.path, server);
+            return;
+        }
+        status.side = side(server, status.onClient == null ? null : status.onClient.sha256, synced(clientID).get(status.rule.path), status.state);
+    }
+
+    /**
+     * Which side changed a file that isn't in place, from the SHA-256s of the server's copy, the client's (null: it
+     * isn't there) and what was last in place there (null: never known).
+     */
+    public Side side(String server, String client, String synced, Status.State state)
+    {
+        if (state == Status.State.same)
+        {
+            return Side.none;
+        }
+        if (synced == null)
+        {
+            //a new file isn't anyone's change; otherwise there's no telling
+            return client == null ? Side.server : Side.unknown;
+        }
+        if (state == Status.State.details)
+        {
+            //the content's as the server has it: its owner or mode changed there
+            return Side.client;
+        }
+        boolean clientChanged = synced.equals(client) == false;
+        boolean serverChanged = synced.equals(server) == false;
+        return clientChanged && serverChanged ? Side.both : clientChanged ? Side.client : serverChanged ? Side.server : Side.unknown;
     }
 
     /**
@@ -838,6 +951,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         String path = resolve(clientID, rule.path);
         Element answer = onDemandService.write(clientID, path, filled.content, rule.owner, group, rule.mode, TIMEOUT);
         ScanEntry written = new ScanEntry(answer.getAttribute("entry"));
+        recordSynced(clientID, rule.path, hash(filled.content));
         String baselined = integrityService.recordPush(clientID, written, filled.content);
         return "Wrote " + (path.equals(rule.path) ? rule.path : path + " (where " + rule.path + " leads)") + " on " + clientID + " (" + filled.content.length + " bytes, " + written.mode + " " + written.owner + ":" + written.group + ")"
                 + (answer.getAttribute("backup").isEmpty() ? " - it's new there" : " - the old copy is at " + answer.getAttribute("backup")) + (baselined.isEmpty() ? "" : "; " + baselined) + ".";
@@ -849,6 +963,11 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
      */
     public void takeIntoLibrary(String clientID, Rule rule) throws Exception
     {
+        if (rule.isImported())
+        {
+            importForClient(clientID, rule.path);
+            return;
+        }
         require(com.delcyon.capo.security.Permission.LIBRARY_CONFIGURATION, null);
         byte[] current = getLibraryFile(rule.file);
         if (current != null && fill(current, Map.of()).used.isEmpty() == false)
@@ -856,6 +975,601 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             throw new IllegalArgumentException(rule.file + " has placeholders (" + String.join(", ", fill(current, Map.of()).used) + "); edit the library file instead");
         }
         importToLibrary(clientID, rule.path, rule.file);
+    }
+
+    // ===================================== update modes =====================================
+
+    /** what's done about a managed file that isn't in place */
+    public enum Update
+    {
+        manual("manual", "Manual", "Its status is shown; it's pushed by hand"),
+        keep("keep-client-changes", "Keep client changes", "The server's changes are pushed as they're made; a file changed on the client is left as it is and flagged"),
+        server("server-wins", "Server always wins", "Pushed whenever it isn't in place, whichever side changed it");
+
+        /** as written in configuration.xml */
+        public final String value;
+        public final String label;
+        public final String about;
+
+        Update(String value, String label, String about)
+        {
+            this.value = value;
+            this.label = label;
+            this.about = about;
+        }
+
+        /** the mode written as value; null for none or one that isn't a mode */
+        public static Update of(String value)
+        {
+            for (Update update : values())
+            {
+                if (update.value.equals(value))
+                {
+                    return update;
+                }
+            }
+            return null;
+        }
+    }
+
+    /** which side changed a file since it was last in place on its client */
+    public enum Side
+    {
+        none(""), server("changed on the server"), client("changed on the client"), both("changed on both sides"), unknown("never pushed or seen in place, so no telling whose change it is");
+
+        public final String words;
+
+        Side(String words)
+        {
+            this.words = words;
+        }
+    }
+
+    /** the mode a rule has no mode of its own gets: configuration.xml's update attribute, or manual */
+    public Update getDefaultUpdate() throws Exception
+    {
+        Update update = Update.of(getDocument().getDocumentElement().getAttribute("update"));
+        return update == null ? Update.manual : update;
+    }
+
+    public synchronized void setDefaultUpdate(Update update) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.LIBRARY_CONFIGURATION, null);
+        Document document = getDocument();
+        document.getDocumentElement().setAttributeNS(null, "update", update.value);
+        saveDocument(document);
+    }
+
+    /** a rule's mode: its own, or the default */
+    public Update updateFor(Rule rule) throws Exception
+    {
+        Update update = Update.of(rule.update);
+        return update == null ? getDefaultUpdate() : update;
+    }
+
+    /** sets a rule's mode on it (null: back to the default); an imported file's is set for it on its client */
+    public synchronized void setUpdate(String clientID, Rule rule, Update update) throws Exception
+    {
+        Document document = getDocument();
+        Element element = null;
+        if (rule.isImported())
+        {
+            require(com.delcyon.capo.security.Permission.CONFIGURATION_RULES, clientID);
+            element = importedElement(document, clientID, rule.path, true);
+        }
+        else
+        {
+            requireRule(rule);
+            for (Element existing : children(document.getDocumentElement(), "rule"))
+            {
+                if (existing.getAttribute("name").equals(rule.name))
+                {
+                    element = existing;
+                }
+            }
+            if (element == null)
+            {
+                throw new IllegalArgumentException("There's no copy rule " + rule.name);
+            }
+        }
+        if (update == null)
+        {
+            element.removeAttribute("update");
+        }
+        else
+        {
+            element.setAttributeNS(null, "update", update.value);
+        }
+        saveDocument(document);
+        rule.update = update == null ? "" : update.value;
+    }
+
+    // ===================================== files imported from a client =====================================
+
+    /** where a client's imported copy of path is kept: repo:/clients/&lt;client&gt;/resources/&lt;path&gt; */
+    public String importedURI(String clientID, String path)
+    {
+        if (clientID == null || clientID.matches("[A-Za-z0-9._-]+") == false)
+        {
+            throw new IllegalArgumentException("Not a client id: " + clientID);
+        }
+        if (path == null || path.startsWith("/") == false || (path + "/").contains("/../") || (path + "/").contains("/./"))
+        {
+            throw new IllegalArgumentException("Not an absolute path: " + path);
+        }
+        return "repo:/clients/" + clientID + "/" + CapoApplication.getConfiguration().getValue(com.delcyon.capo.Configuration.PREFERENCE.RESOURCE_DIR) + (path.equals("/") ? "" : path);
+    }
+
+    /** the files imported from a client, each a rule for it alone; their owner, group, mode and update mode as set */
+    public List<Rule> importedFor(String clientID) throws Exception
+    {
+        List<Rule> rules = new ArrayList<Rule>();
+        String root = importedURI(clientID, "/");
+        if (exists(root) == false)
+        {
+            return rules;
+        }
+        List<String> paths = new ArrayList<String>();
+        addImported(paths, root, "");
+        Map<String, Element> settings = new java.util.HashMap<String, Element>();
+        for (Element element : children(getDocument().getDocumentElement(), "imported"))
+        {
+            if (element.getAttribute("client").equals(clientID))
+            {
+                settings.put(element.getAttribute("path"), element);
+            }
+        }
+        for (String path : paths)
+        {
+            Rule rule = new Rule();
+            rule.name = "imported:" + path;
+            rule.path = path;
+            rule.imported = root + path;
+            rule.clients.add(clientID);
+            Element setting = settings.get(path);
+            if (setting != null)
+            {
+                rule.owner = setting.getAttribute("owner").trim();
+                rule.group = setting.getAttribute("group").trim();
+                rule.mode = setting.getAttribute("mode").trim();
+                rule.update = setting.getAttribute("update").trim();
+            }
+            rules.add(rule);
+        }
+        return rules;
+    }
+
+    private void addImported(List<String> paths, String uri, String prefix) throws Exception
+    {
+        for (String name : childNames(uri))
+        {
+            String childURI = uri + "/" + name;
+            ResourceDescriptor child = CapoApplication.getDataManager().getResourceDescriptor(null, childURI);
+            if (child.getResourceMetaData(null).getContainedResources().isEmpty() == false)
+            {
+                addImported(paths, childURI, prefix + "/" + name);
+            }
+            else if (Boolean.TRUE.equals(child.getResourceMetaData(null).isContainer()) == false)
+            {
+                paths.add(prefix + "/" + name);
+            }
+        }
+    }
+
+    /**
+     * Reads a file from a client and keeps it for that client (a new version when it's been imported before), with
+     * the owner, group and mode it has there: from then on it's managed for that client alone.
+     */
+    public ResourceDescriptor importForClient(String clientID, String path) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.CONFIGURATION_RULES, clientID);
+        String uri = importedURI(clientID, path);
+        ResourceDescriptor stored = onDemandService.importFile(clientID, path, node("repo:/clients/" + clientID), TIMEOUT);
+        ScanEntry entry = null;
+        try
+        {
+            entry = live(clientID, resolve(clientID, path));
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(java.util.logging.Level.FINE, "Couldn't read " + path + "'s owner and mode on " + clientID, exception);
+        }
+        synchronized (this)
+        {
+            Document document = getDocument();
+            Element element = importedElement(document, clientID, path, true);
+            if (entry != null && "file".equals(entry.type))
+            {
+                setOrRemove(element, "owner", entry.owner);
+                setOrRemove(element, "group", entry.group);
+                setOrRemove(element, "mode", entry.mode);
+            }
+            saveDocument(document);
+        }
+        byte[] content = readBytes(uri);
+        if (content != null)
+        {
+            recordSynced(clientID, path, hash(content));
+        }
+        return stored;
+    }
+
+    /** stops managing an imported file: its kept copy (and versions) and its settings and hold go; the client's is left */
+    public synchronized void stopManaging(String clientID, String path) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.CONFIGURATION_RULES, clientID);
+        String uri = importedURI(clientID, path);
+        delete(uri);
+        Document document = getDocument();
+        boolean changed = false;
+        for (String name : List.of("imported", "hold"))
+        {
+            for (Element element : children(document.getDocumentElement(), name))
+            {
+                if (element.getAttribute("client").equals(clientID) && element.getAttribute("path").equals(path))
+                {
+                    element.getParentNode().removeChild(element);
+                    changed = true;
+                }
+            }
+        }
+        if (changed)
+        {
+            saveDocument(document);
+        }
+        forgetSynced(clientID, path);
+    }
+
+    /** an imported file's settings element, made (before the holds and values) when asked to */
+    private Element importedElement(Document document, String clientID, String path, boolean make)
+    {
+        for (Element element : children(document.getDocumentElement(), "imported"))
+        {
+            if (element.getAttribute("client").equals(clientID) && element.getAttribute("path").equals(path))
+            {
+                return element;
+            }
+        }
+        if (make == false)
+        {
+            return null;
+        }
+        Element element = document.createElementNS(null, "imported");
+        element.setAttributeNS(null, "client", clientID);
+        element.setAttributeNS(null, "path", path);
+        Element root = document.getDocumentElement();
+        Node before = firstOf(root, "hold", "values");
+        root.insertBefore(element, before);
+        root.insertBefore(document.createTextNode("\n    "), before);
+        return element;
+    }
+
+    /** the first child after the rules: where a new rule goes */
+    private Node firstAfterRules(Element root)
+    {
+        return firstOf(root, "imported", "hold", "values");
+    }
+
+    /** the first child that's one of these elements, or null */
+    private Node firstOf(Element root, String... names)
+    {
+        for (Node child = root.getFirstChild(); child != null; child = child.getNextSibling())
+        {
+            if (child instanceof Element && List.of(names).contains(child.getLocalName() != null ? child.getLocalName() : child.getNodeName()))
+            {
+                return child;
+            }
+        }
+        return null;
+    }
+
+    private void setOrRemove(Element element, String name, String value)
+    {
+        if (value == null || value.isBlank())
+        {
+            element.removeAttribute(name);
+        }
+        else
+        {
+            element.setAttributeNS(null, name, value.trim());
+        }
+    }
+
+    // ===================================== holds =====================================
+
+    /** a file on one client left alone by auto-update: a local override, until a day or until it's lifted */
+    public static class Hold
+    {
+        public String clientID = "";
+        public String path = "";
+        /** the last day it holds; null: until it's lifted */
+        public java.time.LocalDate until;
+        public String note = "";
+        public String by = "";
+        public long since;
+
+        public boolean isActive(java.time.LocalDate today)
+        {
+            return until == null || today.isAfter(until) == false;
+        }
+
+        /** "held by admin since 2026-12-22, until 2027-01-05: testing a mirror" */
+        public String describe()
+        {
+            return "held" + (by.isEmpty() ? "" : " by " + by) + (since == 0 ? "" : " since " + java.time.LocalDate.ofInstant(java.time.Instant.ofEpochMilli(since), java.time.ZoneId.systemDefault())) + (until == null ? "" : ", until " + until) + (note.isEmpty() ? "" : ": " + note);
+        }
+    }
+
+    /** the holds that last today, by client and path ("capo.client.3|/etc/hosts") */
+    public Map<String, Hold> activeHolds() throws Exception
+    {
+        Map<String, Hold> holds = new java.util.HashMap<String, Hold>();
+        java.time.LocalDate today = java.time.LocalDate.now();
+        for (Element element : children(getDocument().getDocumentElement(), "hold"))
+        {
+            Hold hold = hold(element);
+            if (hold.isActive(today))
+            {
+                holds.put(hold.clientID + "|" + hold.path, hold);
+            }
+        }
+        return holds;
+    }
+
+    /** the hold on a path on a client, while it lasts; null when there's none */
+    public Hold holdOn(String clientID, String path) throws Exception
+    {
+        java.time.LocalDate today = java.time.LocalDate.now();
+        for (Element element : children(getDocument().getDocumentElement(), "hold"))
+        {
+            if (element.getAttribute("client").equals(clientID) && element.getAttribute("path").equals(path))
+            {
+                Hold hold = hold(element);
+                return hold.isActive(today) ? hold : null;
+            }
+        }
+        return null;
+    }
+
+    private Hold hold(Element element)
+    {
+        Hold hold = new Hold();
+        hold.clientID = element.getAttribute("client");
+        hold.path = element.getAttribute("path");
+        hold.until = element.getAttribute("until").isEmpty() ? null : java.time.LocalDate.parse(element.getAttribute("until"));
+        hold.note = element.getAttribute("note");
+        hold.by = element.getAttribute("by");
+        hold.since = element.getAttribute("since").isEmpty() ? 0 : Long.parseLong(element.getAttribute("since"));
+        return hold;
+    }
+
+    /** holds a path on a client (replacing any hold on it), until a day (null: until it's lifted); ended holds are cleared */
+    public synchronized void hold(String clientID, String path, java.time.LocalDate until, String note) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.CONFIGURATION_PUSH, clientID);
+        if (until != null && until.isBefore(java.time.LocalDate.now()))
+        {
+            throw new IllegalArgumentException("A hold until " + until + " would already be over");
+        }
+        Document document = getDocument();
+        removeHolds(document, clientID, path);
+        Element element = document.createElementNS(null, "hold");
+        element.setAttributeNS(null, "client", clientID);
+        element.setAttributeNS(null, "path", path);
+        if (until != null)
+        {
+            element.setAttributeNS(null, "until", until.toString());
+        }
+        setIfThere(element, "note", note);
+        com.delcyon.capo.security.SecurityService security = security();
+        String actor = security == null ? null : security.getActor();
+        setIfThere(element, "by", actor == null ? "server" : actor);
+        element.setAttributeNS(null, "since", System.currentTimeMillis() + "");
+        Element root = document.getDocumentElement();
+        Node before = firstOf(root, "values");
+        root.insertBefore(element, before);
+        root.insertBefore(document.createTextNode("\n    "), before);
+        saveDocument(document);
+    }
+
+    /** lifts the hold on a path on a client */
+    public synchronized void release(String clientID, String path) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.CONFIGURATION_PUSH, clientID);
+        Document document = getDocument();
+        removeHolds(document, clientID, path);
+        saveDocument(document);
+    }
+
+    /** this one, and every hold that's over */
+    private void removeHolds(Document document, String clientID, String path)
+    {
+        java.time.LocalDate today = java.time.LocalDate.now();
+        for (Element element : children(document.getDocumentElement(), "hold"))
+        {
+            boolean over = false;
+            try
+            {
+                over = hold(element).isActive(today) == false;
+            }
+            catch (Exception exception)
+            {
+                over = true;
+            }
+            if (over || (element.getAttribute("client").equals(clientID) && element.getAttribute("path").equals(path)))
+            {
+                Node next = element.getNextSibling();
+                if (next != null && next.getNodeType() == Node.TEXT_NODE && next.getTextContent().isBlank())
+                {
+                    next.getParentNode().removeChild(next);
+                }
+                element.getParentNode().removeChild(element);
+            }
+        }
+    }
+
+    // ===================================== what was last in place =====================================
+
+    /** client -> path -> the SHA-256 of what was last in place there */
+    private final Map<String, Map<String, String>> syncedCache = new java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>();
+
+    private String syncURI(String clientID)
+    {
+        if (clientID == null || clientID.matches("[A-Za-z0-9._-]+") == false)
+        {
+            throw new IllegalArgumentException("Not a client id: " + clientID);
+        }
+        return "repo:/clients/" + clientID + "/configuration-sync.xml";
+    }
+
+    /** path -> the SHA-256 of what was last in place on the client: pushed, imported, or found so */
+    public Map<String, String> synced(String clientID) throws Exception
+    {
+        Map<String, String> synced = syncedCache.get(clientID);
+        if (synced == null)
+        {
+            synced = new java.util.concurrent.ConcurrentHashMap<String, String>();
+            Document document = readDocument(syncURI(clientID));
+            if (document != null)
+            {
+                for (Element file : children(document.getDocumentElement(), "file"))
+                {
+                    synced.put(file.getAttribute("path"), file.getAttribute("sha256"));
+                }
+            }
+            syncedCache.put(clientID, synced);
+        }
+        return synced;
+    }
+
+    /** remembers what's in place at a path on a client now (written only when it's new) */
+    private synchronized void recordSynced(String clientID, String path, String sha256) throws Exception
+    {
+        Map<String, String> synced = synced(clientID);
+        if (sha256.equals(synced.get(path)) == false)
+        {
+            synced.put(path, sha256);
+            writeSynced(clientID, synced);
+        }
+    }
+
+    private synchronized void forgetSynced(String clientID, String path) throws Exception
+    {
+        Map<String, String> synced = synced(clientID);
+        if (synced.remove(path) != null)
+        {
+            writeSynced(clientID, synced);
+        }
+    }
+
+    private void writeSynced(String clientID, Map<String, String> synced) throws Exception
+    {
+        Document document = CapoApplication.getDocumentBuilder().newDocument();
+        Element root = document.createElement("sync");
+        document.appendChild(root);
+        for (Map.Entry<String, String> entry : new java.util.TreeMap<String, String>(synced).entrySet())
+        {
+            Element file = document.createElement("file");
+            file.setAttribute("path", entry.getKey());
+            file.setAttribute("sha256", entry.getValue());
+            root.appendChild(file);
+        }
+        writeDocument(syncURI(clientID), document);
+    }
+
+    // ===================================== auto-update =====================================
+
+    /**
+     * Whether auto-update writes a checked file now: null when it does, otherwise why not ("in place", "manual",
+     * "held", "changed on the client"...).
+     */
+    public String whyNotPushed(Status status)
+    {
+        switch (status.state)
+        {
+            case same:
+                return "in place";
+            case unknown:
+                return "couldn't ask";
+            case unfilled:
+                return "values missing";
+            default:
+                break;
+        }
+        if (status.hold != null)
+        {
+            return status.hold.describe();
+        }
+        switch (status.update)
+        {
+            case server:
+                return null;
+            case keep:
+                return status.side == Side.server ? null : status.side.words;
+            default:
+                return "updated by hand";
+        }
+    }
+
+    /** pushes a checked file, as the server, when its mode says to; what was done, or "" */
+    public String autoUpdate(String clientID, Status status)
+    {
+        if (whyNotPushed(status) != null)
+        {
+            return "";
+        }
+        try
+        {
+            String result = asServer(() -> push(clientID, status.rule));
+            CapoApplication.logger.log(java.util.logging.Level.INFO, "Auto-update (" + status.update.label + ", " + status.rule.name + "): " + result);
+            //what it is now, for the client's status
+            asServer(() -> status(clientID, status.rule));
+            return result;
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(java.util.logging.Level.WARNING, "Auto-update couldn't write " + status.rule.path + " on " + clientID + " (" + status.rule.name + "): " + exception.getMessage());
+            return "";
+        }
+    }
+
+    /** checks each of a client's files that has a mode other than manual, and pushes those it says to; what was written */
+    public List<String> autoUpdate(String clientID) throws Exception
+    {
+        List<String> written = new ArrayList<String>();
+        for (Rule rule : rulesFor(clientID))
+        {
+            if (updateFor(rule) != Update.manual)
+            {
+                String result = autoUpdate(clientID, status(clientID, rule));
+                if (result.isEmpty() == false)
+                {
+                    written.add(result);
+                }
+            }
+        }
+        return written;
+    }
+
+    /** whether anything is updated automatically: a default or any rule or imported file with a mode other than manual */
+    public boolean anyAutomatic() throws Exception
+    {
+        if (getDefaultUpdate() != Update.manual)
+        {
+            return true;
+        }
+        for (String name : List.of("rule", "imported"))
+        {
+            for (Element element : children(getDocument().getDocumentElement(), name))
+            {
+                Update update = Update.of(element.getAttribute("update"));
+                if (update != null && update != Update.manual)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     // ===================================== xml =====================================

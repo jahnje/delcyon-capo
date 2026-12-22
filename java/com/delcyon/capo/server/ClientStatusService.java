@@ -66,6 +66,10 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
         public int inPlace;
         /** of them, the ones checked at all (a check that couldn't ask doesn't count) */
         public int checked;
+        /** of the ones not in place, those changed on the client since they last were */
+        public int changedOnClient;
+        /** held on the client (local overrides): not counted as checked */
+        public int held;
         public long configurationChecked;
         /** its policies' tests: passed, failed, and couldn't be checked; all 0 when it has no policy or hasn't been checked */
         public int testsPassed;
@@ -136,7 +140,7 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
             List<String> lines = new ArrayList<String>();
             lines.add(updates < 0 ? "Updates: not checked yet" + (updatesProblem.isEmpty() ? "" : " (" + updatesProblem + ")") : updates + (updates == 1 ? " update" : " updates") + " waiting");
             lines.add(tracked == false ? "Integrity: not tracked" : changes + (changes == 1 ? " change" : " changes") + " since the baseline to approve" + (taskChanges > 0 ? " (" + taskChanges + " in task results" + (taskHigh > 0 ? ", " + taskHigh + " high" : "") + ")" : ""));
-            lines.add(rules == 0 ? "Configuration: no files" : checked == 0 ? "Configuration: " + rules + " files, not checked yet" : "Configuration: " + inPlace + " of " + checked + " files in place" + (checked < rules ? ", " + (rules - checked) + " not checked" : ""));
+            lines.add(rules == 0 ? "Configuration: no files" : checked == 0 && held == 0 ? "Configuration: " + rules + " files, not checked yet" : "Configuration: " + inPlace + " of " + checked + " files in place" + (changedOnClient > 0 ? ", " + changedOnClient + " changed on the client" : "") + (held > 0 ? ", " + held + " held" : "") + (checked + held < rules ? ", " + (rules - checked - held) + " not checked" : ""));
             int tests = testsPassed + testsFailed + testsErrors;
             lines.add(policies == 0 && tests == 0 ? "Policy tests: no policy applies" : testsChecked == 0 ? "Policy tests: not checked yet" : tests == 0 ? "Policy tests: none" + (testsProblem.isEmpty() ? "" : " (" + testsProblem + ")") : "Policy tests: " + testsPassed + " of " + tests + " passed" + (testsFailed > 0 ? ", " + testsFailed + " failed" : "") + (testsErrors > 0 ? ", " + testsErrors + " couldn't be checked" : ""));
             if (conformance() >= 0)
@@ -173,6 +177,16 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
     });
 
     private final com.delcyon.capo.tasks.TaskBaselineService taskBaselineService;
+    /** clients whose configuration files auto-update should look at: after a change, or for one that wasn't connected */
+    private final java.util.Set<String> autoUpdatePending = ConcurrentHashMap.newKeySet();
+    private final java.util.concurrent.atomic.AtomicBoolean autoUpdateScheduled = new java.util.concurrent.atomic.AtomicBoolean();
+    /** seconds after a change before auto-update looks: several saves together make one pass */
+    private static final int AUTO_UPDATE_DELAY_SECONDS = 10;
+    private final ScheduledExecutorService autoUpdateSchedule = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "configuration auto-update");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     public ClientStatusService(ReleaseService releaseService, PackageService packageService, ConfigurationService configurationService, IntegrityService integrityService, com.delcyon.capo.conformance.ConformanceService conformanceService, OnDemandService onDemandService, com.delcyon.capo.tasks.TaskBaselineService taskBaselineService)
     {
@@ -211,6 +225,30 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
             else
             {
                 changes.getClients().forEach(summaries::remove);
+            }
+            //a library file, rule, value, hold or mode changed, or a client's imported copy: auto-update looks again
+            if (changes.touches("/configuration"))
+            {
+                try
+                {
+                    autoUpdatePending.addAll(releaseService.listClients());
+                }
+                catch (Exception exception)
+                {
+                    CapoApplication.logger.log(Level.WARNING, "Couldn't list the clients for auto-update", exception);
+                }
+                scheduleAutoUpdate();
+            }
+            else
+            {
+                for (String clientID : changes.getClients())
+                {
+                    if (changes.touches("/clients/" + clientID + "/" + CapoApplication.getConfiguration().getValue(com.delcyon.capo.Configuration.PREFERENCE.RESOURCE_DIR)))
+                    {
+                        autoUpdatePending.add(clientID);
+                        scheduleAutoUpdate();
+                    }
+                }
             }
         });
         schedule.scheduleWithFixedDelay(this::checkDueClients, SCHEDULE_CHECK_MINUTES, SCHEDULE_CHECK_MINUTES, TimeUnit.MINUTES);
@@ -262,6 +300,8 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
             all.rules += one.rules;
             all.checked += one.checked;
             all.inPlace += one.inPlace;
+            all.changedOnClient += one.changedOnClient;
+            all.held += one.held;
             all.testsPassed += one.testsPassed;
             all.testsFailed += one.testsFailed;
             all.testsErrors += one.testsErrors;
@@ -302,13 +342,25 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
             for (ConfigurationService.Applied applied : configurationService.appliedFor(clientID))
             {
                 summary.rules++;
-                String state = states.get(applied.rule.name);
+                String recorded = states.get(applied.rule.name);
+                String state = recorded == null ? null : recorded.split("\\|", 2)[0];
+                String flag = recorded == null || recorded.contains("|") == false ? "" : recorded.split("\\|", 2)[1];
+                if (flag.equals("held"))
+                {
+                    //a local override: neither in place nor not
+                    summary.held++;
+                    continue;
+                }
                 if (state != null && state.equals(ConfigurationService.Status.State.unknown.name()) == false)
                 {
                     summary.checked++;
                     if (state.equals(ConfigurationService.Status.State.same.name()))
                     {
                         summary.inPlace++;
+                    }
+                    else if (flag.equals(ConfigurationService.Side.client.name()) || flag.equals(ConfigurationService.Side.both.name()))
+                    {
+                        summary.changedOnClient++;
                     }
                 }
             }
@@ -426,21 +478,29 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
                 return;
             }
             Map<String, String> states = fileStates(clientID);
-            if (status.state.name().equals(states.get(status.rule.name)))
+            //its state, and whether it's held or (when it isn't in place) which side changed it
+            String flag = status.hold != null ? "held" : status.side == ConfigurationService.Side.none ? "" : status.side.name();
+            String state = status.state.name() + (flag.isEmpty() ? "" : "|" + flag);
+            if (state.equals(states.get(status.rule.name)))
             {
                 summaries.remove(clientID);
                 return;
             }
-            states.put(status.rule.name, status.state.name());
+            states.put(status.rule.name, state);
             Document document = CapoApplication.getDocumentBuilder().newDocument();
             Element root = document.createElement("configuration");
             document.appendChild(root);
             root.setAttribute("time", System.currentTimeMillis() + "");
-            for (Map.Entry<String, String> state : states.entrySet())
+            for (Map.Entry<String, String> entry : states.entrySet())
             {
                 Element element = document.createElement("file");
-                element.setAttribute("rule", state.getKey());
-                element.setAttribute("state", state.getValue());
+                element.setAttribute("rule", entry.getKey());
+                String[] parts = entry.getValue().split("\\|", 2);
+                element.setAttribute("state", parts[0]);
+                if (parts.length > 1)
+                {
+                    element.setAttribute("flag", parts[1]);
+                }
                 root.appendChild(element);
             }
             writeDocument(healthURI(clientID) + "/" + CONFIGURATION, document);
@@ -462,7 +522,7 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
             for (int index = 0; index < files.getLength(); index++)
             {
                 Element file = (Element) files.item(index);
-                states.put(file.getAttribute("rule"), file.getAttribute("state"));
+                states.put(file.getAttribute("rule"), file.getAttribute("state") + (file.getAttribute("flag").isEmpty() ? "" : "|" + file.getAttribute("flag")));
             }
         }
         return states;
@@ -516,9 +576,51 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
         }
     }
 
+    // ===================================== auto-update =====================================
+
+    private void scheduleAutoUpdate()
+    {
+        if (autoUpdateScheduled.compareAndSet(false, true))
+        {
+            autoUpdateSchedule.schedule(this::autoUpdatePass, AUTO_UPDATE_DELAY_SECONDS, TimeUnit.SECONDS);
+        }
+    }
+
+    /** the pending clients that are connected: their files with a mode other than manual checked, and pushed where it says */
+    private void autoUpdatePass()
+    {
+        autoUpdateScheduled.set(false);
+        try
+        {
+            if (configurationService.anyAutomatic() == false)
+            {
+                autoUpdatePending.clear();
+                return;
+            }
+            for (String clientID : new ArrayList<String>(autoUpdatePending))
+            {
+                //one that isn't connected waits for it
+                if (onDemandService.isConnected(clientID))
+                {
+                    autoUpdatePending.remove(clientID);
+                    configurationService.asServer(() -> configurationService.autoUpdate(clientID));
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.WARNING, "Auto-update couldn't finish", exception);
+        }
+    }
+
     /** every connected client's facts, asked for together; one that couldn't say lately is left for a while */
     private void refreshConnectedFacts()
     {
+        //a client that's back gets what auto-update held for it
+        if (autoUpdatePending.isEmpty() == false && autoUpdatePending.stream().anyMatch(onDemandService::isConnected))
+        {
+            scheduleAutoUpdate();
+        }
         long now = System.currentTimeMillis();
         List<String> due = new ArrayList<String>();
         for (String clientID : onDemandService.getConnectedClientIDs())
@@ -594,7 +696,8 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
         {
             for (ConfigurationService.Rule rule : configurationService.rulesFor(clientID))
             {
-                configurationService.status(clientID, rule);
+                //and written, as the server, where its update mode says
+                configurationService.autoUpdate(clientID, configurationService.status(clientID, rule));
             }
         }
         catch (Exception exception)

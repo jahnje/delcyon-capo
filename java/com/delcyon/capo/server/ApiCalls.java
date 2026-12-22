@@ -177,16 +177,20 @@ public class ApiCalls implements Secured
         add("GET", "/api/clients/{client}/packages", Permission.VIEW.getPath(), "a client's Packages tab", "Its installed packages (the last list read)", request -> server.getPackageService().latestOrRead(request.client()));
         add("GET", "/api/clients/{client}/packages/updates", Permission.VIEW.getPath(), "Packages > Check for updates", "The updates available to it", request -> server.getPackageService().updates(request.client()));
         add("GET", "/api/clients/{client}/packages/job", Permission.VIEW.getPath(), "Packages > a change's output", "The package change running or last run on it", request -> server.getPackageService().getJob(request.client()));
-        add("GET", "/api/clients/{client}/configuration", Permission.VIEW.getPath(), "a client's Configuration tab", "Each copy rule that applies to it, and whether its file's in place", request -> {
+        add("GET", "/api/clients/{client}/configuration", Permission.VIEW.getPath(), "a client's Configuration tab", "Each file managed on it (a copy rule, or imported for it alone), whether it's in place, which side changed it, its update mode and any hold", request -> {
             List<Object> rules = new ArrayList<Object>();
             for (ConfigurationService.Rule rule : server.getConfigurationService().rulesFor(request.client()))
             {
                 ConfigurationService.Status status = server.getConfigurationService().status(request.client(), rule);
                 Map<String, Object> shown = new LinkedHashMap<String, Object>();
                 shown.put("rule", rule.name);
-                shown.put("file", rule.file);
+                shown.put("file", rule.isImported() ? "" : rule.file);
+                shown.put("imported", rule.isImported());
                 shown.put("path", rule.path);
                 shown.put("state", status.state.name());
+                shown.put("changed", status.side.name());
+                shown.put("update", status.update.value);
+                shown.put("held", status.hold == null ? "" : status.hold.describe());
                 shown.put("differences", status.differences);
                 shown.put("problem", status.problem);
                 rules.add(shown);
@@ -224,12 +228,31 @@ public class ApiCalls implements Secured
 
         //---- servers/configuration
         add("POST", "/api/clients/{client}/configuration/{rule}/push", Permission.CONFIGURATION_PUSH.getPath(), "Configuration > Push", "Writes the rule's file to it", request -> {
-            ConfigurationService.Rule rule = server.getConfigurationService().getRule(request.path.get("rule"));
+            ConfigurationService.Rule rule = server.getConfigurationService().getRule(request.client(), request.path.get("rule"));
+            return server.getConfigurationService().push(request.client(), rule);
+        });
+        add("POST", "/api/clients/{client}/configuration/push", Permission.CONFIGURATION_PUSH.getPath(), "Configuration > Push", "Writes the file managed at path on it (a copy rule's or its own imported copy)", request -> {
+            ConfigurationService.Rule rule = server.getConfigurationService().ruleForPath(request.client(), request.text("path", ""));
             if (rule == null)
             {
-                throw new IllegalArgumentException("There's no copy rule " + request.path.get("rule"));
+                throw new IllegalArgumentException("Nothing manages " + request.text("path", "") + " on " + request.client());
             }
             return server.getConfigurationService().push(request.client(), rule);
+        });
+        add("POST", "/api/clients/{client}/configuration/hold", Permission.CONFIGURATION_PUSH.getPath(), "Configuration > Hold", "Holds the file at path on it - auto-update leaves it alone (until: a day, yyyy-mm-dd; note); hold=false lifts it", request -> {
+            String path = request.text("path", "");
+            if (request.flag("hold", true))
+            {
+                String until = request.text("until", "");
+                server.getConfigurationService().hold(request.client(), path, until.isBlank() ? null : java.time.LocalDate.parse(until.trim()), request.text("note", ""));
+                return "Held " + path + " on " + request.client() + (until.isBlank() ? "" : " until " + until.trim());
+            }
+            server.getConfigurationService().release(request.client(), path);
+            return "Lifted the hold on " + path + " on " + request.client();
+        });
+        add("POST", "/api/clients/{client}/configuration/import", Permission.CONFIGURATION_RULES.getPath(), "Files > Import", "Imports the file at path from it: kept for it alone and managed there from then on", request -> {
+            String path = request.text("path", "");
+            return "Imported " + path + " from " + request.client() + " to " + server.getConfigurationService().importForClient(request.client(), path).getResourceURI().getResourceURIString();
         });
 
         //---- servers/compliance

@@ -42,6 +42,21 @@
         </xsd:restriction>
     </xsd:simpleType>
 
+    <xsd:simpleType name="update">
+        <xsd:annotation><xsd:documentation>What's done about a managed file that isn't in place. manual: its status is shown and it's pushed by hand. keep-client-changes: the server's changes are pushed as they're made; a file changed on the client is left as it is and flagged. server-wins: it's pushed whenever it isn't in place, whichever side changed it. A file held on a client is left alone either way.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:enumeration value="manual"/>
+            <xsd:enumeration value="keep-client-changes"/>
+            <xsd:enumeration value="server-wins"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
+    <xsd:simpleType name="mode">
+        <xsd:restriction base="xsd:string">
+            <xsd:pattern value="0?[0-7]{3,4}"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
     <xsd:complexType name="value">
         <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>A value for @@NAME@@ placeholders.</xsd:documentation></xsd:annotation>
         <xsd:attribute name="name" type="valueName" use="required">
@@ -91,9 +106,34 @@
                         <xsd:attribute name="clients" type="names">
                             <xsd:annotation><xsd:documentation>These clients, by id (capo.client.3).</xsd:documentation><xsd:appinfo><ui:attribute order="9" group="Applies to"/></xsd:appinfo></xsd:annotation>
                         </xsd:attribute>
+                        <xsd:attribute name="update" type="update">
+                            <xsd:annotation><xsd:documentation>Its update mode. Left out: the configuration's (manual unless set).</xsd:documentation><xsd:appinfo><ui:attribute order="10"/></xsd:appinfo></xsd:annotation>
+                        </xsd:attribute>
                         <xsd:assert test="string(@all) = ('true', '1') or normalize-space(string(@tags)) != '' or normalize-space(string(@clients)) != ''">
                             <xsd:annotation><xsd:documentation>A rule needs someone to apply to: all, tags or clients.</xsd:documentation></xsd:annotation>
                         </xsd:assert>
+                    </xsd:complexType>
+                </xsd:element>
+                <xsd:element name="imported" minOccurs="0" maxOccurs="unbounded">
+                    <xsd:annotation><xsd:appinfo><ui:element label="{@client}:{@path}"/></xsd:appinfo><xsd:documentation>A file imported from a client (kept under clients/&lt;client&gt;/resources) is managed for that client alone; this is its owner, group and mode (as it was when imported) and its update mode.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:attribute name="client" type="name" use="required"/>
+                        <xsd:attribute name="path" type="absolutePath" use="required"/>
+                        <xsd:attribute name="owner" type="xsd:string"/>
+                        <xsd:attribute name="group" type="xsd:string"/>
+                        <xsd:attribute name="mode" type="mode"/>
+                        <xsd:attribute name="update" type="update"/>
+                    </xsd:complexType>
+                </xsd:element>
+                <xsd:element name="hold" minOccurs="0" maxOccurs="unbounded">
+                    <xsd:annotation><xsd:appinfo><ui:element label="{@client}:{@path}"/></xsd:appinfo><xsd:documentation>A managed file on one client left alone by auto-update: a local override, until the day given (or until it's lifted).</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:attribute name="client" type="name" use="required"/>
+                        <xsd:attribute name="path" type="absolutePath" use="required"/>
+                        <xsd:attribute name="until" type="xsd:date"/>
+                        <xsd:attribute name="note" type="xsd:string"/>
+                        <xsd:attribute name="by" type="xsd:string"/>
+                        <xsd:attribute name="since" type="xsd:long"/>
                     </xsd:complexType>
                 </xsd:element>
                 <xsd:element name="values" minOccurs="0">
@@ -123,6 +163,9 @@
                     </xsd:complexType>
                 </xsd:element>
             </xsd:sequence>
+            <xsd:attribute name="update" type="update" default="manual">
+                <xsd:annotation><xsd:documentation>The update mode of every rule and imported file that doesn't set its own.</xsd:documentation></xsd:annotation>
+            </xsd:attribute>
         </xsd:complexType>
     </xsd:element>
 </xsd:schema>
