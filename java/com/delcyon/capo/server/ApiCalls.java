@@ -241,6 +241,14 @@ public class ApiCalls implements Secured
         add("POST", "/api/clients/{client}/policy/allow/{task}", Permission.CLIENT_POLICY.getPath(), "Tasks > Allow it in the client's policy", "Allows the task in the capo client's policy, and sends the policy", request -> server.getTaskService().allow(request.client(), request.path.get("task")));
         add("POST", "/api/clients/{client}/update", Permission.CLIENT_RELEASE.getPath(), "Releases > Update now", "Restarts the capo client into the release it should run", request -> server.getReleaseService().updateNow(request.client(), server.getOnDemandService()));
 
+        //---- public files
+        add("GET", "/api/public", ANY_USER, "the tree's public (and /public itself)", "The public files in a folder (folder, default the top): name, size, date, MD5", request -> server.getPublicFiles().list(request.text("folder", "")));
+        add("POST", "/api/public", Permission.LIBRARY_PUBLIC.getPath(), "the tree's public > upload", "Puts a file in the public files: path (folders made as needed) and content, base64", request -> {
+            String path = request.text("path", "");
+            server.getPublicFiles().save(path, new java.io.ByteArrayInputStream(java.util.Base64.getDecoder().decode(request.text("content", ""))));
+            return "saved public/" + path;
+        });
+
         //---- library
         add("POST", "/api/tasks/{task}", Permission.LIBRARY_TASKS.getPath(), "Tasks > Workbench > New task", "Makes a new task in the library", request -> server.getTaskService().create(request.path.get("task")));
 

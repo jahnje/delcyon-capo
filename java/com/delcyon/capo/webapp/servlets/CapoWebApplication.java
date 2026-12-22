@@ -153,7 +153,7 @@ public class CapoWebApplication extends WApplication {
 						return security.may(userName, com.delcyon.capo.security.Permission.VIEW, parts[3]);
 					}
 					return security.may(userName, com.delcyon.capo.security.Permission.VIEW, parts[1]);
-				case "tasks", "configuration", "compliance", "integrity", "documentation", "releases":
+				case "tasks", "configuration", "compliance", "integrity", "documentation", "releases", "public":
 					return true;
 				default:
 					return false;
@@ -209,7 +209,8 @@ public class CapoWebApplication extends WApplication {
 			"configuration", com.delcyon.capo.security.Permission.LIBRARY_CONFIGURATION,
 			"compliance", com.delcyon.capo.security.Permission.LIBRARY_COMPLIANCE,
 			"integrity", com.delcyon.capo.security.Permission.LIBRARY_INTEGRITY,
-			"documentation", com.delcyon.capo.security.Permission.LIBRARY_DOCUMENTATION);
+			"documentation", com.delcyon.capo.security.Permission.LIBRARY_DOCUMENTATION,
+			"public", com.delcyon.capo.security.Permission.LIBRARY_PUBLIC);
 
 	/** refused (SecurityException) unless this page's user may change the node at this repository URI or path */
 	public void requireEditPath(String uri)

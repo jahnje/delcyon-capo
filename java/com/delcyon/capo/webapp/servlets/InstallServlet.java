@@ -29,8 +29,8 @@ import com.delcyon.capo.server.ReleaseService;
  * <li>/install/policy/&lt;client id&gt; - the policy kept for a client (clients/&lt;id&gt;/policy.xml, made when a task
  * is allowed for it), for a machine the server can't write to; /install/capo-client-policy.sh - the script that
  * fetches it, shows what changes and puts it in place (capo-client.sh policy update runs it)</li>
- * <li>/install/packages - the packages in the server's packages/ directory (Java, and anything else a client needs), one
- * "md5 name" line each; /install/packages/&lt;name&gt; - one of them</li>
+ * <li>/install/packages - the packages in the public files' packages/ folder (Java, and anything else a client needs),
+ * one "md5 name" line each; /install/packages/&lt;name&gt; - one of them</li>
  * </ul>
  * Nothing here is secret: a machine only becomes a client by registering with the server's one-time password. (A
  * client's kept policy says which paths it protects and which tasks it allows; it holds no secrets.)
@@ -42,9 +42,6 @@ public class InstallServlet extends HttpServlet
     private static final String LAUNCHER = "install/capo-client-launcher.sh";
     private static final String POLICY_SCRIPT = "install/capo-client-policy.sh";
     private static final String CLIENT_POLICY = "defaults/client_policy.xml";
-    /** the server's directory of packages for new clients (the BellSoft Java rpm and the like) */
-    public static final String PACKAGES = "packages";
-    private static final Map<String, String> md5s = new java.util.concurrent.ConcurrentHashMap<String, String>();
 
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException
@@ -55,12 +52,7 @@ public class InstallServlet extends HttpServlet
             ReleaseService releaseService = ((CapoServer) CapoApplication.getApplication()).getReleaseService();
             if (path.equals("/client.sh"))
             {
-                String webURL = request.getScheme() + "://" + request.getServerName() + (request.getServerPort() == 443 ? "" : ":" + request.getServerPort());
-                String script = resource(SCRIPT)
-                        .replace("@@SERVER@@", request.getServerName())
-                        .replace("@@WEB_URL@@", webURL)
-                        .replace("@@PORT@@", CapoApplication.getConfiguration().getValue(PREFERENCE.PORT))
-                        .replace("@@RELEASE@@", releaseService.getDefaultRelease());
+                String script = publicFiles().fill(resource(SCRIPT), request.getScheme(), request.getServerName(), request.getServerPort());
                 send(response, "text/x-shellscript", script.getBytes(StandardCharsets.UTF_8));
             }
             else if (path.equals("/manifest"))
@@ -87,28 +79,29 @@ public class InstallServlet extends HttpServlet
             {
                 //the packages a new client may need (Java above all), one "md5 name" line each
                 StringBuilder index = new StringBuilder();
-                File[] packages = packagesDirectory().listFiles(File::isFile);
-                if (packages != null)
+                for (com.delcyon.capo.server.PublicFiles.Entry entry : publicFiles().list(com.delcyon.capo.server.PublicFiles.PACKAGES))
                 {
-                    java.util.Arrays.sort(packages);
-                    for (File file : packages)
+                    if (entry.folder == false)
                     {
-                        index.append(md5(file)).append(' ').append(file.getName()).append('\n');
+                        index.append(publicFiles().md5(entry)).append(' ').append(entry.name).append('\n');
                     }
                 }
                 send(response, "text/plain", index.toString().getBytes(StandardCharsets.UTF_8));
             }
             else if (path.startsWith("/packages/") && path.split("/").length == 3)
             {
-                File file = new File(packagesDirectory(), path.split("/")[2]);
-                if (file.isFile() == false || file.getName().startsWith("."))
+                String name = path.split("/")[2];
+                InputStream content = name.startsWith(".") ? null : publicFiles().open(com.delcyon.capo.server.PublicFiles.PACKAGES + "/" + name);
+                if (content == null)
                 {
                     response.sendError(HttpServletResponse.SC_NOT_FOUND);
                     return;
                 }
-                response.setContentType(file.getName().endsWith(".rpm") ? "application/x-rpm" : "application/octet-stream");
-                response.setContentLengthLong(file.length());
-                java.nio.file.Files.copy(file.toPath(), response.getOutputStream());
+                response.setContentType(name.endsWith(".rpm") ? "application/x-rpm" : "application/octet-stream");
+                try (InputStream input = content)
+                {
+                    input.transferTo(response.getOutputStream());
+                }
             }
             else if (path.equals("/capo-client-launcher.sh"))
             {
@@ -126,8 +119,7 @@ public class InstallServlet extends HttpServlet
             }
             else if (path.equals("/capo-client-policy.sh"))
             {
-                String webURL = request.getScheme() + "://" + request.getServerName() + (request.getServerPort() == 443 ? "" : ":" + request.getServerPort());
-                send(response, "text/x-shellscript", resource(POLICY_SCRIPT).replace("@@WEB_URL@@", webURL).getBytes(StandardCharsets.UTF_8));
+                send(response, "text/x-shellscript", publicFiles().fill(resource(POLICY_SCRIPT), request.getScheme(), request.getServerName(), request.getServerPort()).getBytes(StandardCharsets.UTF_8));
             }
             else if (path.equals("/client-policy.xml"))
             {
@@ -149,33 +141,9 @@ public class InstallServlet extends HttpServlet
         }
     }
 
-    /** where the packages are: the server's capo directory's packages/ */
-    private File packagesDirectory() throws Exception
+    private com.delcyon.capo.server.PublicFiles publicFiles()
     {
-        return new File(new java.net.URI(CapoApplication.getDataManager().getResourceDirectory(PREFERENCE.CAPO_DIR.toString()).getResourceURI().getBaseURI()).getPath(), PACKAGES);
-    }
-
-    /** a package's MD5, worked out once per version of the file (they're big) */
-    private String md5(File file) throws Exception
-    {
-        String key = file.getAbsolutePath() + ":" + file.length() + ":" + file.lastModified();
-        String md5 = md5s.get(key);
-        if (md5 == null)
-        {
-            java.security.MessageDigest messageDigest = java.security.MessageDigest.getInstance("MD5");
-            try (InputStream inputStream = java.nio.file.Files.newInputStream(file.toPath()))
-            {
-                byte[] buffer = new byte[1 << 16];
-                int count;
-                while ((count = inputStream.read(buffer)) >= 0)
-                {
-                    messageDigest.update(buffer, 0, count);
-                }
-            }
-            md5 = java.util.HexFormat.of().formatHex(messageDigest.digest());
-            md5s.put(key, md5);
-        }
-        return md5;
+        return ((CapoServer) CapoApplication.getApplication()).getPublicFiles();
     }
 
     private String resource(String name) throws IOException

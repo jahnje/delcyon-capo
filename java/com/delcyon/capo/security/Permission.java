@@ -23,6 +23,7 @@ public enum Permission
     LIBRARY_CONFIGURATION("library/configuration", "Configuration", "Library files: save, take in from a server", "change the library's configuration files"),
     LIBRARY_COMPLIANCE("library/compliance", "Compliance", "Compliance tests and policies", "change compliance tests and policies"),
     LIBRARY_INTEGRITY("library/integrity", "Integrity policies", "Integrity policies, and which is the default", "change integrity policies"),
+    LIBRARY_PUBLIC("library/public", "Public files", "The files anyone can download at /public (packages, the install script)", "change the public files"),
     LIBRARY_DOCUMENTATION("library/documentation", "Documentation", "The documentation pages", "change the documentation"),
     RELEASES_PUBLISH("releases/publish", "Publish", "Publish this server's build as a release", "publish releases"),
     RELEASES_ASSIGN("releases/assign", "Default and tag releases", "Which release is the default, and releases by tag", "choose the default and tag releases");

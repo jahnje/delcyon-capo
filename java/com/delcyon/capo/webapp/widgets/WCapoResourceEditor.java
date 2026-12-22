@@ -101,6 +101,7 @@ public class WCapoResourceEditor extends WTabWidget
     private final WRemoteFileBrowser remoteFileBrowser = new WRemoteFileBrowser();
     private final WClientReleasePanel clientReleasePanel = new WClientReleasePanel();
     private final WReleasesPanel releasesPanel = new WReleasesPanel();
+    private final WPublicFilesPanel publicFilesPanel = new WPublicFilesPanel();
     private final WIntegrityPanel integrityPanel = new WIntegrityPanel();
     private final WClientIntegrityPanel clientIntegrityPanel = new WClientIntegrityPanel();
     private final WClientCopyPanel clientCopyPanel = new WClientCopyPanel();
@@ -371,6 +372,13 @@ public class WCapoResourceEditor extends WTabWidget
             groupPanel.setTag(tagNode.group(1));
         }
         setTabHidden(getIndexOf(releasesPanel), isReleasesNode(this.model) == false);
+        String nodeURI = this.model instanceof ResourceDescriptor ? ((ResourceDescriptor) this.model).getResourceURI().getResourceURIString() : "";
+        boolean isPublicFolder = publicFilesPanel.isPublicFolder(nodeURI);
+        setTabHidden(getIndexOf(publicFilesPanel), isPublicFolder == false);
+        if (isPublicFolder)
+        {
+            publicFilesPanel.setFolderURI(nodeURI);
+        }
         setTabHidden(getIndexOf(integrityPanel), isIntegrityNode(this.model) == false);
         //a client's file in the repository can go back to the client
         Matcher clientFile = this.model instanceof ResourceDescriptor ? CLIENT_FILE.matcher(((ResourceDescriptor) this.model).getResourceURI().getResourceURIString()) : null;
@@ -398,6 +406,12 @@ public class WCapoResourceEditor extends WTabWidget
         {
             //a client opens on how it's doing, rather than its node's details (unless it was on another tab a client has)
             setCurrentIndex(getIndexOf(statusPanel));
+            openedOnItsOwnTab = true;
+        }
+        else if (isPublicFolder && getCurrentIndex() != getIndexOf(publicFilesPanel))
+        {
+            //public and its folders open on what's in them
+            setCurrentIndex(getIndexOf(publicFilesPanel));
             openedOnItsOwnTab = true;
         }
         else if (isConfigurationNode && getCurrentIndex() != getIndexOf(configurationPanel))
@@ -430,7 +444,7 @@ public class WCapoResourceEditor extends WTabWidget
             showFirstTab();
         }
         //a panel that's already the current tab gets no tab change to load it
-        else if (getCurrentIndex() == getIndexOf(releasesPanel) || getCurrentIndex() == getIndexOf(integrityPanel) || getCurrentIndex() == getIndexOf(clientIntegrityPanel) || getCurrentIndex() == getIndexOf(clientReleasePanel) || getCurrentIndex() == getIndexOf(packagesPanel) || getCurrentIndex() == getIndexOf(configurationPanel) || getCurrentIndex() == getIndexOf(conformancePanel) || getCurrentIndex() == getIndexOf(tasksPanel) || getCurrentIndex() == getIndexOf(taskWorkbench))
+        else if (getCurrentIndex() == getIndexOf(releasesPanel) || getCurrentIndex() == getIndexOf(publicFilesPanel) || getCurrentIndex() == getIndexOf(integrityPanel) || getCurrentIndex() == getIndexOf(clientIntegrityPanel) || getCurrentIndex() == getIndexOf(clientReleasePanel) || getCurrentIndex() == getIndexOf(packagesPanel) || getCurrentIndex() == getIndexOf(configurationPanel) || getCurrentIndex() == getIndexOf(conformancePanel) || getCurrentIndex() == getIndexOf(tasksPanel) || getCurrentIndex() == getIndexOf(taskWorkbench))
         {
             showPendingWidget(getCurrentIndex());
         }
@@ -450,6 +464,7 @@ public class WCapoResourceEditor extends WTabWidget
         this.addTab(statusPanel, "Status");
         //the releases node opens on its own panel
         this.addTab(releasesPanel, "Releases");
+        this.addTab(publicFilesPanel, "Public files");
         //and /integrity on its own
         this.addTab(integrityPanel, "Integrity");
         contentContainerWidget = new WContainerWidget();
@@ -545,6 +560,10 @@ public class WCapoResourceEditor extends WTabWidget
         else if (index == getIndexOf(releasesPanel))
         {
             releasesPanel.load();
+        }
+        else if (index == getIndexOf(publicFilesPanel))
+        {
+            publicFilesPanel.load();
         }
         else if (index == getIndexOf(integrityPanel))
         {

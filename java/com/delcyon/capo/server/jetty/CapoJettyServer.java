@@ -29,7 +29,6 @@ import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.SslConnectionFactory;
 import org.eclipse.jetty.server.handler.HandlerCollection;
 import org.eclipse.jetty.server.handler.RequestLogHandler;
-import org.eclipse.jetty.servlet.DefaultServlet;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
 import org.eclipse.jetty.util.thread.QueuedThreadPool;
 import org.eclipse.jetty.webapp.WebAppContext;
@@ -130,7 +129,34 @@ public class CapoJettyServer implements Runnable
         ServerConnector sslConnector = new ServerConnector(server, new SslConnectionFactory(sslContextFactory,"http/1.1"),new HttpConnectionFactory(https_config));
         sslConnector.setPort(port);
         
-        server.setConnectors(new Connector[]{sslConnector});
+        //plain http, for /public and /install only: old machines (RHEL 6) fetch the install script, packages and the
+        //client from it; everything else there is sent to https. 0 for none; left out if the port can't be had.
+        int publicPort = CapoApplication.getConfiguration().getIntValue(CapoServer.Preferences.PUBLIC_HTTP_PORT);
+        boolean publicHttp = false;
+        if (publicPort > 0)
+        {
+            try (java.net.ServerSocket probe = new java.net.ServerSocket(publicPort))
+            {
+                publicHttp = true;
+            }
+            catch (Exception exception)
+            {
+                CapoApplication.logger.log(Level.WARNING, "No plain http for /public: port " + publicPort + " can't be had (" + exception.getMessage() + ")");
+            }
+        }
+        if (publicHttp)
+        {
+            HttpConfiguration httpConfig = new HttpConfiguration();
+            httpConfig.setSendServerVersion(false);
+            ServerConnector httpConnector = new ServerConnector(server, new HttpConnectionFactory(httpConfig));
+            httpConnector.setPort(publicPort);
+            server.setConnectors(new Connector[]{sslConnector, httpConnector});
+            CapoApplication.logger.log(Level.INFO, "Plain http on port " + publicPort + " for /public and /install");
+        }
+        else
+        {
+            server.setConnectors(new Connector[]{sslConnector});
+        }
         
         
         // The WebAppContext is the entity that controls the environment in which a web application lives and
@@ -146,7 +172,34 @@ public class CapoJettyServer implements Runnable
         webapp.setContextPath("/");
         webapp.addServlet(WebResourcesServlet.class, "/wr/*");        
         webapp.addServlet(JWTResourcesServlet.class, "/wt-resources/*");
-        webapp.addServlet(DefaultServlet.class, "/public/*");
+        //the public files (the tree's "public"), for anyone
+        webapp.addServlet(com.delcyon.capo.webapp.servlets.PublicServlet.class, "/public/*");
+        webapp.addServlet(com.delcyon.capo.webapp.servlets.PublicServlet.class, "/public");
+        //over plain http only /public and /install answer; anything else goes to https, so no page, login or token is ever sent in the clear
+        int securePort = port;
+        webapp.addFilter(new org.eclipse.jetty.servlet.FilterHolder(new javax.servlet.Filter()
+        {
+            @Override
+            public void doFilter(javax.servlet.ServletRequest request, javax.servlet.ServletResponse response, javax.servlet.FilterChain chain) throws java.io.IOException, javax.servlet.ServletException
+            {
+                javax.servlet.http.HttpServletRequest httpRequest = (javax.servlet.http.HttpServletRequest) request;
+                //where Jetty sends it (after /../ and %2e are worked out), not the path as sent
+                String path = httpRequest.getServletPath() + (httpRequest.getPathInfo() == null ? "" : httpRequest.getPathInfo());
+                boolean dotted = httpRequest.getRequestURI().contains("..") || httpRequest.getRequestURI().toLowerCase().contains("%2e");
+                if (request.isSecure() || (dotted == false && (path.equals("/public") || path.startsWith("/public/") || path.startsWith("/install/"))))
+                {
+                    chain.doFilter(request, response);
+                    return;
+                }
+                javax.servlet.http.HttpServletResponse httpResponse = (javax.servlet.http.HttpServletResponse) response;
+                if ("GET".equals(httpRequest.getMethod()) == false)
+                {
+                    httpResponse.sendError(403, "Use https");
+                    return;
+                }
+                httpResponse.sendRedirect("https://" + request.getServerName() + (securePort == 443 ? "" : ":" + securePort) + path + (httpRequest.getQueryString() == null ? "" : "?" + httpRequest.getQueryString()));
+            }
+        }), "/*", java.util.EnumSet.of(javax.servlet.DispatcherType.REQUEST));
         //installs a client: wget -qO- https://<server>/install/client.sh | sh -s -- --otp <password>
         webapp.addServlet(com.delcyon.capo.webapp.servlets.InstallServlet.class, "/install/*");
         webapp.addServlet(com.delcyon.capo.webapp.servlets.ApiServlet.class, "/api/*");

@@ -47,7 +47,7 @@ Servers                         on the role's servers
     Its policy                  edit and send the capo client's policy.xml
     Release, update and restart pin its release, update it now, restart the capo client
 Library                         not about a server
-  Tasks / Configuration / Compliance / Integrity policies / Documentation
+  Tasks / Configuration / Compliance / Integrity policies / Public files / Documentation
 Releases                        not about a server
   Publish / Default and tag releases
 ```
@@ -118,6 +118,13 @@ Each call is something a page does: the same action, under the same leaf of the 
 - **Configuration:** `POST .../configuration/<rule>/push`.
 - **Compliance:** `POST .../compliance/policies/<policy>` and `.../compliance/tests/<test>` (`assign` / `add` false takes it away), `.../compliance/tests/<test>/ignore`.
 - **Capo client:** `POST .../policy/allow/<task>`, `.../update`.
+- **Public files:** `GET /api/public` (`folder`) lists them, for any user; `POST /api/public` (`path`, `content` in base64) puts one in, with Library > Public files.
 - **Library and releases:** `POST /api/tasks/<task>` (a new task), `/api/releases/<release>/publish`, `/api/releases/<release>/default`.
 
 A refusal is HTTP 403 with what's missing, for example `{"error": "mcp isn't allowed to reboot build.gal (capo.client.3)"}`. A bad token is 401, a call that doesn't exist 404, and a wrong value 400. What an API user does is logged and recorded with its name, for example `mcp (api 10.10.8.74)` on a task run. Users and roles aren't managed through the API.
+
+## Public files
+
+The tree's **public** is what anyone may download at `/public/`, without logging in: the install script (`install-client.sh`), Java's package for new clients (`packages/`), and anything else you put there. Selecting it, or a folder in it, opens **Public files**, which lists each file with its link, size and SHA-256. With **Library > Public files** you can upload into it, make folders and remove things. The install script is this release's: it's put back each time the server starts.
+
+`/public/` answers over https, and over plain http on the server's `PUBLIC_HTTP_PORT` (80 by default; 0 turns it off) for machines too old for current TLS. Plain http answers only `/public` and `/install`; anything else there is sent to https, so no page, password or token goes over it. Something fetched over plain http can be changed on the way, so check it against the SHA-256 that `/public/` lists.

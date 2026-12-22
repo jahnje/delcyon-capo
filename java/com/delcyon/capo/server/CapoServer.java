@@ -132,6 +132,8 @@ public class CapoServer extends CapoApplication
         CLIENTS_DIR,
 		@PreferenceInfo(arguments={"webPort"}, defaultValue="8443", description="port to start webserver on", longOption="WEB_PORT", option="WEB_PORT")
         WEB_PORT,
+		@PreferenceInfo(arguments={"port"}, defaultValue="80", description="plain HTTP port for /public and /install only (old machines without current TLS); everything else there goes to https; 0 for none", longOption="PUBLIC_HTTP_PORT", option="PUBLIC_HTTP_PORT")
+        PUBLIC_HTTP_PORT,
 		@PreferenceInfo(arguments={"webSessionTimeout"}, defaultValue="1800", description="number of seconds before an inactive web session is logged out automatically", longOption="WEB_SESSION_TIMEOUT", option="WEB_SESSION_TIMEOUT")
         WEB_SESSION_TIMEOUT,
 		@PreferenceInfo(arguments={"disableRepo"}, defaultValue="false", description="prevent JCR repository from starting automatically", longOption="DISABLE_REPO", option="DISABLE_REPO")
@@ -258,6 +260,14 @@ public class CapoServer extends CapoApplication
 	private final com.delcyon.capo.tasks.TaskBaselineService taskBaselineService = new com.delcyon.capo.tasks.TaskBaselineService(taskService, onDemandService);
 	private final com.delcyon.capo.conformance.ConformanceService conformanceService = new com.delcyon.capo.conformance.ConformanceService(onDemandService, releaseService, configurationService, taskService);
 	private final ClientStatusService clientStatusService = new ClientStatusService(releaseService, packageService, configurationService, integrityService, conformanceService, onDemandService, taskBaselineService);
+
+	/** the files anyone may download at /public: the tree's "public" */
+	private final PublicFiles publicFiles = new PublicFiles();
+
+	public PublicFiles getPublicFiles()
+	{
+		return publicFiles;
+	}
 
 	public com.delcyon.capo.tasks.TaskService getTaskService()
 	{
@@ -550,6 +560,15 @@ public class CapoServer extends CapoApplication
 		if (securityStarted != null)
 		{
 		    logger.log(Level.WARNING, securityStarted);
+		}
+		//the public files: this release's install script, and the packages from the old packages/ directory
+		try
+		{
+		    publicFiles.start();
+		}
+		catch (Exception exception)
+		{
+		    logger.log(Level.WARNING, "Couldn't set up the public files", exception);
 		}
 		if(getConfiguration().getBooleanValue(Preferences.DISABLE_WEBSERVER) != true)
 		{
