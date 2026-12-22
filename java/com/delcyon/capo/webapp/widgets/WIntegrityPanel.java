@@ -194,7 +194,7 @@ public class WIntegrityPanel extends WContainerWidget implements QuietRefresh
             }
             boolean anyRunning = false;
             int row = 1;
-            for (String clientID : service().listClients())
+            for (String clientID : ((com.delcyon.capo.server.CapoServer) com.delcyon.capo.CapoApplication.getApplication()).getReleaseService().visibleOnly(service().listClients()))
             {
                 org.w3c.dom.Element tracking = integrity.getTracking(clientID);
                 com.delcyon.capo.integrity.IntegrityService.Progress progress = integrity.getProgress(clientID);
@@ -486,7 +486,7 @@ public class WIntegrityPanel extends WContainerWidget implements QuietRefresh
             modificationTarget.clear();
             for (Target target : Target.values())
             {
-                TreeSet<String> names = new TreeSet<String>(target == Target.tag ? service.listTags() : service.listClients());
+                TreeSet<String> names = new TreeSet<String>(target == Target.tag ? service.listTags() : ((com.delcyon.capo.server.CapoServer) com.delcyon.capo.CapoApplication.getApplication()).getReleaseService().visibleOnly(service.listClients()));
                 List<String> existing = service.listModifications(target);
                 names.addAll(existing);
                 for (String name : names)
@@ -593,7 +593,7 @@ public class WIntegrityPanel extends WContainerWidget implements QuietRefresh
         {
             String current = effectiveClient.getCount() == 0 ? null : effectiveClient.getCurrentText().toString();
             effectiveClient.clear();
-            List<String> clients = service().listClients();
+            List<String> clients = ((com.delcyon.capo.server.CapoServer) com.delcyon.capo.CapoApplication.getApplication()).getReleaseService().visibleOnly(service().listClients());
             for (String client : clients)
             {
                 effectiveClient.addItem(client);

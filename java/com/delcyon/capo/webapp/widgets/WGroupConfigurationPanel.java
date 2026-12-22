@@ -31,7 +31,7 @@ import eu.webtoolkit.jwt.WText;
  * the copy rule it gets there and whether its file is in place - colored as a diff; a row's detail diffs the library's
  * file (filled in for a host) with the host's, and Push puts it in place on the hosts where it isn't.
  */
-public class WGroupConfigurationPanel extends WContainerWidget
+public class WGroupConfigurationPanel extends WContainerWidget implements com.delcyon.capo.security.Secured
 {
     private static final long TIMEOUT = 30000;
     private static final String MUTED = " color: #6c757d;";
@@ -141,7 +141,7 @@ public class WGroupConfigurationPanel extends WContainerWidget
             List<Thread> threads = new ArrayList<Thread>();
             for (String clientID : clients)
             {
-                Thread thread = new Thread(() -> {
+                Thread thread = new Thread(security().carry(() -> {
                     try
                     {
                         List<Status> statuses = new ArrayList<Status>();
@@ -156,7 +156,7 @@ public class WGroupConfigurationPanel extends WContainerWidget
                     {
                         states.put(clientID, "couldn't: " + exception.getMessage());
                     }
-                }, "configuration check " + clientID);
+                }), "configuration check " + clientID);
                 thread.setDaemon(true);
                 threads.add(thread);
                 thread.start();

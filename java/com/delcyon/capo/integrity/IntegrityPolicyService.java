@@ -33,7 +33,7 @@ import com.delcyon.capo.server.RepositoryDocuments;
  * agree - else the default), then its tags' modifications in tag order, then its own. Tags come from the client's
  * release settings, which are the one place a client's tags are kept.
  */
-public class IntegrityPolicyService implements RepositoryDocuments
+public class IntegrityPolicyService implements RepositoryDocuments, com.delcyon.capo.security.Secured
 {
     public static final String INTEGRITY = "repo:/integrity";
     public static final String POLICIES = INTEGRITY + "/policies";
@@ -152,6 +152,7 @@ public class IntegrityPolicyService implements RepositoryDocuments
     /** checks and saves a base policy (a new version if it's there already); its name is in its text. Returns the name. */
     public String savePolicy(String text) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
         checkSchema(text);
         IntegrityPolicy policy = new IntegrityPolicy(parse(text));
         //every modification built on it has to still apply
@@ -180,6 +181,7 @@ public class IntegrityPolicyService implements RepositoryDocuments
     /** removes a base policy no modification is built on and that isn't the default */
     public void deletePolicy(String name) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
         if (name.equals(getDefaultPolicy()))
         {
             throw new IllegalArgumentException(name + " is the default policy");
@@ -205,6 +207,7 @@ public class IntegrityPolicyService implements RepositoryDocuments
 
     public void setDefaultPolicy(String name) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
         if (listPolicies().contains(name) == false)
         {
             throw new IllegalArgumentException("There's no policy " + name);
@@ -243,8 +246,26 @@ public class IntegrityPolicyService implements RepositoryDocuments
      * Checks and saves a tag's or client's modification - checked by applying it to its base - or removes it when text
      * is blank or an empty &lt;modification/&gt;.
      */
+    /**
+     * A client's modification is changed by someone who may approve its integrity changes; a tag's, by someone who may
+     * on every server with the tag (with none, by someone who may edit the library).
+     */
+    private void requireModification(Target target, String name) throws Exception
+    {
+        List<String> clients = target == Target.client ? List.of(name) : releaseService.clientsTagged(name);
+        for (String clientID : clients)
+        {
+            require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
+        }
+        if (clients.isEmpty())
+        {
+            require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
+        }
+    }
+
     public void saveModification(Target target, String name, String text) throws Exception
     {
+        requireModification(target, name);
         if (text == null || text.isBlank())
         {
             delete(modificationURI(target, name));
@@ -268,6 +289,7 @@ public class IntegrityPolicyService implements RepositoryDocuments
      */
     public void addToModification(Target target, String name, String elementName, Map<String, String> attributes) throws Exception
     {
+        requireModification(target, name);
         String text = getModificationText(target, name);
         org.w3c.dom.Document document = getSchema().parse(text.isBlank() ? "<modification/>" : text);
         Element modification = document.getDocumentElement();

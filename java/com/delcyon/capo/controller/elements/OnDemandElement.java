@@ -6,6 +6,7 @@ import java.util.logging.Level;
 import org.w3c.dom.Element;
 
 import com.delcyon.capo.CapoApplication;
+import com.delcyon.capo.security.Permission;
 import com.delcyon.capo.controller.AbstractControl;
 import com.delcyon.capo.controller.ControlElementProvider;
 import com.delcyon.capo.server.CapoServer;
@@ -72,12 +73,48 @@ public class OnDemandElement extends AbstractControl
         return null;
     }
 
+    /**
+     * Sends a request to the client, if whoever's acting may make it there: reading (list, read, scan, check, facts,
+     * package lists) needs View; a write, Manage configuration (the capo client's own config/policy.xml, Manage the
+     * client's policy); a package change, an answer to its question or a reboot, Manage packages; a restart, Manage the
+     * capo client; starting a task, the task's own right. Anything else is for admins.
+     */
+    private Element send(Element request) throws Exception
+    {
+        if (CapoApplication.getApplication() instanceof CapoServer server)
+        {
+            com.delcyon.capo.security.SecurityService security = server.getSecurityService();
+            String clientID = getParentGroup().getVarValue("clientID");
+            String action = request.getAttribute("action");
+            switch (request.getLocalName())
+            {
+                case "list", "read", "scan", "snapshot", "check", "facts" -> security.require(Permission.VIEW, clientID);
+                case "write" -> security.require(request.getAttribute("path").endsWith("/config/policy.xml") ? Permission.MANAGE_CLIENT_POLICY : Permission.MANAGE_CONFIGURATION, clientID);
+                case "restart" -> security.require(Permission.MANAGE_CLIENT_RELEASE, clientID);
+                case "reboot" -> security.require("check".equals(action) ? Permission.VIEW : Permission.MANAGE_PACKAGES, clientID);
+                case "packages" -> security.require("change".equals(action) || "answer".equals(action) ? Permission.MANAGE_PACKAGES : Permission.VIEW, clientID);
+                case "runTask" -> {
+                    if ("start".equals(action))
+                    {
+                        security.requireTask(request.getAttribute("name"), "read-only".equals(request.getAttribute("kind")), clientID);
+                    }
+                    else
+                    {
+                        security.require(Permission.VIEW, clientID);
+                    }
+                }
+                default -> security.requireAdmin("send " + request.getLocalName() + " to " + clientID);
+            }
+        }
+        return getControllerClientRequestProcessor().sendServerSideClientElement(request);
+    }
+
     /** the client's client:list of a path: its details, and an entry per child for a directory */
     public Element list(String path) throws Exception
     {
         Element listElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:list");
         listElement.setAttribute("path", path);
-        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(listElement);
+        Element answer = send(listElement);
         if (answer == null)
         {
             throw new Exception("The client didn't answer the listing of " + path);
@@ -102,7 +139,7 @@ public class OnDemandElement extends AbstractControl
         Element readElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:read");
         readElement.setAttribute("path", path);
         readElement.setAttribute("maximumBytes", maximumBytes + "");
-        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(readElement);
+        Element answer = send(readElement);
         if (answer != null && "read".equals(answer.getLocalName()) == false)
         {
             answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "read").item(0);
@@ -141,7 +178,7 @@ public class OnDemandElement extends AbstractControl
         {
             scanElement.appendChild(scanElement.getOwnerDocument().importNode(policy, true));
         }
-        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(scanElement);
+        Element answer = send(scanElement);
         if (answer != null && "scan".equals(answer.getLocalName()) == false)
         {
             answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "scan").item(0);
@@ -182,7 +219,7 @@ public class OnDemandElement extends AbstractControl
         Element contentElement = writeElement.getOwnerDocument().createElement("content");
         contentElement.setTextContent(Base64.getEncoder().encodeToString(content));
         writeElement.appendChild(contentElement);
-        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(writeElement);
+        Element answer = send(writeElement);
         if (answer != null && "write".equals(answer.getLocalName()) == false)
         {
             answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "write").item(0);
@@ -206,7 +243,7 @@ public class OnDemandElement extends AbstractControl
     public Element restart() throws Exception
     {
         Element restartElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:restart");
-        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(restartElement);
+        Element answer = send(restartElement);
         if (answer != null && answer.hasAttribute("refused"))
         {
             throw new SecurityException(answer.getAttribute("refused"));
@@ -236,7 +273,7 @@ public class OnDemandElement extends AbstractControl
         {
             snapshotElement.appendChild(snapshotElement.getOwnerDocument().importNode(policy, true));
         }
-        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(snapshotElement);
+        Element answer = send(snapshotElement);
         if (answer != null && "snapshot".equals(answer.getLocalName()) == false)
         {
             answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "snapshot").item(0);
@@ -289,7 +326,7 @@ public class OnDemandElement extends AbstractControl
                 }
             }
         }
-        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(packagesElement);
+        Element answer = send(packagesElement);
         if (answer != null && "packages".equals(answer.getLocalName()) == false)
         {
             answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "packages").item(0);
@@ -323,7 +360,7 @@ public class OnDemandElement extends AbstractControl
                 checkElement.appendChild(checkElement.getOwnerDocument().importNode(child, true));
             }
         }
-        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(checkElement);
+        Element answer = send(checkElement);
         if (answer != null && "check".equals(answer.getLocalName()) == false)
         {
             answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "check").item(0);
@@ -374,7 +411,7 @@ public class OnDemandElement extends AbstractControl
         {
             runTask.appendChild(runTask.getOwnerDocument().importNode(step, true));
         }
-        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(runTask);
+        Element answer = send(runTask);
         if (answer != null && "runTask".equals(answer.getLocalName()) == false)
         {
             answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "runTask").item(0);
@@ -400,7 +437,7 @@ public class OnDemandElement extends AbstractControl
     public Element facts() throws Exception
     {
         Element factsElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:facts");
-        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(factsElement);
+        Element answer = send(factsElement);
         if (answer != null && "facts".equals(answer.getLocalName()) == false)
         {
             answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "facts").item(0);
@@ -425,7 +462,7 @@ public class OnDemandElement extends AbstractControl
     {
         Element rebootElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:reboot");
         rebootElement.setAttribute("action", action);
-        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(rebootElement);
+        Element answer = send(rebootElement);
         if (answer != null && "reboot".equals(answer.getLocalName()) == false)
         {
             answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "reboot").item(0);
@@ -468,7 +505,7 @@ public class OnDemandElement extends AbstractControl
         Element content = packagesElement.getOwnerDocument().createElement("content");
         content.setTextContent(java.util.Base64.getEncoder().encodeToString(String.join("\n", paths).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         packagesElement.appendChild(content);
-        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(packagesElement);
+        Element answer = send(packagesElement);
         if (answer != null && "packages".equals(answer.getLocalName()) == false)
         {
             answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "packages").item(0);
@@ -492,7 +529,7 @@ public class OnDemandElement extends AbstractControl
         Element content = packagesElement.getOwnerDocument().createElement("content");
         content.setTextContent(java.util.Base64.getEncoder().encodeToString(String.join("\n", packages).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         packagesElement.appendChild(content);
-        Element answer = getControllerClientRequestProcessor().sendServerSideClientElement(packagesElement);
+        Element answer = send(packagesElement);
         if (answer != null && "packages".equals(answer.getLocalName()) == false)
         {
             answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "packages").item(0);
@@ -528,7 +565,7 @@ public class OnDemandElement extends AbstractControl
         packagesElement.setAttribute("action", "answer");
         packagesElement.setAttribute("id", questionId);
         packagesElement.setAttribute("reply", reply);
-        return checkedPackagesAnswer(getControllerClientRequestProcessor().sendServerSideClientElement(packagesElement));
+        return checkedPackagesAnswer(send(packagesElement));
     }
 
     private Element packageQuery(String action, String term, boolean provides) throws Exception
@@ -540,7 +577,7 @@ public class OnDemandElement extends AbstractControl
             packagesElement.setAttribute("term", term);
             packagesElement.setAttribute("by", provides ? "provides" : "name");
         }
-        return checkedPackagesAnswer(getControllerClientRequestProcessor().sendServerSideClientElement(packagesElement));
+        return checkedPackagesAnswer(send(packagesElement));
     }
 
     /** the client's client:packages answer, or what it refused or failed at as an exception */

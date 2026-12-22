@@ -34,7 +34,7 @@ import com.delcyon.capo.resourcemanager.types.Versionable;
  * server:onDemand), and the work queued for it runs in that session, so it goes through the same remote file
  * handling, and the same client policy, as any script.
  */
-public class OnDemandService
+public class OnDemandService implements com.delcyon.capo.security.Secured
 {
     /** something to do with a client while it's standing by */
     public interface ClientWork<T>
@@ -52,8 +52,18 @@ public class OnDemandService
      * Has a client do some work, waiting up to timeoutMillis for its answer. A client that isn't standing by right now
      * gets it when it next does (after its check-in, normally within seconds).
      */
-    public <T> T ask(String clientID, ClientWork<T> work, long timeoutMillis) throws Exception
+    public <T> T ask(String clientID, ClientWork<T> asked, long timeoutMillis) throws Exception
     {
+        //whoever asks has to be able to see the server; the work runs on the client's connection as them, so what it
+        //does there (a write, a package change, a task) is checked against them too
+        ClientWork<T> work = asked;
+        com.delcyon.capo.security.SecurityService security = security();
+        if (security != null)
+        {
+            security.require(com.delcyon.capo.security.Permission.VIEW, clientID);
+            String actor = security.getActor();
+            work = session -> security.as(actor, () -> asked.run(session));
+        }
         Pending<T> pending = new Pending<T>(work);
         queue(clientID).put(pending);
         try

@@ -31,7 +31,7 @@ import eu.webtoolkit.jwt.WText;
  * or the ticked packages on each, reboot them, restart capo on them - each client in parallel, its state and output
  * shown as it goes. Anything that changes a machine asks first.
  */
-public class WGroupUpdatesPanel extends WContainerWidget
+public class WGroupUpdatesPanel extends WContainerWidget implements com.delcyon.capo.security.Secured
 {
     private static final String MUTED = " color: #6c757d;";
     private final Supplier<List<String>> ticked;
@@ -212,7 +212,7 @@ public class WGroupUpdatesPanel extends WContainerWidget
         List<Thread> threads = new ArrayList<Thread>();
         for (String clientID : clients)
         {
-            Thread thread = new Thread(() -> {
+            Thread thread = new Thread(security().carry(() -> {
                 try
                 {
                     work.run(clientID);
@@ -224,7 +224,7 @@ public class WGroupUpdatesPanel extends WContainerWidget
                     outputs.put(clientID, why);
                     CapoApplication.logger.log(Level.WARNING, "Group work on " + clientID + " failed", exception);
                 }
-            }, "group work " + clientID);
+            }), "group work " + clientID);
             thread.setDaemon(true);
             threads.add(thread);
             thread.start();

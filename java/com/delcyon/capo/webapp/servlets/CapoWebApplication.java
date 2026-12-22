@@ -102,6 +102,116 @@ public class CapoWebApplication extends WApplication {
 		return userName + " (" + how + " " + getEnvironment().getClientAddress() + ")";
 	}
 
+	/**
+	 * Whether a repository path shows for this page's user: an admin sees it all; anyone else their servers (by View,
+	 * under /clients and /clients/by-tag), the library and releases, but not the repository's insides (controller,
+	 * modules, jcr:system...).
+	 */
+	public boolean mayViewPath(String path)
+	{
+		try
+		{
+			com.delcyon.capo.security.SecurityService security = getSecurityService();
+			if (userName == null)
+			{
+				return false;
+			}
+			if (security.isAdmin(userName))
+			{
+				return true;
+			}
+			String[] parts = java.util.Arrays.stream(path.split("/")).filter(part -> part.isEmpty() == false).toArray(String[]::new);
+			if (parts.length == 0)
+			{
+				return true;
+			}
+			switch (parts[0])
+			{
+				case "clients":
+					if (parts.length == 1)
+					{
+						return true;
+					}
+					if (parts[1].equals("by-tag"))
+					{
+						if (parts.length == 2)
+						{
+							return true;
+						}
+						if (parts.length == 3)
+						{
+							//a tag shows when one of its servers does
+							for (String clientID : ((CapoServer) CapoApplication.getApplication()).getReleaseService().clientsTagged(parts[2]))
+							{
+								if (security.may(userName, com.delcyon.capo.security.Permission.VIEW, clientID))
+								{
+									return true;
+								}
+							}
+							return false;
+						}
+						return security.may(userName, com.delcyon.capo.security.Permission.VIEW, parts[3]);
+					}
+					return security.may(userName, com.delcyon.capo.security.Permission.VIEW, parts[1]);
+				case "tasks", "configuration", "compliance", "integrity", "documentation", "releases":
+					return true;
+				default:
+					return false;
+			}
+		}
+		catch (Exception exception)
+		{
+			CapoApplication.logger.log(Level.WARNING, "Couldn't tell whether " + userName + " may see " + path, exception);
+			return false;
+		}
+	}
+
+	/**
+	 * Whether this page's user may change a repository node from the tree or its editor (save, upload, versions, a node
+	 * made or deleted): the library's folders take Edit the library; a server's managed files (/clients/id/resources),
+	 * Manage configuration there; anything else is for admins.
+	 */
+	public boolean mayEditPath(String path)
+	{
+		try
+		{
+			com.delcyon.capo.security.SecurityService security = getSecurityService();
+			if (userName == null)
+			{
+				return false;
+			}
+			if (security.isAdmin(userName))
+			{
+				return true;
+			}
+			String[] parts = java.util.Arrays.stream(path.split("/")).filter(part -> part.isEmpty() == false).toArray(String[]::new);
+			if (parts.length >= 2 && parts[0].equals("clients") && parts[1].equals("by-tag") == false && (parts.length == 2 || parts[2].equals("resources")))
+			{
+				return parts.length > 2 && security.may(userName, com.delcyon.capo.security.Permission.MANAGE_CONFIGURATION, parts[1]);
+			}
+			if (parts.length >= 1 && java.util.Set.of("tasks", "configuration", "compliance", "integrity", "documentation").contains(parts[0]))
+			{
+				return security.may(userName, com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
+			}
+			return false;
+		}
+		catch (Exception exception)
+		{
+			CapoApplication.logger.log(Level.WARNING, "Couldn't tell whether " + userName + " may change " + path, exception);
+			return false;
+		}
+	}
+
+	/** refused (SecurityException) unless this page's user may change the node at this repository URI or path */
+	public void requireEditPath(String uri)
+	{
+		String path = uri.replaceFirst("^[a-z]+:", "");
+		if (mayEditPath(path) == false)
+		{
+			throw new SecurityException(userName + " isn't allowed to change " + path + (path.matches("/?(tasks|configuration|compliance|integrity|documentation)(/.*)?") ? ": it takes Edit the library" : path.matches("/?clients/[^/]+/resources(/.*)?") ? ": it takes Manage configuration on that server" : ": only an admin may"));
+		}
+	}
+
 	public com.delcyon.capo.security.SecurityService getSecurityService() throws Exception
 	{
 		return ((CapoServer) CapoApplication.getApplication()).getSecurityService();
@@ -225,7 +335,7 @@ public class CapoWebApplication extends WApplication {
 
         getCapoResourceExplorer().setRootResourceDescriptor(resourceDescriptor);
         //a page's address (Documentation > Installing a client, Admin > Console...) isn't a place in the repository
-        if (CapoApplication.getDataManager().getResourceDescriptor(null, "repo:" + startingPath).getResourceMetaData(null).exists())
+        if (mayViewPath(startingPath) && CapoApplication.getDataManager().getResourceDescriptor(null, "repo:" + startingPath).getResourceMetaData(null).exists())
         {
             String tab = getEnvironment().getCookie(com.delcyon.capo.webapp.widgets.WCapoResourceEditor.TAB_COOKIE);
             getCapoResourceExplorer().restore(startingPath, tab == null ? null : java.net.URLDecoder.decode(tab, java.nio.charset.StandardCharsets.UTF_8));
@@ -379,6 +489,15 @@ public class CapoWebApplication extends WApplication {
     
     public static void exception(Level level,String message, Exception exception)
     {
+    	//a refusal isn't a fault: said plainly, without a stack trace
+    	if (exception instanceof SecurityException && WApplication.getInstance() != null)
+    	{
+    		CapoApplication.logger.log(Level.INFO, message + ": " + exception.getMessage());
+    		WMessageBox refused = new WMessageBox("Not allowed", eu.webtoolkit.jwt.WWebWidget.escapeText(exception.getMessage(), true), eu.webtoolkit.jwt.Icon.Warning, EnumSet.of(StandardButton.Ok));
+    		refused.buttonClicked().addListener(refused, (StandardButton button) -> refused.remove());
+    		refused.show();
+    		return;
+    	}
     	    	
     	CapoApplication.logger.log(level, message, exception);
     	ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();

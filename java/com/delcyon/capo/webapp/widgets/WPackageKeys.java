@@ -96,7 +96,7 @@ public class WPackageKeys extends WContainerWidget
                 trusted.addWidget(row(key, "", stop));
             }
             String selected = client.getCurrentText().toString();
-            clients = server().getReleaseService().listClients();
+            clients = server().getReleaseService().listVisibleClients();
             client.clear();
             for (String clientID : clients)
             {

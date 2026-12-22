@@ -113,7 +113,7 @@ public class WPackageCompare extends WContainerWidget
             String current = other.getCount() == 0 ? null : other.getCurrentText().toString();
             other.clear();
             List<String> others = new ArrayList<String>();
-            for (String client : ((CapoServer) CapoApplication.getApplication()).getReleaseService().listClients())
+            for (String client : ((CapoServer) CapoApplication.getApplication()).getReleaseService().listVisibleClients())
             {
                 if (client.equals(clientID) == false)
                 {

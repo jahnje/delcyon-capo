@@ -101,6 +101,14 @@ public class SecurityService
 
     private final File file;
     private final Function<String, List<String>> tagsOf;
+    /** a server's name for messages, by its client ID */
+    private Function<String, String> nameOf = clientID -> clientID;
+    /** who's acting on this thread: set for work carried to another thread (a client's connection, a background job) */
+    private final ThreadLocal<String> acting = new ThreadLocal<String>();
+    /** this thread is the server acting for itself, on work already checked (a task's restore and store) */
+    private final ThreadLocal<Boolean> elevated = new ThreadLocal<Boolean>();
+    /** the user of the web page this thread is handling, if it is: "" for a page no one's logged in on */
+    private java.util.function.Supplier<String> pageUser = () -> null;
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Role> roles = new LinkedHashMap<String, Role>();
     private final Map<String, User> users = new TreeMap<String, User>();
@@ -115,6 +123,187 @@ public class SecurityService
         this.file = file;
         this.tagsOf = tagsOf;
         load();
+    }
+
+    /** how to name a server in a refusal: "build.gal (capo.client.3)" */
+    public void setNameOf(Function<String, String> nameOf)
+    {
+        this.nameOf = nameOf;
+    }
+
+    /** the user of the web page the current thread is handling, null for none, "" for a page with no one logged in */
+    public void setPageUser(java.util.function.Supplier<String> pageUser)
+    {
+        this.pageUser = pageUser;
+    }
+
+    // ===================================== who's acting =====================================
+
+    /**
+     * Who's acting on this thread: a user carried here, or the web page's user. null is the server itself (its own
+     * schedule, a client's check-in) - it may do anything. "" is a web page no one's logged in on: nothing.
+     */
+    public String getActor()
+    {
+        if (Boolean.TRUE.equals(elevated.get()))
+        {
+            return null;
+        }
+        String carried = acting.get();
+        return carried != null ? carried : pageUser.get();
+    }
+
+    /** the work, done as user (null: as the server itself); the thread's own actor is back afterwards */
+    public <T> T as(String user, java.util.concurrent.Callable<T> work) throws Exception
+    {
+        String before = acting.get();
+        Boolean wasElevated = elevated.get();
+        if (user == null)
+        {
+            elevated.set(Boolean.TRUE);
+        }
+        else
+        {
+            acting.set(user);
+            elevated.remove();
+        }
+        try
+        {
+            return work.call();
+        }
+        finally
+        {
+            if (before == null)
+            {
+                acting.remove();
+            }
+            else
+            {
+                acting.set(before);
+            }
+            if (wasElevated == null)
+            {
+                elevated.remove();
+            }
+            else
+            {
+                elevated.set(wasElevated);
+            }
+        }
+    }
+
+    /** a Runnable for another thread that acts as whoever's acting here, now */
+    public Runnable carry(Runnable runnable)
+    {
+        String actor = getActor();
+        return () -> {
+            try
+            {
+                as(actor, () -> {
+                    runnable.run();
+                    return null;
+                });
+            }
+            catch (RuntimeException runtimeException)
+            {
+                throw runtimeException;
+            }
+            catch (Exception exception)
+            {
+                throw new RuntimeException(exception);
+            }
+        };
+    }
+
+    /** runs what's given it in the common pool, as whoever's acting here now (for CompletableFuture's async) */
+    public java.util.concurrent.Executor carrying()
+    {
+        String actor = getActor();
+        return runnable -> java.util.concurrent.ForkJoinPool.commonPool().execute(() -> {
+            try
+            {
+                as(actor, () -> {
+                    runnable.run();
+                    return null;
+                });
+            }
+            catch (RuntimeException runtimeException)
+            {
+                throw runtimeException;
+            }
+            catch (Exception exception)
+            {
+                throw new RuntimeException(exception);
+            }
+        });
+    }
+
+    /** a Callable for another thread that acts as whoever's acting here, now */
+    public <T> java.util.concurrent.Callable<T> carry(java.util.concurrent.Callable<T> callable)
+    {
+        String actor = getActor();
+        return () -> as(actor, callable);
+    }
+
+    /** refused unless whoever's acting may do this on the server (clientID; null for a system permission) */
+    public void require(Permission permission, String clientID)
+    {
+        String actor = getActor();
+        if (actor != null && may(actor, permission, clientID) == false)
+        {
+            throw new SecurityException(refusal(actor) + " " + permission.getLabel().toLowerCase() + (permission.isServerScoped() ? " on " + nameOf.apply(clientID) : ""));
+        }
+    }
+
+    /** refused unless whoever's acting may run this task on the server */
+    public void requireTask(String taskName, boolean readOnly, String clientID)
+    {
+        String actor = getActor();
+        if (actor != null && mayRunTask(actor, taskName, readOnly, clientID) == false)
+        {
+            throw new SecurityException(refusal(actor) + " run " + taskName + " on " + nameOf.apply(clientID));
+        }
+    }
+
+    /** refused unless whoever's acting is an admin */
+    public void requireAdmin(String what)
+    {
+        String actor = getActor();
+        if (actor != null && isAdmin(actor) == false)
+        {
+            throw new SecurityException(refusal(actor) + " " + what + ": only an admin may");
+        }
+    }
+
+    /** whether whoever's acting may do this (the server itself may do anything) */
+    public boolean actorMay(Permission permission, String clientID)
+    {
+        String actor = getActor();
+        return actor == null || may(actor, permission, clientID);
+    }
+
+    /** whether whoever's acting may do this on some server, or for a system permission at all */
+    public boolean actorMayAnywhere(Permission permission)
+    {
+        String actor = getActor();
+        return actor == null || mayAnywhere(actor, permission);
+    }
+
+    public boolean actorMayRunTask(String taskName, boolean readOnly, String clientID)
+    {
+        String actor = getActor();
+        return actor == null || mayRunTask(actor, taskName, readOnly, clientID);
+    }
+
+    public boolean actorIsAdmin()
+    {
+        String actor = getActor();
+        return actor == null || isAdmin(actor);
+    }
+
+    private String refusal(String actor)
+    {
+        return actor.isEmpty() ? "No one's logged in, so this can't" : actor + " isn't allowed to";
     }
 
     // ===================================== starting =====================================

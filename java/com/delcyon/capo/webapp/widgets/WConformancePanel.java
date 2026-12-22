@@ -139,7 +139,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
     {
         title.setText("Compliance");
         introduction.setText("Tests are things a machine should be, checked by looking: a file's contents and permissions, a package and who it's from, a service, a process's user and SELinux context, or a command's result. A policy picks tests for every client, tags or clients, with values for their parameters (@@NAME@@ - the policy's, else the client's or its tags' in configuration.xml, else the test's default). Checks only look; a command check runs only where the client's policy allows commands. Each client is checked with its daily status check, or now.");
-        List<String> clients = server().getReleaseService().listClients();
+        List<String> clients = server().getReleaseService().listVisibleClients();
         Map<String, Results> results = new LinkedHashMap<String, Results>();
         for (String client : clients)
         {
@@ -875,7 +875,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
         List<String> connected = new ArrayList<String>();
         try
         {
-            for (String client : server().getReleaseService().listClients())
+            for (String client : server().getReleaseService().listVisibleClients())
             {
                 if (server().getOnDemandService().isConnected(client) && service().policiesFor(client).isEmpty() == false)
                 {

@@ -185,6 +185,7 @@ public class WDocumentation extends WContainerWidget
             {
                 if (exists == false)
                 {
+                    ((com.delcyon.capo.webapp.servlets.CapoWebApplication) WApplication.getInstance()).requireEditPath(uri);
                     service().writeBytes(uri, ("Describe it here.\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 }
                 WApplication.getInstance().setInternalPath(uri.substring("repo:".length()), true);

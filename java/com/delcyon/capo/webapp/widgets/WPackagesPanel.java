@@ -333,7 +333,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
             String current = otherClient.getCount() == 0 ? null : otherClient.getCurrentText().toString();
             otherClient.clear();
             List<String> others = new ArrayList<String>();
-            for (String other : ((CapoServer) CapoApplication.getApplication()).getReleaseService().listClients())
+            for (String other : ((CapoServer) CapoApplication.getApplication()).getReleaseService().listVisibleClients())
             {
                 if (other.equals(clientID) == false)
                 {

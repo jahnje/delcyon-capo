@@ -24,7 +24,7 @@ import com.delcyon.capo.util.PathGlobs;
  * told (a package that gives no sha256, or a file the scan didn't hash). Files just as their package has them are
  * only counted. Runs in the background; the last result is kept as integrity/clients/&lt;id&gt;/package-files.xml.
  */
-public class PackageFiles implements RepositoryDocuments, PathGlobs
+public class PackageFiles implements RepositoryDocuments, PathGlobs, com.delcyon.capo.security.Secured
 {
     public static final String FILE = "package-files.xml";
     /** where people usually make or edit files */
@@ -108,7 +108,8 @@ public class PackageFiles implements RepositoryDocuments, PathGlobs
         }
         Progress progress = new Progress();
         running.put(clientID, progress);
-        Thread thread = new Thread(() -> {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        Thread thread = new Thread(carry(() -> {
             Result result;
             try
             {
@@ -138,7 +139,7 @@ public class PackageFiles implements RepositoryDocuments, PathGlobs
             {
                 running.remove(clientID);
             }
-        }, "package files " + clientID);
+        }), "package files " + clientID);
         thread.setDaemon(true);
         thread.start();
         return progress;

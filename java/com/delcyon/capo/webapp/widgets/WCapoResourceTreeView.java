@@ -184,6 +184,7 @@ public class WCapoResourceTreeView extends CapoWTreeView
             ResourceDescriptor selectedResourceDescriptor = (ResourceDescriptor) index.getInternalPointer();
             try
             {
+                ((com.delcyon.capo.webapp.servlets.CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance()).requireEditPath(selectedResourceDescriptor.getResourceURI().getResourceURIString());
                 ResourceDescriptor parentResourceDescriptor = selectedResourceDescriptor.getParentResourceDescriptor();
                 //get our parent index, since it's our parent's children that are going to change
                 WModelIndex parentIndex = ((ResourceDescriptorItemModel) getModel()).getParent(index);
@@ -211,7 +212,7 @@ public class WCapoResourceTreeView extends CapoWTreeView
             }
             catch (Exception e)
             {                
-                e.printStackTrace();
+                com.delcyon.capo.webapp.servlets.CapoWebApplication.exception(java.util.logging.Level.WARNING, "Couldn't delete it", e);
             }
 
         }
@@ -241,6 +242,7 @@ public class WCapoResourceTreeView extends CapoWTreeView
 
         try
         {
+            ((com.delcyon.capo.webapp.servlets.CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance()).requireEditPath(selectedResourceDescriptor.getResourceURI().getResourceURIString() + "/" + name);
             //if the current node is about to become a first time parent, set the container attribute to true
             if(selectedResourceDescriptor instanceof JcrResourceDescriptor && selectedResourceDescriptor.getResourceMetaData(null).isContainer() == false)
             {
@@ -268,7 +270,7 @@ public class WCapoResourceTreeView extends CapoWTreeView
         }
         catch (Exception e)
         {            
-            e.printStackTrace();
+            com.delcyon.capo.webapp.servlets.CapoWebApplication.exception(java.util.logging.Level.WARNING, "Couldn't make it", e);
         }
     }
     

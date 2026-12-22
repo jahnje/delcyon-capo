@@ -47,7 +47,7 @@ import com.delcyon.capo.server.RepositoryDocuments;
  * Old-style tasks (capo scripts with server:task) in the same directory carry on as before; only &lt;task&gt; files
  * with steps are this library's.
  */
-public class TaskService implements RepositoryDocuments
+public class TaskService implements RepositoryDocuments, com.delcyon.capo.security.Secured
 {
     public static final String TASKS = "repo:/tasks";
     public static final String SCHEMA = "defaults/tasks/tasks.xsd";
@@ -364,6 +364,7 @@ public class TaskService implements RepositoryDocuments
     /** a new task in the library: a template to fill in */
     public String create(String name) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
         if (NAME.matcher(name).matches() == false)
         {
             throw new IllegalArgumentException("a task's name is letters, digits, '.', '-' and '_'");
@@ -388,6 +389,7 @@ public class TaskService implements RepositoryDocuments
      */
     public void saveRecords(String name, String recordsXML) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
         getTask(name);
         String uri = TASKS + "/" + name + ".xml";
         String text = new String(readBytes(uri), StandardCharsets.UTF_8);
@@ -568,6 +570,7 @@ public class TaskService implements RepositoryDocuments
     public Run run(String clientID, String taskName, Map<String, String> given, String by) throws Exception
     {
         Task task = getTask(taskName);
+        requireTask(taskName, task.isReadOnly(), clientID);
         if (task.problem.isEmpty() == false)
         {
             throw new IllegalArgumentException(taskName + " can't run: " + task.problem);
@@ -601,7 +604,8 @@ public class TaskService implements RepositoryDocuments
         {
             String path = fill(restore[0], values, missing);
             String ifDifferent = fill(restore[1], values, missing).trim();
-            String stopped = restore(clientID, path, ifDifferent, notes);
+            //part of the task, which they may run: not a push of their own
+            String stopped = asServer(() -> restore(clientID, path, ifDifferent, notes));
             if (stopped != null)
             {
                 run.status = "failed";
@@ -715,6 +719,17 @@ public class TaskService implements RepositoryDocuments
         {
             return run;
         }
+        //stopping a task takes what starting it does
+        boolean readOnly = false;
+        try
+        {
+            readOnly = getTask(run.task).isReadOnly();
+        }
+        catch (Exception gone)
+        {
+            //no longer in the library: as a functional task
+        }
+        requireTask(run.task, readOnly, clientID);
         Element answer = onDemandService.ask(clientID, session -> session.runTask("cancel", runID, null, null), ASK_MILLIS);
         take(run, answer);
         keep(run);
@@ -1195,6 +1210,7 @@ public class TaskService implements RepositoryDocuments
      */
     public Allowed allow(String clientID, String taskName) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.MANAGE_CLIENT_POLICY, clientID);
         if (NAME.matcher(taskName).matches() == false)
         {
             throw new IllegalArgumentException("no task called " + taskName);
@@ -1225,6 +1241,7 @@ public class TaskService implements RepositoryDocuments
      */
     public Allowed sendPolicy(String clientID, String policyXML, boolean keep) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.MANAGE_CLIENT_POLICY, clientID);
         return sendPolicy(clientID, clientPolicy(clientID).path, policyXML, clientID + " has the policy as saved", "Sending its edited policy", keep);
     }
 

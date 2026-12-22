@@ -9,7 +9,7 @@ import eu.webtoolkit.jwt.WApplication;
  * @author jeremiah
  *
  */
-public class WWorker implements Runnable
+public class WWorker implements Runnable, com.delcyon.capo.security.Secured
 {
     private WApplication ownerApplication = WApplication.getInstance();
     private Runnable runnable;
@@ -33,7 +33,8 @@ public class WWorker implements Runnable
         this.runnable = runnable;
         if(isRunning == false)
         {
-            thread = new Thread(this, "WWorker for "+ownerApplication.getId());
+            //as the page's user
+            thread = new Thread(carry((Runnable) this), "WWorker for "+ownerApplication.getId());
             thread.start();
             this.isRunning = true;
         }

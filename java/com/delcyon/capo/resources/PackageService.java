@@ -25,7 +25,7 @@ import com.delcyon.capo.server.RepositoryDocuments;
  * between clients by name and architecture - a package installed in more than one version (kernels) compared as its
  * set of versions.
  */
-public class PackageService implements RepositoryDocuments
+public class PackageService implements RepositoryDocuments, com.delcyon.capo.security.Secured
 {
     public static final String PACKAGES = "packages";
     private static final int KEPT = 10;
@@ -666,6 +666,7 @@ public class PackageService implements RepositoryDocuments
      */
     public synchronized PackageJob apply(PackagePlan plan, boolean preview)
     {
+        require(com.delcyon.capo.security.Permission.MANAGE_PACKAGES, plan.target);
         PackageJob running = jobs.get(plan.target);
         if (running != null && running.running)
         {
@@ -678,7 +679,8 @@ public class PackageService implements RepositoryDocuments
         PackageJob job = new PackageJob(plan, preview, System.currentTimeMillis(), false);
         jobs.put(plan.target, job);
         recordInflight(job);
-        runner.submit(() -> follow(job));
+        //followed (and started) as whoever asked for it
+        runner.submit(carry(() -> follow(job)));
         return job;
     }
 

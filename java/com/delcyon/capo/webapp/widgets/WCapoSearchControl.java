@@ -71,7 +71,7 @@ public class WCapoSearchControl extends WCompositeWidget
                 System.out.println(lang+"--"+searchFieldTextEdit.getText());
             }
           //Query query = jcrSession.getWorkspace().getQueryManager().createQuery("//element(*, nt:unstructured)[jcr:contains(@content, '"+searchFieldTextEdit.getText()+"')/(@content)]", Query.XPATH);
-          Query query = jcrSession.getWorkspace().getQueryManager().createQuery("SELECT * FROM [nt:unstructured] as n WHERE CONTAINS(n.*, '"+searchFieldTextEdit.getText()+"')", Query.JCR_SQL2);
+          Query query = jcrSession.getWorkspace().getQueryManager().createQuery("SELECT * FROM [nt:unstructured] as n WHERE CONTAINS(n.*, '"+searchFieldTextEdit.getText().replace("'", "''")+"')", Query.JCR_SQL2);
           QueryResult result = query.execute();
           for (String lang : result.getColumnNames())
           {
@@ -102,6 +102,12 @@ public class WCapoSearchControl extends WCompositeWidget
               
               Row row = rows.nextRow();
               Node _node = row.getNode();
+              //only what the searcher may see in the tree
+              if (((CapoWebApplication) CapoWebApplication.getInstance()).mayViewPath(_node.getPath()) == false)
+              {
+                  rowNumber--;
+                  continue;
+              }
               String excerpt = _node.getProperty("content").getString().toLowerCase();
               String searchField = searchFieldTextEdit.getText();
               int excerptLocation = excerpt.indexOf(searchField.toLowerCase());

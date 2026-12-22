@@ -898,6 +898,7 @@ public class WCapoResourceEditor extends WTabWidget
     {
         try
         {
+            ((CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance()).requireEditPath(((ResourceDescriptor) model).getResourceURI().getResourceURIString());
 
             // update content
             WCapoResourceEditor.this.content = content;
@@ -1163,6 +1164,7 @@ public class WCapoResourceEditor extends WTabWidget
     {
         try
         {
+            ((CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance()).requireEditPath(((ResourceDescriptor) model).getResourceURI().getResourceURIString());
             ((ResourceDescriptor) WCapoResourceEditor.this.model).writeBlock(null, EMPTY_STRING.getBytes());
             refresh();
         }
@@ -1410,6 +1412,7 @@ public class WCapoResourceEditor extends WTabWidget
     {
         try
         {
+            ((CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance()).requireEditPath(((ResourceDescriptor) model).getResourceURI().getResourceURIString());
             int currentIndex = getCurrentIndex();
             ((ResourceDescriptor) model).performAction(null, Action.CHECKOUT);
             ((ResourceDescriptor) model).performAction(null, Action.CHECKIN);
@@ -1428,6 +1431,7 @@ public class WCapoResourceEditor extends WTabWidget
 
         try
         {
+            ((CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance()).requireEditPath(((ResourceDescriptor) model).getResourceURI().getResourceURIString());
             if (model != null)
             {
                 ((ResourceDescriptor) model).performAction(null, Action.CHECKIN);
@@ -1446,6 +1450,7 @@ public class WCapoResourceEditor extends WTabWidget
 
         try
         {
+            ((CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance()).requireEditPath(((ResourceDescriptor) model).getResourceURI().getResourceURIString());
             if (model != null)
             {
                 ((ResourceDescriptor) model).performAction(null, Action.CHECKOUT);
@@ -1465,6 +1470,7 @@ public class WCapoResourceEditor extends WTabWidget
     {
         try
         {
+            ((CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance()).requireEditPath(((ResourceDescriptor) model).getResourceURI().getResourceURIString());
             Versionable versionableModel = null;
             if (model instanceof Versionable && ((Versionable) model).isVersioned())
             {

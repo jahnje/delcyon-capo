@@ -466,7 +466,7 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
                 sources.add(new String[] { "library", name });
             }
             com.delcyon.capo.server.ReleaseService releases = ((CapoServer) CapoApplication.getApplication()).getReleaseService();
-            for (String client : releases.listClients())
+            for (String client : releases.listVisibleClients())
             {
                 if (client.equals(clientID) == false)
                 {

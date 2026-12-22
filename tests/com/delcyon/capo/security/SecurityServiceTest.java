@@ -227,6 +227,80 @@ public class SecurityServiceTest
         }
     }
 
+    @Test
+    public void whoeverIsActingIsChecked() throws Exception
+    {
+        SecurityService security = service();
+        security.start("a long enough password", passwordFile);
+        Role el10 = new Role();
+        el10.name = "el10 viewers";
+        el10.permissions.add(Permission.VIEW);
+        el10.tasks.add("aide-check");
+        el10.tags.add("el10");
+        security.saveRole(null, el10);
+        security.addUser("pat", "", "pats password!", Set.of("el10 viewers"));
+        security.setNameOf(clientID -> "host-" + clientID);
+
+        //no one acting: the server itself, which may do anything
+        security.require(Permission.MANAGE_PACKAGES, "capo.client.3");
+        //a page no one's logged in on: nothing
+        String[] page = { "" };
+        security.setPageUser(() -> page[0]);
+        refused(() -> security.require(Permission.VIEW, "capo.client.4"));
+        page[0] = "pat";
+        security.require(Permission.VIEW, "capo.client.4");
+        security.requireTask("aide-check", false, "capo.client.6");
+        String message = refused(() -> security.require(Permission.MANAGE_PACKAGES, "capo.client.4"));
+        assertEquals("pat isn't allowed to manage packages on host-capo.client.4", message);
+        refused(() -> security.require(Permission.VIEW, "capo.client.3"));
+        refused(() -> security.requireTask("aide-init", false, "capo.client.4"));
+        refused(() -> security.requireAdmin("change tags"));
+
+        //carried to another thread (which has no page): still pat
+        String[] seen = new String[2];
+        Thread thread = new Thread(security.carry(() -> {
+            seen[0] = security.getActor();
+            seen[1] = security.actorMay(Permission.MANAGE_PACKAGES, "capo.client.4") + "";
+        }));
+        page[0] = null;
+        thread.start();
+        thread.join();
+        assertEquals("pat", seen[0]);
+        assertEquals("false", seen[1]);
+        page[0] = "pat";
+        //as the server itself (part of something already checked), then pat again
+        security.as(null, () -> {
+            security.require(Permission.MANAGE_CONFIGURATION, "capo.client.4");
+            return null;
+        });
+        refused(() -> security.require(Permission.MANAGE_CONFIGURATION, "capo.client.4"));
+        //as someone else, then back
+        security.addUser("admin2", "", "another admin password", Set.of("admin"));
+        security.as("admin2", () -> {
+            security.require(Permission.MANAGE_PACKAGES, "capo.client.3");
+            return null;
+        });
+        assertEquals("pat", security.getActor());
+    }
+
+    private String refused(Call call)
+    {
+        try
+        {
+            call.run();
+        }
+        catch (SecurityException expected)
+        {
+            return expected.getMessage();
+        }
+        catch (Exception exception)
+        {
+            throw new RuntimeException(exception);
+        }
+        fail("should have been refused");
+        return null;
+    }
+
     private interface Call
     {
         void run() throws Exception;

@@ -23,12 +23,30 @@ public class WInstallDocumentation extends WContainerWidget
         WText wget = command("");
         paragraph("Without wget:");
         WText curl = command("");
-        //the commands carry the password as it's set (and change with it)
-        addWidget(new WClientRegistration(password -> {
+        //the commands carry the password as it's set (and change with it); only an admin sees or sets it
+        java.util.function.Consumer<String> fill = password -> {
             String otp = password.isEmpty() ? "<the one-time password in the server's log>" : password.replace("'", "'\\''");
             wget.setText("wget -qO- --no-check-certificate " + webURL + "/install/client.sh | sh -s -- --otp '" + otp + "'");
             curl.setText("curl -sk " + webURL + "/install/client.sh | sh -s -- --otp '" + otp + "'");
-        }));
+        };
+        boolean admin = false;
+        try
+        {
+            admin = ((com.delcyon.capo.webapp.servlets.CapoWebApplication) WApplication.getInstance()).getSecurityService().actorIsAdmin();
+        }
+        catch (Exception exception)
+        {
+            //not an admin then
+        }
+        if (admin)
+        {
+            addWidget(new WClientRegistration(fill));
+        }
+        else
+        {
+            fill.accept("<the one-time password: ask an admin>");
+            paragraph("The one-time password new clients register with is for admins to see and set (Admin > Client registration).", "color: #777;");
+        }
         if (host.startsWith("localhost") || host.startsWith("127.") || host.startsWith("[::1]"))
         {
             paragraph("You're browsing this server as " + host + ": on another machine, use the address it reaches this server by instead.", "color: #8a6d3b; font-weight: bold;");

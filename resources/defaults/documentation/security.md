@@ -54,4 +54,26 @@ Capo ships these roles, each with no servers; give each its servers under Admin 
 
 A shipped role you remove stays removed.
 
+## What's checked
+
+The server checks every action, not just the page's buttons:
+
+- **Seeing a server.** The tree, the status pages, Releases, the compare and copy pickers, and search show only the servers you may view. The tree also hides the repository's insides (controller, modules, jcr:system...) from anyone but an admin. A server's address you may not view doesn't open.
+- **Anything sent to a server**, by what it does:
+  - reading (files, scans, compliance checks, facts, package lists, updates available) needs View;
+  - writing a file needs Manage configuration; writing the capo client's own `config/policy.xml` needs Manage the client's policy;
+  - installing, removing or updating packages, answering their questions, and rebooting need Manage packages;
+  - restarting the capo client needs Manage the capo client;
+  - starting or stopping a task needs that task's right (its kind's run permission, or the task named in a role).
+- **On the server:**
+  - approving or unapproving integrity changes and starting or stopping tracking need Approve integrity changes there; a tag's integrity changes need it on every server with the tag;
+  - a copy rule needs Manage configuration on every server it applies to;
+  - assigning compliance policies and tests and ignoring them need Manage compliance;
+  - library files, tasks, tests and policies need Edit the library; so does saving anything under the library's folders in the tree; a server's managed files (`clients/<id>/resources`) need Manage configuration there; anything else in the tree is for admins;
+  - publishing releases and the default and tag releases need Manage releases; pinning a server's release needs Manage the capo client there.
+- **Tags are admin-only.** Changing a server's tags is for admins, because tags decide which roles reach a server.
+- **Background work is checked too.** Work that carries on after you start it (a package change, a scan, a compare) acts as you. The server's own schedule (the daily status check, picking up work after a restart) acts as the server.
+
+What you can't do is shown, not hidden, where it helps: a task you may not run says "(not allowed)" on its Run button, and a refusal says what you'd need, for example "pat isn't allowed to manage packages on build.gal (capo.client.3)". The one-time password for new clients is for admins only, under Documentation > Installing a client too.
+
 Users and roles are kept in `security.xml` in the server's config directory, readable only by the server's user, and not in the repository. What someone does from the web page is logged with their name, for example `jeremiah (web 10.10.8.74)` on a task run.

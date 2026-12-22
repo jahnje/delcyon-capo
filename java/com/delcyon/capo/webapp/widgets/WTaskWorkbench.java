@@ -163,7 +163,7 @@ public class WTaskWorkbench extends WContainerWidget
         line.setAttributeValue("style", "margin: 4px 0;");
         clients = new WComboBox();
         clients.setAttributeValue("style", "display: inline-block; width: auto; min-width: 16em; margin-right: 6px;");
-        for (String clientID : server().getReleaseService().listClients())
+        for (String clientID : server().getReleaseService().listVisibleClients())
         {
             String hostname = server().getReleaseService().getHostname(clientID);
             clients.addItem(clientID + (hostname.isEmpty() || hostname.equals(clientID) ? "" : " - " + hostname) + (server().getOnDemandService().isStandingBy(clientID) ? "" : " (not connected)"));

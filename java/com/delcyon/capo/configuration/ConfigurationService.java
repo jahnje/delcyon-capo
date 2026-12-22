@@ -39,7 +39,7 @@ import com.delcyon.capo.server.RepositoryDocuments;
  * and mode the rule gives); a push writes it there, where the client's policy allows, and approves it in the
  * client's integrity baseline.
  */
-public class ConfigurationService implements RepositoryDocuments
+public class ConfigurationService implements RepositoryDocuments, com.delcyon.capo.security.Secured
 {
     public static final String CONFIGURATION = "repo:/configuration";
     public static final String LIBRARY = CONFIGURATION + "/library";
@@ -159,12 +159,14 @@ public class ConfigurationService implements RepositoryDocuments
     /** writes a library file as a new version */
     public void saveLibraryFile(String name, byte[] content) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
         writeVersioned(libraryURI(name), content);
     }
 
     /** reads a text file from a client into the library */
     public void importToLibrary(String clientID, String path, String name) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
         byte[] content = onDemandService.read(clientID, path, OnDemandService.MAXIMUM_IMPORT_BYTES, TIMEOUT);
         if (onDemandService.isText(content) == false)
         {
@@ -321,6 +323,38 @@ public class ConfigurationService implements RepositoryDocuments
         return document;
     }
 
+    /**
+     * A rule is changed by someone who may manage configuration on every server it applies to; one that applies to
+     * none yet, by someone who may edit the library.
+     */
+    private void requireRule(Rule rule) throws Exception
+    {
+        boolean appliesToAny = false;
+        for (String clientID : releaseService.listClients())
+        {
+            if (rule.appliesTo(clientID, releaseService.getTags(clientID)))
+            {
+                appliesToAny = true;
+                require(com.delcyon.capo.security.Permission.MANAGE_CONFIGURATION, clientID);
+            }
+        }
+        if (appliesToAny == false)
+        {
+            require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
+        }
+    }
+
+    private void requireRule(String name) throws Exception
+    {
+        for (Rule rule : getRules())
+        {
+            if (rule.name.equals(name))
+            {
+                requireRule(rule);
+            }
+        }
+    }
+
     public List<Rule> getRules() throws Exception
     {
         List<Rule> rules = new ArrayList<Rule>();
@@ -441,6 +475,7 @@ public class ConfigurationService implements RepositoryDocuments
      */
     public synchronized void saveRule(Rule rule) throws Exception
     {
+        requireRule(rule);
         if (getLibraryFile(rule.file) == null)
         {
             throw new IllegalArgumentException("There's no library file " + rule.file);
@@ -502,6 +537,7 @@ public class ConfigurationService implements RepositoryDocuments
 
     public synchronized void deleteRule(String name) throws Exception
     {
+        requireRule(name);
         Document document = getDocument();
         for (Element existing : children(document.getDocumentElement(), "rule"))
         {
@@ -791,6 +827,7 @@ public class ConfigurationService implements RepositoryDocuments
      */
     public String push(String clientID, Rule rule) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.MANAGE_CONFIGURATION, clientID);
         Filled filled = fill(rule, clientID);
         if (filled.missing.isEmpty() == false)
         {
@@ -812,6 +849,7 @@ public class ConfigurationService implements RepositoryDocuments
      */
     public void takeIntoLibrary(String clientID, Rule rule) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
         byte[] current = getLibraryFile(rule.file);
         if (current != null && fill(current, Map.of()).used.isEmpty() == false)
         {

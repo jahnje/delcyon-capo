@@ -328,6 +328,19 @@ public class CapoServer extends CapoApplication
 					return java.util.List.of();
 				}
 			});
+			securityService.setNameOf(clientID -> {
+				String hostname = releaseService.getHostname(clientID);
+				return hostname == null || hostname.isEmpty() ? clientID : hostname + " (" + clientID + ")";
+			});
+			//a web page's thread acts as its user ("" until someone logs in on it); any other thread is the server's own
+			securityService.setPageUser(() -> {
+				eu.webtoolkit.jwt.WApplication application = eu.webtoolkit.jwt.WApplication.getInstance();
+				if (application instanceof com.delcyon.capo.webapp.servlets.CapoWebApplication page)
+				{
+					return page.getUserName() == null ? "" : page.getUserName();
+				}
+				return application == null ? null : "";
+			});
 		}
 		return securityService;
 	}

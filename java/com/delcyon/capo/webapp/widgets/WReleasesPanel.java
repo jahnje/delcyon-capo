@@ -28,7 +28,7 @@ import eu.webtoolkit.jwt.WText;
  * release each tag gets, and see every client - its tags, pin, the release it should run (and why), the one it runs
  * and its last update.
  */
-public class WReleasesPanel extends WContainerWidget implements QuietRefresh
+public class WReleasesPanel extends WContainerWidget implements QuietRefresh, com.delcyon.capo.security.Secured
 {
     /** the default or a tag's release has been chosen and not saved: reading again leaves the choice */
     private boolean choosingDefault;
@@ -58,6 +58,10 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh
     private final WComboBox newTagRelease = new WComboBox();
     private final WTable clientsTable = new WTable();
     private final WPushButton updateAll = new WPushButton();
+    /** publishing and choosing releases: shown to those who may manage releases */
+    private WContainerWidget defaultBar;
+    private WContainerWidget publishBar;
+    private WContainerWidget tagBar;
     private final WResultLines results = new WResultLines();
     /** restarts sent, not answered yet: client to its future (the release it's moving to) */
     private final Map<String, java.util.concurrent.CompletableFuture<String>> restarting = new TreeMap<String, java.util.concurrent.CompletableFuture<String>>();
@@ -77,7 +81,7 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh
         defaultBox.setAttributeValue("style", "border: 1px solid #bce8f1; background: #d9edf7; padding: 10px 12px; margin-bottom: 10px;");
         defaultText.setInline(false);
         defaultBox.addWidget(defaultText);
-        WContainerWidget defaultBar = new WContainerWidget();
+        defaultBar = new WContainerWidget();
         defaultBar.setAttributeValue("style", "display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap;");
         defaultBar.addWidget(new WText("Make the default"));
         defaultRelease.setAttributeValue("style", "width: auto; display: inline-block;");
@@ -98,7 +102,7 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh
         releasesTable.addStyleClass("table table-condensed");
         releasesTable.setHeaderCount(1);
         addWidget(releasesTable);
-        WContainerWidget publishBar = new WContainerWidget();
+        publishBar = new WContainerWidget();
         publishBar.addWidget(new WText("Publish this server's build as release "));
         publishBar.addWidget(publishName);
         WPushButton publishButton = new WPushButton("Publish");
@@ -114,7 +118,7 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh
         tagsTable.addStyleClass("table table-condensed");
         tagsTable.setHeaderCount(1);
         addWidget(tagsTable);
-        WContainerWidget tagBar = new WContainerWidget();
+        tagBar = new WContainerWidget();
         tagBar.addWidget(new WText("Tag "));
         tagBar.addWidget(newTag);
         tagBar.addWidget(new WText(" gets release "));
@@ -156,13 +160,17 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh
         try
         {
             ReleaseService releaseService = releaseService();
+            boolean manages = security().actorMay(com.delcyon.capo.security.Permission.MANAGE_RELEASES, null);
+            defaultBar.setHidden(manages == false);
+            publishBar.setHidden(manages == false);
+            tagBar.setHidden(manages == false);
             //newest first, by version number (0.1.18.10 after 0.1.18.9); a name that isn't one last
             List<String> releases = new java.util.ArrayList<String>(releaseService.listReleases());
             releases.sort((one, other) -> compareVersions(other, one));
             String current = releaseService.getDefaultRelease();
             String newest = releases.stream().filter(release -> release.matches("[0-9.]+")).findFirst().orElse("");
             List<String> following = new java.util.ArrayList<String>();
-            for (String clientID : releaseService.listClients())
+            for (String clientID : releaseService.listVisibleClients())
             {
                 if ("default".equals(releaseService.resolve(clientID).reason))
                 {
@@ -191,7 +199,7 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh
                     releasesTable.getElementAt(row, 4).addWidget(badge);
                     releasesTable.getRowAt(row).setStyleClass("info");
                 }
-                else
+                else if (manages)
                 {
                     WText make = new WText("make default");
                     make.setAttributeValue("style", "cursor: pointer; color: #337ab7; text-decoration: underline; font-size: 12px;");
@@ -219,6 +227,7 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh
                 cell(tagsTable, row, 0, tagRelease.getKey());
                 cell(tagsTable, row, 1, tagRelease.getValue());
                 WPushButton remove = new WPushButton("Remove");
+                remove.setHidden(manages == false);
                 String tag = tagRelease.getKey();
                 remove.clicked().addListener(this, () -> saveAssignments(tag, null));
                 tagsTable.getElementAt(row, 2).addWidget(remove);
@@ -229,10 +238,10 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh
             header(clientsTable, "Client", "Tags", "Pinned", "Should run", "Running", "Last update", "");
             row = 1;
             int behind = 0;
-            for (String clientID : releaseService.listClients())
+            for (String clientID : releaseService.listVisibleClients())
             {
                 String release = releaseService.behind(clientID);
-                if (release != null && restarting.containsKey(clientID) == false)
+                if (release != null && restarting.containsKey(clientID) == false && security().actorMay(com.delcyon.capo.security.Permission.MANAGE_CLIENT_RELEASE, clientID))
                 {
                     behind++;
                     WPushButton now = new WPushButton("Update now");
@@ -269,9 +278,9 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh
         try
         {
             List<String> behind = new java.util.ArrayList<String>();
-            for (String clientID : releaseService().listClients())
+            for (String clientID : releaseService().listVisibleClients())
             {
-                if (releaseService().behind(clientID) != null && restarting.containsKey(clientID) == false)
+                if (releaseService().behind(clientID) != null && restarting.containsKey(clientID) == false && security().actorMay(com.delcyon.capo.security.Permission.MANAGE_CLIENT_RELEASE, clientID))
                 {
                     behind.add(clientID);
                 }
@@ -300,7 +309,7 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh
                 {
                     throw new java.util.concurrent.CompletionException(exception);
                 }
-            }));
+            }, security().carrying()));
         }
         timer.start();
         load();

@@ -31,7 +31,7 @@ import com.delcyon.capo.resourcemanager.types.ContentMetaData;
  * (/releases/assignments.xml); tags pointing at different releases are a conflict, and the client is left as it is.
  * A client's tags and pin are in clients/&lt;client&gt;/release.xml, its last update in clients/&lt;client&gt;/update.xml.
  */
-public class ReleaseService implements RepositoryDocuments
+public class ReleaseService implements RepositoryDocuments, com.delcyon.capo.security.Secured
 {
     public static final String RELEASES = "repo:/releases";
     public static final String MANIFEST = "manifest.xml";
@@ -117,6 +117,27 @@ public class ReleaseService implements RepositoryDocuments
     }
 
     /** the clients with a tag */
+    /** the clients whoever's acting may see (all of them for the server itself): what a page lists */
+    public List<String> listVisibleClients() throws Exception
+    {
+        return visibleOnly(listClients());
+    }
+
+    /** of these clients, the ones whoever's acting may see */
+    public List<String> visibleOnly(java.util.Collection<String> clientIDs)
+    {
+        com.delcyon.capo.security.SecurityService security = security();
+        List<String> visible = new ArrayList<String>();
+        for (String clientID : clientIDs)
+        {
+            if (security == null || security.actorMay(com.delcyon.capo.security.Permission.VIEW, clientID))
+            {
+                visible.add(clientID);
+            }
+        }
+        return visible;
+    }
+
     public List<String> clientsTagged(String tag) throws Exception
     {
         List<String> clients = new ArrayList<String>();
@@ -179,6 +200,7 @@ public class ReleaseService implements RepositoryDocuments
      */
     public void publish(String version) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.MANAGE_RELEASES, null);
         if (version == null || version.matches(NAME_PATTERN) == false)
         {
             throw new IllegalArgumentException("A release name is letters, digits, '.', '-' and '_': " + version);
@@ -233,6 +255,7 @@ public class ReleaseService implements RepositoryDocuments
     /** turns on or off publishing making a release the default */
     public void setNewestTheDefault(boolean newestIsDefault) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.MANAGE_RELEASES, null);
         Document document = readDocument(RELEASES + "/" + ASSIGNMENTS);
         if (document == null)
         {
@@ -347,6 +370,7 @@ public class ReleaseService implements RepositoryDocuments
     /** the default release ("" for none) and tag -> release; releases that don't exist are refused */
     public void setAssignments(String defaultRelease, Map<String, String> tagReleases) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.MANAGE_RELEASES, null);
         List<String> releases = listReleases();
         if (defaultRelease != null && defaultRelease.isEmpty() == false && releases.contains(defaultRelease) == false)
         {
@@ -487,8 +511,29 @@ public class ReleaseService implements RepositoryDocuments
     }
 
     /** a client's tags and pin ("" for none) */
+    /**
+     * Pinning a server's release takes Manage the capo client there; changing its tags is for admins, since tags decide
+     * which roles reach it.
+     */
+    private void requireClientRelease(String clientID, List<String> tags, String pinnedRelease) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.MANAGE_CLIENT_RELEASE, clientID);
+        TreeSet<String> given = new TreeSet<String>();
+        tags.forEach(tag -> {
+            if (tag.trim().isEmpty() == false)
+            {
+                given.add(tag.trim());
+            }
+        });
+        if (given.equals(new TreeSet<String>(getTags(clientID))) == false)
+        {
+            requireAdmin("change " + clientID + "'s tags");
+        }
+    }
+
     public void setClientRelease(String clientID, List<String> tags, String pinnedRelease) throws Exception
     {
+        requireClientRelease(clientID, tags, pinnedRelease);
         TreeSet<String> cleanTags = new TreeSet<String>();
         for (String tag : tags)
         {
@@ -646,6 +691,7 @@ public class ReleaseService implements RepositoryDocuments
      */
     public String updateNow(String clientID, OnDemandService onDemandService) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.MANAGE_CLIENT_RELEASE, clientID);
         String release = behind(clientID);
         if (release == null)
         {

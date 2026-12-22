@@ -323,6 +323,20 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
                 run.setToolTip(clientID + " isn't connected now: the run waits a little for it");
             }
             run.clicked().addListener(this, () -> run(name, run));
+            //their roles decide what they may run here: shown, not hidden, so they can see why
+            try
+            {
+                if (server().getSecurityService().actorMayRunTask(name, service().getTask(name).isReadOnly(), clientID) == false)
+                {
+                    run.setDisabled(true);
+                    run.setToolTip("Your roles don't let you run " + name + " on " + clientID);
+                    run.setText("Run " + name + " on " + clientID + " (not allowed)");
+                }
+            }
+            catch (Exception exception)
+            {
+                //left as it is: running it says what's wrong
+            }
             form.addWidget(run);
             showCommands();
         }

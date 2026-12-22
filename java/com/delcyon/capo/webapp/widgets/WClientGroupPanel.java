@@ -287,7 +287,7 @@ public class WClientGroupPanel extends WContainerWidget implements QuietRefresh
         }
         try
         {
-            for (String other : server().getReleaseService().listClients())
+            for (String other : server().getReleaseService().listVisibleClients())
             {
                 if (other.equals(clientID) == false && hostname.equals(server().getReleaseService().getHostname(other)))
                 {
@@ -438,7 +438,7 @@ public class WClientGroupPanel extends WContainerWidget implements QuietRefresh
             {
                 sharedTags.addAll(releases.getOSTags(clients.get(0)));
             }
-            for (String clientID : releases.listClients())
+            for (String clientID : releases.listVisibleClients())
             {
                 List<String> tags = releases.getTags(clientID);
                 referenceClients.add(clientID);

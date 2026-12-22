@@ -37,7 +37,7 @@ import com.delcyon.capo.tasks.TaskService.Task;
  * clients/&lt;id&gt;/task-baselines/&lt;task&gt;.approvals.xml  each approval: the records before and after
  * </pre>
  */
-public class TaskBaselineService implements RepositoryDocuments
+public class TaskBaselineService implements RepositoryDocuments, com.delcyon.capo.security.Secured
 {
     public static final String BASELINES = "task-baselines";
     private static final String TRACKING = "tracking.xml";
@@ -99,6 +99,7 @@ public class TaskBaselineService implements RepositoryDocuments
     /** baselines a task for a client: runs it now; its records become the baseline */
     public synchronized void start(String clientID, String taskName, String by) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
         Task task = taskService.getTask(taskName);
         if (task.problem.isEmpty() == false)
         {
@@ -153,6 +154,7 @@ public class TaskBaselineService implements RepositoryDocuments
     /** stops baselining a task for a client: its baseline, last result and approvals go */
     public synchronized void stop(String clientID, String taskName) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
         Document tracking = tracking(clientID);
         Element entry = entry(tracking, taskName);
         if (entry != null)
@@ -355,6 +357,7 @@ public class TaskBaselineService implements RepositoryDocuments
      */
     public synchronized String approve(String clientID, String taskName, Collection<String> keys, String by) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
         Task task = taskService.getTask(taskName);
         Document baselineDocument = read(clientID, taskName + ".baseline.xml");
         Document latestDocument = read(clientID, taskName + ".latest.xml");
@@ -444,6 +447,7 @@ public class TaskBaselineService implements RepositoryDocuments
     /** undoes an approval: the records it took into the baseline go back to what they were (so they're changes again) */
     public synchronized void undo(String clientID, String taskName, String approvalID, String by) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
         Document approvals = read(clientID, taskName + ".approvals.xml");
         Document baselineDocument = read(clientID, taskName + ".baseline.xml");
         if (approvals == null || baselineDocument == null)

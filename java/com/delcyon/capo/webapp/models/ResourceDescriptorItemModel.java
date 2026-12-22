@@ -33,7 +33,15 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 	{	    
 		this.topLevelResourceDescriptor = resourceDescriptor;
 		this.domUse = navigation;
+		//the tree shows a page's user only what they may see: their servers, the library, not the repository's insides
+		if (eu.webtoolkit.jwt.WApplication.getInstance() instanceof com.delcyon.capo.webapp.servlets.CapoWebApplication page)
+		{
+		    visible = page::mayViewPath;
+		}
 	}
+
+	/** which repository paths (/clients/capo.client.6) show in the tree */
+	private java.util.function.Predicate<String> visible = path -> true;
 	
 	/**
 	 * Resets the model, and invalidates any data. If you have an index, you may want to use fireDataChanged instead.
@@ -194,13 +202,11 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 
 
 	        ResourceDescriptor grandParentNode = (ResourceDescriptor) node.getParentResourceDescriptor();
-	        List<ContentMetaData> children = grandParentNode.getResourceMetaData(null).getContainedResources();
-	        for(int currentChild = 0; currentChild < children.size(); currentChild++)
+	        //its row among the children the tree shows
+	        int row = childURIs(grandParentNode).indexOf(uriOf(node));
+	        if (row >= 0)
 	        {
-	            if(children.get(currentChild).getResourceURI().equals(node.getResourceURI()))
-	            {
-	                return createIndex(currentChild, 0, canonical(node));
-	            }
+	            return createIndex(row, 0, canonical(node));
 	        }
 	    } catch (Exception exception)
 	    {
@@ -293,7 +299,11 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 	    List<String> uris = new java.util.ArrayList<String>();
 	    for (ContentMetaData child : parent.getResourceMetaData(null).getContainedResources())
 	    {
-	        uris.add(child.getResourceURI().getResourceURIString());
+	        String uri = child.getResourceURI().getResourceURIString();
+	        if (visible.test(repositoryPath(uri)))
+	        {
+	            uris.add(uri);
+	        }
 	    }
 	    return uris;
 	}
@@ -558,10 +568,10 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 
 	            //while the view is being told of added and removed rows, it sees them one change at a time
 	            List<String> telling = this.telling.get(uriOf(parentResourceDescriptor));
-	            List<ContentMetaData> childResources = telling != null ? null : parentResourceDescriptor.getResourceMetaData(null).getContainedResources();
-	            if (telling != null ? row < telling.size() : childResources.size() > 0)
+	            List<String> childURIs = telling != null ? telling : childURIs(parentResourceDescriptor);
+	            if (row < childURIs.size())
 	            {
-	                String childURI = telling != null ? telling.get(row) : childResources.get(row).getResourceURI().getResourceURIString();
+	                String childURI = childURIs.get(row);
 	                ResourceDescriptor childResourceDescriptor = descriptors.get(childURI);
 	                if (childResourceDescriptor == null || childResourceDescriptor.getResourceState() == com.delcyon.capo.resourcemanager.ResourceDescriptor.State.RELEASED)
 	                {

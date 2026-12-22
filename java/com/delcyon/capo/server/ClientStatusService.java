@@ -27,7 +27,7 @@ import com.delcyon.capo.resources.PackageService.PackageList;
  * file. Both are recorded whenever anyone checks (a page, a group page) and by a daily check of every client standing
  * by, which only reads: the package manager's list of updates (questions answered no) and the configured files.
  */
-public class ClientStatusService implements RepositoryDocuments
+public class ClientStatusService implements RepositoryDocuments, com.delcyon.capo.security.Secured
 {
     public static final String HEALTH = "health";
     public static final String UPDATES = "updates.xml";
@@ -231,7 +231,8 @@ public class ClientStatusService implements RepositoryDocuments
     public List<Summary> summaries(List<String> clientIDs)
     {
         List<Summary> list = new ArrayList<Summary>();
-        for (String clientID : clientIDs)
+        //only the clients whoever's looking may see
+        for (String clientID : releaseService.visibleOnly(clientIDs))
         {
             list.add(summary(clientID));
         }
@@ -572,6 +573,7 @@ public class ClientStatusService implements RepositoryDocuments
     /** checks a client now - its updates, its configuration files, then its policy tests - only reading; returns its summary */
     public Summary checkNow(String clientID)
     {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
         try
         {
             refreshFacts(clientID);
@@ -647,7 +649,7 @@ public class ClientStatusService implements RepositoryDocuments
             List<java.util.concurrent.Future<Summary>> futures = new ArrayList<java.util.concurrent.Future<Summary>>();
             for (String clientID : clientIDs)
             {
-                futures.add(pool.submit(() -> checkNow(clientID)));
+                futures.add(pool.submit(carry(() -> checkNow(clientID))));
             }
             List<Summary> checked = new ArrayList<Summary>();
             for (java.util.concurrent.Future<Summary> future : futures)

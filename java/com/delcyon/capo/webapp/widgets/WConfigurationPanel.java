@@ -188,7 +188,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         try
         {
             //each client gets one rule a path: the one aimed most closely at it
-            List<String> clients = clientID != null ? List.of(clientID) : ((CapoServer) CapoApplication.getApplication()).getReleaseService().listClients();
+            List<String> clients = clientID != null ? List.of(clientID) : ((CapoServer) CapoApplication.getApplication()).getReleaseService().listVisibleClients();
             for (String client : clients)
             {
                 for (ConfigurationService.Applied applied : service().appliedFor(client))
@@ -254,7 +254,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
             }
             com.delcyon.capo.server.ReleaseService releases = ((CapoServer) CapoApplication.getApplication()).getReleaseService();
             //this client first (on its page), then the others
-            List<String> clients = new ArrayList<String>(releases.listClients());
+            List<String> clients = new ArrayList<String>(releases.listVisibleClients());
             if (clientID != null)
             {
                 clients.remove(clientID);

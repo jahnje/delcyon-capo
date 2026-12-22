@@ -36,7 +36,7 @@ import com.delcyon.capo.server.RepositoryDocuments;
  * A scan runs on the client in the background; this asks it how it's going every few seconds and then fetches the
  * result in pieces, all through OnDemandService, so no connection is held open while the client works.
  */
-public class IntegrityService implements RepositoryDocuments
+public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.security.Secured
 {
     public static final String CLIENTS = IntegrityPolicyService.INTEGRITY + "/clients";
     public static final String TRACKING = "tracking.xml";
@@ -211,6 +211,7 @@ public class IntegrityService implements RepositoryDocuments
     /** brings a client in: tracked from now, scanned now, and that scan its baseline */
     public void startTracking(String clientID) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
         Document tracking = trackingDocument(clientID);
         Element element = tracking.getDocumentElement();
         element.setAttribute("tracked", "true");
@@ -226,6 +227,7 @@ public class IntegrityService implements RepositoryDocuments
     /** no more scheduled scans; the baseline and history stay */
     public void stopTracking(String clientID) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
         Document tracking = trackingDocument(clientID);
         tracking.getDocumentElement().setAttribute("tracked", "false");
         writeTracking(clientID, tracking);
@@ -234,6 +236,7 @@ public class IntegrityService implements RepositoryDocuments
     /** scans a client now (its first scan becomes its baseline) */
     public void scanNow(String clientID) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
         scan(clientID, false);
     }
 
@@ -251,6 +254,7 @@ public class IntegrityService implements RepositoryDocuments
     /** stops the client's running scan (it keeps nothing of it); false if none is running */
     public boolean cancelScan(String clientID)
     {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
         Progress current = progress.get(clientID);
         if (current == null || current.running == false)
         {
@@ -310,7 +314,7 @@ public class IntegrityService implements RepositoryDocuments
         Progress started = new Progress(scanID);
         progress.put(clientID, started);
         recordInflight(clientID, scanID, newBaseline);
-        scans.submit(() -> runScan(clientID, started, newBaseline, false));
+        scans.submit(carry(() -> runScan(clientID, started, newBaseline, false)));
     }
 
     /** a scan the server's following, kept until it's done: so a restart can pick it up */
@@ -707,6 +711,7 @@ public class IntegrityService implements RepositoryDocuments
     /** approves some changes and everything at or under some directories, as one approval */
     public String approve(String clientID, java.util.Collection<String> paths, java.util.Collection<String> directories, String how) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
         java.util.Set<String> chosen = new java.util.HashSet<String>(paths);
         List<String> under = new ArrayList<String>(directories);
         return judge(clientID, path -> chosen.contains(path) || under.stream().anyMatch(directory -> isAtOrUnder(path, directory)), how);
@@ -715,6 +720,7 @@ public class IntegrityService implements RepositoryDocuments
     /** approves every pending change at or under a directory: it and its contents become the baseline */
     public String approveUnder(String clientID, String directory) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
         return judge(clientID, path -> isAtOrUnder(path, directory), "approved everything under " + directory);
     }
 
@@ -726,6 +732,7 @@ public class IntegrityService implements RepositoryDocuments
      */
     public String watchAndBaseline(String clientID, String path, String criteria, IntegrityPolicyService.Target target, String targetName) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
         String done;
         IntegrityPolicy.Decision decision = policyService.getEffectivePolicy(clientID).decide(path, true);
         if (decision.watched && decision.rule != null && criteria.equals(decision.criteria.name))
@@ -785,6 +792,7 @@ public class IntegrityService implements RepositoryDocuments
      */
     public String reconsider(String clientID) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
         return judge(clientID, path -> false, "");
     }
 
@@ -1043,6 +1051,7 @@ public class IntegrityService implements RepositoryDocuments
      */
     public String unapprove(String clientID, String batchID, java.util.Collection<String> paths) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
         synchronized (repositoryLock)
         {
             ScanArchive before = getApprovalBatch(clientID, batchID);

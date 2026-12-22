@@ -273,7 +273,7 @@ public class WComparePanel extends WContainerWidget
         }
         try
         {
-            List<String> clients = server().getReleaseService().listClients();
+            List<String> clients = server().getReleaseService().listVisibleClients();
             leftChooser.setClients(clients, leftChooser.client.getCount() == 0 ? clientID : null);
             String other = likelyOther(clientID, clients);
             rightChooser.setClients(clients, rightChooser.client.getCount() == 0 ? other : null);

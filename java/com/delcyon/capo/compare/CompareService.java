@@ -32,7 +32,7 @@ import com.delcyon.capo.server.RepositoryDocuments;
  * machine's file and its kept copy, line up. What's compared is what matters across machines: type, permissions,
  * owner, group, size, symlink target and content - not times, inodes or link counts, which always differ.
  */
-public class CompareService implements RepositoryDocuments
+public class CompareService implements RepositoryDocuments, com.delcyon.capo.security.Secured
 {
     /** what's compared between two sides */
     public static final Set<String> COMPARED = new LinkedHashSet<String>(List.of("type", "mode", "owner", "group", "size", "target", "sha256"));
@@ -256,10 +256,12 @@ public class CompareService implements RepositoryDocuments
      */
     public Result compare(Side left, Side right, Progress progress) throws Exception
     {
+        //read as whoever asked for the compare
+        java.util.concurrent.Callable<ScanArchive> loadLeft = carry(() -> load(left, false, progress.left, progress));
         CompletableFuture<ScanArchive> leftLoad = CompletableFuture.supplyAsync(() -> {
             try
             {
-                return load(left, false, progress.left, progress);
+                return loadLeft.call();
             }
             catch (Exception exception)
             {
@@ -466,7 +468,7 @@ public class CompareService implements RepositoryDocuments
                 SideProgress sideProgress = new SideProgress();
                 progress.clients.put(clientID, sideProgress);
                 Side side = new Side(clientID, reference.source, reference.path);
-                pending.put(clientID, readers.submit(() -> diff(reference, referenceArchive, side, load(side, false, sideProgress, progress))));
+                pending.put(clientID, readers.submit(carry(() -> diff(reference, referenceArchive, side, load(side, false, sideProgress, progress)))));
             }
             for (Map.Entry<String, java.util.concurrent.Future<Result>> client : pending.entrySet())
             {
