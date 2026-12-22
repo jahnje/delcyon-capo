@@ -64,17 +64,136 @@ public class CapoWebApplication extends WApplication {
         WApplication.getInstance().enableUpdates(true);
         try
         {
-            jcrSession = CapoJcrServer.createSession();
-            //this page's own saves are tagged with its session: it doesn't tell itself something changed elsewhere
-            jcrSession.getWorkspace().getObservationManager().setUserData(getSessionId());
-            createUI();
-            hearChanges();
+            //logged in already (kept logged in by its cookie), or the login page first
+            String token = env.getCookie(LOGIN_COOKIE);
+            com.delcyon.capo.security.SecurityService.User user = token == null ? null : getSecurityService().remembered(token, env.getClientAddress());
+            if (user != null)
+            {
+                //the browser keeps it a year or so at most: each visit starts the time again, so it lasts until they log out
+                setLoginCookie(token);
+                start(user.name);
+            }
+            else
+            {
+                getRoot().addWidget(new com.delcyon.capo.webapp.widgets.WLogin(this::loggedIn));
+            }
         }
         catch (Exception exception)
         {        
             CapoWebApplication.exception(Level.SEVERE, "error creating UI", exception);
         }
     }
+
+	/** the cookie that keeps someone logged in in a browser: a token only the server's hash of it can match */
+	public static final String LOGIN_COOKIE = "capo-login";
+	/** "until they log out": ten years */
+	private static final int KEEP_SECONDS = 10 * 365 * 24 * 60 * 60;
+	private String userName;
+
+	/** the user logged in on this page */
+	public String getUserName()
+	{
+		return userName;
+	}
+
+	/** who did something from this page, for what's recorded: "jeremiah (web 10.10.8.74)" */
+	public String actor(String how)
+	{
+		return userName + " (" + how + " " + getEnvironment().getClientAddress() + ")";
+	}
+
+	public com.delcyon.capo.security.SecurityService getSecurityService() throws Exception
+	{
+		return ((CapoServer) CapoApplication.getApplication()).getSecurityService();
+	}
+
+	/** the login page's answer: in, and kept logged in in this browser if they asked */
+	private void loggedIn(String name, Boolean keep)
+	{
+		try
+		{
+			if (keep)
+			{
+				keepLoggedIn(name);
+			}
+			getRoot().clear();
+			start(name);
+		}
+		catch (Exception exception)
+		{
+			CapoWebApplication.exception(Level.SEVERE, "Couldn't start after logging in", exception);
+		}
+	}
+
+	/** a cookie that keeps this browser logged in as name until they log out (only its hash is kept on the server) */
+	private void keepLoggedIn(String name) throws Exception
+	{
+		setLoginCookie(getSecurityService().remember(name, getEnvironment().getClientAddress()));
+	}
+
+	private void setLoginCookie(String token)
+	{
+		javax.servlet.http.Cookie cookie = new javax.servlet.http.Cookie(LOGIN_COOKIE, token);
+		cookie.setMaxAge(KEEP_SECONDS);
+		cookie.setPath("/");
+		cookie.setSecure(true);
+		cookie.setHttpOnly(true);
+		setCookie(cookie);
+	}
+
+	/**
+	 * Changes the logged in user's own password, given the one they have now. Every browser kept logged in as them is
+	 * logged out - this one is kept logged in again if it was.
+	 */
+	public void changePassword(String current, String password) throws Exception
+	{
+		com.delcyon.capo.security.SecurityService securityService = getSecurityService();
+		if (securityService.matches(current, securityService.getUser(userName).passwordHash) == false)
+		{
+			throw new IllegalArgumentException("That isn't your password now");
+		}
+		boolean kept = getEnvironment().getCookie(LOGIN_COOKIE) != null;
+		securityService.setPassword(userName, password, ((CapoServer) CapoApplication.getApplication()).getAdminPasswordFile());
+		CapoApplication.logger.log(Level.INFO, actor("web") + " changed their password");
+		if (kept)
+		{
+			keepLoggedIn(userName);
+		}
+	}
+
+	/** the page itself, for a logged in user */
+	private void start(String name) throws Exception
+	{
+		userName = name;
+		jcrSession = CapoJcrServer.createSession();
+		//this page's own saves are tagged with its session: it doesn't tell itself something changed elsewhere
+		jcrSession.getWorkspace().getObservationManager().setUserData(getSessionId());
+		createUI();
+		hearChanges();
+	}
+
+	/** logs out: this browser's cookie no longer logs anyone in, and the page starts again at the login */
+	public void logout()
+	{
+		try
+		{
+			getSecurityService().forget(getEnvironment().getCookie(LOGIN_COOKIE));
+		}
+		catch (Exception exception)
+		{
+			CapoApplication.logger.log(Level.WARNING, "Couldn't forget " + userName + "'s login", exception);
+		}
+		CapoApplication.logger.log(Level.INFO, userName + " logged out");
+		//gone from the browser too: the same cookie, expired
+		javax.servlet.http.Cookie expired = new javax.servlet.http.Cookie(LOGIN_COOKIE, "");
+		expired.setMaxAge(0);
+		expired.setPath("/");
+		expired.setSecure(true);
+		expired.setHttpOnly(true);
+		setCookie(expired);
+		redirect("/");
+		quit();
+	}
 
 	public Session getJcrSession()
     {
@@ -123,15 +242,40 @@ public class CapoWebApplication extends WApplication {
 	}
 
 	/** Admin > Client registration: the one-time password new clients register with */
-	private eu.webtoolkit.jwt.WContainerWidget getClientRegistration()
+	private eu.webtoolkit.jwt.WContainerWidget getClientRegistration() throws Exception
 	{
 		eu.webtoolkit.jwt.WContainerWidget page = new eu.webtoolkit.jwt.WContainerWidget();
+		if (getSecurityService().isAdmin(userName) == false)
+		{
+			page.addWidget(new eu.webtoolkit.jwt.WText("Only an admin sees and sets the one-time password."));
+			return page;
+		}
 		page.setMargin(14);
 		page.addWidget(new com.delcyon.capo.webapp.widgets.WClientRegistration(null));
 		eu.webtoolkit.jwt.WText more = new eu.webtoolkit.jwt.WText("The command that installs a client with it is under Documentation > Installing a client.", eu.webtoolkit.jwt.TextFormat.Plain);
 		more.setInline(false);
 		page.addWidget(more);
 		return page;
+	}
+
+	/** Admin > Users */
+	private eu.webtoolkit.jwt.WWidget getUsers() throws Exception
+	{
+		if (getSecurityService().isAdmin(userName) == false)
+		{
+			return new eu.webtoolkit.jwt.WText("Only an admin manages users.");
+		}
+		return new com.delcyon.capo.webapp.widgets.WUsersPanel(userName);
+	}
+
+	/** Admin > Roles */
+	private eu.webtoolkit.jwt.WWidget getRoles() throws Exception
+	{
+		if (getSecurityService().isAdmin(userName) == false)
+		{
+			return new eu.webtoolkit.jwt.WText("Only an admin manages roles.");
+		}
+		return new com.delcyon.capo.webapp.widgets.WRolesPanel();
 	}
 
 	/** Documentation > Manual: the original Capo site's pages, and the element reference */
@@ -196,6 +340,18 @@ public class CapoWebApplication extends WApplication {
 	        Document menuDocument  = CapoApplication.getDocumentBuilder().parse(CapoWebApplication.class.getClassLoader().getResource("main_navigation_menu.xml").openStream());
 	        navigation = new WXmlNavigationBar(menuDocument.getDocumentElement());
 	        navigation.addWidget(getSearchControl(),AlignmentFlag.Right);
+	        //who's logged in: their password, and logging out
+	        eu.webtoolkit.jwt.WPushButton userButton = new eu.webtoolkit.jwt.WPushButton("User: " + userName);
+	        userButton.setToolTip("Logged in as " + userName);
+	        userButton.setStyleClass("btn btn-mini");
+	        userButton.setMargin(new WLength(6), eu.webtoolkit.jwt.Side.Left);
+	        eu.webtoolkit.jwt.WPopupMenu userMenu = new eu.webtoolkit.jwt.WPopupMenu();
+	        userMenu.addItem("Change my password").triggered().addListener(this, item -> new com.delcyon.capo.webapp.widgets.WChangePassword(userName).show());
+	        userMenu.addItem("Log out").triggered().addListener(this, item -> logout());
+	        userButton.setMenu(userMenu);
+	        navigation.addWidget(userButton, AlignmentFlag.Right);
+	        //the Admin menu: admins only
+	        navigation.setPermission("admin", getSecurityService().isAdmin(userName));
 	        navigation.setResponsive(false);
 	        navigation.setTitle("Capo",new WLink(LinkType.InternalPath,"/"));
 	        navigation.setPopup(true);

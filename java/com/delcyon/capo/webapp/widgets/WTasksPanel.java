@@ -381,7 +381,7 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
     private void run(String name, WPushButton button)
     {
         Map<String, String> given = given();
-        String by = "web " + WApplication.getInstance().getEnvironment().getClientAddress();
+        String by = ((com.delcyon.capo.webapp.servlets.CapoWebApplication) WApplication.getInstance()).actor("web");
         busy.run(button, "Starting " + name, () -> service().run(clientID, name, given, by), (Run run) -> {
             watching = run.id;
             showRun();

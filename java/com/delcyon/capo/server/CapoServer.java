@@ -137,7 +137,9 @@ public class CapoServer extends CapoApplication
 		@PreferenceInfo(arguments={"disableRepo"}, defaultValue="false", description="prevent JCR repository from starting automatically", longOption="DISABLE_REPO", option="DISABLE_REPO")
         DISABLE_REPO,
 		@PreferenceInfo(arguments={"disableWebServer"}, defaultValue="false", description="prevent webserver from starting automatically", longOption="DISABLE_WEBSERVER", option="DISABLE_WEBSERVER")
-		DISABLE_WEBSERVER;
+		DISABLE_WEBSERVER,
+		@PreferenceInfo(arguments={"password"}, defaultValue="", description="the password of the web page's admin user, made the first time the server starts (never stored); without it a random one is written to the config directory's admin-password.txt", longOption="ADMIN_PASSWORD", option="ADMIN_PASSWORD")
+		ADMIN_PASSWORD;
 		@Override
 		public String[] getArguments()
 		{
@@ -309,6 +311,38 @@ public class CapoServer extends CapoApplication
 	}
 
 	/** client releases, tags and which client runs which */
+	private com.delcyon.capo.security.SecurityService securityService;
+
+	/** users and roles: config/security.xml */
+	public synchronized com.delcyon.capo.security.SecurityService getSecurityService() throws Exception
+	{
+		if (securityService == null)
+		{
+			securityService = new com.delcyon.capo.security.SecurityService(new java.io.File(getConfigDirectory(), "security.xml"), clientID -> {
+				try
+				{
+					return releaseService.getTags(clientID);
+				}
+				catch (Exception exception)
+				{
+					return java.util.List.of();
+				}
+			});
+		}
+		return securityService;
+	}
+
+	/** where the admin's first password is written when the server made it up; it goes when the admin changes it */
+	public java.io.File getAdminPasswordFile() throws Exception
+	{
+		return new java.io.File(getConfigDirectory(), "admin-password.txt");
+	}
+
+	private java.io.File getConfigDirectory() throws Exception
+	{
+		return new java.io.File(new java.net.URI(getDataManager().getResourceDirectory(PREFERENCE.CONFIG_DIR.toString()).getResourceURI().getBaseURI()));
+	}
+
 	public ReleaseService getReleaseService()
 	{
 		return releaseService;
@@ -480,6 +514,12 @@ public class CapoServer extends CapoApplication
             exception.printStackTrace();
         }
 		
+		//users and roles before the web page opens: the first time, the admin user
+		String securityStarted = getSecurityService().start(getConfiguration().getCommandLineValue(Preferences.ADMIN_PASSWORD), getAdminPasswordFile());
+		if (securityStarted != null)
+		{
+		    logger.log(Level.WARNING, securityStarted);
+		}
 		if(getConfiguration().getBooleanValue(Preferences.DISABLE_WEBSERVER) != true)
 		{
 		    capoJettyServer = new CapoJettyServer(keyStore, getConfiguration().getValue(PREFERENCE.KEYSTORE_PASSWORD), getConfiguration().getIntValue(Preferences.WEB_PORT));		

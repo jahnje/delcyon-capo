@@ -384,6 +384,12 @@ public class Configuration
 		return commandLine.hasOption(preference.getOption());
 	}
 
+	/** an option's value on the command line only, never stored (a password given once), or null */
+	public String getCommandLineValue(Preference preference)
+	{
+		return commandLine.hasOption(preference.getOption()) ? commandLine.getOptionValue(preference.getOption()) : null;
+	}
+
 	/**
 	 * command line values take precedence over saved preferences 
 	 * @param preference
@@ -520,6 +526,11 @@ public class Configuration
 			{
 				//do not persist certain preferences
 				if (entry.getKey().equals(PREFERENCE.CLIENT_VERIFICATION_PASSWORD.getLongOption()) && CapoApplication.isServer() == false)
+				{
+					continue;
+				}
+				//the admin's first password is used once, to make the admin user, and never written down here
+				if (entry.getKey().equals("ADMIN_PASSWORD"))
 				{
 					continue;
 				}

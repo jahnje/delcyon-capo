@@ -55,6 +55,8 @@ public class WXmlNavigationBar extends WNavigationBar
     private HashMap<String, Boolean> permissionsHashMap = new HashMap<>();
     private HashMap<String, List<String>> permissionPathHashMap = new HashMap<>();
     private HashMap<String, WMenuItem> pathMenuItemHashMap = new HashMap<>();
+    /** top level menus with a perm attribute (and hideOnPerm), by permission: shown only with it */
+    private HashMap<String, List<eu.webtoolkit.jwt.WWidget>> permissionTopMenuHashMap = new HashMap<>();
     private HashMap<String, Element> pathMenuElementHashMap = new HashMap<>();
     private Vector<MenuHolder> menuHolderVector = new Vector<>();
     private boolean ignoreNavBarClick = false;
@@ -128,6 +130,16 @@ public class WXmlNavigationBar extends WNavigationBar
                 }
                 
                 WPushButton menuButton = _menuButton;
+                //a top level menu with perm (and hideOnPerm) is there only with the permission
+                if(menuElement.hasAttribute("perm") && "true".equalsIgnoreCase(menuElement.getAttribute("hideOnPerm")))
+                {
+                    eu.webtoolkit.jwt.WWidget topMenu = wSplitButton != null ? wSplitButton : menuButton;
+                    topMenu.setHidden(true);
+                    for (String perm : menuElement.getAttribute("perm").split(","))
+                    {
+                        permissionTopMenuHashMap.computeIfAbsent(perm, key -> new ArrayList<>()).add(topMenu);
+                    }
+                }
                 
                // WPushButton 
                 enableMenuSignal.addListener(menuButton, ()-> menuButton.enable());
@@ -800,6 +812,10 @@ public class WXmlNavigationBar extends WNavigationBar
         if(bool == null)
         {
             bool = false; //default to false for security
+        }
+        for (eu.webtoolkit.jwt.WWidget topMenu : permissionTopMenuHashMap.getOrDefault(perm, List.of()))
+        {
+            topMenu.setHidden(!bool);
         }
         List<String> paths = permissionPathHashMap.get(perm);
         if(paths != null)

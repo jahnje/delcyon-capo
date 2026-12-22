@@ -251,7 +251,7 @@ public class WTaskWorkbench extends WContainerWidget
         {
             return;
         }
-        String by = "workbench " + WApplication.getInstance().getEnvironment().getClientAddress();
+        String by = ((com.delcyon.capo.webapp.servlets.CapoWebApplication) WApplication.getInstance()).actor("workbench");
         busy.run(button, "Starting " + taskName + " on " + clientID, () -> service().run(clientID, taskName, Map.of(), by), (Run run) -> {
             watching = run.id;
             watchingClient = clientID;
@@ -667,7 +667,7 @@ public class WTaskWorkbench extends WContainerWidget
             {
                 return;
             }
-            String by = "web " + WApplication.getInstance().getEnvironment().getClientAddress();
+            String by = ((com.delcyon.capo.webapp.servlets.CapoWebApplication) WApplication.getInstance()).actor("web");
             busy.run(baseline, "Baselining " + taskName + " on " + clientID, () -> {
                 server().getTaskBaselineService().start(clientID, taskName, by);
                 return clientID;

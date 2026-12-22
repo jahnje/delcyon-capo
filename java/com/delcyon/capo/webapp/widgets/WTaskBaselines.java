@@ -402,7 +402,7 @@ public class WTaskBaselines extends WContainerWidget
 
     private void approve(WPushButton button, String task, List<String> keys)
     {
-        String by = "web " + WApplication.getInstance().getEnvironment().getClientAddress();
+        String by = ((com.delcyon.capo.webapp.servlets.CapoWebApplication) WApplication.getInstance()).actor("web");
         busy.run(button, "Approving", () -> service().approve(clientID, task, keys, by), (String id) -> {
             message.setText("<span style='color: " + PASS + ";'>\u2713 " + escape("Approved into " + task + "'s baseline (" + id + "). Undo it under Approvals.") + "</span>");
             load();
@@ -430,7 +430,7 @@ public class WTaskBaselines extends WContainerWidget
             {
                 WPushButton undo = small("Undo", "Puts those records in the baseline back as they were, so they're changes again");
                 String id = approval.id;
-                String by = "web " + WApplication.getInstance().getEnvironment().getClientAddress();
+                String by = ((com.delcyon.capo.webapp.servlets.CapoWebApplication) WApplication.getInstance()).actor("web");
                 undo.clicked().addListener(this, () -> busy.run(undo, "Undoing", () -> {
                     service().undo(clientID, task, id, by);
                     return id;
@@ -472,7 +472,7 @@ public class WTaskBaselines extends WContainerWidget
         line.addWidget(tasks);
         WPushButton start = new WPushButton("Baseline it");
         start.setToolTip("Runs it on " + clientID + " now; its records become the baseline");
-        String by = "web " + WApplication.getInstance().getEnvironment().getClientAddress();
+        String by = ((com.delcyon.capo.webapp.servlets.CapoWebApplication) WApplication.getInstance()).actor("web");
         start.clicked().addListener(this, () -> {
             String task = tasks.getCurrentText().toString();
             busy.run(start, "Baselining " + task, () -> {
