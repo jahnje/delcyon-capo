@@ -399,6 +399,14 @@ public class CapoWebApplication extends WApplication {
 		return new com.delcyon.capo.webapp.widgets.WRolesPanel();
 	}
 
+	/** selects a repository node in the tree (repo:/... or /...) and opens it, as if it were clicked there */
+	public void openInTree(String uri)
+	{
+		String path = uri.replaceFirst("^repo:", "");
+		setInternalPath(path, true);
+		getCapoResourceExplorer().openPath(path);
+	}
+
 	/** Documentation > Manual: the original Capo site's pages, and the element reference */
 	private com.delcyon.capo.webapp.widgets.WDocumentation getDocumentation()
 	{

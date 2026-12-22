@@ -199,6 +199,7 @@ public class WRemoteFileBrowser extends WContainerWidget
             WText heading = new WText(path + " (" + content.length + " bytes)", TextFormat.Plain);
             heading.setAttributeValue("style", "font-weight: bold;");
             previewContainer.addWidget(heading);
+            previewContainer.addWidget(whereItsKept(path));
             if (onDemandService().isText(content))
             {
                 WPushButton importButton = new WPushButton("Import");
@@ -354,12 +355,54 @@ public class WRemoteFileBrowser extends WContainerWidget
         {
             ResourceDescriptor stored = onDemandService().importFile(clientID, path, clientNode, TIMEOUT);
             result.setText("Imported to " + stored.getResourceURI().getResourceURIString() + " as a new version");
+            //and the way to it, now it's there
+            preview(path);
         }
         catch (Exception exception)
         {
             CapoApplication.logger.log(Level.WARNING, "Couldn't import " + path + " from " + clientID, exception);
             result.setText("Couldn't import: " + exception.getMessage());
         }
+    }
+
+    /**
+     * Where this file is kept on the server, with a button to go to each in the tree: its imported copy (the client's
+     * resources/, by its path) and the library file a copy rule puts there. Nothing if it's neither.
+     */
+    private WContainerWidget whereItsKept(String path)
+    {
+        WContainerWidget kept = new WContainerWidget();
+        kept.setAttributeValue("style", "display: inline-flex; gap: 6px; margin-left: 10px; vertical-align: middle;");
+        com.delcyon.capo.webapp.servlets.CapoWebApplication application = (com.delcyon.capo.webapp.servlets.CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance();
+        try
+        {
+            if (clientNode != null)
+            {
+                String importedURI = clientNode.getResourceURI().getResourceURIString().replaceFirst("/+$", "") + "/" + CapoApplication.getConfiguration().getValue(com.delcyon.capo.Configuration.PREFERENCE.RESOURCE_DIR) + (path.startsWith("/") ? path : "/" + path);
+                if (CapoApplication.getDataManager().getResourceDescriptor(null, importedURI).getResourceMetaData(null).exists())
+                {
+                    WPushButton imported = new WPushButton("Open the imported copy");
+                    imported.setToolTip("The copy imported from " + clientID + ", in the tree: " + importedURI.replaceFirst("^repo:", ""));
+                    imported.clicked().addListener(this, () -> application.openInTree(importedURI));
+                    kept.addWidget(imported);
+                }
+            }
+            com.delcyon.capo.configuration.ConfigurationService configuration = ((com.delcyon.capo.server.CapoServer) CapoApplication.getApplication()).getConfigurationService();
+            com.delcyon.capo.configuration.ConfigurationService.Rule rule = configuration.ruleForPath(clientID, path);
+            if (rule != null)
+            {
+                String libraryURI = configuration.libraryURI(rule.file);
+                WPushButton library = new WPushButton("Open the library file");
+                library.setToolTip("Managed: copy rule " + rule.name + " puts the library's " + rule.file + " here. Open it in the tree: " + libraryURI.replaceFirst("^repo:", ""));
+                library.clicked().addListener(this, () -> application.openInTree(libraryURI));
+                kept.addWidget(library);
+            }
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.FINE, "Couldn't tell where " + path + " on " + clientID + " is kept", exception);
+        }
+        return kept;
     }
 
     private String parentOf(String path)
