@@ -312,7 +312,7 @@ public class ConformanceService implements RepositoryDocuments, com.delcyon.capo
     /** a new test or policy, from a starting text; its name has to be new */
     public String create(boolean test, String name) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
+        require(com.delcyon.capo.security.Permission.LIBRARY_COMPLIANCE, null);
         checkName(name);
         String uri = (test ? TESTS : POLICIES) + "/" + name + ".xml";
         if (exists(uri))
@@ -340,7 +340,7 @@ public class ConformanceService implements RepositoryDocuments, com.delcyon.capo
      */
     public String assign(String policyName, String clientID, boolean assign) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.MANAGE_COMPLIANCE, clientID);
+        require(com.delcyon.capo.security.Permission.COMPLIANCE_ASSIGN, clientID);
         Policy policy = getPolicy(policyName);
         Set<String> clients = new LinkedHashSet<String>(policy.clients);
         if (assign ? clients.add(checkName(clientID)) == false : clients.remove(clientID) == false)
@@ -361,7 +361,7 @@ public class ConformanceService implements RepositoryDocuments, com.delcyon.capo
      */
     public String chooseTest(String clientID, String testName, boolean add) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.MANAGE_COMPLIANCE, clientID);
+        require(com.delcyon.capo.security.Permission.COMPLIANCE_ASSIGN, clientID);
         getTest(testName);
         String uri = ownPolicy(clientID, add);
         if (uri == null)
@@ -387,7 +387,7 @@ public class ConformanceService implements RepositoryDocuments, com.delcyon.capo
      */
     public String removeTest(String clientID, String testName, String fromPolicy) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.MANAGE_COMPLIANCE, clientID);
+        require(com.delcyon.capo.security.Permission.COMPLIANCE_ASSIGN, clientID);
         if (fromPolicy.equals(clientPolicyName(clientID)) && ownTests(clientID).contains(testName))
         {
             return chooseTest(clientID, testName, false);
@@ -398,7 +398,7 @@ public class ConformanceService implements RepositoryDocuments, com.delcyon.capo
     /** ignores a policy's test on one client (a skip in its own policy), or stops ignoring it */
     public String skip(String clientID, String testName, boolean skip) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.MANAGE_COMPLIANCE, clientID);
+        require(com.delcyon.capo.security.Permission.COMPLIANCE_IGNORE, clientID);
         String uri = ownPolicy(clientID, skip);
         if (uri == null || editOwnPolicy(uri, "skip", testName, skip) != null)
         {

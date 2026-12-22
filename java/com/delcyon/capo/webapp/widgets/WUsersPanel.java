@@ -30,6 +30,8 @@ import eu.webtoolkit.jwt.WText;
 /**
  * Admin > Users: who may log in, and their roles. Add a user; pick one to change their name, roles or password, log
  * them out of the browsers they're kept logged in on, disable or remove them. The last admin can't lose the admin role.
+ * An API user (for agents and MCPs) is a user like any other - the same roles, the same checks - with tokens in place
+ * of a password: it can't log in to the page, and /api is what it uses.
  */
 public class WUsersPanel extends WContainerWidget
 {
@@ -41,6 +43,10 @@ public class WUsersPanel extends WContainerWidget
     private final WLineEdit newName = new WLineEdit();
     private final WLineEdit newFullName = new WLineEdit();
     private final WLineEdit newPassword = new WLineEdit();
+    private final WCheckBox newApi = new WCheckBox("API user (tokens, no password)");
+    /** a token just made: shown this once */
+    private String madeToken;
+    private String madeTokenFor;
     private final WContainerWidget newRoles = new WContainerWidget();
     private final Map<String, WCheckBox> newRoleBoxes = new LinkedHashMap<String, WCheckBox>();
     private String selected;
@@ -78,6 +84,10 @@ public class WUsersPanel extends WContainerWidget
             field.setWidth(new WLength(220));
             add.addWidget(field);
         }
+        newApi.setToolTip("For an agent or MCP: it uses /api with its tokens, under its roles, and can't log in to the page");
+        newApi.checked().addListener(this, () -> newPassword.setHidden(true));
+        newApi.unChecked().addListener(this, () -> newPassword.setHidden(false));
+        add.addWidget(newApi);
         addWidget(add);
         newRoles.setMargin(6, Side.Top);
         addWidget(newRoles);
@@ -115,7 +125,7 @@ public class WUsersPanel extends WContainerWidget
             java.io.File first = ((CapoServer) CapoApplication.getApplication()).getAdminPasswordFile();
             firstPassword.setText(first.exists() ? "<div style='color: #8a6d3b; background: #fcf8e3; border: 1px solid #faebcc; padding: 6px 10px; margin-bottom: 8px;'>The admin user's first password is still in " + escape(first.getPath()) + ": change it (it's gone from there when you do).</div>" : "");
             table.clear();
-            String[] titles = { "User", "Name", "Roles", "Last login", "Kept logged in", "" };
+            String[] titles = { "User", "Name", "Roles", "Logs in with", "Last login", "Kept logged in", "" };
             for (int column = 0; column < titles.length; column++)
             {
                 table.getElementAt(0, column).addWidget(new WText(titles[column], TextFormat.Plain));
@@ -129,9 +139,10 @@ public class WUsersPanel extends WContainerWidget
                 table.getElementAt(row, 0).addWidget(name);
                 table.getElementAt(row, 1).addWidget(new WText(user.fullName, TextFormat.Plain));
                 table.getElementAt(row, 2).addWidget(new WText(String.join(", ", user.roles), TextFormat.Plain));
-                table.getElementAt(row, 3).addWidget(new WText(user.lastLogin == 0 ? "never" : when(user.lastLogin), TextFormat.Plain));
-                table.getElementAt(row, 4).addWidget(new WText(user.remembered.isEmpty() ? "" : user.remembered.size() + (user.remembered.size() == 1 ? " browser" : " browsers"), TextFormat.Plain));
-                table.getElementAt(row, 5).addWidget(new WText(user.disabled ? "disabled" : user.name.equals(self) ? "you" : "", TextFormat.Plain));
+                table.getElementAt(row, 3).addWidget(new WText(user.api ? "API token" + (user.tokens.size() == 1 ? "" : "s") + " (" + user.tokens.size() + ")" : "password", TextFormat.Plain));
+                table.getElementAt(row, 4).addWidget(new WText(user.lastLogin == 0 ? "never" : when(user.lastLogin), TextFormat.Plain));
+                table.getElementAt(row, 5).addWidget(new WText(user.remembered.isEmpty() ? "" : user.remembered.size() + (user.remembered.size() == 1 ? " browser" : " browsers"), TextFormat.Plain));
+                table.getElementAt(row, 6).addWidget(new WText(user.disabled ? "disabled" : user.name.equals(self) ? "you" : "", TextFormat.Plain));
                 if (user.name.equals(selected))
                 {
                     table.getRowAt(row).setStyleClass("info");
@@ -159,7 +170,7 @@ public class WUsersPanel extends WContainerWidget
         {
             WCheckBox box = new WCheckBox(role.name);
             box.setChecked(checked.contains(role.name));
-            box.setToolTip(role.description + (role.isAdmin() || role.hasServers() || role.permissions.stream().anyMatch(permission -> permission.isServerScoped()) == false ? "" : " - it names no servers yet, so it doesn't do anything there"));
+            box.setToolTip(role.description + (role.isAdmin() || role.hasServers() || role.grantsOnServers() == false ? "" : " - it names no servers yet, so it doesn't do anything there"));
             box.setMargin(12, Side.Right);
             into.addWidget(box);
             boxes.put(role.name, box);
@@ -194,7 +205,7 @@ public class WUsersPanel extends WContainerWidget
         {
             return;
         }
-        WText title = new WText(user.name + (user.disabled ? " (disabled)" : ""), TextFormat.Plain);
+        WText title = new WText(user.name + (user.api ? " - API user" : "") + (user.disabled ? " (disabled)" : ""), TextFormat.Plain);
         title.setInline(false);
         title.setAttributeValue("style", "font-weight: bold; margin-bottom: 6px;");
         editor.addWidget(title);
@@ -219,7 +230,12 @@ public class WUsersPanel extends WContainerWidget
         roles.setMargin(8, Side.Top);
         editor.addWidget(roles);
 
+        if (user.api)
+        {
+            showTokens(user);
+        }
         WContainerWidget passwordRow = row();
+        passwordRow.setHidden(user.api);
         WLineEdit password = new WLineEdit();
         password.setEchoMode(EchoMode.Password);
         password.setAttributeValue("autocomplete", "new-password");
@@ -263,6 +279,67 @@ public class WUsersPanel extends WContainerWidget
         editor.addWidget(actions);
     }
 
+    /** an API user's tokens: each by its id and what it's for, when it was last used and from where; a new one is shown once */
+    private void showTokens(User user)
+    {
+        WText heading = new WText("Tokens", TextFormat.Plain);
+        heading.setInline(false);
+        heading.setAttributeValue("style", "font-weight: bold; margin-top: 10px;");
+        editor.addWidget(heading);
+        String host = WApplication.getInstance().getEnvironment().getHostName();
+        WText about = new WText("Each call it makes acts as " + escape(user.name) + ", under its roles: <code>curl -H 'Authorization: Bearer capo_...' https://" + escape(host) + "/api</code> lists what it can call.", TextFormat.UnsafeXHTML);
+        about.setInline(false);
+        about.setAttributeValue("style", "color: #666; font-size: 12px;");
+        editor.addWidget(about);
+        if (madeToken != null && user.name.equals(madeTokenFor))
+        {
+            WText made = new WText("<div style='background: #dff0d8; border: 1px solid #d6e9c6; padding: 8px 10px; margin: 6px 0;'>The new token - copy it now, it isn't shown again (only its hash is kept):<br><code style='user-select: all; font-size: 13px;'>" + escape(madeToken) + "</code></div>", TextFormat.UnsafeXHTML);
+            made.setInline(false);
+            editor.addWidget(made);
+            //shown once: gone when the page is drawn again
+            madeToken = null;
+        }
+        WTable tokens = new WTable();
+        tokens.addStyleClass("table table-condensed");
+        tokens.setAttributeValue("style", "max-width: 900px; margin: 4px 0;");
+        String[] titles = { "Token", "For", "Made", "Last used", "From", "" };
+        for (int column = 0; column < titles.length; column++)
+        {
+            tokens.getElementAt(0, column).addWidget(new WText(titles[column], TextFormat.Plain));
+        }
+        int row = 1;
+        for (SecurityService.Token token : user.tokens)
+        {
+            tokens.getElementAt(row, 0).addWidget(new WText(SecurityService.TOKEN_PREFIX + token.id + "_...", TextFormat.Plain));
+            tokens.getElementAt(row, 1).addWidget(new WText(token.label, TextFormat.Plain));
+            tokens.getElementAt(row, 2).addWidget(new WText(when(token.created), TextFormat.Plain));
+            tokens.getElementAt(row, 3).addWidget(new WText(token.lastUsed == 0 ? "never" : when(token.lastUsed), TextFormat.Plain));
+            tokens.getElementAt(row, 4).addWidget(new WText(token.from, TextFormat.Plain));
+            WPushButton revoke = new WPushButton("Revoke");
+            revoke.setToolTip("It stops working now");
+            revoke.clicked().addListener(this, () -> act("Revoked " + user.name + "'s token " + token.id, () -> security().revokeToken(user.name, token.id)));
+            tokens.getElementAt(row, 5).addWidget(revoke);
+            row++;
+        }
+        if (user.tokens.isEmpty())
+        {
+            tokens.getElementAt(1, 0).addWidget(new WText("none yet", TextFormat.Plain));
+        }
+        editor.addWidget(tokens);
+        WContainerWidget newRow = row();
+        WLineEdit label = new WLineEdit();
+        label.setPlaceholderText("what it's for (the MCP, the machine...)");
+        label.setWidth(new WLength(300));
+        newRow.addWidget(label);
+        WPushButton make = new WPushButton("Make a token");
+        make.clicked().addListener(this, () -> act("Made a token for " + user.name, () -> {
+            madeToken = security().createToken(user.name, label.getText());
+            madeTokenFor = user.name;
+        }));
+        newRow.addWidget(make);
+        editor.addWidget(newRow);
+    }
+
     private WContainerWidget row()
     {
         WContainerWidget row = new WContainerWidget();
@@ -297,7 +374,14 @@ public class WUsersPanel extends WContainerWidget
         String name = newName.getText().trim();
         try
         {
-            security().addUser(name, newFullName.getText(), newPassword.getText(), checked(newRoleBoxes));
+            if (newApi.isChecked())
+            {
+                security().addApiUser(name, newFullName.getText(), checked(newRoleBoxes));
+            }
+            else
+            {
+                security().addUser(name, newFullName.getText(), newPassword.getText(), checked(newRoleBoxes));
+            }
             CapoApplication.logger.log(Level.INFO, actor() + ": added the user " + name);
             message.setText("Added " + name);
             newName.setText("");

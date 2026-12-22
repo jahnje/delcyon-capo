@@ -24,7 +24,7 @@
     <page name="tasks" title="Tasks"/>
     <page name="compliance" title="Compliance"/>
     <page name="packages" title="Packages"/>
-    <page name="security" title="Users and roles"/>
+    <page name="security" title="Users, roles and the API"/>
     <page name="elements" title="XML Element Reference" elements="true"/>
     <page name="developer" title="Developer Documentation"/>
 </documentation>

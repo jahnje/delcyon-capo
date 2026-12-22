@@ -99,7 +99,7 @@ public class TaskBaselineService implements RepositoryDocuments, com.delcyon.cap
     /** baselines a task for a client: runs it now; its records become the baseline */
     public synchronized void start(String clientID, String taskName, String by) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
+        require(com.delcyon.capo.security.Permission.INTEGRITY_TRACK, clientID);
         Task task = taskService.getTask(taskName);
         if (task.problem.isEmpty() == false)
         {
@@ -154,7 +154,7 @@ public class TaskBaselineService implements RepositoryDocuments, com.delcyon.cap
     /** stops baselining a task for a client: its baseline, last result and approvals go */
     public synchronized void stop(String clientID, String taskName) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
+        require(com.delcyon.capo.security.Permission.INTEGRITY_TRACK, clientID);
         Document tracking = tracking(clientID);
         Element entry = entry(tracking, taskName);
         if (entry != null)
@@ -357,7 +357,7 @@ public class TaskBaselineService implements RepositoryDocuments, com.delcyon.cap
      */
     public synchronized String approve(String clientID, String taskName, Collection<String> keys, String by) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
+        require(com.delcyon.capo.security.Permission.INTEGRITY_APPROVE, clientID);
         Task task = taskService.getTask(taskName);
         Document baselineDocument = read(clientID, taskName + ".baseline.xml");
         Document latestDocument = read(clientID, taskName + ".latest.xml");
@@ -447,7 +447,7 @@ public class TaskBaselineService implements RepositoryDocuments, com.delcyon.cap
     /** undoes an approval: the records it took into the baseline go back to what they were (so they're changes again) */
     public synchronized void undo(String clientID, String taskName, String approvalID, String by) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
+        require(com.delcyon.capo.security.Permission.INTEGRITY_APPROVE, clientID);
         Document approvals = read(clientID, taskName + ".approvals.xml");
         Document baselineDocument = read(clientID, taskName + ".baseline.xml");
         if (approvals == null || baselineDocument == null)

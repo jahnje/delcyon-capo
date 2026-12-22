@@ -149,6 +149,8 @@ public class CapoJettyServer implements Runnable
         webapp.addServlet(DefaultServlet.class, "/public/*");
         //installs a client: wget -qO- https://<server>/install/client.sh | sh -s -- --otp <password>
         webapp.addServlet(com.delcyon.capo.webapp.servlets.InstallServlet.class, "/install/*");
+        webapp.addServlet(com.delcyon.capo.webapp.servlets.ApiServlet.class, "/api/*");
+        webapp.addServlet(com.delcyon.capo.webapp.servlets.ApiServlet.class, "/api");
         webapp.addServlet(CapoWebWTServlet.class, "/*");        
         webapp.setResourceBase(CapoApplication.getDataManager().getResourceDirectory(PREFERENCE.WEB_DIR.toString()).getResourceURI().getResourceURIString());
         webapp.getSessionHandler().setMaxInactiveInterval(CapoApplication.getConfiguration().getIntValue(CapoServer.Preferences.WEB_SESSION_TIMEOUT));        

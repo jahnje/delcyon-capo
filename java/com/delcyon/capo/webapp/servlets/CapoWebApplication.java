@@ -187,11 +187,12 @@ public class CapoWebApplication extends WApplication {
 			String[] parts = java.util.Arrays.stream(path.split("/")).filter(part -> part.isEmpty() == false).toArray(String[]::new);
 			if (parts.length >= 2 && parts[0].equals("clients") && parts[1].equals("by-tag") == false && (parts.length == 2 || parts[2].equals("resources")))
 			{
-				return parts.length > 2 && security.may(userName, com.delcyon.capo.security.Permission.MANAGE_CONFIGURATION, parts[1]);
+				return parts.length > 2 && security.may(userName, com.delcyon.capo.security.Permission.CONFIGURATION_PUSH, parts[1]);
 			}
-			if (parts.length >= 1 && java.util.Set.of("tasks", "configuration", "compliance", "integrity", "documentation").contains(parts[0]))
+			com.delcyon.capo.security.Permission library = parts.length >= 1 ? LIBRARY_FOLDERS.get(parts[0]) : null;
+			if (library != null)
 			{
-				return security.may(userName, com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
+				return security.may(userName, library, null);
 			}
 			return false;
 		}
@@ -202,13 +203,22 @@ public class CapoWebApplication extends WApplication {
 		}
 	}
 
+	/** the library's folders in the tree, and the permission each takes to change */
+	private static final java.util.Map<String, com.delcyon.capo.security.Permission> LIBRARY_FOLDERS = java.util.Map.of(
+			"tasks", com.delcyon.capo.security.Permission.LIBRARY_TASKS,
+			"configuration", com.delcyon.capo.security.Permission.LIBRARY_CONFIGURATION,
+			"compliance", com.delcyon.capo.security.Permission.LIBRARY_COMPLIANCE,
+			"integrity", com.delcyon.capo.security.Permission.LIBRARY_INTEGRITY,
+			"documentation", com.delcyon.capo.security.Permission.LIBRARY_DOCUMENTATION);
+
 	/** refused (SecurityException) unless this page's user may change the node at this repository URI or path */
 	public void requireEditPath(String uri)
 	{
 		String path = uri.replaceFirst("^[a-z]+:", "");
 		if (mayEditPath(path) == false)
 		{
-			throw new SecurityException(userName + " isn't allowed to change " + path + (path.matches("/?(tasks|configuration|compliance|integrity|documentation)(/.*)?") ? ": it takes Edit the library" : path.matches("/?clients/[^/]+/resources(/.*)?") ? ": it takes Manage configuration on that server" : ": only an admin may"));
+			String folder = path.replaceFirst("^/+", "").replaceFirst("/.*", "");
+			throw new SecurityException(userName + " isn't allowed to change " + path + (LIBRARY_FOLDERS.containsKey(folder) ? ": it takes Library > " + LIBRARY_FOLDERS.get(folder).getLabel() : path.matches("/?clients/[^/]+/resources(/.*)?") ? ": it takes Configuration > Push files on that server" : ": only an admin may"));
 		}
 	}
 

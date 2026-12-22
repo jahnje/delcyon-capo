@@ -36,7 +36,8 @@ import org.w3c.dom.Node;
 import com.delcyon.capo.CapoApplication;
 
 /**
- * Who may use the server, and what they may do. Users have roles; roles grant permissions, and the tasks they may run,
+ * Who may use the server, and what they may do. Users have roles; roles grant branches and leaves of the permission tree
+ * (PermissionTree: a branch is all of it, tasks are leaves under their kind),
  * on the servers they name (all of them, servers with one of their tags, or the servers themselves). It all adds up: a
  * user may do what any of their roles lets them, where that role applies. The admin role is everything, everywhere,
  * with nothing to add to it.
@@ -52,15 +53,15 @@ public class SecurityService
     private static final int ITERATIONS = 210000;
     private static final int MAXIMUM_FAILURES = 5;
     private static final long LOCKED_MILLIS = 5 * 60 * 1000;
+    private static final int MAXIMUM_TOKEN_FAILURES = 10;
 
     /** a role: what it lets its users do, and where */
     public static class Role
     {
         public String name = "";
         public String description = "";
-        public final Set<Permission> permissions = new LinkedHashSet<Permission>();
-        /** tasks its users may run (where it applies) whether or not it has the run-tasks permission for their kind */
-        public final Set<String> tasks = new LinkedHashSet<String>();
+        /** the permission tree's paths it grants: a branch (servers/packages) is everything under it */
+        public final Set<String> grants = new LinkedHashSet<String>();
         public boolean allServers;
         public final Set<String> tags = new LinkedHashSet<String>();
         public final Set<String> clients = new LinkedHashSet<String>();
@@ -68,6 +69,36 @@ public class SecurityService
         public boolean isAdmin()
         {
             return ADMIN_ROLE.equals(name);
+        }
+
+        public void grant(Permission permission)
+        {
+            grants.add(permission.getPath());
+        }
+
+        /** a single task: its leaf under its kind */
+        public void grantTask(String taskName, boolean readOnly)
+        {
+            grants.add(Permission.TASKS + "/" + (readOnly ? "read-only" : "functional") + "/" + taskName);
+        }
+
+        /** whether it grants this path: it or a branch above it */
+        public boolean grants(String path)
+        {
+            for (String grant : grants)
+            {
+                if (path.equals(grant) || path.startsWith(grant + "/"))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** whether it grants anything that's about a server (so it needs servers to do anything) */
+        public boolean grantsOnServers()
+        {
+            return grants.stream().anyMatch(grant -> grant.equals("servers") || grant.startsWith("servers/"));
         }
 
         /** whether it names any servers at all */
@@ -97,7 +128,39 @@ public class SecurityService
         public long lastLogin;
         public final Set<String> roles = new LinkedHashSet<String>();
         public final List<Remembered> remembered = new ArrayList<Remembered>();
+        /** an API user (for agents and MCPs): no password, it can't log in to the page; it uses its tokens */
+        public boolean api;
+        public final List<Token> tokens = new ArrayList<Token>();
     }
+
+    /** an API user's token: only its hash is kept; the token itself is shown once, when it's made */
+    public static class Token
+    {
+        /** the token's first part, shown to tell tokens apart: capo_<id>_<secret> */
+        public String id = "";
+        public String label = "";
+        public String hash = "";
+        public long created;
+        public long lastUsed;
+        public String from = "";
+    }
+
+    /** what a token starts with */
+    public static final String TOKEN_PREFIX = "capo_";
+
+    /** the permissions before the tree, as its paths: roles saved then read the same */
+    private static final Map<String, List<String>> OLD_PERMISSIONS = Map.ofEntries(
+            Map.entry("view", List.of(Permission.VIEW.getPath())),
+            Map.entry("run-read-only-tasks", List.of(Permission.TASKS + "/read-only")),
+            Map.entry("run-functional-tasks", List.of(Permission.TASKS + "/functional")),
+            Map.entry("approve-integrity", List.of("servers/integrity")),
+            Map.entry("manage-packages", List.of("servers/packages")),
+            Map.entry("manage-configuration", List.of("servers/configuration")),
+            Map.entry("manage-client-policy", List.of(Permission.CLIENT_POLICY.getPath())),
+            Map.entry("manage-compliance", List.of("servers/compliance")),
+            Map.entry("manage-client-release", List.of(Permission.CLIENT_RELEASE.getPath())),
+            Map.entry("edit-library", List.of("library")),
+            Map.entry("manage-releases", List.of("releases")));
 
     private final File file;
     private final Function<String, List<String>> tagsOf;
@@ -251,7 +314,7 @@ public class SecurityService
         String actor = getActor();
         if (actor != null && may(actor, permission, clientID) == false)
         {
-            throw new SecurityException(refusal(actor) + " " + permission.getLabel().toLowerCase() + (permission.isServerScoped() ? " on " + nameOf.apply(clientID) : ""));
+            throw new SecurityException(refusal(actor) + " " + permission.getDoing(permission.isServerScoped() ? nameOf.apply(clientID) : null));
         }
     }
 
@@ -356,11 +419,11 @@ public class SecurityService
     {
         boolean changed = false;
         Object[][] defaults = {
-            { ADMIN_ROLE, "Everything, on every server, and users and roles", new Permission[0] },
-            { "viewer", "Sees its servers", new Permission[] { Permission.VIEW } },
-            { "operator", "Runs tasks and keeps packages and the capo client up to date on its servers", new Permission[] { Permission.VIEW, Permission.RUN_READ_ONLY_TASKS, Permission.RUN_FUNCTIONAL_TASKS, Permission.MANAGE_PACKAGES, Permission.MANAGE_CLIENT_RELEASE } },
-            { "configuration manager", "Manages its servers' configuration files and the library", new Permission[] { Permission.VIEW, Permission.MANAGE_CONFIGURATION, Permission.EDIT_LIBRARY } },
-            { "security officer", "Approves integrity changes and manages compliance and the client's policy on its servers", new Permission[] { Permission.VIEW, Permission.RUN_READ_ONLY_TASKS, Permission.APPROVE_INTEGRITY, Permission.MANAGE_COMPLIANCE, Permission.MANAGE_CLIENT_POLICY } },
+            { ADMIN_ROLE, "Everything, on every server, and users and roles", new String[0] },
+            { "viewer", "Sees its servers", new String[] { Permission.VIEW.getPath() } },
+            { "operator", "Runs tasks and keeps packages and the capo client up to date on its servers", new String[] { Permission.VIEW.getPath(), Permission.TASKS, "servers/packages", Permission.CLIENT_RELEASE.getPath() } },
+            { "configuration manager", "Manages its servers' configuration files and the library's", new String[] { Permission.VIEW.getPath(), "servers/configuration", Permission.LIBRARY_CONFIGURATION.getPath() } },
+            { "security officer", "Approves integrity changes and manages compliance and the client's policy on its servers", new String[] { Permission.VIEW.getPath(), Permission.TASKS + "/read-only", "servers/integrity", "servers/compliance", Permission.CLIENT_POLICY.getPath() } },
         };
         for (Object[] role : defaults)
         {
@@ -374,7 +437,7 @@ public class SecurityService
                 Role made = new Role();
                 made.name = name;
                 made.description = (String) role[1];
-                Collections.addAll(made.permissions, (Permission[]) role[2]);
+                Collections.addAll(made.grants, (String[]) role[2]);
                 roles.put(name, made);
                 changed = true;
             }
@@ -395,7 +458,7 @@ public class SecurityService
             throw new SecurityException("Too many wrong passwords for " + name + ": try again in a few minutes");
         }
         User user = users.get(name);
-        if (user == null || user.disabled || matches(password == null ? "" : password, user.passwordHash) == false)
+        if (user == null || user.disabled || user.api || matches(password == null ? "" : password, user.passwordHash) == false)
         {
             failed = failures.computeIfAbsent(name, key -> new long[2]);
             failed[0] = System.currentTimeMillis() - failed[1] > LOCKED_MILLIS ? 1 : failed[0] + 1;
@@ -526,6 +589,10 @@ public class SecurityService
     public synchronized void setPassword(String name, String password, File firstPasswordFile) throws Exception
     {
         User user = existing(name);
+        if (user.api)
+        {
+            throw new IllegalArgumentException(name + " is an API user: it has tokens, not a password");
+        }
         checkPassword(password);
         user.passwordHash = hash(password);
         user.remembered.clear();
@@ -534,6 +601,110 @@ public class SecurityService
         {
             Files.deleteIfExists(firstPasswordFile.toPath());
         }
+    }
+
+    /** a new API user, with roles and no password: give it tokens */
+    public synchronized void addApiUser(String name, String fullName, Set<String> roleNames) throws Exception
+    {
+        name = name == null ? "" : name.trim();
+        if (name.matches("[A-Za-z0-9._@-]+") == false)
+        {
+            throw new IllegalArgumentException("A user's name is letters, digits, '.', '_', '@' and '-'");
+        }
+        if (users.containsKey(name))
+        {
+            throw new IllegalArgumentException("There's already a user " + name);
+        }
+        User user = new User();
+        user.name = name;
+        user.fullName = fullName == null ? "" : fullName.trim();
+        user.created = System.currentTimeMillis();
+        user.api = true;
+        user.roles.addAll(knownRoles(roleNames));
+        users.put(name, user);
+        save();
+    }
+
+    /** a new token for an API user, returned this once (only its hash is kept): capo_<id>_<secret> */
+    public synchronized String createToken(String name, String label) throws Exception
+    {
+        User user = existing(name);
+        if (user.api == false)
+        {
+            throw new IllegalArgumentException(name + " logs in with a password: only API users have tokens");
+        }
+        Token token = new Token();
+        do
+        {
+            token.id = randomToken(6).replace("-", "x").replace("_", "y");
+        }
+        while (findToken(token.id) != null);
+        String secret = TOKEN_PREFIX + token.id + "_" + randomToken(32);
+        token.label = label == null ? "" : label.trim();
+        token.hash = sha256(secret);
+        token.created = System.currentTimeMillis();
+        user.tokens.add(token);
+        save();
+        log(Level.INFO, "Made token " + token.id + " for " + name);
+        return secret;
+    }
+
+    /** a token no longer works */
+    public synchronized void revokeToken(String name, String tokenID) throws Exception
+    {
+        if (existing(name).tokens.removeIf(token -> token.id.equals(tokenID)))
+        {
+            save();
+            log(Level.INFO, "Revoked token " + tokenID + " of " + name);
+        }
+    }
+
+    /** the API user a token is for, or null (unknown, revoked, or the user's disabled); too many wrong tokens from one place are refused for a while */
+    public synchronized User authenticate(String secret, String from) throws Exception
+    {
+        String place = "token from " + from;
+        long[] failed = failures.get(place);
+        if (failed != null && failed[0] >= MAXIMUM_TOKEN_FAILURES && System.currentTimeMillis() - failed[1] < LOCKED_MILLIS)
+        {
+            throw new SecurityException("Too many wrong tokens from " + from + ": try again in a few minutes");
+        }
+        Object[] found = secret == null || secret.startsWith(TOKEN_PREFIX) == false ? null : findToken(secret.substring(TOKEN_PREFIX.length()).replaceFirst("_.*", ""));
+        if (found == null || ((User) found[0]).disabled || MessageDigest.isEqual(((Token) found[1]).hash.getBytes(StandardCharsets.UTF_8), sha256(secret).getBytes(StandardCharsets.UTF_8)) == false)
+        {
+            failed = failures.computeIfAbsent(place, key -> new long[2]);
+            failed[0] = System.currentTimeMillis() - failed[1] > LOCKED_MILLIS ? 1 : failed[0] + 1;
+            failed[1] = System.currentTimeMillis();
+            log(Level.WARNING, "Refused an API token from " + from);
+            return null;
+        }
+        failures.remove(place);
+        User user = (User) found[0];
+        Token token = (Token) found[1];
+        //written now and then, not on every call
+        if (System.currentTimeMillis() - token.lastUsed > 60000 || from.equals(token.from) == false)
+        {
+            token.lastUsed = System.currentTimeMillis();
+            token.from = from;
+            user.lastLogin = token.lastUsed;
+            save();
+        }
+        return user;
+    }
+
+    /** { user, token } for a token's id, or null */
+    private Object[] findToken(String tokenID)
+    {
+        for (User user : users.values())
+        {
+            for (Token token : user.tokens)
+            {
+                if (token.id.equals(tokenID))
+                {
+                    return new Object[] { user, token };
+                }
+            }
+        }
+        return null;
     }
 
     public synchronized void setFullName(String name, String fullName) throws Exception
@@ -586,11 +757,12 @@ public class SecurityService
     private boolean isLastAdmin(String name)
     {
         User user = users.get(name);
-        if (user == null || user.disabled || user.roles.contains(ADMIN_ROLE) == false)
+        //an API admin doesn't count: someone has to be able to log in to the page as admin
+        if (user == null || user.disabled || user.api || user.roles.contains(ADMIN_ROLE) == false)
         {
             return false;
         }
-        return users.values().stream().filter(other -> other.disabled == false && other.roles.contains(ADMIN_ROLE)).count() == 1;
+        return users.values().stream().filter(other -> other.disabled == false && other.api == false && other.roles.contains(ADMIN_ROLE)).count() == 1;
     }
 
     private User existing(String name)
@@ -708,7 +880,7 @@ public class SecurityService
         }
         for (Role role : rolesOf(name))
         {
-            if (role.permissions.contains(permission) && (permission.isServerScoped() == false || appliesTo(role, clientID)))
+            if (role.grants(permission.getPath()) && (permission.isServerScoped() == false || appliesTo(role, clientID)))
             {
                 return true;
             }
@@ -725,7 +897,7 @@ public class SecurityService
         }
         for (Role role : rolesOf(name))
         {
-            if (role.permissions.contains(permission) && (permission.isServerScoped() == false || role.hasServers()))
+            if (role.grants(permission.getPath()) && (permission.isServerScoped() == false || role.hasServers()))
             {
                 return true;
             }
@@ -749,7 +921,8 @@ public class SecurityService
             {
                 continue;
             }
-            if (role.tasks.contains(taskName) || role.permissions.contains(readOnly ? Permission.RUN_READ_ONLY_TASKS : Permission.RUN_FUNCTIONAL_TASKS))
+            //its kind's branch, or its leaf (under either kind: a task that's changed kind keeps its grant)
+            if (role.grants(Permission.TASKS + "/" + (readOnly ? "read-only" : "functional") + "/" + taskName) || role.grants.contains(Permission.TASKS + "/read-only/" + taskName) || role.grants.contains(Permission.TASKS + "/functional/" + taskName))
             {
                 return true;
             }
@@ -873,15 +1046,11 @@ public class SecurityService
                         switch (child.getTagName())
                         {
                             case "permission" -> {
-                                for (Permission permission : Permission.values())
-                                {
-                                    if (permission.getKey().equals(value))
-                                    {
-                                        role.permissions.add(permission);
-                                    }
-                                }
+                                role.grants.addAll(OLD_PERMISSIONS.getOrDefault(value, List.of()));
                             }
-                            case "task" -> role.tasks.add(value);
+                            //a single task, from before the tree: its kind isn't known here, and a task's grant holds under either
+                            case "task" -> role.grantTask(value, false);
+                            case "grant" -> role.grants.add(child.getAttribute("path"));
                             case "tag" -> role.tags.add(value);
                             case "client" -> role.clients.add(child.getAttribute("id"));
                             default -> {}
@@ -895,6 +1064,18 @@ public class SecurityService
                     user.fullName = element.getAttribute("fullName");
                     user.passwordHash = element.getAttribute("password");
                     user.disabled = "true".equals(element.getAttribute("disabled"));
+                    user.api = "true".equals(element.getAttribute("api"));
+                    for (Element child : children(element, "token"))
+                    {
+                        Token token = new Token();
+                        token.id = child.getAttribute("id");
+                        token.label = child.getAttribute("label");
+                        token.hash = child.getAttribute("hash");
+                        token.created = number(child.getAttribute("created"));
+                        token.lastUsed = number(child.getAttribute("lastUsed"));
+                        token.from = child.getAttribute("from");
+                        user.tokens.add(token);
+                    }
                     user.created = number(element.getAttribute("created"));
                     user.lastLogin = number(element.getAttribute("lastLogin"));
                     for (Element role : children(element, "role"))
@@ -933,13 +1114,9 @@ public class SecurityService
             {
                 element.setAttribute("allServers", "true");
             }
-            for (Permission permission : role.permissions)
+            for (String grant : role.grants)
             {
-                named(element, "permission", "name", permission.getKey());
-            }
-            for (String task : role.tasks)
-            {
-                named(element, "task", "name", task);
+                named(element, "grant", "path", grant);
             }
             for (String tag : role.tags)
             {
@@ -962,6 +1139,19 @@ public class SecurityService
             if (user.disabled)
             {
                 element.setAttribute("disabled", "true");
+            }
+            if (user.api)
+            {
+                element.setAttribute("api", "true");
+            }
+            for (Token token : user.tokens)
+            {
+                Element child = named(element, "token", "id", token.id);
+                child.setAttribute("label", token.label);
+                child.setAttribute("hash", token.hash);
+                child.setAttribute("created", token.created + "");
+                child.setAttribute("lastUsed", token.lastUsed + "");
+                child.setAttribute("from", token.from);
             }
             for (String role : user.roles)
             {

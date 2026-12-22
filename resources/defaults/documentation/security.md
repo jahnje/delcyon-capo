@@ -1,4 +1,4 @@
-# Users and roles
+# Users, roles and the API
 
 Everyone logs in to use the web page. The install pages (`/install/...`) stay open, because a new client fetches them before it has an identity.
 
@@ -21,36 +21,49 @@ The first time the server starts, it makes the user **admin**, with the admin ro
 
 ## Roles
 
-Roles grant permissions. A user may do what any of their roles lets them do (roles add up), on the servers each role names:
+A role grants parts of the **permission tree**, on its servers. A user may do what any of their roles lets them do (roles add up).
 
-- **All servers**;
-- **servers tagged** one of the role's tags (the tags under Releases, such as `el9` or `postgresql`); or
-- **these servers**, by name.
+Tick a branch for all of it: **Packages** is installing, removing, updating and rebooting. A branch also covers whatever is added under it later, so **Functional tasks** includes a task made tomorrow. Tick leaves for just those: only **Reboot**, or only the task `restart-service`. A branch with some of it ticked shows part ticked. Ticking each leaf one by one isn't the branch, so it doesn't pick up what's added later.
 
-A role can also name **tasks** its users may run on its servers without the permission to run tasks of that kind. For example, a role with only the task `restart-httpd` and the tag `web` lets its users restart httpd on the web servers, and nothing else.
+```
+Servers                         on the role's servers
+  View                          see it: Status, Files, Integrity, Compliance, Packages, task runs
+  Tasks
+    Read-only tasks             each read-only task (and the Workbench): aide-check, processes...
+    Functional tasks            each task that changes things: aide-init, restart-service...
+  Integrity
+    Approve and unapprove       its integrity changes, and what's ignored on it
+    Track and baseline          start and stop tracking, baseline directories and tasks
+  Packages
+    Install, remove and update  and answer their questions (keys to trust)
+    Reboot
+  Configuration
+    Copy rules                  the copy rules that apply to it
+    Push files                  write files to it, and its managed files
+  Compliance
+    Assign policies and tests
+    Ignore tests
+  Capo client
+    Its policy                  edit and send the capo client's policy.xml
+    Release, update and restart pin its release, update it now, restart the capo client
+Library                         not about a server
+  Tasks / Configuration / Compliance / Integrity policies / Documentation
+Releases                        not about a server
+  Publish / Default and tag releases
+```
 
-Every role except admin needs both: permissions or tasks, and servers. A role with no servers does nothing on any server; Admin > Roles says so in red. The **admin** role is everything, on every server, plus users and roles. Only admins see the Admin menu.
+A role's **servers** are a tree too: **All servers**, then each tag with its servers, then the servers with no tag. Ticking a tag is every server with it, including those tagged later; ticking servers is just those. The tags are the ones under Releases, such as `el9` or `postgresql`.
 
-| Permission | What it lets you do |
-|---|---|
-| View | See the server: Status, Files, Integrity, Compliance, Packages, task runs |
-| Run read-only tasks | Run any task marked read-only (and the Workbench), such as aide-check |
-| Run functional tasks | Run any task that changes things (restarts, aide-init, aide-update...) |
-| Approve integrity changes | Approve and unapprove changes, take files into the library, put them back |
-| Manage packages | Install, remove and update packages, and reboot |
-| Manage configuration | Copy rules, and pushing configuration files to the server |
-| Manage the client's policy | Edit and send the capo client's policy.xml |
-| Manage compliance | Assign compliance policies and tests, ignore and remove tests |
-| Manage the capo client | Pin a release, update now, restart the capo client |
-| Edit the library | Library files, tasks, tests, compliance and integrity policies (not about a server) |
-| Manage releases | Publish releases, set the default release, releases by tag (not about a server) |
+Every role except admin needs both: something from the permission tree, and servers. A role with no servers does nothing on any server; Admin > Roles says so in red. The **admin** role is everything, on every server, plus users and roles. Only admins see the Admin menu.
 
 Capo ships these roles, each with no servers; give each its servers under Admin > Roles:
 
 - **viewer**: View.
-- **operator**: View, run read-only and functional tasks, manage packages, manage the capo client.
-- **configuration manager**: View, manage configuration, edit the library.
-- **security officer**: View, run read-only tasks, approve integrity changes, manage compliance, manage the client's policy.
+- **operator**: View, Tasks, Packages, Capo client > Release, update and restart.
+- **configuration manager**: View, Configuration, Library > Configuration.
+- **security officer**: View, Read-only tasks, Integrity, Compliance, Capo client > Its policy.
+
+Roles saved before the tree read the same as they did: Edit the library is all of Library, Manage packages is all of Packages, and a task named in a role is that task's leaf.
 
 A shipped role you remove stays removed.
 
@@ -61,19 +74,50 @@ The server checks every action, not just the page's buttons:
 - **Seeing a server.** The tree, the status pages, Releases, the compare and copy pickers, and search show only the servers you may view. The tree also hides the repository's insides (controller, modules, jcr:system...) from anyone but an admin. A server's address you may not view doesn't open.
 - **Anything sent to a server**, by what it does:
   - reading (files, scans, compliance checks, facts, package lists, updates available) needs View;
-  - writing a file needs Manage configuration; writing the capo client's own `config/policy.xml` needs Manage the client's policy;
-  - installing, removing or updating packages, answering their questions, and rebooting need Manage packages;
-  - restarting the capo client needs Manage the capo client;
-  - starting or stopping a task needs that task's right (its kind's run permission, or the task named in a role).
+  - writing a file needs Configuration > Push files; writing the capo client's own `config/policy.xml` needs Capo client > Its policy;
+  - installing, removing or updating packages and answering their questions need Packages > Install, remove and update; rebooting needs Packages > Reboot;
+  - restarting the capo client needs Capo client > Release, update and restart;
+  - starting or stopping a task needs that task: its leaf, or its kind's branch.
 - **On the server:**
-  - approving or unapproving integrity changes and starting or stopping tracking need Approve integrity changes there; a tag's integrity changes need it on every server with the tag;
-  - a copy rule needs Manage configuration on every server it applies to;
-  - assigning compliance policies and tests and ignoring them need Manage compliance;
-  - library files, tasks, tests and policies need Edit the library; so does saving anything under the library's folders in the tree; a server's managed files (`clients/<id>/resources`) need Manage configuration there; anything else in the tree is for admins;
-  - publishing releases and the default and tag releases need Manage releases; pinning a server's release needs Manage the capo client there.
+  - approving or unapproving integrity changes needs Integrity > Approve and unapprove there, and starting or stopping tracking needs Track and baseline; a tag's integrity changes need it on every server with the tag;
+  - a copy rule needs Configuration > Copy rules on every server it applies to;
+  - assigning compliance policies and tests needs Compliance > Assign policies and tests, and ignoring tests needs Ignore tests;
+  - the library's tasks, configuration files, compliance tests and policies, integrity policies and documentation each need their Library leaf; so does saving anything under that folder in the tree; a server's managed files (`clients/<id>/resources`) need Configuration > Push files there; anything else in the tree is for admins;
+  - publishing needs Releases > Publish, and the default and tag releases need Default and tag releases; pinning a server's release needs Capo client > Release, update and restart there.
 - **Tags are admin-only.** Changing a server's tags is for admins, because tags decide which roles reach a server.
 - **Background work is checked too.** Work that carries on after you start it (a package change, a scan, a compare) acts as you. The server's own schedule (the daily status check, picking up work after a restart) acts as the server.
 
-What you can't do is shown, not hidden, where it helps: a task you may not run says "(not allowed)" on its Run button, and a refusal says what you'd need, for example "pat isn't allowed to manage packages on build.gal (capo.client.3)". The one-time password for new clients is for admins only, under Documentation > Installing a client too.
+What you can't do is shown, not hidden, where it helps: a task you may not run says "(not allowed)" on its Run button, and a refusal says what you'd need, for example "pat isn't allowed to change packages on build.gal (capo.client.3)". The one-time password for new clients is for admins only, under Documentation > Installing a client too.
 
 Users and roles are kept in `security.xml` in the server's config directory, readable only by the server's user, and not in the repository. What someone does from the web page is logged with their name, for example `jeremiah (web 10.10.8.74)` on a task run.
+
+## API users
+
+Agents and MCPs use **API users**. An API user is a user like any other, with the same roles and the same checks, on the same servers. It has **tokens** instead of a password: it can't log in to the page, and only API users have tokens.
+
+- **Admin > Users**: tick **API user** when adding the user, and give it roles.
+- Pick the user, say what a token is for, and **Make a token**. The token is shown **once**; copy it then. The server keeps only its hash. Each token shows when it was last used and from where; **Revoke** stops it working at once. Disabling the user stops all its tokens.
+- After ten wrong tokens from one address, that address is refused for five minutes.
+
+## The API
+
+`/api` does what the pages do, as JSON, over the server's HTTPS. Send a token with each call:
+
+```
+curl -H "Authorization: Bearer capo_..." https://<server>/api/clients
+curl -H "Authorization: Bearer capo_..." -X POST -d '{"values": {"SERVICE": "httpd"}}' https://<server>/api/clients/capo.client.3/tasks/restart-service
+```
+
+Each call is something a page does: the same action, under the same leaf of the permission tree, on the servers the user's roles name. So a role means the same for a person and for an agent. Hovering over a leaf under Admin > Roles shows the API calls it allows. **`GET /api`** lists every call, grouped by the permission it takes, with the page that does the same thing.
+
+- **Any user:** `GET /api/me`, `/api/tasks` (the library's tasks, their kinds and parameters), `/api/releases`, `/api/clients` (the servers you may view, with their status).
+- **Servers > View:** a server's status (`GET /api/clients/<id>`, `POST .../check`), task runs (`GET .../runs`, `.../runs/<run>`), integrity (`GET .../integrity`, `POST .../integrity/scan`), compliance (`GET .../compliance`, `POST .../compliance/check`), packages (`GET .../packages`, `.../packages/updates`, `.../packages/job`), configuration (`GET .../configuration`).
+- **Tasks:** `POST .../tasks/<task>` runs it, with its values in the body; `POST .../runs/<run>/cancel` stops it.
+- **Integrity:** `POST .../integrity/approve` (`paths`, `directories`), `.../integrity/unapprove` (`batch`, `paths`), `.../integrity/track`, `.../integrity/untrack`.
+- **Packages:** `POST .../packages/update` (`packages`, or all of them), `.../packages/change` (`install`, `remove`), `.../reboot`.
+- **Configuration:** `POST .../configuration/<rule>/push`.
+- **Compliance:** `POST .../compliance/policies/<policy>` and `.../compliance/tests/<test>` (`assign` / `add` false takes it away), `.../compliance/tests/<test>/ignore`.
+- **Capo client:** `POST .../policy/allow/<task>`, `.../update`.
+- **Library and releases:** `POST /api/tasks/<task>` (a new task), `/api/releases/<release>/publish`, `/api/releases/<release>/default`.
+
+A refusal is HTTP 403 with what's missing, for example `{"error": "mcp isn't allowed to reboot build.gal (capo.client.3)"}`. A bad token is 401, a call that doesn't exist 404, and a wrong value 400. What an API user does is logged and recorded with its name, for example `mcp (api 10.10.8.74)` on a task run. Users and roles aren't managed through the API.

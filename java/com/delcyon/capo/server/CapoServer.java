@@ -264,6 +264,24 @@ public class CapoServer extends CapoApplication
 		return taskService;
 	}
 
+	/** the permission tree roles pick from: its branches and permissions, and a leaf for each task in the library under its kind */
+	public com.delcyon.capo.security.PermissionTree getPermissionTree() throws Exception
+	{
+		java.util.Map<String, Boolean> tasks = new java.util.TreeMap<String, Boolean>();
+		for (String name : taskService.listTasks())
+		{
+			try
+			{
+				tasks.put(name, taskService.getTask(name).isReadOnly());
+			}
+			catch (Exception unreadable)
+			{
+				//a task that can't be read can't be run: no leaf for it
+			}
+		}
+		return new com.delcyon.capo.security.PermissionTree(tasks);
+	}
+
 	public com.delcyon.capo.tasks.TaskBaselineService getTaskBaselineService()
 	{
 		return taskBaselineService;

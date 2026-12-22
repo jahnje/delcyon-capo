@@ -200,7 +200,7 @@ public class ReleaseService implements RepositoryDocuments, com.delcyon.capo.sec
      */
     public void publish(String version) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.MANAGE_RELEASES, null);
+        require(com.delcyon.capo.security.Permission.RELEASES_PUBLISH, null);
         if (version == null || version.matches(NAME_PATTERN) == false)
         {
             throw new IllegalArgumentException("A release name is letters, digits, '.', '-' and '_': " + version);
@@ -255,7 +255,7 @@ public class ReleaseService implements RepositoryDocuments, com.delcyon.capo.sec
     /** turns on or off publishing making a release the default */
     public void setNewestTheDefault(boolean newestIsDefault) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.MANAGE_RELEASES, null);
+        require(com.delcyon.capo.security.Permission.RELEASES_ASSIGN, null);
         Document document = readDocument(RELEASES + "/" + ASSIGNMENTS);
         if (document == null)
         {
@@ -370,7 +370,7 @@ public class ReleaseService implements RepositoryDocuments, com.delcyon.capo.sec
     /** the default release ("" for none) and tag -> release; releases that don't exist are refused */
     public void setAssignments(String defaultRelease, Map<String, String> tagReleases) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.MANAGE_RELEASES, null);
+        require(com.delcyon.capo.security.Permission.RELEASES_ASSIGN, null);
         List<String> releases = listReleases();
         if (defaultRelease != null && defaultRelease.isEmpty() == false && releases.contains(defaultRelease) == false)
         {
@@ -517,7 +517,7 @@ public class ReleaseService implements RepositoryDocuments, com.delcyon.capo.sec
      */
     private void requireClientRelease(String clientID, List<String> tags, String pinnedRelease) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.MANAGE_CLIENT_RELEASE, clientID);
+        require(com.delcyon.capo.security.Permission.CLIENT_RELEASE, clientID);
         TreeSet<String> given = new TreeSet<String>();
         tags.forEach(tag -> {
             if (tag.trim().isEmpty() == false)
@@ -691,7 +691,7 @@ public class ReleaseService implements RepositoryDocuments, com.delcyon.capo.sec
      */
     public String updateNow(String clientID, OnDemandService onDemandService) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.MANAGE_CLIENT_RELEASE, clientID);
+        require(com.delcyon.capo.security.Permission.CLIENT_RELEASE, clientID);
         String release = behind(clientID);
         if (release == null)
         {

@@ -666,7 +666,7 @@ public class PackageService implements RepositoryDocuments, com.delcyon.capo.sec
      */
     public synchronized PackageJob apply(PackagePlan plan, boolean preview)
     {
-        require(com.delcyon.capo.security.Permission.MANAGE_PACKAGES, plan.target);
+        require(com.delcyon.capo.security.Permission.PACKAGES_CHANGE, plan.target);
         PackageJob running = jobs.get(plan.target);
         if (running != null && running.running)
         {

@@ -211,7 +211,7 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
     /** brings a client in: tracked from now, scanned now, and that scan its baseline */
     public void startTracking(String clientID) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
+        require(com.delcyon.capo.security.Permission.INTEGRITY_TRACK, clientID);
         Document tracking = trackingDocument(clientID);
         Element element = tracking.getDocumentElement();
         element.setAttribute("tracked", "true");
@@ -227,7 +227,7 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
     /** no more scheduled scans; the baseline and history stay */
     public void stopTracking(String clientID) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
+        require(com.delcyon.capo.security.Permission.INTEGRITY_TRACK, clientID);
         Document tracking = trackingDocument(clientID);
         tracking.getDocumentElement().setAttribute("tracked", "false");
         writeTracking(clientID, tracking);
@@ -711,7 +711,7 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
     /** approves some changes and everything at or under some directories, as one approval */
     public String approve(String clientID, java.util.Collection<String> paths, java.util.Collection<String> directories, String how) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
+        require(com.delcyon.capo.security.Permission.INTEGRITY_APPROVE, clientID);
         java.util.Set<String> chosen = new java.util.HashSet<String>(paths);
         List<String> under = new ArrayList<String>(directories);
         return judge(clientID, path -> chosen.contains(path) || under.stream().anyMatch(directory -> isAtOrUnder(path, directory)), how);
@@ -720,7 +720,7 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
     /** approves every pending change at or under a directory: it and its contents become the baseline */
     public String approveUnder(String clientID, String directory) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
+        require(com.delcyon.capo.security.Permission.INTEGRITY_APPROVE, clientID);
         return judge(clientID, path -> isAtOrUnder(path, directory), "approved everything under " + directory);
     }
 
@@ -732,7 +732,7 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
      */
     public String watchAndBaseline(String clientID, String path, String criteria, IntegrityPolicyService.Target target, String targetName) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
+        require(com.delcyon.capo.security.Permission.INTEGRITY_TRACK, clientID);
         String done;
         IntegrityPolicy.Decision decision = policyService.getEffectivePolicy(clientID).decide(path, true);
         if (decision.watched && decision.rule != null && criteria.equals(decision.criteria.name))
@@ -792,7 +792,7 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
      */
     public String reconsider(String clientID) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
+        require(com.delcyon.capo.security.Permission.INTEGRITY_APPROVE, clientID);
         return judge(clientID, path -> false, "");
     }
 
@@ -1051,7 +1051,7 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
      */
     public String unapprove(String clientID, String batchID, java.util.Collection<String> paths) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
+        require(com.delcyon.capo.security.Permission.INTEGRITY_APPROVE, clientID);
         synchronized (repositoryLock)
         {
             ScanArchive before = getApprovalBatch(clientID, batchID);

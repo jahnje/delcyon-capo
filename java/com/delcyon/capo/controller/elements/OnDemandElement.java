@@ -89,10 +89,10 @@ public class OnDemandElement extends AbstractControl
             switch (request.getLocalName())
             {
                 case "list", "read", "scan", "snapshot", "check", "facts" -> security.require(Permission.VIEW, clientID);
-                case "write" -> security.require(request.getAttribute("path").endsWith("/config/policy.xml") ? Permission.MANAGE_CLIENT_POLICY : Permission.MANAGE_CONFIGURATION, clientID);
-                case "restart" -> security.require(Permission.MANAGE_CLIENT_RELEASE, clientID);
-                case "reboot" -> security.require("check".equals(action) ? Permission.VIEW : Permission.MANAGE_PACKAGES, clientID);
-                case "packages" -> security.require("change".equals(action) || "answer".equals(action) ? Permission.MANAGE_PACKAGES : Permission.VIEW, clientID);
+                case "write" -> security.require(request.getAttribute("path").endsWith("/config/policy.xml") ? Permission.CLIENT_POLICY : Permission.CONFIGURATION_PUSH, clientID);
+                case "restart" -> security.require(Permission.CLIENT_RELEASE, clientID);
+                case "reboot" -> security.require("check".equals(action) ? Permission.VIEW : Permission.PACKAGES_REBOOT, clientID);
+                case "packages" -> security.require("change".equals(action) || "answer".equals(action) ? Permission.PACKAGES_CHANGE : Permission.VIEW, clientID);
                 case "runTask" -> {
                     if ("start".equals(action))
                     {

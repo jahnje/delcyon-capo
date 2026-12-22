@@ -160,7 +160,7 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh, co
         try
         {
             ReleaseService releaseService = releaseService();
-            boolean manages = security().actorMay(com.delcyon.capo.security.Permission.MANAGE_RELEASES, null);
+            boolean manages = security().actorMay(com.delcyon.capo.security.Permission.RELEASES_ASSIGN, null);
             defaultBar.setHidden(manages == false);
             publishBar.setHidden(manages == false);
             tagBar.setHidden(manages == false);
@@ -241,7 +241,7 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh, co
             for (String clientID : releaseService.listVisibleClients())
             {
                 String release = releaseService.behind(clientID);
-                if (release != null && restarting.containsKey(clientID) == false && security().actorMay(com.delcyon.capo.security.Permission.MANAGE_CLIENT_RELEASE, clientID))
+                if (release != null && restarting.containsKey(clientID) == false && security().actorMay(com.delcyon.capo.security.Permission.CLIENT_RELEASE, clientID))
                 {
                     behind++;
                     WPushButton now = new WPushButton("Update now");
@@ -280,7 +280,7 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh, co
             List<String> behind = new java.util.ArrayList<String>();
             for (String clientID : releaseService().listVisibleClients())
             {
-                if (releaseService().behind(clientID) != null && restarting.containsKey(clientID) == false && security().actorMay(com.delcyon.capo.security.Permission.MANAGE_CLIENT_RELEASE, clientID))
+                if (releaseService().behind(clientID) != null && restarting.containsKey(clientID) == false && security().actorMay(com.delcyon.capo.security.Permission.CLIENT_RELEASE, clientID))
                 {
                     behind.add(clientID);
                 }

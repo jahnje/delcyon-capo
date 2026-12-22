@@ -159,14 +159,14 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
     /** writes a library file as a new version */
     public void saveLibraryFile(String name, byte[] content) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
+        require(com.delcyon.capo.security.Permission.LIBRARY_CONFIGURATION, null);
         writeVersioned(libraryURI(name), content);
     }
 
     /** reads a text file from a client into the library */
     public void importToLibrary(String clientID, String path, String name) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
+        require(com.delcyon.capo.security.Permission.LIBRARY_CONFIGURATION, null);
         byte[] content = onDemandService.read(clientID, path, OnDemandService.MAXIMUM_IMPORT_BYTES, TIMEOUT);
         if (onDemandService.isText(content) == false)
         {
@@ -335,12 +335,12 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             if (rule.appliesTo(clientID, releaseService.getTags(clientID)))
             {
                 appliesToAny = true;
-                require(com.delcyon.capo.security.Permission.MANAGE_CONFIGURATION, clientID);
+                require(com.delcyon.capo.security.Permission.CONFIGURATION_RULES, clientID);
             }
         }
         if (appliesToAny == false)
         {
-            require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
+            require(com.delcyon.capo.security.Permission.LIBRARY_CONFIGURATION, null);
         }
     }
 
@@ -827,7 +827,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
      */
     public String push(String clientID, Rule rule) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.MANAGE_CONFIGURATION, clientID);
+        require(com.delcyon.capo.security.Permission.CONFIGURATION_PUSH, clientID);
         Filled filled = fill(rule, clientID);
         if (filled.missing.isEmpty() == false)
         {
@@ -849,7 +849,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
      */
     public void takeIntoLibrary(String clientID, Rule rule) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
+        require(com.delcyon.capo.security.Permission.LIBRARY_CONFIGURATION, null);
         byte[] current = getLibraryFile(rule.file);
         if (current != null && fill(current, Map.of()).used.isEmpty() == false)
         {

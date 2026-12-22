@@ -152,7 +152,7 @@ public class IntegrityPolicyService implements RepositoryDocuments, com.delcyon.
     /** checks and saves a base policy (a new version if it's there already); its name is in its text. Returns the name. */
     public String savePolicy(String text) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
+        require(com.delcyon.capo.security.Permission.LIBRARY_INTEGRITY, null);
         checkSchema(text);
         IntegrityPolicy policy = new IntegrityPolicy(parse(text));
         //every modification built on it has to still apply
@@ -181,7 +181,7 @@ public class IntegrityPolicyService implements RepositoryDocuments, com.delcyon.
     /** removes a base policy no modification is built on and that isn't the default */
     public void deletePolicy(String name) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
+        require(com.delcyon.capo.security.Permission.LIBRARY_INTEGRITY, null);
         if (name.equals(getDefaultPolicy()))
         {
             throw new IllegalArgumentException(name + " is the default policy");
@@ -207,7 +207,7 @@ public class IntegrityPolicyService implements RepositoryDocuments, com.delcyon.
 
     public void setDefaultPolicy(String name) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
+        require(com.delcyon.capo.security.Permission.LIBRARY_INTEGRITY, null);
         if (listPolicies().contains(name) == false)
         {
             throw new IllegalArgumentException("There's no policy " + name);
@@ -255,11 +255,11 @@ public class IntegrityPolicyService implements RepositoryDocuments, com.delcyon.
         List<String> clients = target == Target.client ? List.of(name) : releaseService.clientsTagged(name);
         for (String clientID : clients)
         {
-            require(com.delcyon.capo.security.Permission.APPROVE_INTEGRITY, clientID);
+            require(com.delcyon.capo.security.Permission.INTEGRITY_APPROVE, clientID);
         }
         if (clients.isEmpty())
         {
-            require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
+            require(com.delcyon.capo.security.Permission.LIBRARY_INTEGRITY, null);
         }
     }
 

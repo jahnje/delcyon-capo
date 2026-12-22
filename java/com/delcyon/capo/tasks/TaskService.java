@@ -364,7 +364,7 @@ public class TaskService implements RepositoryDocuments, com.delcyon.capo.securi
     /** a new task in the library: a template to fill in */
     public String create(String name) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
+        require(com.delcyon.capo.security.Permission.LIBRARY_TASKS, null);
         if (NAME.matcher(name).matches() == false)
         {
             throw new IllegalArgumentException("a task's name is letters, digits, '.', '-' and '_'");
@@ -389,7 +389,7 @@ public class TaskService implements RepositoryDocuments, com.delcyon.capo.securi
      */
     public void saveRecords(String name, String recordsXML) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.EDIT_LIBRARY, null);
+        require(com.delcyon.capo.security.Permission.LIBRARY_TASKS, null);
         getTask(name);
         String uri = TASKS + "/" + name + ".xml";
         String text = new String(readBytes(uri), StandardCharsets.UTF_8);
@@ -1210,7 +1210,7 @@ public class TaskService implements RepositoryDocuments, com.delcyon.capo.securi
      */
     public Allowed allow(String clientID, String taskName) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.MANAGE_CLIENT_POLICY, clientID);
+        require(com.delcyon.capo.security.Permission.CLIENT_POLICY, clientID);
         if (NAME.matcher(taskName).matches() == false)
         {
             throw new IllegalArgumentException("no task called " + taskName);
@@ -1241,7 +1241,7 @@ public class TaskService implements RepositoryDocuments, com.delcyon.capo.securi
      */
     public Allowed sendPolicy(String clientID, String policyXML, boolean keep) throws Exception
     {
-        require(com.delcyon.capo.security.Permission.MANAGE_CLIENT_POLICY, clientID);
+        require(com.delcyon.capo.security.Permission.CLIENT_POLICY, clientID);
         return sendPolicy(clientID, clientPolicy(clientID).path, policyXML, clientID + " has the policy as saved", "Sending its edited policy", keep);
     }
 
