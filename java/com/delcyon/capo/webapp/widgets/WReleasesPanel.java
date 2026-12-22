@@ -45,6 +45,9 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh
     }
 
     private static final String NONE = "(none)";
+    private final WContainerWidget defaultBox = new WContainerWidget();
+    private final WText defaultText = new WText("", TextFormat.UnsafeXHTML);
+    private final eu.webtoolkit.jwt.WCheckBox newestIsDefault = new eu.webtoolkit.jwt.WCheckBox("Each new release becomes the default");
 
     private final WText message = new WText();
     private final WTable releasesTable = new WTable();
@@ -70,6 +73,27 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh
         message.setAttributeValue("style", "font-weight: bold; margin-bottom: 10px;");
         addWidget(message);
 
+        //the default release, at the top: what new and unpinned clients run, and setting it
+        defaultBox.setAttributeValue("style", "border: 1px solid #bce8f1; background: #d9edf7; padding: 10px 12px; margin-bottom: 10px;");
+        defaultText.setInline(false);
+        defaultBox.addWidget(defaultText);
+        WContainerWidget defaultBar = new WContainerWidget();
+        defaultBar.setAttributeValue("style", "display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap;");
+        defaultBar.addWidget(new WText("Make the default"));
+        defaultRelease.setAttributeValue("style", "width: auto; display: inline-block;");
+        defaultBar.addWidget(defaultRelease);
+        WPushButton defaultButton = new WPushButton("Set as default");
+        defaultButton.addStyleClass("btn-primary");
+        defaultButton.clicked().addListener(this, () -> saveAssignments(null, null));
+        defaultBar.addWidget(defaultButton);
+        newestIsDefault.setMargin(16, Side.Left);
+        newestIsDefault.setToolTip("Publishing a release makes it the default - while capo's being worked on, so new installs and unpinned clients get the newest");
+        newestIsDefault.checked().addListener(this, () -> setNewestIsDefault(true));
+        newestIsDefault.unChecked().addListener(this, () -> setNewestIsDefault(false));
+        defaultBar.addWidget(newestIsDefault);
+        defaultBox.addWidget(defaultBar);
+        addWidget(defaultBox);
+
         addWidget(heading("Releases"));
         releasesTable.addStyleClass("table table-condensed");
         releasesTable.setHeaderCount(1);
@@ -86,14 +110,6 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh
         defaultRelease.changed().addListener(this, () -> choosingDefault = true);
         newTagRelease.changed().addListener(this, () -> choosingTagRelease = true);
         addWidget(heading("Which release clients run"));
-        WContainerWidget defaultBar = new WContainerWidget();
-        defaultBar.addWidget(new WText("Default release (clients with no pin and no tag release): "));
-        defaultBar.addWidget(defaultRelease);
-        WPushButton defaultButton = new WPushButton("Save");
-        defaultButton.setMargin(5, Side.Left);
-        defaultButton.clicked().addListener(this, () -> saveAssignments(null, null));
-        defaultBar.addWidget(defaultButton);
-        addWidget(defaultBar);
         addWidget(new WText("By tag (a client's pin beats these; these beat the default):"));
         tagsTable.addStyleClass("table table-condensed");
         tagsTable.setHeaderCount(1);
@@ -140,9 +156,26 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh
         try
         {
             ReleaseService releaseService = releaseService();
-            List<String> releases = releaseService.listReleases();
+            //newest first, by version number (0.1.18.10 after 0.1.18.9); a name that isn't one last
+            List<String> releases = new java.util.ArrayList<String>(releaseService.listReleases());
+            releases.sort((one, other) -> compareVersions(other, one));
+            String current = releaseService.getDefaultRelease();
+            String newest = releases.stream().filter(release -> release.matches("[0-9.]+")).findFirst().orElse("");
+            List<String> following = new java.util.ArrayList<String>();
+            for (String clientID : releaseService.listClients())
+            {
+                if ("default".equals(releaseService.resolve(clientID).reason))
+                {
+                    String hostname = releaseService.getHostname(clientID);
+                    following.add(hostname.isEmpty() ? clientID : hostname + " (" + clientID + ")");
+                }
+            }
+            defaultText.setText("<span style='font-size: 120%;'>Default release: <b>" + (current.isEmpty() ? "none" : escape(current)) + "</b></span>"
+                    + (current.isEmpty() ? "" : current.equals(newest) ? " <span style='color: #3c763d;'>(the newest)</span>" : " <span style='color: #8a6d3b; font-weight: bold;'>(not the newest: " + escape(newest) + " is)</span>")
+                    + "<div style='margin-top: 4px;'>New installs get it" + (following.isEmpty() ? "; no client follows it now (each has a pin or a tag release)." : ", and so do the clients with no pin or tag release: " + escape(String.join(", ", following)) + ".") + "</div>");
+            newestIsDefault.setChecked(releaseService.isNewestTheDefault());
             releasesTable.clear();
-            header(releasesTable, "Release", "Published", "Capo build", "Jars");
+            header(releasesTable, "Release", "Published", "Capo build", "Jars", "");
             int row = 1;
             for (String release : releases)
             {
@@ -151,6 +184,24 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh
                 cell(releasesTable, row, 1, when(manifest.getAttribute("published")));
                 cell(releasesTable, row, 2, manifest.getAttribute("capoVersion"));
                 cell(releasesTable, row, 3, manifest.getElementsByTagName("file").getLength() + "");
+                if (release.equals(current))
+                {
+                    WText badge = new WText("default");
+                    badge.setAttributeValue("style", "background: #31708f; color: #fff; padding: 1px 8px; border-radius: 8px; font-size: 12px;");
+                    releasesTable.getElementAt(row, 4).addWidget(badge);
+                    releasesTable.getRowAt(row).setStyleClass("info");
+                }
+                else
+                {
+                    WText make = new WText("make default");
+                    make.setAttributeValue("style", "cursor: pointer; color: #337ab7; text-decoration: underline; font-size: 12px;");
+                    make.clicked().addListener(this, () -> {
+                        choosingDefault = true;
+                        fill(defaultRelease, releases, release);
+                        saveAssignments(null, null);
+                    });
+                    releasesTable.getElementAt(row, 4).addWidget(make);
+                }
                 row++;
             }
             if (publishName.getText().isEmpty())
@@ -362,6 +413,52 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh
             message.setText("Couldn't save: " + exception.getMessage());
         }
         load();
+    }
+
+    /** each new release made the default when it's published, or not */
+    private void setNewestIsDefault(boolean on)
+    {
+        try
+        {
+            releaseService().setNewestTheDefault(on);
+            message.setText(on ? "Each new release becomes the default when it's published." : "Publishing a release leaves the default as it is.");
+        }
+        catch (Exception exception)
+        {
+            message.setText("Couldn't save it: " + exception.getMessage());
+        }
+    }
+
+    /** 0.1.18.10 after 0.1.18.9; a name that isn't a version before every version */
+    private int compareVersions(String one, String other)
+    {
+        boolean oneIs = one.matches("[0-9]+(\\.[0-9]+)*");
+        boolean otherIs = other.matches("[0-9]+(\\.[0-9]+)*");
+        if (oneIs != otherIs)
+        {
+            return oneIs ? 1 : -1;
+        }
+        if (oneIs == false)
+        {
+            return one.compareTo(other);
+        }
+        String[] oneParts = one.split("\\.");
+        String[] otherParts = other.split("\\.");
+        for (int index = 0; index < Math.max(oneParts.length, otherParts.length); index++)
+        {
+            long a = index < oneParts.length ? Long.parseLong(oneParts[index]) : 0;
+            long b = index < otherParts.length ? Long.parseLong(otherParts[index]) : 0;
+            if (a != b)
+            {
+                return Long.compare(a, b);
+            }
+        }
+        return 0;
+    }
+
+    private String escape(String text)
+    {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private void fill(WComboBox comboBox, List<String> releases, String selected)

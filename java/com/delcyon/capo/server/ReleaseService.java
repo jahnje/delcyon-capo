@@ -215,6 +215,32 @@ public class ReleaseService implements RepositoryDocuments
         }
         writeDocument(RELEASES + "/" + version + "/" + MANIFEST, manifest);
         CapoApplication.logger.log(Level.INFO, "Published release " + version + ": " + jars.length + " jars from " + libDirectory);
+        //while it's being worked on, the newest release is the one new and unpinned clients get
+        if (isNewestTheDefault())
+        {
+            setAssignments(version, getTagReleases());
+            CapoApplication.logger.log(Level.INFO, "Release " + version + " is the default release now (each new release becomes it)");
+        }
+    }
+
+    /** whether publishing a release makes it the default (true unless turned off) */
+    public boolean isNewestTheDefault() throws Exception
+    {
+        Document assignments = readDocument(RELEASES + "/" + ASSIGNMENTS);
+        return assignments == null || assignments.getDocumentElement().getAttribute("newestIsDefault").equals("false") == false;
+    }
+
+    /** turns on or off publishing making a release the default */
+    public void setNewestTheDefault(boolean newestIsDefault) throws Exception
+    {
+        Document document = readDocument(RELEASES + "/" + ASSIGNMENTS);
+        if (document == null)
+        {
+            setAssignments("", Map.of());
+            document = readDocument(RELEASES + "/" + ASSIGNMENTS);
+        }
+        document.getDocumentElement().setAttribute("newestIsDefault", newestIsDefault + "");
+        writeDocument(RELEASES + "/" + ASSIGNMENTS, document);
     }
 
     /** the jars a release is made from: this server's lib directory, next to (or holding) its capo jar */
@@ -326,9 +352,11 @@ public class ReleaseService implements RepositoryDocuments
         {
             throw new IllegalArgumentException("There's no release " + defaultRelease);
         }
+        boolean newestIsDefault = isNewestTheDefault();
         Document document = CapoApplication.getDocumentBuilder().newDocument();
         Element assignments = document.createElement("assignments");
         assignments.setAttribute("default", defaultRelease == null ? "" : defaultRelease);
+        assignments.setAttribute("newestIsDefault", newestIsDefault + "");
         document.appendChild(assignments);
         for (Map.Entry<String, String> tagRelease : new TreeMap<String, String>(tagReleases).entrySet())
         {
