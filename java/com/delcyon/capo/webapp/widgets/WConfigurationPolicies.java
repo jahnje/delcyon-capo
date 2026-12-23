@@ -37,13 +37,16 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
     private final WTable table = headed();
     private final WContainerWidget detail = new WContainerWidget();
     private final WLineEdit newName = new WLineEdit();
+    private final WContainerWidget newBar = new WContainerWidget();
+    /** opens a shared policy in the policy editor (the configuration node) */
+    private java.util.function.Consumer<String> openShared = name -> {};
 
     public WConfigurationPolicies()
     {
         introduction.setInline(false);
         introduction.setAttributeValue("style", "margin: 6px 0;");
         addWidget(introduction);
-        WContainerWidget bar = new WContainerWidget();
+        WContainerWidget bar = newBar;
         newName.setPlaceholderText("new policy's name: web-servers, el6");
         newName.setWidth(new eu.webtoolkit.jwt.WLength(260));
         bar.addWidget(newName);
@@ -90,8 +93,8 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
     {
         introduction.setText(clientID == null
                 ? "Each policy has files (copy rules) and packages for every client, some tags or some clients. A client gets everything from every policy it's in; where two say different things about one path or package, the one aimed more closely at it wins - a client's own (client-<id>, with its imported files), then a policy naming it, then a tag it has, then every client - and, as closely aimed, the higher priority. A policy can set how often its clients' configuration is checked (every, minutes) and its update mode."
-                : "The policies " + clientID + " is in, most closely aimed first: what each says about a path or package beats those below it. Its own, " + service().clientPolicyName(clientID) + ", is for it alone - with the files imported from it.");
-        newName.setHidden(clientID != null);
+                : "The policies " + clientID + " is in, most closely aimed first: what each says about a path or package beats those below it. Its own, " + service().clientPolicyName(clientID) + ", is for it alone - with the files imported from it - and is edited here; a shared one (\u2197) opens in the policy editor.");
+        newBar.setHidden(clientID != null);
         table.clear();
         String[] headers = { "Policy", "For", "Priority", "Check every", "Update mode", "Files", "Packages" };
         for (int column = 0; column < headers.length; column++)
@@ -105,7 +108,9 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
             int row = 1;
             for (Policy policy : policies)
             {
-                WText name = navLink(policy.name, "Its files, packages and settings", () -> select(policy.name));
+                boolean editHere = clientID == null || policy.isClientOwn();
+                WText name = editHere ? navLink(policy.name, "Its files, packages and settings", () -> select(policy.name))
+                        : navLink(policy.name + " \u2197", "Shared with other clients: open it in the policy editor (Configuration, every client) - Back returns here", () -> openShared.accept(policy.name));
                 table.getElementAt(row, 0).addWidget(name);
                 if (policy.name.equals(selected))
                 {
@@ -162,7 +167,13 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
         }
     }
 
-    private void select(String name)
+    public void setOpenShared(java.util.function.Consumer<String> openShared)
+    {
+        this.openShared = openShared;
+    }
+
+    /** opens a policy's detail: any on the configuration node; on a client, only its own */
+    public void select(String name)
     {
         selected = name;
         message.setText("");
@@ -189,7 +200,7 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
             fail("Couldn't read " + selected, exception);
             return;
         }
-        if (found == null)
+        if (found == null || clientID != null && found.isClientOwn() == false)
         {
             return;
         }

@@ -168,7 +168,12 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         filesTab.addWidget(detail);
         values.setAttributeValue("style", "margin-top: 14px;");
         filesTab.addWidget(values);
-    //the files, the packages, the policies
+        //a shared policy is edited on the configuration node, not from one client
+        policiesView.setOpenShared(name -> {
+            ((com.delcyon.capo.webapp.servlets.CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance()).openInTree("repo:/configuration");
+            showPolicy(name);
+        });
+        //the files, the packages, the policies
         kindTabs.addStyleClass("capo-subtabs");
         kindTabs.addTab(filesTab, "Files", eu.webtoolkit.jwt.ContentLoading.Eager);
         kindTabs.addTab(packagesView, "Packages", eu.webtoolkit.jwt.ContentLoading.Eager);
@@ -200,6 +205,13 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         this.clientID = clientID;
         packagesView.setClient(clientID);
         policiesView.setClient(clientID);
+    }
+
+    /** the Policies view, with this policy open (on the configuration node: the policy editor) */
+    public void showPolicy(String name)
+    {
+        kindTabs.setCurrentIndex(2);
+        policiesView.select(name);
     }
 
     private ConfigurationService service()

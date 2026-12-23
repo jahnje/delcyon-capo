@@ -157,6 +157,14 @@ public class WCapoResourceExplorer extends WCompositeWidget implements QuietRefr
     public void openPath(String path)
     {
         pendingPath = null;
+        //a folder opened by its address is the tree's root, not a node in it: show it in the editor directly
+        ResourceDescriptor root = getCapoResourceTreeView().getRootResourceDescriptor();
+        if (root != null && root.getResourceURI().getPath().replaceAll("/+", "/").replaceAll("(.)/$", "$1").equals("/" + path.replaceAll("^/+|/+$", "")))
+        {
+            getCapoResourceTreeView().clearSelection();
+            getResourceEditor().setModel(root);
+            return;
+        }
         eu.webtoolkit.jwt.WAbstractItemModel model = getCapoResourceTreeView().getModel();
         WModelIndex node = null;
         StringBuilder sofar = new StringBuilder();
@@ -383,6 +391,11 @@ public class WCapoResourceExplorer extends WCompositeWidget implements QuietRefr
         	   }
            }
            getCapoResourceTreeView().selectionChanged();
+           //a folder's address (Back to a client, say): it's the root now, not a node, so the editor is given it directly
+           if (originalURI != null && originalURI.equals(resourceDescriptor.getResourceURI()))
+           {
+               getResourceEditor().setModel(resourceDescriptor);
+           }
            refresh();
        }
        catch (Exception e)
