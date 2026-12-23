@@ -219,6 +219,30 @@ public class FileStates
     }
 
     /** the rule that manages the path here, or null */
+    /** what the last look at its files with their packages found of path: null when it's as installed, or wasn't looked at */
+    public com.delcyon.capo.integrity.PackageFiles.Found packageFound(String path)
+    {
+        return found.get(path);
+    }
+
+    /** whether the last look at its packages' files covered path */
+    public boolean packageLooked(String path)
+    {
+        return looked && under.stream().anyMatch(pattern -> pattern.matcher(path).matches());
+    }
+
+    /** the compliance checks that look at path: {test, result, what was seen}; null when none do */
+    public List<String[]> checksOf(String path)
+    {
+        return checks.get(path);
+    }
+
+    /** whether its client's integrity is tracked */
+    public boolean isTracked()
+    {
+        return tracked;
+    }
+
     public com.delcyon.capo.configuration.ConfigurationService.Rule managed(String path)
     {
         return managed.get(path);

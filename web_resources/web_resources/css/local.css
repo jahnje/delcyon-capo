@@ -467,7 +467,21 @@ table.capo-keyvalue > tbody > tr > td:first-child {
 /* a file's text: a pane that scrolls; maximized (Compare's path), it takes all the height there is */
 .capo-text-pane {
     max-height: 400px;
+    /* long lines wrap, rather than the pane scrolling sideways */
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere;
+}
+/* a diff's lines wrap anywhere, so it fits the width it has */
+.diff td:not([class$="_linenumber"]) {
+    overflow-wrap: anywhere;
 }
 .capo-maximized .capo-text-pane {
     max-height: none;
+}
+
+/* Compare's path panel has six tabs in under half the page: smaller, so they keep to a row or two */
+.capo-compare-detail .capo-subtabs > .nav-tabs > li > a {
+    padding: 4px 8px;
+    margin-right: 2px;
+    font-size: 12.5px;
 }

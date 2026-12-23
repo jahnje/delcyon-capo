@@ -267,7 +267,8 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         WContainerWidget row = new WContainerWidget();
         row.setAttributeValue("style", "display: flex; gap: 12px; align-items: flex-start; margin-top: 8px;");
         listColumn.setAttributeValue("style", "flex: 1 1 45%; min-width: 0; max-height: 640px; overflow: auto; border: 1px solid #ddd;");
-        list.setAttributeValue("style", "width: 100%; border-collapse: collapse; font-size: 13px;");
+        //its columns share the width (fixed), a cell's text cut with ... (hover for all of it): it never scrolls sideways
+        list.setAttributeValue("style", "width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px;");
         listColumn.addWidget(list);
         listColumn.setHidden(true);
         row.addWidget(listColumn);
@@ -548,6 +549,7 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         //maximized, it has the width and the window's height, and its panes all of that
         detail.setAttributeValue("style", maximized ? "flex: 1 1 100%; min-width: 0; max-height: calc(100vh - 120px); overflow: auto;" : "flex: 1 1 55%; min-width: 0; max-height: 640px; overflow: auto;");
         detail.toggleStyleClass("capo-maximized", maximized);
+        detail.addStyleClass("capo-compare-detail");
         String prefix = filterPath.getText().trim();
         shown = new ArrayList<Difference>();
         Map<String, Integer> directories = new TreeMap<String, Integer>();
@@ -579,13 +581,16 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         });
         list.clear();
         //how each path differs from the right side's, and the Files tab's states for the source (left) machine only
-        String[] headers = { "Path", "", "Differs", "Managed", "Package", "Configuration", "Integrity", "Compliance" };
+        String[] headers = { "Path", "Differs", "Managed", "Package", "Configuration", "Integrity", "Compliance" };
         //beside an open path's panel the list has under half the width: the path and how it differs, the states when it's closed
-        int columns = selected != null && detailClosed == false ? 3 : headers.length;
+        boolean beside = selected != null && detailClosed == false;
+        int columns = beside ? 2 : headers.length;
+        String[] widths = beside ? new String[] { "68%", "32%" } : new String[] { "24%", "12%", "10%", "16%", "12%", "12%", "14%" };
         for (int column = 0; column < columns; column++)
         {
             list.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
-            list.getElementAt(0, column).setAttributeValue("style", "font-weight: bold; padding: 5px 8px; border-bottom: 2px solid #bbb; background: #f5f5f5; position: sticky; top: 0; text-align: left;");
+            list.getElementAt(0, column).setAttributeValue("style", "width: " + widths[column] + "; font-weight: bold; padding: 5px 8px; border-bottom: 2px solid #bbb; background: #f5f5f5; position: sticky; top: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;");
+            list.getElementAt(0, column).setToolTip(headers[column]);
         }
         //nothing's picked until a row's clicked: the list has the width
         if (statesFor != result)
@@ -599,8 +604,9 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         int row = 1;
         for (Difference difference : shown.subList(0, Math.min(shown.size(), MAXIMUM_ROWS)))
         {
-            String kind = difference.kind == Difference.Kind.onlyLeft ? "only left" : difference.kind == Difference.Kind.onlyRight ? "only right" : "different";
-            String[] cells = { difference.relative.isEmpty() ? "(the path itself)" : difference.relative, kind, describe(difference) };
+            //only on a side, or what differs in a word or two
+            String differs = difference.kind == Difference.Kind.onlyLeft ? "only left" : difference.kind == Difference.Kind.onlyRight ? "only right" : describe(difference);
+            String[] cells = { difference.relative.isEmpty() ? "(the path itself)" : difference.relative, differs };
             String background = difference.relative.equals(selected) && detailClosed == false ? "#d9edf7" : row % 2 == 0 ? "#f4f6f8" : "#ffffff";
             String leftPath = result.left.path.equals("/") ? difference.relative : result.left.path.replaceAll("/+$", "") + difference.relative;
             for (int column = 0; column < columns; column++)
@@ -609,20 +615,18 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
                 if (column < cells.length)
                 {
                     WText text = new WText(cells[column], TextFormat.Plain);
-                    if (column == 2)
-                    {
-                        //the summary; the detail in its tooltip
-                        text.setToolTip(detail(difference));
-                    }
+                    //the whole path; what differs in detail
+                    String detail = column == 1 ? detail(difference) : "";
+                    text.setToolTip(detail.isEmpty() ? cells[column] : cells[column] + ": " + detail);
                     cell.addWidget(text);
                 }
                 else
                 {
                     //the source machine's state; nothing when it hasn't the path
-                    cell.addWidget(sides(column, leftStates, leftPath, difference.left != null, result.left.clientID));
+                    cell.addWidget(sides(column + 1, leftStates, leftPath, difference.left != null, result.left.clientID));
                 }
                 //one line a row, narrow enough not to scroll sideways: the states capped (hover for all of one)
-                cell.setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + "; vertical-align: top; white-space: nowrap;" + (column >= cells.length ? " font-size: 12px;" : ""));
+                cell.setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + "; vertical-align: top; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" + (column >= cells.length ? " font-size: 12px;" : ""));
                 cell.clicked().addListener(opening);
                 cell.clicked().addListener(this, () -> {
                     selected = difference.relative;
@@ -665,7 +669,7 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         //the package by name alone: "\u2260 openssh-clients (config)", not "\u2260 changed from openssh-clients (config)"
         String shown = column == 4 ? text.replace("\u2260 changed from ", "\u2260 ").replace("from no package", "no package") : text;
         WText line = new WText(shown, TextFormat.Plain);
-        line.setAttributeValue("style", (full.getAttributeValue("style") == null ? "" : full.getAttributeValue("style")) + " display: inline-block; max-width: 13em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom;");
+        line.setAttributeValue("style", (full.getAttributeValue("style") == null ? "" : full.getAttributeValue("style")) + "");
         String tip = full.getToolTip() == null ? "" : full.getToolTip().toString();
         line.setToolTip(text.isEmpty() ? "" : nameOf(clientID) + ": " + text + (tip.isEmpty() ? "" : "\n" + tip));
         return line;
@@ -785,20 +789,179 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         //properties first, then content
         tabs.addTab(new WEntryDiff(leftName, left, null, rightName, right, null, WEntryDiff.Part.settings), "Properties" + (properties.isEmpty() ? "" : " \u2260 " + String.join(", ", properties)), eu.webtoolkit.jwt.ContentLoading.Eager);
         tabs.addTab(new WEntryDiff(leftName, left, result.leftContent(relative), rightName, right, result.rightContent(relative), WEntryDiff.Part.contents), "Content" + (difference != null && difference.kind == Difference.Kind.different ? (contentDiffers ? " \u2260" : " (the same)") : ""), eu.webtoolkit.jwt.ContentLoading.Eager);
-        String askedTab = requested("Compare", "with");
-        if (askedTab != null)
+        //and the source (left) machine's file against what it's kept to: its configuration, its package, its integrity baseline, its policies' tests
+        List<String> names = new ArrayList<String>(List.of("Properties", "Content"));
+        List<Runnable> fills = new ArrayList<Runnable>(List.of(() -> {}, () -> {}));
+        if (left != null)
         {
-            detailTab = askedTab.equals("Content") ? "Content" : "Properties";
+            byte[] leftContent = result.leftContent(relative);
+            String clientID = result.left.clientID;
+            stateTab(tabs, names, fills, "Configuration", leftStates.configuration(leftStates.managed(leftPath)), body -> configurationTab(body, clientID, leftPath, left, leftContent, leftName));
+            stateTab(tabs, names, fills, "Package", leftStates.packageCell(leftPath), body -> packageTab(body, clientID, leftPath, left, leftContent, leftName));
+            stateTab(tabs, names, fills, "Integrity", leftStates.integrity(leftPath), body -> integrityTab(body, clientID, leftPath, left, leftContent, leftName));
+            stateTab(tabs, names, fills, "Compliance", leftStates.compliance(leftPath), body -> complianceTab(body, leftPath, leftContent));
         }
-        String opening = detailTab != null ? detailTab : properties.isEmpty() == false && contentDiffers == false ? "Properties" : contentDiffers ? "Content" : "Properties";
-        tabs.setCurrentIndex(opening.equals("Properties") ? 0 : 1);
+        String askedTab = requested("Compare", "with");
+        if (askedTab != null && names.contains(askedTab))
+        {
+            detailTab = askedTab;
+        }
+        String opening = detailTab != null && names.contains(detailTab) ? detailTab : properties.isEmpty() == false && contentDiffers == false ? "Properties" : contentDiffers ? "Content" : "Properties";
+        tabs.setCurrentIndex(names.indexOf(opening));
+        fills.get(names.indexOf(opening)).run();
         located("with", opening);
         tabs.currentChanged().addListener(this, index -> {
-            detailTab = index == 0 ? "Properties" : "Content";
+            detailTab = names.get(index);
+            fills.get(index).run();
             located("with", detailTab);
         });
         box.addWidget(tabs);
         detail.addWidget(box);
+    }
+
+    // ===================================== the source's file against what it's kept to =====================================
+
+    /** reads what a state tab shows, in the background, one at a time */
+    private final BusyButtons tabBusy = new BusyButtons(this::notice);
+
+    /** a tab named with its state's mark (Configuration \u2713, Package \u2260), filled when it's first shown */
+    private void stateTab(eu.webtoolkit.jwt.WTabWidget tabs, List<String> names, List<Runnable> fills, String name, WText state, java.util.function.Consumer<WContainerWidget> fill)
+    {
+        String text = state.getText().toString();
+        String mark = text.isEmpty() ? "" : text.substring(0, 1);
+        WContainerWidget body = new WContainerWidget();
+        body.setMargin(6, Side.Top);
+        tabs.addTab(body, name + ("\u2713\u2260\u26a0\u2717?".contains(mark) && mark.isEmpty() == false ? " " + mark : ""), eu.webtoolkit.jwt.ContentLoading.Eager);
+        boolean[] filled = { false };
+        names.add(name);
+        fills.add(() -> {
+            if (filled[0] == false)
+            {
+                filled[0] = true;
+                fill.accept(body);
+            }
+        });
+    }
+
+    /** a line saying where it stands */
+    private WText said(String text, String color)
+    {
+        WText line = new WText(text, TextFormat.Plain);
+        line.setInline(false);
+        line.setAttributeValue("style", "margin: 4px 0; font-weight: 600; color: " + color + ";");
+        return line;
+    }
+
+    /** the source's file itself, when there's nothing to diff it against */
+    private void contentOf(WContainerWidget body, byte[] content)
+    {
+        if (content == null)
+        {
+            body.addWidget(said("No text to show (not text, over 256 KB, or a secret).", "#6c757d"));
+            return;
+        }
+        WText text = new WText(new String(content, java.nio.charset.StandardCharsets.UTF_8), TextFormat.Plain);
+        text.setInline(false);
+        text.addStyleClass("capo-text-pane");
+        text.setAttributeValue("style", "white-space: pre; font-family: monospace; font-size: 12px; overflow: auto; border: 1px solid #ddd; padding: 5px; margin-top: 4px;");
+        body.addWidget(text);
+    }
+
+    /** reads in the background, a Read again button showing it's busy; done draws what was read */
+    private <T> void reading(WContainerWidget body, String doing, java.util.concurrent.Callable<T> work, java.util.function.BiConsumer<WContainerWidget, T> done)
+    {
+        WPushButton again = new WPushButton("Read again");
+        again.addStyleClass("btn-mini");
+        WContainerWidget shown = new WContainerWidget();
+        body.addWidget(again);
+        body.addWidget(shown);
+        Runnable read = () -> tabBusy.run(again, doing, work, value -> {
+            shown.clear();
+            done.accept(shown, value);
+        }, exception -> {
+            shown.clear();
+            shown.addWidget(said("Couldn't read it: " + exception.getMessage(), "#a94442"));
+        });
+        again.clicked().addListener(this, read::run);
+        read.run();
+    }
+
+    /** the library's file, filled in for the client, against the client's: the rule that manages it, or that none does */
+    private void configurationTab(WContainerWidget body, String clientID, String path, ScanEntry entry, byte[] content, String leftName)
+    {
+        com.delcyon.capo.configuration.ConfigurationService.Rule rule = leftStates.managed(path);
+        if (rule == null)
+        {
+            body.addWidget(said("Not managed on " + nameOf(clientID) + ": no copy rule or import puts it there.", "#6c757d"));
+            contentOf(body, content);
+            return;
+        }
+        String from = rule.isImported() ? "its imported copy" : "the library's " + rule.file;
+        reading(body, "Checking " + path, () -> server().getConfigurationService().status(clientID, rule), (shown, status) -> {
+            boolean same = status.state == com.delcyon.capo.configuration.ConfigurationService.Status.State.same;
+            shown.addWidget(said((same ? "\u2713 " : "\u2260 ") + status.state.label + " - " + (rule.isImported() ? "imported (kept on the server for it alone)" : "copy rule " + named(rule.name) + " (" + named(rule.policy) + ")") + (status.differences.isEmpty() ? "" : ": " + String.join(", ", status.differences)) + (status.problem.isEmpty() ? "" : " - " + status.problem), same ? "#3c763d" : "#a94442"));
+            shown.addWidget(new WEntryDiff("From " + from, null, status.filled == null ? null : status.filled.content, leftName, status.onClient, status.clientContent, WEntryDiff.Part.contents));
+        });
+    }
+
+    /** its package's own copy against the client's: or that it's as installed, or from no package */
+    private void packageTab(WContainerWidget body, String clientID, String path, ScanEntry entry, byte[] content, String leftName)
+    {
+        com.delcyon.capo.integrity.PackageFiles.Found found = leftStates.packageFound(path);
+        if (found == null || found.kind != com.delcyon.capo.integrity.PackageFiles.Kind.differs)
+        {
+            boolean installed = found == null && leftStates.packageLooked(path);
+            body.addWidget(said(installed ? "\u2713 Just as its package installed it (as of the last look)." : found == null ? "Not looked at with its packages: Compare > Files with its packages looks." : found.kind == com.delcyon.capo.integrity.PackageFiles.Kind.unpackaged ? "From no package: no installed package has this file." : "Can't tell: " + found.why, installed ? "#3c763d" : "#6c757d"));
+            contentOf(body, content);
+            return;
+        }
+        String nevra = found.packages.split(",")[0];
+        reading(body, "Reading " + nevra + "'s copy", () -> server().getIntegrityService().packageOriginal(clientID, nevra, path, 1024 * 1024), (shown, original) -> {
+            shown.addWidget(said("\u2260 Changed from " + nevra + (found.config ? " - its package calls it a config file, expected to be edited" : "") + ": " + found.why, found.config ? "#8a6d3b" : "#a94442"));
+            shown.addWidget(new WEntryDiff("Package " + nevra, null, original, leftName, entry, content, WEntryDiff.Part.contents));
+        });
+    }
+
+    /** its integrity baseline against the client's file: what approving it, or Baseline, would make the baseline */
+    private void integrityTab(WContainerWidget body, String clientID, String path, ScanEntry entry, byte[] content, String leftName)
+    {
+        if (leftStates.isTracked() == false)
+        {
+            body.addWidget(said("Not tracked: " + nameOf(clientID) + "'s integrity isn't tracked - its Integrity tab starts it.", "#6c757d"));
+            contentOf(body, content);
+            return;
+        }
+        String waiting = leftStates.integrity(path).getText().toString();
+        reading(body, "Reading the baseline", () -> server().getIntegrityService().getArchive(clientID, true), (shown, baseline) -> {
+            ScanEntry before = baseline.entries.get(path);
+            if (before == null)
+            {
+                shown.addWidget(said("Not in its baseline: its integrity policy doesn't watch it, or it's new since.", "#6c757d"));
+                contentOf(shown, content);
+                return;
+            }
+            shown.addWidget(said(waiting.startsWith("\u2713") ? "\u2713 No change waiting since its baseline (as of the last scan)." : waiting, waiting.startsWith("\u2713") ? "#3c763d" : "#a94442"));
+            shown.addWidget(new WEntryDiff("Baseline", before, baseline.content.get(path), leftName, entry, content, WEntryDiff.Part.both));
+        });
+    }
+
+    /** its policies' tests that look at it, and the file */
+    private void complianceTab(WContainerWidget body, String path, byte[] content)
+    {
+        List<String[]> checks = leftStates.checksOf(path);
+        if (checks == null)
+        {
+            body.addWidget(said("No compliance test of its policies looks at it.", "#6c757d"));
+        }
+        else
+        {
+            for (String[] check : checks)
+            {
+                boolean passed = check[1].equals("pass");
+                body.addWidget(said((passed ? "\u2713 " : check[1].equals("fail") ? "\u2717 " : "? ") + check[0] + " - " + check[2], passed ? "#3c763d" : check[1].equals("fail") ? "#a94442" : "#8a6d3b"));
+            }
+        }
+        contentOf(body, content);
     }
 
     /** what can be done with either side: import it, baseline it, push it to the other side */
