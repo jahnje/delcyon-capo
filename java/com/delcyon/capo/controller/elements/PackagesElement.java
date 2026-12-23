@@ -34,10 +34,11 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * Owners - &lt;client:packages action="owners"&gt;&lt;content&gt;base64 paths, one a line&lt;/content&gt;&lt;/client:packages&gt; - which
  * installed package each path is from, as the package database says; read-only, always allowed. It answers with lines:
  * path, package (name-epoch:version-release.arch), the package's header digest (SHA256HEADER, to check against the
- * package's signed header), the digest algorithm (8 sha256, 1 md5), the file's digest, mode (octal), user, group and
+ * package's signed header; empty from an rpm without it, such as RHEL 6's 4.8), the digest algorithm (8 sha256, 1 md5), the file's digest, mode (octal), user, group and
  * whether it's a config file (true/false). A path from more than one package has a line for each; one from none, none.
  * Locations - &lt;client:packages action="locations"&gt;&lt;content&gt;base64 packages (name-version-release.arch), one a
- * line&lt;/content&gt;&lt;/client:packages&gt; - where its repositories have those packages (dnf repoquery --location),
+ * line&lt;/content&gt;&lt;/client:packages&gt; - where its repositories have those packages (dnf repoquery --location; yum's
+ * repoquery, or yum's own python module where yum-utils isn't installed),
  * answering no to anything it asks; read-only. It answers with lines: package, url. One no repository has, none.
  * Old kernels - &lt;client:packages action="kernels"/&gt; - the install-only packages older than the newest installed
  * (dnf repoquery --installonly --latest-limit=-1), one per line, with running= (uname -r) and runningOld= when the
@@ -570,9 +571,11 @@ public class PackagesElement extends AbstractClientSideControl implements Client
         String dnf = executable("/usr/bin/dnf", "/bin/dnf");
         String yum = executable("/usr/bin/yum", "/bin/yum");
         String repoquery = executable("/usr/bin/repoquery", "/bin/repoquery");
-        if (dnf == null && (yum == null || repoquery == null))
+        //without yum-utils, yum's own module (it's how repoquery does it)
+        String python = repoquery != null ? null : executable("/usr/bin/python2", "/usr/bin/python");
+        if (dnf == null && (yum == null || (repoquery == null && python == null)))
         {
-            throw new IllegalStateException("there's no dnf (or yum's repoquery) on this machine");
+            throw new IllegalStateException("there's no dnf (or yum, with its repoquery or python) on this machine");
         }
         packagesElement.setAttribute(Attributes.manager.toString(), dnf != null ? "dnf" : "yum");
         StringBuilder lines = new StringBuilder();
@@ -585,9 +588,13 @@ public class PackagesElement extends AbstractClientSideControl implements Client
             {
                 command.addAll(List.of(dnf, "-q", "--assumeno", SKIP_UNUSABLE_REPOSITORIES, "repoquery", "--location", "--"));
             }
-            else
+            else if (repoquery != null)
             {
                 command.addAll(List.of(repoquery, "-q", "--location"));
+            }
+            else
+            {
+                command.addAll(List.of(python, "-c", YUM_LOCATIONS));
             }
             command.addAll(names.subList(start, Math.min(names.size(), start + OWNERS_PER_COMMAND)));
             for (String line : run(command, java.util.stream.IntStream.range(1, 256).toArray()).split("\n"))
@@ -606,8 +613,38 @@ public class PackagesElement extends AbstractClientSideControl implements Client
 
     /** at most this many paths to an rpm command line */
     private static final int OWNERS_PER_COMMAND = 400;
-    /** the files of the packages asked about: name, digest algorithm, digest, mode, user, group, flags */
-    private static final String RPM_FILES_FORMAT = "[%{FILENAMES}\\t%{=NEVRA}\\t%{=SHA256HEADER}\\t%{=FILEDIGESTALGO}\\t%{FILEDIGESTS}\\t%{FILEMODES:octal}\\t%{FILEUSERNAME}\\t%{FILEGROUPNAME}\\t%{FILEFLAGS}\\n]";
+    /** a package as rpm -q takes it, from tags every rpm has (rpm 4.8, RHEL 6's, has no NEVRA or NVRA) */
+    private static final String RPM_NVRA = "%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}";
+    /**
+     * the files of the packages asked about: name, the package (name, epoch - "(none)" if it hasn't one - version,
+     * release, arch), its header digest, digest algorithm, digest, mode, user, group, flags. {header} and {algorithm} are
+     * the tags this rpm has for those, or nothing.
+     */
+    private static final String RPM_FILES_FORMAT = "[%{FILENAMES}\\t%{=NAME}\\t%{=EPOCH}\\t%{=VERSION}\\t%{=RELEASE}\\t%{=ARCH}\\t{header}\\t{algorithm}\\t%{FILEDIGESTS}\\t%{FILEMODES:octal}\\t%{FILEUSERNAME}\\t%{FILEGROUPNAME}\\t%{FILEFLAGS}\\n]";
+    /** finds the repositories' copies with yum's own module, where yum-utils' repoquery isn't installed (RHEL 6) */
+    private static final String YUM_LOCATIONS = String.join("\n",
+            "import sys",
+            "import yum",
+            "base = yum.YumBase()",
+            "base.preconf.debuglevel = 0",
+            "base.preconf.errorlevel = 0",
+            "base.conf.skip_if_unavailable = True",
+            "wanted = set(sys.argv[1:])",
+            "for p in base.pkgSack.returnPackages():",
+            "    if '%s-%s-%s.%s' % (p.name, p.version, p.release, p.arch) in wanted:",
+            "        sys.stdout.write(p.remote_url + '\\n')");
+
+    /**
+     * The format for the files of packages, with the tags this rpm has: a query naming one it doesn't know fails
+     * whole, so an older rpm (4.8 has no SHA256HEADER) leaves that field empty - the server then goes by the package's
+     * signature alone - and one before 4.6 has only md5 digests.
+     */
+    private String rpmFilesFormat(String rpm) throws Exception
+    {
+        java.util.Set<String> tags = new java.util.HashSet<String>(java.util.Arrays.asList(run(List.of(rpm, "--querytags")).toUpperCase().split("\\s+")));
+        return RPM_FILES_FORMAT.replace("{header}", tags.contains("SHA256HEADER") ? "%{=SHA256HEADER}" : "")
+                .replace("{algorithm}", tags.contains("FILEDIGESTALGO") ? "%{=FILEDIGESTALGO}" : "1");
+    }
 
     /**
      * Which packages the paths (content: base64, one a line) are from. Two steps, so the answer only holds the paths
@@ -658,7 +695,7 @@ public class PackagesElement extends AbstractClientSideControl implements Client
             java.util.Set<String> packages = new java.util.TreeSet<String>();
             for (int start = 0; start < paths.size(); start += OWNERS_PER_COMMAND)
             {
-                List<String> command = new java.util.ArrayList<String>(List.of(rpm, "-qf", "--qf", "%{=NEVRA}\n", "--"));
+                List<String> command = new java.util.ArrayList<String>(List.of(rpm, "-qf", "--qf", RPM_NVRA + "\n", "--"));
                 command.addAll(paths.subList(start, Math.min(paths.size(), start + OWNERS_PER_COMMAND)));
                 //rpm's exit is how many weren't owned
                 for (String line : run(command, anyExit).split("\n"))
@@ -671,25 +708,30 @@ public class PackagesElement extends AbstractClientSideControl implements Client
             }
             List<String> named = new java.util.ArrayList<String>(packages);
             java.util.Set<String> seen = new java.util.HashSet<String>();
+            String filesFormat = named.isEmpty() ? "" : rpmFilesFormat(rpm);
             for (int start = 0; start < named.size(); start += OWNERS_PER_COMMAND)
             {
-                List<String> command = new java.util.ArrayList<String>(List.of(rpm, "-q", "--qf", RPM_FILES_FORMAT, "--"));
+                List<String> command = new java.util.ArrayList<String>(List.of(rpm, "-q", "--qf", filesFormat, "--"));
                 command.addAll(named.subList(start, Math.min(named.size(), start + OWNERS_PER_COMMAND)));
                 for (String line : run(command, anyExit).split("\n"))
                 {
                     String[] fields = line.split("\t", -1);
-                    if (fields.length < 9 || wanted.containsKey(fields[0]) == false)
+                    if (fields.length < 13 || wanted.containsKey(fields[0]) == false)
                     {
                         continue;
                     }
                     String path = wanted.get(fields[0]);
-                    if (seen.add(path + "\t" + fields[1]) == false)
+                    //name-epoch:version-release.arch, as rpm's NEVRA (no epoch if it hasn't one)
+                    String epoch = fields[2].matches("[0-9]+") ? fields[2] + ":" : "";
+                    String nevra = fields[1] + "-" + epoch + fields[3] + "-" + fields[4] + "." + fields[5];
+                    if (seen.add(path + "\t" + nevra) == false)
                     {
                         continue;
                     }
-                    long flags = fields[8].matches("[0-9]+") ? Long.parseLong(fields[8]) : 0;
-                    String mode = fields[5].length() > 4 ? fields[5].substring(fields[5].length() - 4) : fields[5];
-                    lines.append(String.join("\t", path, fields[1].replace("(none):", ""), fields[2], fields[3], fields[4], mode, fields[6], fields[7], ((flags & 1) != 0) + "")).append('\n');
+                    String header = fields[6].equals("(none)") ? "" : fields[6];
+                    long flags = fields[12].matches("[0-9]+") ? Long.parseLong(fields[12]) : 0;
+                    String mode = fields[9].length() > 4 ? fields[9].substring(fields[9].length() - 4) : fields[9];
+                    lines.append(String.join("\t", path, nevra, header, fields[7], fields[8], mode, fields[10], fields[11], ((flags & 1) != 0) + "")).append('\n');
                     count++;
                 }
             }
