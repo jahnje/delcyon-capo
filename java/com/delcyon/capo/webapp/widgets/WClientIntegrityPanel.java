@@ -63,6 +63,15 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
     private final WText changesHeading = new WText("", TextFormat.Plain);
     private final WTable changesTable = new WTable();
     private final WContainerWidget changeDetail = new WContainerWidget();
+    /** the selected change's contents, or its diff, in a tab of its own */
+    private final WContainerWidget changeContent = new WContainerWidget();
+    /** the changes (or approvals) in one tab; the selected one's details and its contents in the next two */
+    private final eu.webtoolkit.jwt.WTabWidget changeTabs = new eu.webtoolkit.jwt.WTabWidget();
+    private static final int LIST_TAB = 0;
+    private static final int DETAILS_TAB = 1;
+    private static final int CONTENT_TAB = 2;
+    /** the list tab's own box: the heading, what acts on the changes, the filters, the table */
+    private final WContainerWidget listTab = new WContainerWidget();
     private final WPushButton approveAll = new WPushButton("Approve all");
     /** the changes listed, in order, and the one selected */
     private List<Element> listedChanges = new java.util.ArrayList<Element>();
@@ -148,7 +157,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         changesHeading.setInline(false);
         changesHeading.setMargin(8, Side.Top);
         changesHeading.setAttributeValue("style", "font-weight: bold;");
-        addWidget(changesHeading);
+        listTab.addWidget(changesHeading);
         waitingBar.setMargin(4, Side.Bottom);
         approveChecked.addStyleClass("btn-primary");
         approveChecked.clicked().addListener(this, this::approveCheckedPaths);
@@ -226,19 +235,24 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         packagesNote.setAttributeValue("style", "color: #6c757d; font-size: 12px;");
         packagesBar.addWidget(packagesNote);
         waitingBar.addWidget(packagesBar);
-        addWidget(waitingBar);
-        //the list beside the selected change, as the file explorer has them
-        WContainerWidget changesRow = new WContainerWidget();
-        changesRow.setAttributeValue("style", "display: flex; gap: 12px; align-items: flex-start;");
+        listTab.addWidget(waitingBar);
+        //the list, the width of the page
         WContainerWidget listColumn = new WContainerWidget();
-        listColumn.setAttributeValue("style", "flex: 1 1 55%; min-width: 0; max-height: 620px; overflow: auto; border: 1px solid #ddd;");
+        listColumn.setAttributeValue("style", "max-height: 720px; overflow: auto; border: 1px solid #ddd;");
         changesTable.setHeaderCount(1);
         changesTable.setAttributeValue("style", "width: 100%; border-collapse: collapse; font-size: 13px;");
         listColumn.addWidget(changesTable);
-        changesRow.addWidget(listColumn);
-        changeDetail.setAttributeValue("style", "flex: 1 1 45%; min-width: 0; max-height: 620px; overflow: auto; border: 1px solid #ddd; padding: 10px 14px;");
-        changesRow.addWidget(changeDetail);
-        addWidget(changesRow);
+        listTab.addWidget(listColumn);
+        //then the one selected: what it is and what to do about it, and its contents or diff
+        changeDetail.setAttributeValue("style", "padding: 10px 4px;");
+        changeContent.setAttributeValue("style", "padding: 10px 4px;");
+        changeTabs.addTab(listTab, "Changes", eu.webtoolkit.jwt.ContentLoading.Eager);
+        changeTabs.addTab(changeDetail, "Details", eu.webtoolkit.jwt.ContentLoading.Eager);
+        changeTabs.addTab(changeContent, "Content / diff", eu.webtoolkit.jwt.ContentLoading.Eager);
+        changeTabs.setTabHidden(DETAILS_TAB, true);
+        changeTabs.setTabHidden(CONTENT_TAB, true);
+        changeTabs.setMargin(8, Side.Top);
+        addWidget(changeTabs);
         timer.setInterval(Duration.ofSeconds(3));
         timer.timeout().addListener(this, this::refreshStatus);
         addWidget(taskBaselines);
@@ -376,6 +390,8 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         selectedPath = path;
         refreshStatus();
         loadChanges();
+        //it's the one asked about: its details
+        changeTabs.setCurrentIndex(DETAILS_TAB);
     }
 
     private void showView(boolean waiting)
@@ -387,6 +403,8 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         viewWaiting = waiting;
         styleViewTabs();
         loadChanges();
+        //a different list: start at it
+        changeTabs.setCurrentIndex(LIST_TAB);
     }
 
     private void styleViewTabs()
@@ -545,6 +563,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         selectedPath = path;
         styleRows();
         showPathDetail();
+        changeTabs.setCurrentIndex(DETAILS_TAB);
     }
 
     /** the change waiting for the selected path, or null */
@@ -566,12 +585,17 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
     private void showPathDetail()
     {
         changeDetail.clear();
+        changeContent.clear();
+        changeTabs.setTabText(LIST_TAB, "Changes");
         if (selectedPath == null)
         {
-            changeDetail.addWidget(new WText("Nothing to look at.", TextFormat.Plain));
+            hideSelectedTabs();
             return;
         }
         String path = selectedPath;
+        changeTabs.setTabHidden(DETAILS_TAB, false);
+        changeTabs.setTabText(DETAILS_TAB, "Details: " + name(path));
+        changeTabs.setTabHidden(CONTENT_TAB, false);
         Element change = selectedChange();
         WText heading = new WText(path, TextFormat.Plain);
         heading.setInline(false);
@@ -636,9 +660,35 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         {
             changeDetail.addWidget(section("Properties"));
             changeDetail.addWidget(properties(detail));
-            changeDetail.addWidget(section("Contents"));
-            changeDetail.addWidget(contents(path, detail));
         }
+        //its contents, or the diff, in their own tab
+        WText contentHeading = new WText(path, TextFormat.Plain);
+        contentHeading.setInline(false);
+        contentHeading.setAttributeValue("style", "font-family: monospace; font-weight: bold; font-size: 15px; word-break: break-all; margin-bottom: 6px;");
+        changeContent.addWidget(contentHeading);
+        if (detail != null)
+        {
+            changeContent.addWidget(contents(path, detail));
+        }
+        else
+        {
+            changeContent.addWidget(line("Nothing known of its contents.", "color: #6c757d;"));
+        }
+    }
+
+    /** nothing selected: just the list */
+    private void hideSelectedTabs()
+    {
+        changeTabs.setCurrentIndex(LIST_TAB);
+        changeTabs.setTabHidden(DETAILS_TAB, true);
+        changeTabs.setTabHidden(CONTENT_TAB, true);
+    }
+
+    /** a path's last part, for a tab's label */
+    private String name(String path)
+    {
+        String trimmed = path.endsWith("/") && path.length() > 1 ? path.substring(0, path.length() - 1) : path;
+        return trimmed.substring(trimmed.lastIndexOf('/') + 1);
     }
 
     /**
@@ -787,8 +837,16 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         changesTable.clear();
         changesHeading.setText(batches.isEmpty() ? "Nothing approved yet (that can be undone)." : batches.size() + " approvals, newest first - select one to see its paths and undo it:");
         changeDetail.clear();
+        changeContent.clear();
+        changeTabs.setTabText(LIST_TAB, "Approvals");
+        changeTabs.setTabHidden(CONTENT_TAB, true);
+        if (changeTabs.getCurrentIndex() == CONTENT_TAB)
+        {
+            changeTabs.setCurrentIndex(LIST_TAB);
+        }
         if (batches.isEmpty())
         {
+            hideSelectedTabs();
             return;
         }
         String[] headers = { "When", "How", "Paths", "Undone", "For example" };
@@ -818,6 +876,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
                     try
                     {
                         loadApprovals();
+                        changeTabs.setCurrentIndex(DETAILS_TAB);
                     }
                     catch (Exception exception)
                     {
@@ -838,6 +897,8 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         {
             return;
         }
+        changeTabs.setTabHidden(DETAILS_TAB, false);
+        changeTabs.setTabText(DETAILS_TAB, "Approval: " + when(batch.getAttribute("time")));
         WText heading = new WText(when(batch.getAttribute("time")) + " - " + batch.getAttribute("how"), TextFormat.Plain);
         heading.setInline(false);
         heading.setAttributeValue("style", "font-weight: bold; font-size: 15px;");
