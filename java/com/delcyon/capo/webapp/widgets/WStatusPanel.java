@@ -198,12 +198,12 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
         //one client's figures open its tabs
         String client = count == 1 ? summaries.get(0).clientID : null;
         tiles.clear();
-        tileWidget("Updates waiting", updatesKnown == 0 ? "\u2014" : String.format("%,d", updates), updatesKnown == 0 ? "not checked yet" : "on " + updatesKnown + " of " + plural(count, "client") + " checked" + (lastChecked > 0 ? ", last " + ago(lastChecked) : ""), null, client, "Packages");
-        tileWidget("Changes to approve", tracked == 0 ? "\u2014" : String.format("%,d", changes), tracked == 0 ? "none tracked for integrity" : "since the baselines of " + tracked + " of " + plural(count, "client"), null, client, "Integrity");
+        tileWidget("Packages: updates waiting", updatesKnown == 0 ? "\u2014" : String.format("%,d", updates), updatesKnown == 0 ? "not checked yet" : "on " + updatesKnown + " of " + plural(count, "client") + " checked" + (lastChecked > 0 ? ", last " + ago(lastChecked) : ""), null, client, "Packages");
+        tileWidget("Integrity: changes to approve", tracked == 0 ? "\u2014" : String.format("%,d", changes), tracked == 0 ? "none tracked for integrity" : "since the baselines of " + tracked + " of " + plural(count, "client"), null, client, "Integrity");
         int percent = checked == 0 ? -1 : (int) Math.floor(inPlace * 100.0 / checked);
-        tileWidget("Configuration in place", percent < 0 ? "\u2014" : percent + "%", rules == 0 ? "no configuration files" : checked == 0 ? plural(rules, "file") + ", not checked yet" : inPlace + " of " + plural(checked, "file") + " checked" + (checked < rules ? " (" + (rules - checked) + " not yet)" : ""), percent < 0 ? null : meter(percent, 200), client, "Configuration");
+        tileWidget("Configuration: files in place", percent < 0 ? "\u2014" : percent + "%", rules == 0 ? "no configuration files" : checked == 0 ? plural(rules, "file") + ", not checked yet" : inPlace + " of " + plural(checked, "file") + " checked" + (checked < rules ? " (" + (rules - checked) + " not yet)" : ""), percent < 0 ? null : meter(percent, 200), client, "Configuration");
         int testsPercent = passed + failed == 0 ? -1 : (int) Math.floor(passed * 100.0 / (passed + failed));
-        tileWidget("Policy tests passing", testsPercent < 0 ? "\u2014" : testsPercent + "%", testsChecked == 0 ? "not checked yet" : passed + failed + errors == 0 ? "no policies apply" : passed + " of " + plural(passed + failed, "test") + " passed" + (errors > 0 ? ", " + errors + " couldn't be checked" : ""), testsPercent < 0 ? null : meter(testsPercent, 200), client, "Compliance");
+        tileWidget("Compliance: policy tests passing", testsPercent < 0 ? "\u2014" : testsPercent + "%", testsChecked == 0 ? "not checked yet" : passed + failed + errors == 0 ? "no policies apply" : passed + " of " + plural(passed + failed, "test") + " passed" + (errors > 0 ? ", " + errors + " couldn't be checked" : ""), testsPercent < 0 ? null : meter(testsPercent, 200), client, "Compliance");
         tileWidget("Connected", standingBy + " of " + count, standingBy == count ? "every one connected" : (count - standingBy) + " not connected now", null, null, null);
     }
 
@@ -241,7 +241,7 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
     private void showTable(List<Summary> summaries)
     {
         table.clear();
-        String[] headers = { "Client", "Address", "Up", "Load", "Memory", "Fullest disk", "Updates waiting", "Changes to approve", "Configuration in place", "Policy tests", "" };
+        String[] headers = { "Client", "Address", "Up", "Load", "Memory", "Fullest disk", "Packages: updates waiting", "Integrity: changes to approve", "Configuration: files in place", "Compliance: policy tests passing", "" };
         for (int column = 0; column < headers.length; column++)
         {
             table.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
