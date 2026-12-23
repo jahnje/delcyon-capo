@@ -304,7 +304,7 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         {
             List<String> clients = server().getReleaseService().listVisibleClients();
             leftChooser.setClients(clients, leftChooser.client.getCount() == 0 ? clientID : null);
-            String other = likelyOther(clientID, clients);
+            String other = lastComparedWith(clientID, clients);
             rightChooser.setClients(clients, rightChooser.client.getCount() == 0 ? other : null);
         }
         catch (Exception exception)
@@ -313,13 +313,26 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         }
     }
 
+    /** the browser remembers the client last compared with (the right side) */
+    private static final String COMPARED_WITH_COOKIE = "capoComparedWith";
+
+    /** the right side when nothing's chosen: the client last compared with, if it's another one still here, else the likely other */
+    private String lastComparedWith(String clientID, List<String> clients)
+    {
+        String last = eu.webtoolkit.jwt.WApplication.getInstance().getEnvironment().getCookie(COMPARED_WITH_COOKIE);
+        return last != null && last.equals(clientID) == false && clients.contains(last) ? last : likelyOther(clientID, clients);
+    }
+
     /** the other client to compare with when nothing's chosen */
     private String likelyOther(String clientID, List<String> clients)
     {
         return server().getLikelyOtherClient(clientID);
     }
 
-    /** from the file browser: this client's path now, against the same path on another client now, compared at once */
+    /**
+     * from the file browser: this client's path now, against the same path now on the client last compared with (else the
+     * likely other) - filled in, not run: Compare runs it
+     */
     public void compareFrom(String clientID, String path)
     {
         modeGroup.setCheckedButton(modeGroup.getButton(0));
@@ -329,10 +342,19 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         String right = rightChooser.client.getClientID();
         if (right == null || right.equals(clientID))
         {
-            right = likelyOther(clientID, rightChooser.client.getClientIDs());
+            right = lastComparedWith(clientID, rightChooser.client.getClientIDs());
         }
         rightChooser.set(right, Source.live, path);
-        runComparison();
+        if (busy.isBusy() == false)
+        {
+            //what was compared before isn't this
+            result = null;
+            heading.setText("");
+            filters.setHidden(true);
+            listColumn.setHidden(true);
+            detail.clear();
+            notice("Choose what to compare it with, then Compare.");
+        }
     }
 
     private void swap()
@@ -398,6 +420,10 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         cancelButton.setHidden(false);
         showProgress(left, right, progress);
         logAction("compare " + sideName(left) + " with " + sideName(right));
+        if (right.clientID != null && right.clientID.equals(left.clientID) == false)
+        {
+            eu.webtoolkit.jwt.WApplication.getInstance().setCookie(COMPARED_WITH_COOKIE, right.clientID, 365 * 24 * 3600);
+        }
         busy.run(compareButton, "Comparing", () -> compareService.compareAll(lefts, rights, progress), (Result compared) -> {
             comparisonOver();
             result = compared;
@@ -553,7 +579,17 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
             byDirectory.addWidget(chip);
         });
         list.clear();
-        String[] headers = { "Path", "", "What differs", "Managed", "Package", "Configuration", "Integrity", "Compliance" };
+        //the same states as the Files tab, each side in its own column: Package (gateway.gal), Package (axy.gal)
+        String[] kinds = { "Managed", "Package", "Configuration", "Integrity", "Compliance" };
+        String[] headers = new String[3 + kinds.length * 2];
+        headers[0] = "Path";
+        headers[1] = "";
+        headers[2] = "What differs";
+        for (int kind = 0; kind < kinds.length; kind++)
+        {
+            headers[3 + kind * 2] = kinds[kind] + " (" + nameOf(result.left.clientID) + ")";
+            headers[4 + kind * 2] = kinds[kind] + " (" + nameOf(result.right.clientID) + ")";
+        }
         for (int column = 0; column < headers.length; column++)
         {
             list.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
@@ -586,17 +622,10 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
                 }
                 else
                 {
-                    //the same columns as the Files tab: left | right, on one line
-                    WText leftSide = sides(column, leftStates, leftPath, difference.left != null, result.left.clientID);
-                    WText rightSide = sides(column, rightStates, rightPath, difference.right != null, result.right.clientID);
-                    if (leftSide.getText().toString().isEmpty() == false || rightSide.getText().toString().isEmpty() == false)
-                    {
-                        cell.addWidget(leftSide.getText().toString().isEmpty() ? new WText("\u2013", TextFormat.Plain) : leftSide);
-                        WText divider = new WText(" \u2502 ", TextFormat.Plain);
-                        divider.setAttributeValue("style", "color: #bbb;");
-                        cell.addWidget(divider);
-                        cell.addWidget(rightSide.getText().toString().isEmpty() ? new WText("\u2013", TextFormat.Plain) : rightSide);
-                    }
+                    //a state's left side, then its right; nothing when that side hasn't the path
+                    int state = 3 + (column - cells.length) / 2;
+                    boolean leftColumn = (column - cells.length) % 2 == 0;
+                    cell.addWidget(leftColumn ? sides(state, leftStates, leftPath, difference.left != null, result.left.clientID) : sides(state, rightStates, rightPath, difference.right != null, result.right.clientID));
                 }
                 //one line a row: the path and states whole (the list scrolls sideways), what differs wrapping in its column
                 cell.setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + "; vertical-align: top;" + (column == 2 ? " min-width: 14em; max-width: 22em;" : " white-space: nowrap;") + (column >= cells.length ? " font-size: 12px;" : ""));
