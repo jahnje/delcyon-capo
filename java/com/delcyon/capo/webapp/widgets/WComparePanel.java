@@ -579,8 +579,10 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         });
         list.clear();
         //how each path differs from the right side's, and the Files tab's states for the source (left) machine only
-        String[] headers = { "Path", "", "What differs", "Managed", "Package", "Configuration", "Integrity", "Compliance" };
-        for (int column = 0; column < headers.length; column++)
+        String[] headers = { "Path", "", "Differs", "Managed", "Package", "Configuration", "Integrity", "Compliance" };
+        //beside an open path's panel the list has under half the width: the path and how it differs, the states when it's closed
+        int columns = selected != null && detailClosed == false ? 3 : headers.length;
+        for (int column = 0; column < columns; column++)
         {
             list.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
             list.getElementAt(0, column).setAttributeValue("style", "font-weight: bold; padding: 5px 8px; border-bottom: 2px solid #bbb; background: #f5f5f5; position: sticky; top: 0; text-align: left;");
@@ -601,20 +603,26 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
             String[] cells = { difference.relative.isEmpty() ? "(the path itself)" : difference.relative, kind, describe(difference) };
             String background = difference.relative.equals(selected) && detailClosed == false ? "#d9edf7" : row % 2 == 0 ? "#f4f6f8" : "#ffffff";
             String leftPath = result.left.path.equals("/") ? difference.relative : result.left.path.replaceAll("/+$", "") + difference.relative;
-            for (int column = 0; column < headers.length; column++)
+            for (int column = 0; column < columns; column++)
             {
                 WTableCell cell = list.getElementAt(row, column);
                 if (column < cells.length)
                 {
-                    cell.addWidget(new WText(cells[column], TextFormat.Plain));
+                    WText text = new WText(cells[column], TextFormat.Plain);
+                    if (column == 2)
+                    {
+                        //the summary; the detail in its tooltip
+                        text.setToolTip(detail(difference));
+                    }
+                    cell.addWidget(text);
                 }
                 else
                 {
                     //the source machine's state; nothing when it hasn't the path
                     cell.addWidget(sides(column, leftStates, leftPath, difference.left != null, result.left.clientID));
                 }
-                //one line a row: the path and states whole (the list scrolls sideways), what differs wrapping in its column
-                cell.setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + "; vertical-align: top;" + (column == 2 ? " min-width: 14em; max-width: 22em;" : " white-space: nowrap;") + (column >= cells.length ? " font-size: 12px;" : ""));
+                //one line a row, narrow enough not to scroll sideways: the states capped (hover for all of one)
+                cell.setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + "; vertical-align: top; white-space: nowrap;" + (column >= cells.length ? " font-size: 12px;" : ""));
                 cell.clicked().addListener(opening);
                 cell.clicked().addListener(this, () -> {
                     selected = difference.relative;
@@ -654,16 +662,57 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
                 break;
         }
         String text = there ? full.getText().toString() : "";
-        WText line = new WText(text.length() > 60 ? text.substring(0, 59) + "\u2026" : text, TextFormat.Plain);
-        line.setAttributeValue("style", full.getAttributeValue("style") == null ? "" : full.getAttributeValue("style"));
+        //the package by name alone: "\u2260 openssh-clients (config)", not "\u2260 changed from openssh-clients (config)"
+        String shown = column == 4 ? text.replace("\u2260 changed from ", "\u2260 ").replace("from no package", "no package") : text;
+        WText line = new WText(shown, TextFormat.Plain);
+        line.setAttributeValue("style", (full.getAttributeValue("style") == null ? "" : full.getAttributeValue("style")) + " display: inline-block; max-width: 13em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom;");
         String tip = full.getToolTip() == null ? "" : full.getToolTip().toString();
         line.setToolTip(text.isEmpty() ? "" : nameOf(clientID) + ": " + text + (tip.isEmpty() ? "" : "\n" + tip));
         return line;
     }
 
-    /** "mode 0644 / 0600, sha256" */
+    /** what differs, in short: content, perms (mode, owner, group), type, link - the detail is in its tooltip */
     private String describe(Difference difference)
     {
+        if (difference.kind != Difference.Kind.different)
+        {
+            return "";
+        }
+        java.util.LinkedHashSet<String> kinds = new java.util.LinkedHashSet<String>();
+        for (String attribute : difference.attributes)
+        {
+            switch (attribute)
+            {
+                case "type":
+                    kinds.add("type");
+                    break;
+                case "sha256":
+                case "size":
+                    kinds.add("content");
+                    break;
+                case "mode":
+                case "owner":
+                case "group":
+                    kinds.add("perms");
+                    break;
+                case "target":
+                    kinds.add("link");
+                    break;
+                default:
+                    kinds.add(attribute);
+                    break;
+            }
+        }
+        return String.join(", ", kinds);
+    }
+
+    /** "mode 0644 / 0600, sha256" */
+    private String detail(Difference difference)
+    {
+        if (difference.left == null || difference.right == null)
+        {
+            return "";
+        }
         List<String> parts = new ArrayList<String>();
         for (String attribute : difference.attributes)
         {

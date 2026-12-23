@@ -127,7 +127,7 @@ public class FileStates
     {
         if (rule == null)
         {
-            return new WText("", TextFormat.Plain);
+            return styled("not managed", "#6c757d", "No copy rule or import puts this file here: configuration doesn't manage it");
         }
         String state = configuration.get(rule.name);
         if (state == null)
@@ -170,7 +170,7 @@ public class FileStates
         List<Element> here = changes.get(path);
         if (here == null)
         {
-            return tracked ? styled("", "#6c757d", "") : new WText("", TextFormat.Plain);
+            return tracked ? styled("\u2713 no changes", "#3c763d", "No change waiting to be approved since its integrity baseline (as of the last scan)") : styled("not tracked", "#6c757d", "Its client's integrity isn't tracked: the Integrity tab starts it");
         }
         List<String> kinds = new java.util.ArrayList<String>();
         for (Element change : here)
@@ -185,7 +185,7 @@ public class FileStates
         List<String[]> here = checks.get(path);
         if (here == null)
         {
-            return new WText("", TextFormat.Plain);
+            return styled("no tests", "#6c757d", "No compliance test of its client's policies looks at this file");
         }
         long failed = here.stream().filter(one -> one[1].equals("fail")).count();
         long errors = here.stream().filter(one -> one[1].equals("error")).count();
