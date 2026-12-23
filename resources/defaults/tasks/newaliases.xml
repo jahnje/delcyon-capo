@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="newaliases" kind="functional" title="Rebuild the mail aliases database">
+    <description>Rebuilds the mail aliases database (/etc/aliases.db) from /etc/aliases, as sendmail and postfix read it - after a pushed /etc/aliases. Set it as the task to run after /etc/aliases is written.</description>
+    <step title="Rebuild the aliases" exec="newaliases"/>
+</task>

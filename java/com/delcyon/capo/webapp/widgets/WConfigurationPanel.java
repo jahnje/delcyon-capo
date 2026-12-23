@@ -991,6 +991,35 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
                 modeRow.addWidget(new WText(" - for every client the rule applies to", TextFormat.Plain));
             }
             detail.addWidget(modeRow);
+            //a task run on the client once it's written (newaliases after /etc/aliases)
+            WContainerWidget afterRow = new WContainerWidget();
+            afterRow.setMargin(4, Side.Top);
+            afterRow.addWidget(new WText("After it's written, run: ", TextFormat.Plain));
+            WAfterTask after = new WAfterTask(rule.after);
+            after.setAttributeValue("style", "display: inline-block; width: auto; min-width: 14em;");
+            afterRow.addWidget(after);
+            WText afterSaid = new WText("", TextFormat.Plain);
+            afterSaid.setMargin(8, Side.Left);
+            afterRow.addWidget(afterSaid);
+            if (rule.isImported() == false)
+            {
+                afterRow.addWidget(new WText(" - on every client the rule applies to", TextFormat.Plain));
+            }
+            after.changed().addListener(this, () -> {
+                try
+                {
+                    service().setAfter(pair.clientID, rule, after.getTask());
+                    afterSaid.setText(rule.after.isEmpty() ? "Nothing runs after it's written." : rule.after + " runs after each push of it, by hand or by auto-update.");
+                    afterSaid.setAttributeValue("style", "color: #3c763d;");
+                }
+                catch (Exception exception)
+                {
+                    after.setTask(rule.after);
+                    afterSaid.setText((exception instanceof SecurityException ? "Refused: " : "Couldn't: ") + exception.getMessage());
+                    afterSaid.setAttributeValue("style", "color: #a94442;");
+                }
+            });
+            detail.addWidget(afterRow);
             if (status != null && service().updateFor(rule) != ConfigurationService.Update.manual)
             {
                 String why = service().whyNotPushed(status);

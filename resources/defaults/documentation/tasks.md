@@ -146,6 +146,7 @@ The shipped tests [sshd-confined](capo:/compliance/tests/sshd-confined.xml) and 
 - `restart-service`
 - `webapp-probe`: an application's URL answers with an HTTP status.
 - `reload-postgresql`
+- `newaliases`: rebuilds the mail aliases database after /etc/aliases is written. A copy rule or imported file can name a task to run after each push of it (see Configuration).
 
 These four only look, and have records ready for baselines and rules:
 

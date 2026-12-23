@@ -2,6 +2,8 @@
 
 A client's **Packages** tab lists what's installed, read with the machine's own package manager (rpm or dpkg). Each list read is kept, so you can compare machines. A client's **Compare** tab compares three things; pick one at the top: **Files and directories**, **Packages with another client's**, or **Files with its packages**.
 
+**Files and directories** lists what differs between two sides, with the Files tab's columns for each side - Managed (imported, or a copy rule), Package, Configuration, Integrity and Compliance, a line a side (hover for which client and the whole of it). Click a path for its panel: **Content** (the diff) and **Properties** (owner, group, mode, size, hash...) in tabs, opening on the one that differs, and Import, Baseline and Push for either side; Push can run a task there **then** (newaliases after /etc/aliases - see Configuration). **✕ close** gives the list the width again.
+
 ## One machine's packages beside another's
 
 On the Compare tab, choose **Packages with another client's**, pick the other client and click **Compare packages**. It uses each one's last list read (tick **read both lists now** to read them first). It lists the packages only one of them has, and those at different versions; tick or untick each kind, and filter by name.

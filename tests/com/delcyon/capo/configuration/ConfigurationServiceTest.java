@@ -323,4 +323,16 @@ public class ConfigurationServiceTest
         Assert.assertNull(ConfigurationService.Update.of(""));
         Assert.assertNull(ConfigurationService.Update.of("sometimes"));
     }
+
+    /** a push with nothing to run after it says nothing more; one asked to run a task needs the task library (a server) */
+    @Test
+    public void nothingRunsAfterAPushUnlessAsked()
+    {
+        Assert.assertEquals("", service.runAfter("capo.client.2", "/etc/aliases", ""));
+        Assert.assertEquals("", service.runAfter("capo.client.2", "/etc/aliases", null));
+        //no server here: no task library to run it from, so nothing's started and nothing's claimed
+        Assert.assertEquals("", service.runAfter("capo.client.2", "/etc/aliases", "newaliases"));
+        Rule rule = rule("aliases", "/etc/aliases", "etc/aliases", false, List.of(), List.of("capo.client.2"));
+        Assert.assertEquals("", rule.after);
+    }
 }

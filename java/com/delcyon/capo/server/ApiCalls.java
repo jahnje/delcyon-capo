@@ -203,6 +203,7 @@ public class ApiCalls implements Secured
                 shown.put("state", status.state.name());
                 shown.put("changed", status.side.name());
                 shown.put("update", status.update.value);
+                shown.put("after", rule.after);
                 shown.put("held", status.hold == null ? "" : status.hold.describe());
                 shown.put("differences", status.differences);
                 shown.put("problem", status.problem);
@@ -423,6 +424,7 @@ public class ApiCalls implements Secured
             file.put("file", rule.file);
             file.put("ownership", rule.ownership());
             file.put("update", rule.update);
+            file.put("after", rule.after);
             files.add(file);
         }
         shown.put("files", files);

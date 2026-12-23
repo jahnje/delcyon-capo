@@ -273,23 +273,9 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
             {
                 table.getElementAt(0, column).addWidget(new WText(headers[column]));
             }
-            //which of them the server manages here: imported for this client, or put there by a copy rule
-            java.util.Map<String, com.delcyon.capo.configuration.ConfigurationService.Rule> managedHere = new java.util.HashMap<String, com.delcyon.capo.configuration.ConfigurationService.Rule>();
-            try
-            {
-                for (com.delcyon.capo.configuration.ConfigurationService.Rule rule : configuration().rulesFor(clientID))
-                {
-                    managedHere.putIfAbsent(rule.path, rule);
-                }
-            }
-            catch (Exception exception)
-            {
-                CapoApplication.logger.log(Level.FINE, "Couldn't read the rules for " + clientID, exception);
-            }
-            //each file beside its package, from the last look at its files with their packages
-            PackageLook look = packageLook(path);
-            //and its configuration, integrity and compliance, as last checked
-            FileStatuses statuses = new FileStatuses();
+            //what the server manages here, each file beside its package (the last look at its files with their packages), and its configuration, integrity and compliance, as last checked
+            FileStates statuses = new FileStates(clientID);
+            noteLook(statuses, path);
             //tick every file listed
             List<String> files = new java.util.ArrayList<String>();
             List<eu.webtoolkit.jwt.WCheckBox> boxes = new java.util.ArrayList<eu.webtoolkit.jwt.WCheckBox>();
@@ -324,7 +310,7 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
                     boxes.add(check);
                     table.getElementAt(row, 0).addWidget(check);
                 }
-                com.delcyon.capo.configuration.ConfigurationService.Rule rule = managedHere.get(childPath);
+                com.delcyon.capo.configuration.ConfigurationService.Rule rule = statuses.managed(childPath);
                 if (rule != null)
                 {
                     table.getElementAt(row, 6).addWidget(managedLink(rule));
@@ -337,7 +323,7 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
                 }
                 if ("file".equals(type) || "link".equals(type))
                 {
-                    table.getElementAt(row, 7).addWidget(look.cell(childPath));
+                    table.getElementAt(row, 7).addWidget(statuses.packageCell(childPath));
                 }
                 if ("directory".equals(type) == false)
                 {
@@ -383,221 +369,14 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
         }
     }
 
-    /** the last look at the client's files with their packages, as far as it goes for one directory */
-    private class PackageLook
-    {
-        final java.util.Map<String, com.delcyon.capo.integrity.PackageFiles.Found> found = new java.util.HashMap<String, com.delcyon.capo.integrity.PackageFiles.Found>();
-        List<java.util.regex.Pattern> under = List.of();
-        boolean looked;
-
-        /** "as installed", "changed from aide-0.14-7.el6", "from no package", "can't tell"; "" where it wasn't looked at */
-        WText cell(String path)
-        {
-            com.delcyon.capo.integrity.PackageFiles.Found one = found.get(path);
-            WText text;
-            if (one != null)
-            {
-                String first = one.packages.isEmpty() ? "" : one.packages.split(",")[0];
-                switch (one.kind)
-                {
-                    case differs:
-                        text = new WText("\u2260 changed from " + first.replaceAll("-[^-]+-[^-]+\\.[^.]+$", "") + (one.config ? " (config)" : ""), TextFormat.Plain);
-                        text.setAttributeValue("style", "color: " + (one.config ? "#8a6d3b" : "#a94442") + "; font-weight: 600;");
-                        text.setToolTip(one.packages + ": " + one.why + (one.config ? " - its package calls it a config file, expected to be edited" : "") + "\nCompare > Files with its packages shows the difference");
-                        break;
-                    case unpackaged:
-                        text = new WText("from no package", TextFormat.Plain);
-                        text.setAttributeValue("style", "color: #6c757d;");
-                        text.setToolTip("No installed package has this file: it was made here");
-                        break;
-                    default:
-                        text = new WText("can't tell", TextFormat.Plain);
-                        text.setAttributeValue("style", "color: #6c757d;");
-                        text.setToolTip(one.why + (first.isEmpty() ? "" : " (" + one.packages + ")"));
-                        break;
-                }
-                return text;
-            }
-            if (looked && under.stream().anyMatch(pattern -> pattern.matcher(path).matches()))
-            {
-                text = new WText("\u2713 as installed", TextFormat.Plain);
-                text.setAttributeValue("style", "color: #3c763d;");
-                text.setToolTip("Just as its package installed it (as of the last look)");
-                return text;
-            }
-            return new WText("", TextFormat.Plain);
-        }
-    }
-
-    /** a file's configuration state, its integrity changes waiting, and the compliance checks that look at it - as last checked */
-    private class FileStatuses
-    {
-        Map<String, String> configuration = Map.of();
-        final Map<String, List<Element>> changes = new java.util.HashMap<String, List<Element>>();
-        boolean tracked;
-        /** path -> the checks that look at it: test title, and pass, fail or error */
-        final Map<String, List<String[]>> checks = new java.util.HashMap<String, List<String[]>>();
-        boolean checked;
-
-        FileStatuses()
-        {
-            CapoServer server = (CapoServer) CapoApplication.getApplication();
-            try
-            {
-                configuration = server.getClientStatusService().getFileStates(clientID);
-            }
-            catch (Exception exception)
-            {
-                CapoApplication.logger.log(Level.FINE, "Couldn't read " + clientID + "'s configuration states", exception);
-            }
-            try
-            {
-                tracked = server.getIntegrityService().isTracked(clientID);
-                for (Element change : server.getIntegrityService().getPendingChanges(clientID))
-                {
-                    changes.computeIfAbsent(change.getAttribute("path"), path -> new java.util.ArrayList<Element>()).add(change);
-                }
-            }
-            catch (Exception exception)
-            {
-                CapoApplication.logger.log(Level.FINE, "Couldn't read " + clientID + "'s integrity changes", exception);
-            }
-            try
-            {
-                com.delcyon.capo.conformance.ConformanceService.Results results = server.getConformanceService().getResults(clientID);
-                if (results != null)
-                {
-                    checked = true;
-                    for (com.delcyon.capo.conformance.ConformanceService.PolicyResult policy : results.policies)
-                    {
-                        for (com.delcyon.capo.conformance.ConformanceService.TestResult test : policy.tests)
-                        {
-                            gather(test, test.checks);
-                        }
-                    }
-                }
-            }
-            catch (Exception exception)
-            {
-                CapoApplication.logger.log(Level.FINE, "Couldn't read " + clientID + "'s policy tests", exception);
-            }
-        }
-
-        private void gather(com.delcyon.capo.conformance.ConformanceService.TestResult test, List<com.delcyon.capo.conformance.ConformanceService.CheckResult> found)
-        {
-            for (com.delcyon.capo.conformance.ConformanceService.CheckResult check : found)
-            {
-                if ("file".equals(check.kind) && check.target.isEmpty() == false)
-                {
-                    List<String[]> here = checks.computeIfAbsent(check.target, path -> new java.util.ArrayList<String[]>());
-                    if (here.stream().noneMatch(one -> one[0].equals(test.title) && one[1].equals(check.result)))
-                    {
-                        here.add(new String[] { test.title.isEmpty() ? test.name : test.title, check.result, check.what + (check.message.isEmpty() ? "" : ": " + check.message) });
-                    }
-                }
-                gather(test, check.parts);
-            }
-        }
-
-        WText configuration(com.delcyon.capo.configuration.ConfigurationService.Rule rule)
-        {
-            if (rule == null)
-            {
-                return new WText("", TextFormat.Plain);
-            }
-            String state = configuration.get(rule.name);
-            if (state == null)
-            {
-                return styled("not checked", "#6c757d", "Managed, but not checked yet: the Configuration tab checks it");
-            }
-            String[] parts = state.split("\\|", 2);
-            String flag = parts.length > 1 ? parts[1] : "";
-            com.delcyon.capo.configuration.ConfigurationService.Status.State known;
-            try
-            {
-                known = com.delcyon.capo.configuration.ConfigurationService.Status.State.valueOf(parts[0]);
-            }
-            catch (IllegalArgumentException other)
-            {
-                known = com.delcyon.capo.configuration.ConfigurationService.Status.State.unknown;
-            }
-            if (flag.equals("held"))
-            {
-                return styled("held here", "#8a6d3b", known.label + " - held: left alone here, as a local override");
-            }
-            if (known == com.delcyon.capo.configuration.ConfigurationService.Status.State.same)
-            {
-                return styled("\u2713 in place", "#3c763d", "Just as the library has it (filled in for this client), as last checked");
-            }
-            String side = "";
-            try
-            {
-                side = flag.isEmpty() ? "" : com.delcyon.capo.configuration.ConfigurationService.Side.valueOf(flag).words;
-            }
-            catch (IllegalArgumentException other)
-            {
-                side = flag;
-            }
-            return styled("\u2260 " + known.label.toLowerCase() + (side.isEmpty() ? "" : ", " + side), known == com.delcyon.capo.configuration.ConfigurationService.Status.State.unknown ? "#6c757d" : "#a94442", "As last checked; the Configuration tab shows the difference and pushes or pulls it");
-        }
-
-        WText integrity(String path)
-        {
-            List<Element> here = changes.get(path);
-            if (here == null)
-            {
-                return tracked ? styled("", "#6c757d", "") : new WText("", TextFormat.Plain);
-            }
-            List<String> kinds = new java.util.ArrayList<String>();
-            for (Element change : here)
-            {
-                kinds.add(change.getAttribute("kind") + (change.getAttribute("attributes").isEmpty() ? "" : " (" + change.getAttribute("attributes") + ")"));
-            }
-            return styled("\u26a0 " + String.join(", ", kinds), "#a94442", "Changed since its integrity baseline, waiting to be approved: the Integrity tab (Open in Integrity, from the file) shows it");
-        }
-
-        WText compliance(String path)
-        {
-            List<String[]> here = checks.get(path);
-            if (here == null)
-            {
-                return new WText("", TextFormat.Plain);
-            }
-            long failed = here.stream().filter(one -> one[1].equals("fail")).count();
-            long errors = here.stream().filter(one -> one[1].equals("error")).count();
-            String tip = String.join("\n", here.stream().map(one -> one[1] + ": " + one[0] + " - " + one[2]).toList());
-            if (failed > 0)
-            {
-                return styled("\u2717 fails " + here.stream().filter(one -> one[1].equals("fail")).map(one -> one[0]).distinct().collect(java.util.stream.Collectors.joining(", ")), "#a94442", tip);
-            }
-            if (errors > 0)
-            {
-                return styled("? couldn't check", "#8a6d3b", tip);
-            }
-            return styled("\u2713 passes " + (here.size() == 1 ? here.get(0)[0] : here.size() + " checks"), "#3c763d", tip);
-        }
-
-        private WText styled(String text, String color, String tip)
-        {
-            WText shown = new WText(text, TextFormat.Plain);
-            shown.setAttributeValue("style", "color: " + color + ";");
-            if (tip.isEmpty() == false)
-            {
-                shown.setToolTip(tip);
-            }
-            return shown;
-        }
-    }
-
     private com.delcyon.capo.integrity.PackageFiles packageFiles()
     {
         return ((CapoServer) CapoApplication.getApplication()).getIntegrityService().getPackageFiles();
     }
 
-    /** reads the last look and says, under the path, where the Package column comes from */
-    private PackageLook packageLook(String directory)
+    /** says, under the path, where the Package column comes from */
+    private void noteLook(FileStates look, String directory)
     {
-        PackageLook look = new PackageLook();
         packageNote.clear();
         try
         {
@@ -606,14 +385,8 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
                 packageNote.addWidget(new WText("Package: comparing its files with their packages now - this lists again when that's done.", TextFormat.Plain));
                 waitForLook();
             }
-            com.delcyon.capo.integrity.PackageFiles.Result result = packageFiles().latest(clientID);
-            if (result != null && result.problem.isEmpty())
-            {
-                look.looked = true;
-                look.under = packageFiles().underPatterns(result.under);
-                result.found.forEach(one -> look.found.put(one.path, one));
-            }
-            boolean covered = look.looked && (look.under.isEmpty() || look.under.stream().anyMatch(pattern -> pattern.matcher(directory.replaceAll("/+$", "") + "/x").matches()));
+            com.delcyon.capo.integrity.PackageFiles.Result result = look.lastLook;
+            boolean covered = look.looksAt(directory);
             if (packageFiles().getProgress(clientID) == null)
             {
                 String said = result == null ? "Package: its files haven't been compared with their packages yet."
@@ -641,7 +414,6 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
         {
             packageNote.addWidget(new WText("Package: couldn't read the last comparison with its packages: " + exception.getMessage(), TextFormat.Plain));
         }
-        return look;
     }
 
     /** lists again once the look running now is done */

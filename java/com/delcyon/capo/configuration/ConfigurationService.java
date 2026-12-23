@@ -257,6 +257,8 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         public int priority;
         /** its policy's update mode, for a rule without its own ("" for the configuration's default) */
         public String policyUpdate = "";
+        /** a task run on the client after the file's written there (newaliases after /etc/aliases); "" for none */
+        public String after = "";
 
         /** imported from its one client and managed for it alone, not a library file */
         public boolean isImported()
@@ -608,6 +610,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         rule.tags.addAll(names(element.getAttribute("tags")));
         rule.clients.addAll(names(element.getAttribute("clients")));
         rule.update = element.getAttribute("update").trim();
+        rule.after = element.getAttribute("after").trim();
         return rule;
     }
 
@@ -1491,6 +1494,11 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             policy = policyElementFor(document, rule.all, rule.tags, rule.clients);
         }
         Element element = ruleElement(document, rule.name);
+        //a task to run after its pushes: only by someone who may run it on its clients
+        if (rule.after.equals(element == null ? "" : element.getAttribute("after").trim()) == false)
+        {
+            requireAfter(rule, null);
+        }
         if (element != null && element.getParentNode() != policy)
         {
             element.getParentNode().removeChild(element);
@@ -1519,6 +1527,8 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         setIfThere(element, "mode", rule.mode);
         element.removeAttribute("update");
         setIfThere(element, "update", rule.update);
+        element.removeAttribute("after");
+        setIfThere(element, "after", rule.after);
         saveDocument(document);
         rule.policy = policy.getAttribute("name");
         //a policy for a client's tag overrides one for every client, and one naming the client both; two as closely
@@ -1907,8 +1917,10 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         ScanEntry written = new ScanEntry(answer.getAttribute("entry"));
         recordSynced(clientID, rule.path, hash(filled.content));
         String baselined = integrityService.recordPush(clientID, written, filled.content);
+        //and what's to be done once it's there (newaliases after /etc/aliases)
+        String after = runAfter(clientID, rule.path, rule.after);
         return "Wrote " + (path.equals(rule.path) ? rule.path : path + " (where " + rule.path + " leads)") + " on " + clientID + " (" + filled.content.length + " bytes, " + written.mode + " " + written.owner + ":" + written.group + ")"
-                + (answer.getAttribute("backup").isEmpty() ? " - it's new there" : " - the old copy is at " + answer.getAttribute("backup")) + (baselined.isEmpty() ? "" : "; " + baselined) + ".";
+                + (answer.getAttribute("backup").isEmpty() ? " - it's new there" : " - the old copy is at " + answer.getAttribute("backup")) + (baselined.isEmpty() ? "" : "; " + baselined) + (after.isEmpty() ? "" : "; " + after) + ".";
     }
 
     /**
@@ -2005,6 +2017,139 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         return update == null ? getDefaultUpdate() : update;
     }
 
+    // ===================================== after a push =====================================
+
+    /**
+     * Sets the task run on the client after a rule's file is written there ("" for none); an imported file's is set
+     * for it on its client. Only by someone who may run the task where it would run: the client for an imported file
+     * or a rule naming clients, an admin for a rule for tags or every client - the server runs it after its own
+     * pushes (auto-update) too.
+     */
+    public synchronized void setAfter(String clientID, Rule rule, String taskName) throws Exception
+    {
+        String task = taskName == null ? "" : taskName.trim();
+        Document document = getDocument();
+        Element element;
+        if (rule.isImported())
+        {
+            require(com.delcyon.capo.security.Permission.CONFIGURATION_RULES, clientID);
+            element = importedElement(document, clientID, rule.path, true);
+        }
+        else
+        {
+            requireRule(rule);
+            element = ruleElement(document, rule.name);
+            if (element == null)
+            {
+                throw new IllegalArgumentException("There's no copy rule " + rule.name);
+            }
+        }
+        Rule changed = new Rule();
+        changed.after = task;
+        changed.all = rule.all;
+        changed.tags.addAll(rule.tags);
+        changed.clients.addAll(rule.clients);
+        changed.imported = rule.imported;
+        requireAfter(changed, clientID);
+        if (task.isEmpty())
+        {
+            element.removeAttribute("after");
+        }
+        else
+        {
+            element.setAttributeNS(null, "after", task);
+        }
+        saveDocument(document);
+        rule.after = task;
+    }
+
+    /** refused unless the task's in the library and whoever's acting may run it wherever the rule's pushes go */
+    private void requireAfter(Rule rule, String clientID) throws Exception
+    {
+        if (rule.after.isEmpty())
+        {
+            return;
+        }
+        com.delcyon.capo.tasks.TaskService tasks = tasks();
+        if (tasks == null)
+        {
+            return;
+        }
+        com.delcyon.capo.tasks.TaskService.Task task = tasks.getTask(rule.after);
+        if (rule.isImported())
+        {
+            requireTask(rule.after, task.isReadOnly(), clientID);
+        }
+        else if (rule.all || rule.tags.isEmpty() == false)
+        {
+            requireAdmin("run " + rule.after + " after a shared rule's pushes");
+        }
+        else
+        {
+            for (String client : rule.clients)
+            {
+                requireTask(rule.after, task.isReadOnly(), client);
+            }
+        }
+    }
+
+    /** the task run after the path's written on the client, by the rule that manages it there; "" for none */
+    public String afterFor(String clientID, String path)
+    {
+        try
+        {
+            for (Rule rule : rulesFor(clientID))
+            {
+                if (rule.path.equals(path))
+                {
+                    return rule.after;
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(java.util.logging.Level.FINE, "Couldn't read the rules for " + clientID, exception);
+        }
+        return "";
+    }
+
+    /**
+     * Runs a task on the client after a file's written there, as whoever wrote it (the server for auto-update); what
+     * it said, for the push's message: "then started newaliases", or why it couldn't.
+     */
+    public String runAfter(String clientID, String path, String taskName)
+    {
+        if (taskName == null || taskName.isBlank())
+        {
+            return "";
+        }
+        com.delcyon.capo.tasks.TaskService tasks = tasks();
+        if (tasks == null)
+        {
+            return "";
+        }
+        try
+        {
+            String actor = security() == null ? null : security().getActor();
+            com.delcyon.capo.tasks.TaskService.Run run = tasks.run(clientID, taskName, Map.of(), (actor == null ? "the server" : actor) + ", after writing " + path);
+            return "then started " + taskName + " (run " + run.id + ", on its Run tab)";
+        }
+        catch (Exception exception)
+        {
+            if (exception instanceof IllegalArgumentException == false && exception instanceof SecurityException == false)
+            {
+                CapoApplication.logger.log(java.util.logging.Level.WARNING, "Couldn't run " + taskName + " on " + clientID + " after writing " + path, exception);
+            }
+            return "but " + taskName + " (to run after it) didn't start: " + exception.getMessage();
+        }
+    }
+
+    /** the task library, on a server; null otherwise (a test's service) */
+    private com.delcyon.capo.tasks.TaskService tasks()
+    {
+        return CapoApplication.getApplication() instanceof com.delcyon.capo.server.CapoServer server ? server.getTaskService() : null;
+    }
+
     /** sets a rule's mode on it (null: back to the default); an imported file's is set for it on its client */
     public synchronized void setUpdate(String clientID, Rule rule, Update update) throws Exception
     {
@@ -2086,6 +2231,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
                 rule.group = setting.getAttribute("group").trim();
                 rule.mode = setting.getAttribute("mode").trim();
                 rule.update = setting.getAttribute("update").trim();
+                rule.after = setting.getAttribute("after").trim();
             }
             rules.add(rule);
         }

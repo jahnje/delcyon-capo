@@ -63,6 +63,14 @@ Each rule, and each imported file, has an update mode. Without one of its own it
 
 Auto-update looks at a client's files whose mode isn't manual: at its regular status check, about ten seconds after anything under `configuration` (a library file, a rule, a value, a mode, a hold) or the client's imported copies changes, and when a client that wasn't connected comes back. What it writes is recorded like any push (and logged as `Auto-update`), and approved in the client's integrity baseline.
 
+## A task after it's written
+
+A file sometimes does nothing until something's run: /etc/aliases needs `newaliases`, pg_hba.conf a reload. Each rule, and each imported file, can name a task from the task library to run on the client after the file's written there - **After it's written, run** in the file's details on the Configuration tab, or `after` on the rule (or on `<imported>`). It runs after every push of the file: by hand, from Compare, or by auto-update. The push's message says it started (the run is on the client's Run tab) or why it didn't.
+
+The task runs as whoever pushed - the server, for auto-update - and the client's task policy has to allow it. Only someone who may run the task on the rule's clients can set it; on a rule for tags or every client, only an admin, since the server runs it there by itself. The shipped `newaliases` and `reload-postgresql` are for this.
+
+Compare's **Push** offers the same: **then** a task, the one the receiving client's rule for the file names (else the sending side's), or nothing.
+
 ## Holds: local overrides
 
 **Hold** a file on one client (its row on the Configuration tab) to have auto-update leave it alone there, whatever its mode: a temporary local change stays put. A hold can have a note and a last day; after that day it's over and the mode applies again. Holds are kept in `configuration.xml` (`<hold client="..." path="..." until="2027-01-05" note="..."/>`). A held file counts neither for nor against the client's compliance; its status shows how many are held.

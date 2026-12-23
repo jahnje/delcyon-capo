@@ -36,7 +36,7 @@ import eu.webtoolkit.jwt.WText;
  * one opening the same way. From there either side can be imported (kept and managed in the repository), baselined
  * (integrity) or pushed to the other side (control).
  */
-public class WComparePanel extends WContainerWidget implements ClientNames, HeadedTables, Located
+public class WComparePanel extends WContainerWidget implements ClientNames, HeadedTables, NavLinks, Located
 {
     private static final int MAXIMUM_ROWS = 500;
     private static final long TIMEOUT = 30000;
@@ -59,6 +59,14 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
     private Result result;
     private List<Difference> shown = new ArrayList<Difference>();
     private String selected;
+    /** the path's panel closed (its close link): the list takes the width, until a path is picked again */
+    private boolean detailClosed;
+    /** the Content / Properties tab last chosen, kept from path to path; -1 for whichever differs */
+    private int detailTab = -1;
+    /** each side's files as last checked (managed, package, configuration, integrity, compliance), for this result */
+    private FileStates leftStates;
+    private FileStates rightStates;
+    private Result statesFor;
     private final BusyButtons busy = new BusyButtons(this::notice);
     private final WPushButton compareButton = new WPushButton("Compare");
     private final WPushButton cancelButton = new WPushButton("Cancel");
@@ -257,6 +265,7 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
         listColumn.setHidden(true);
         row.addWidget(listColumn);
         detail.setAttributeValue("style", "flex: 1 1 55%; min-width: 0; max-height: 640px; overflow: auto;");
+        detail.setHidden(true);
         row.addWidget(detail);
         filesView.addWidget(row);
     }
@@ -395,7 +404,7 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
     /** a side as the heading names it: the paths compared, when there were several */
     private String sideName(com.delcyon.capo.compare.CompareService.Side side)
     {
-        return comparedPaths == null ? side.toString() : nameOf(side.clientID) + " " + comparedPaths + " (" + side.source.label + ")";
+        return nameOf(side.clientID) + " " + (comparedPaths == null ? side.path : comparedPaths) + " (" + side.source.label + ")";
     }
 
     private void cancelComparison()
@@ -531,29 +540,48 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
             byDirectory.addWidget(chip);
         });
         list.clear();
-        String[] headers = { "Path", "", "What differs" };
+        String[] headers = { "Path", "", "What differs", "Managed", "Package", "Configuration", "Integrity", "Compliance" };
         for (int column = 0; column < headers.length; column++)
         {
             list.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
             list.getElementAt(0, column).setAttributeValue("style", "font-weight: bold; padding: 5px 8px; border-bottom: 2px solid #bbb; background: #f5f5f5; position: sticky; top: 0; text-align: left;");
         }
-        if ((selected == null || selected.isEmpty()) && shown.isEmpty() == false)
+        if ((selected == null || selected.isEmpty()) && shown.isEmpty() == false && detailClosed == false)
         {
             selected = shown.get(0).relative;
+            located("item", selected);
+        }
+        if (statesFor != result)
+        {
+            statesFor = result;
+            leftStates = new FileStates(result.left.clientID);
+            rightStates = new FileStates(result.right.clientID);
         }
         int row = 1;
         for (Difference difference : shown.subList(0, Math.min(shown.size(), MAXIMUM_ROWS)))
         {
             String kind = difference.kind == Difference.Kind.onlyLeft ? "only left" : difference.kind == Difference.Kind.onlyRight ? "only right" : "different";
             String[] cells = { difference.relative.isEmpty() ? "(the path itself)" : difference.relative, kind, describe(difference) };
-            String background = difference.relative.equals(selected) ? "#d9edf7" : row % 2 == 0 ? "#f4f6f8" : "#ffffff";
-            for (int column = 0; column < cells.length; column++)
+            String background = difference.relative.equals(selected) && detailClosed == false ? "#d9edf7" : row % 2 == 0 ? "#f4f6f8" : "#ffffff";
+            String leftPath = result.left.path.equals("/") ? difference.relative : result.left.path.replaceAll("/+$", "") + difference.relative;
+            String rightPath = result.right.path.equals("/") ? difference.relative : result.right.path.replaceAll("/+$", "") + difference.relative;
+            for (int column = 0; column < headers.length; column++)
             {
                 WTableCell cell = list.getElementAt(row, column);
-                cell.addWidget(new WText(cells[column], TextFormat.Plain));
-                cell.setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + ";" + (column == 0 ? " word-break: break-all;" : " white-space: nowrap;"));
+                if (column < cells.length)
+                {
+                    cell.addWidget(new WText(cells[column], TextFormat.Plain));
+                }
+                else
+                {
+                    //the same columns as the Files tab, a line a side
+                    cell.addWidget(sides(column, leftStates, leftPath, difference.left != null, result.left.clientID));
+                    cell.addWidget(sides(column, rightStates, rightPath, difference.right != null, result.right.clientID));
+                }
+                cell.setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + ";" + (column == 0 ? " word-break: break-all;" : " white-space: nowrap;") + (column >= cells.length ? " font-size: 12px;" : ""));
                 cell.clicked().addListener(this, () -> {
                     selected = difference.relative;
+                    detailClosed = false;
                     located("item", selected);
                     showResult();
                 });
@@ -561,6 +589,40 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
             row++;
         }
         showDetail();
+    }
+
+    /** one side's line in a status column: short, with the side and the whole of it in its tooltip */
+    private WText sides(int column, FileStates states, String path, boolean there, String clientID)
+    {
+        WText full;
+        com.delcyon.capo.configuration.ConfigurationService.Rule rule = states.managed(path);
+        switch (column)
+        {
+            case 3:
+                full = new WText(rule == null ? "" : rule.isImported() ? "✓ imported" : "✓ rule " + named(rule.name), TextFormat.Plain);
+                full.setAttributeValue("style", "color: #3c763d;");
+                full.setToolTip(rule == null ? "" : rule.isImported() ? "Imported: kept on the server for it alone, and managed there" : "Put there by copy rule " + named(rule.name) + " (" + named(rule.policy) + ")");
+                break;
+            case 4:
+                full = states.packageCell(path);
+                break;
+            case 5:
+                full = states.configuration(rule);
+                break;
+            case 6:
+                full = states.integrity(path);
+                break;
+            default:
+                full = states.compliance(path);
+                break;
+        }
+        String text = there ? full.getText().toString() : "";
+        WText line = new WText(text.isEmpty() ? " " : text.length() > 22 ? text.substring(0, 21) + "…" : text, TextFormat.Plain);
+        line.setInline(false);
+        line.setAttributeValue("style", full.getAttributeValue("style") == null ? "" : full.getAttributeValue("style"));
+        String tip = full.getToolTip() == null ? "" : full.getToolTip().toString();
+        line.setToolTip(text.isEmpty() ? "" : nameOf(clientID) + ": " + text + (tip.isEmpty() ? "" : "\n" + tip));
+        return line;
     }
 
     /** "mode 0644 / 0600, sha256" */
@@ -582,7 +644,8 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
     private void showDetail()
     {
         detail.clear();
-        if (result == null || selected == null)
+        detail.setHidden(result == null || selected == null || detailClosed);
+        if (result == null || selected == null || detailClosed)
         {
             return;
         }
@@ -593,6 +656,18 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
         String rightPath = result.right.path.equals("/") ? relative : result.right.path + relative;
         WContainerWidget box = new WContainerWidget();
         box.setAttributeValue("style", "border: 1px solid #ddd; padding: 10px 14px;");
+        if (result.isFile() == false)
+        {
+            //the list takes the width again; a path picked opens it again
+            WContainerWidget closeBar = new WContainerWidget();
+            closeBar.setAttributeValue("style", "float: right;");
+            closeBar.addWidget(navLink("\u2715 close", "Close this and give the list the width", () -> {
+                detailClosed = true;
+                located("item", null);
+                showResult();
+            }));
+            box.addWidget(closeBar);
+        }
         WText title = new WText(leftPath.equals(rightPath) ? leftPath : leftPath + "  \u21c4  " + rightPath, TextFormat.Plain);
         title.setInline(false);
         title.setAttributeValue("style", "font-family: monospace; font-weight: bold; font-size: 15px; word-break: break-all;");
@@ -601,7 +676,29 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
         feedback.setInline(false);
         box.addWidget(actions(result.left, leftPath, left, result.leftContent(relative), result.right, rightPath, right, feedback));
         box.addWidget(feedback);
-        box.addWidget(new WEntryDiff("Left (" + nameOf(result.left.clientID) + ")", left, result.leftContent(relative), "Right (" + nameOf(result.right.clientID) + ")", right, result.rightContent(relative)));
+        //the content's diff and the properties' differences, each in its own tab
+        String leftName = "Left (" + nameOf(result.left.clientID) + ")";
+        String rightName = "Right (" + nameOf(result.right.clientID) + ")";
+        eu.webtoolkit.jwt.WTabWidget tabs = new eu.webtoolkit.jwt.WTabWidget();
+        tabs.addStyleClass("capo-subtabs");
+        Difference difference = result.differences.stream().filter(one -> one.relative.equals(relative)).findFirst().orElse(null);
+        List<String> differing = difference == null ? List.of() : difference.attributes;
+        boolean contentDiffers = difference == null || differing.contains("sha256") || difference.kind != Difference.Kind.different;
+        List<String> properties = differing.stream().filter(attribute -> attribute.equals("sha256") == false).toList();
+        tabs.addTab(new WEntryDiff(leftName, left, result.leftContent(relative), rightName, right, result.rightContent(relative), WEntryDiff.Part.contents), "Content" + (difference != null && difference.kind == Difference.Kind.different ? (contentDiffers ? " \u2260" : " (the same)") : ""), eu.webtoolkit.jwt.ContentLoading.Eager);
+        tabs.addTab(new WEntryDiff(leftName, left, null, rightName, right, null, WEntryDiff.Part.settings), "Properties" + (properties.isEmpty() ? "" : " \u2260 " + String.join(", ", properties)), eu.webtoolkit.jwt.ContentLoading.Eager);
+        String askedTab = requested("Compare", "with");
+        if (askedTab != null)
+        {
+            detailTab = askedTab.equals("Properties") ? 1 : 0;
+        }
+        tabs.setCurrentIndex(detailTab >= 0 ? detailTab : contentDiffers || properties.isEmpty() ? 0 : 1);
+        located("with", tabs.getCurrentIndex() == 0 ? "Content" : "Properties");
+        tabs.currentChanged().addListener(this, index -> {
+            detailTab = index;
+            located("with", index == 0 ? "Content" : "Properties");
+        });
+        box.addWidget(tabs);
         detail.addWidget(box);
     }
 
@@ -638,8 +735,17 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
             if (file)
             {
                 WPushButton push = small(index == 0 ? "Push \u2192" : "\u2190 Push", "Write this side's " + path + " to " + nameOf(other.clientID) + ":" + otherPath + " (where its policy allows)");
-                push.clicked().addListener(this, () -> act(feedback, () -> push(side, path, other.clientID, otherPath)));
+                //and what to run there once it's written: the task the other side's rule for it says, else this side's
+                String known = server().getConfigurationService().afterFor(other.clientID, otherPath);
+                WAfterTask then = new WAfterTask(known.isEmpty() ? server().getConfigurationService().afterFor(side.clientID, path) : known);
+                then.addStyleClass("input-sm");
+                then.setAttributeValue("style", "display: inline-block; width: auto; max-width: 16em; margin-left: 4px; font-size: 12px; height: 24px; padding: 0 4px;");
+                push.clicked().addListener(this, () -> act(feedback, () -> push(side, path, other.clientID, otherPath, then.getTask())));
                 buttons.addWidget(push);
+                WText thenText = new WText(" then ", TextFormat.Plain);
+                thenText.setAttributeValue("style", "font-size: 12px; margin-left: 4px;");
+                buttons.addWidget(thenText);
+                buttons.addWidget(then);
             }
             column.addWidget(buttons);
             actions.addWidget(column);
@@ -662,7 +768,7 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
     }
 
     /** writes one side's file to the other side: its content now (or as kept), where the other side's policy allows */
-    private String push(com.delcyon.capo.compare.CompareService.Side from, String fromPath, String toClient, String toPath) throws Exception
+    private String push(com.delcyon.capo.compare.CompareService.Side from, String fromPath, String toClient, String toPath, String after) throws Exception
     {
         OnDemandService onDemand = server().getOnDemandService();
         byte[] content;
@@ -680,7 +786,9 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
         org.w3c.dom.Element answer = onDemand.write(toClient, toPath, content, TIMEOUT);
         ScanEntry written = new ScanEntry(answer.getAttribute("entry"));
         String baselined = server().getIntegrityService().recordPush(toClient, written, content);
-        return "Written to " + toClient + ":" + toPath + " (" + content.length + " bytes)" + (answer.getAttribute("backup").isEmpty() ? "" : "; the old copy is at " + answer.getAttribute("backup")) + (baselined.isEmpty() ? "" : "; " + baselined);
+        //what's to be done there once it's written (newaliases after /etc/aliases)
+        String then = server().getConfigurationService().runAfter(toClient, toPath, after);
+        return "Written to " + nameOf(toClient) + ":" + toPath + " (" + content.length + " bytes)" + (answer.getAttribute("backup").isEmpty() ? "" : "; the old copy is at " + answer.getAttribute("backup")) + (baselined.isEmpty() ? "" : "; " + baselined) + (then.isEmpty() ? "" : "; " + then);
     }
 
     private void act(WText feedback, java.util.concurrent.Callable<String> action)

@@ -33,13 +33,33 @@ public class WEntryDiff extends WContainerWidget
     /** withSettings false: the contents only (a side that isn't a file anywhere - a library file - has no settings) */
     public WEntryDiff(String leftName, ScanEntry left, byte[] leftContent, String rightName, ScanEntry right, byte[] rightContent, boolean withSettings)
     {
-        if (withSettings)
+        this(leftName, left, leftContent, rightName, right, rightContent, withSettings ? Part.both : Part.contents);
+    }
+
+    /** which of the two to show: a page with tabs shows each in its own */
+    public enum Part
+    {
+        settings, contents, both
+    }
+
+    public WEntryDiff(String leftName, ScanEntry left, byte[] leftContent, String rightName, ScanEntry right, byte[] rightContent, Part part)
+    {
+        if (part != Part.contents)
         {
-            addWidget(section("Settings"));
+            if (part == Part.both)
+            {
+                addWidget(section("Settings"));
+            }
             addWidget(settings(leftName, left, rightName, right));
         }
-        addWidget(section("Contents"));
-        addWidget(contents(leftName, left, leftContent, rightName, right, rightContent));
+        if (part != Part.settings)
+        {
+            if (part == Part.both)
+            {
+                addWidget(section("Contents"));
+            }
+            addWidget(contents(leftName, left, leftContent, rightName, right, rightContent));
+        }
     }
 
     private WTable settings(String leftName, ScanEntry left, String rightName, ScanEntry right)
