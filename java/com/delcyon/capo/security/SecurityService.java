@@ -314,7 +314,13 @@ public class SecurityService
         String actor = getActor();
         if (actor != null && may(actor, permission, clientID) == false)
         {
+            log(Level.WARNING, "Refused: " + refusal(actor) + " " + permission.getDoing(permission.isServerScoped() ? nameOf.apply(clientID) : null));
             throw new SecurityException(refusal(actor) + " " + permission.getDoing(permission.isServerScoped() ? nameOf.apply(clientID) : null));
+        }
+        //who changed what: every change a person makes passes here (looking doesn't)
+        if (actor != null && actor.isEmpty() == false && permission != Permission.VIEW)
+        {
+            log(Level.INFO, "Allowed: " + actor + " to " + permission.getDoing(permission.isServerScoped() ? nameOf.apply(clientID) : null) + (clientID == null || permission.isServerScoped() == false ? "" : " (" + clientID + ")"));
         }
     }
 
@@ -324,7 +330,12 @@ public class SecurityService
         String actor = getActor();
         if (actor != null && mayRunTask(actor, taskName, readOnly, clientID) == false)
         {
+            log(Level.WARNING, "Refused: " + refusal(actor) + " run " + taskName + " on " + nameOf.apply(clientID));
             throw new SecurityException(refusal(actor) + " run " + taskName + " on " + nameOf.apply(clientID));
+        }
+        if (actor != null && actor.isEmpty() == false)
+        {
+            log(Level.INFO, "Allowed: " + actor + " to run " + taskName + " on " + nameOf.apply(clientID) + " (" + clientID + ")");
         }
     }
 
@@ -334,7 +345,12 @@ public class SecurityService
         String actor = getActor();
         if (actor != null && isAdmin(actor) == false)
         {
+            log(Level.WARNING, "Refused: " + refusal(actor) + " " + what + ": only an admin may");
             throw new SecurityException(refusal(actor) + " " + what + ": only an admin may");
+        }
+        if (actor != null && actor.isEmpty() == false)
+        {
+            log(Level.INFO, "Allowed: " + actor + " (admin) to " + what);
         }
     }
 

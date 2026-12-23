@@ -282,7 +282,7 @@ public class WGroupIntegrityPanel extends WContainerWidget implements HeadedTabl
                 WTableCell cell = matrix.getElementAt(row, column);
                 cell.addWidget(new WText(value, TextFormat.Plain));
                 String color = column == 0 ? " font-family: monospace;" : value.equals("-") ? " color: #9aa5b1;" : value.startsWith("added") ? " color: #3c763d; font-weight: bold;" : value.startsWith("removed") ? " color: #a94442; font-weight: bold;" : " color: #8a6d3b;";
-                cell.setAttributeValue("style", "padding: 3px 8px; cursor: pointer; border-bottom: 1px solid #fff; background: " + background + ";" + color + (column == 0 ? " word-break: break-all;" : " white-space: nowrap;"));
+                cell.setAttributeValue("style", "padding: 3px 8px; cursor: pointer; border-bottom: 1px solid #fff; background: " + background + ";" + color + " white-space: nowrap;");
                 cell.clicked().addListener(this, () -> {
                     selected = each.getKey();
                     detailHost = host != null && each.getValue().containsKey(host) ? host : null;

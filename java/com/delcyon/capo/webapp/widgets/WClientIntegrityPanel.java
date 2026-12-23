@@ -27,7 +27,7 @@ import eu.webtoolkit.jwt.WTimer;
  * One client's file integrity, on its node: bring it in (scan it and make that its baseline, then scan it every day),
  * scan it now, stop tracking it; how a scan is going, and the changes waiting since its baseline.
  */
-public class WClientIntegrityPanel extends WContainerWidget implements ClientNames, QuietRefresh, com.delcyon.capo.util.PathGlobs, HeadedTables, Located
+public class WClientIntegrityPanel extends WContainerWidget implements UserActions, ClientNames, QuietRefresh, com.delcyon.capo.util.PathGlobs, HeadedTables, Located
 {
     /** its scans, baseline or changes moved on: status and changes read again, ticks and the selected change kept */
     @Override
@@ -325,6 +325,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements ClientNam
     {
         try
         {
+            logAction("integrity " + action + " on " + nameOf(clientID));
             switch (action)
             {
                 case "start":
@@ -1145,6 +1146,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements ClientNam
         try
         {
             String result = action.call();
+            logOutcome(selectedPath == null ? "" : selectedPath, result, null);
             //on Waiting, the next change takes the place of one that's gone
             int index = -1;
             for (int position = 0; position < listedChanges.size(); position++)
@@ -1165,6 +1167,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements ClientNam
         }
         catch (Exception exception)
         {
+            logOutcome(selectedPath == null ? "" : selectedPath, null, exception);
             if (exception instanceof IllegalArgumentException == false && exception instanceof IllegalStateException == false)
             {
                 CapoApplication.logger.log(Level.WARNING, "Integrity action on " + clientID + " failed", exception);

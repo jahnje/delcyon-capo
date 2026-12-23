@@ -16,7 +16,7 @@ import eu.webtoolkit.jwt.WTimer;
  * says what's going on, with the seconds so far, until the answer comes; then done gets it, on the session's own
  * thread, or failed the exception. One at a time per panel: another start while one runs tells notice instead.
  */
-public class BusyButtons implements com.delcyon.capo.security.Secured
+public class BusyButtons implements com.delcyon.capo.security.Secured, UserActions
 {
     private final ExecutorService worker = Executors.newCachedThreadPool(runnable -> {
         Thread thread = new Thread(runnable, "busy button");
@@ -71,6 +71,7 @@ public class BusyButtons implements com.delcyon.capo.security.Secured
         this.done = value -> done.accept((T) value);
         this.failed = failed;
         this.ticking = ticking;
+        logAction(doing + " (" + label + ")");
         button.setDisabled(true);
         button.setText(doing + "...");
         //as the page's user
@@ -99,17 +100,25 @@ public class BusyButtons implements com.delcyon.capo.security.Secured
         work = null;
         button.setDisabled(false);
         button.setText(label);
+        Object said;
         try
         {
-            done.accept(finished.get());
+            said = finished.get();
         }
         catch (ExecutionException exception)
         {
-            failed.accept(exception.getCause() instanceof Exception ? (Exception) exception.getCause() : exception);
+            Exception cause = exception.getCause() instanceof Exception ? (Exception) exception.getCause() : exception;
+            logOutcome(doing, null, cause);
+            failed.accept(cause);
+            return;
         }
         catch (Exception exception)
         {
+            logOutcome(doing, null, exception);
             failed.accept(exception);
+            return;
         }
+        logOutcome(doing, said, null);
+        done.accept(said);
     }
 }

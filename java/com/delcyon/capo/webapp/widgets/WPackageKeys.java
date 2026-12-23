@@ -24,7 +24,7 @@ import eu.webtoolkit.jwt.WText;
  * (in /etc/pki/rpm-gpg), each with its fingerprint to check against what the distribution publishes before trusting it.
  * Nothing is trusted on a client's word.
  */
-public class WPackageKeys extends WContainerWidget implements ClientNames
+public class WPackageKeys extends WContainerWidget implements UserActions, ClientNames
 {
     private static final String KEY_DIRECTORY = "/etc/pki/rpm-gpg";
     private static final long TIMEOUT = 60_000;
@@ -300,10 +300,13 @@ public class WPackageKeys extends WContainerWidget implements ClientNames
     {
         try
         {
-            message.setText(action.call());
+            String said = action.call();
+            logOutcome("package keys", said, null);
+            message.setText(said);
         }
         catch (Exception exception)
         {
+            logOutcome("package keys", null, exception);
             message.setText(exception.getMessage());
         }
         load();

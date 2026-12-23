@@ -36,7 +36,7 @@ import eu.webtoolkit.jwt.WText;
  * one opening the same way. From there either side can be imported (kept and managed in the repository), baselined
  * (integrity) or pushed to the other side (control).
  */
-public class WComparePanel extends WContainerWidget implements ClientNames, HeadedTables, NavLinks, Located
+public class WComparePanel extends WContainerWidget implements UserActions, ClientNames, HeadedTables, NavLinks, Located
 {
     private static final int MAXIMUM_ROWS = 500;
     private static final long TIMEOUT = 30000;
@@ -61,8 +61,8 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
     private String selected;
     /** the path's panel closed (its close link): the list takes the width, until a path is picked again */
     private boolean detailClosed;
-    /** the Content / Properties tab last chosen, kept from path to path; -1 for whichever differs */
-    private int detailTab = -1;
+    /** the Properties / Content tab last chosen, kept from path to path; null for whichever differs */
+    private String detailTab;
     /** each side's files as last checked (managed, package, configuration, integrity, compliance), for this result */
     private FileStates leftStates;
     private FileStates rightStates;
@@ -389,6 +389,7 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
         cancelButton.setDisabled(false);
         cancelButton.setHidden(false);
         showProgress(left, right, progress);
+        logAction("compare " + sideName(left) + " with " + sideName(right));
         busy.run(compareButton, "Comparing", () -> compareService.compareAll(lefts, rights, progress), (Result compared) -> {
             comparisonOver();
             result = compared;
@@ -546,11 +547,7 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
             list.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
             list.getElementAt(0, column).setAttributeValue("style", "font-weight: bold; padding: 5px 8px; border-bottom: 2px solid #bbb; background: #f5f5f5; position: sticky; top: 0; text-align: left;");
         }
-        if ((selected == null || selected.isEmpty()) && shown.isEmpty() == false && detailClosed == false)
-        {
-            selected = shown.get(0).relative;
-            located("item", selected);
-        }
+        //nothing's picked until a row's clicked: the list has the width
         if (statesFor != result)
         {
             statesFor = result;
@@ -574,11 +571,20 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
                 }
                 else
                 {
-                    //the same columns as the Files tab, a line a side
-                    cell.addWidget(sides(column, leftStates, leftPath, difference.left != null, result.left.clientID));
-                    cell.addWidget(sides(column, rightStates, rightPath, difference.right != null, result.right.clientID));
+                    //the same columns as the Files tab: left | right, on one line
+                    WText leftSide = sides(column, leftStates, leftPath, difference.left != null, result.left.clientID);
+                    WText rightSide = sides(column, rightStates, rightPath, difference.right != null, result.right.clientID);
+                    if (leftSide.getText().toString().isEmpty() == false || rightSide.getText().toString().isEmpty() == false)
+                    {
+                        cell.addWidget(leftSide.getText().toString().isEmpty() ? new WText("\u2013", TextFormat.Plain) : leftSide);
+                        WText divider = new WText(" \u2502 ", TextFormat.Plain);
+                        divider.setAttributeValue("style", "color: #bbb;");
+                        cell.addWidget(divider);
+                        cell.addWidget(rightSide.getText().toString().isEmpty() ? new WText("\u2013", TextFormat.Plain) : rightSide);
+                    }
                 }
-                cell.setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + ";" + (column == 0 ? " word-break: break-all;" : " white-space: nowrap;") + (column >= cells.length ? " font-size: 12px;" : ""));
+                //one line a row: the path and states whole (the list scrolls sideways), what differs wrapping in its column
+                cell.setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + "; vertical-align: top;" + (column == 2 ? " min-width: 14em; max-width: 22em;" : " white-space: nowrap;") + (column >= cells.length ? " font-size: 12px;" : ""));
                 cell.clicked().addListener(this, () -> {
                     selected = difference.relative;
                     detailClosed = false;
@@ -617,8 +623,7 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
                 break;
         }
         String text = there ? full.getText().toString() : "";
-        WText line = new WText(text.isEmpty() ? " " : text.length() > 22 ? text.substring(0, 21) + "…" : text, TextFormat.Plain);
-        line.setInline(false);
+        WText line = new WText(text.length() > 18 ? text.substring(0, 17) + "\u2026" : text, TextFormat.Plain);
         line.setAttributeValue("style", full.getAttributeValue("style") == null ? "" : full.getAttributeValue("style"));
         String tip = full.getToolTip() == null ? "" : full.getToolTip().toString();
         line.setToolTip(text.isEmpty() ? "" : nameOf(clientID) + ": " + text + (tip.isEmpty() ? "" : "\n" + tip));
@@ -663,6 +668,7 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
             closeBar.setAttributeValue("style", "float: right;");
             closeBar.addWidget(navLink("\u2715 close", "Close this and give the list the width", () -> {
                 detailClosed = true;
+                selected = null;
                 located("item", null);
                 showResult();
             }));
@@ -685,18 +691,20 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
         List<String> differing = difference == null ? List.of() : difference.attributes;
         boolean contentDiffers = difference == null || differing.contains("sha256") || difference.kind != Difference.Kind.different;
         List<String> properties = differing.stream().filter(attribute -> attribute.equals("sha256") == false).toList();
-        tabs.addTab(new WEntryDiff(leftName, left, result.leftContent(relative), rightName, right, result.rightContent(relative), WEntryDiff.Part.contents), "Content" + (difference != null && difference.kind == Difference.Kind.different ? (contentDiffers ? " \u2260" : " (the same)") : ""), eu.webtoolkit.jwt.ContentLoading.Eager);
+        //properties first, then content
         tabs.addTab(new WEntryDiff(leftName, left, null, rightName, right, null, WEntryDiff.Part.settings), "Properties" + (properties.isEmpty() ? "" : " \u2260 " + String.join(", ", properties)), eu.webtoolkit.jwt.ContentLoading.Eager);
+        tabs.addTab(new WEntryDiff(leftName, left, result.leftContent(relative), rightName, right, result.rightContent(relative), WEntryDiff.Part.contents), "Content" + (difference != null && difference.kind == Difference.Kind.different ? (contentDiffers ? " \u2260" : " (the same)") : ""), eu.webtoolkit.jwt.ContentLoading.Eager);
         String askedTab = requested("Compare", "with");
         if (askedTab != null)
         {
-            detailTab = askedTab.equals("Properties") ? 1 : 0;
+            detailTab = askedTab.equals("Content") ? "Content" : "Properties";
         }
-        tabs.setCurrentIndex(detailTab >= 0 ? detailTab : contentDiffers || properties.isEmpty() ? 0 : 1);
-        located("with", tabs.getCurrentIndex() == 0 ? "Content" : "Properties");
+        String opening = detailTab != null ? detailTab : properties.isEmpty() == false && contentDiffers == false ? "Properties" : contentDiffers ? "Content" : "Properties";
+        tabs.setCurrentIndex(opening.equals("Properties") ? 0 : 1);
+        located("with", opening);
         tabs.currentChanged().addListener(this, index -> {
-            detailTab = index;
-            located("with", index == 0 ? "Content" : "Properties");
+            detailTab = index == 0 ? "Properties" : "Content";
+            located("with", detailTab);
         });
         box.addWidget(tabs);
         detail.addWidget(box);
@@ -795,7 +803,9 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
     {
         try
         {
-            feedback.setText(action.call());
+            String said = action.call();
+            logOutcome("", said, null);
+            feedback.setText(said);
             feedback.setAttributeValue("style", "color: #3c763d; font-weight: bold; white-space: pre-wrap;");
         }
         catch (Exception exception)
@@ -804,6 +814,7 @@ public class WComparePanel extends WContainerWidget implements ClientNames, Head
             {
                 CapoApplication.logger.log(Level.WARNING, "Compare action failed", exception);
             }
+            logOutcome("", null, exception);
             feedback.setText((exception instanceof SecurityException ? "Refused: " : "Couldn't: ") + exception.getMessage());
             feedback.setAttributeValue("style", "font-weight: bold; white-space: pre-wrap;" + PROBLEM);
         }

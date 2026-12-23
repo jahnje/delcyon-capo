@@ -406,9 +406,51 @@ public class CapoWebApplication extends WApplication {
                 query.append(query.length() == 0 ? "" : "&").append(one).append("=").append(java.net.URLEncoder.encode(location.get(one), java.nio.charset.StandardCharsets.UTF_8).replace("%2F", "/"));
             }
         }
+        shownQuery = query.toString();
         //after this response's own address change (a new node's path), so the path is the new one
         String quoted = eu.webtoolkit.jwt.WWebWidget.jsStringLiteral(query.toString());
         doJavaScript("setTimeout(function () { var q = " + quoted + "; history.replaceState(history.state, document.title, location.pathname + (q ? '?' + q : '')); }, 0);");
+    }
+
+    // ===================================== what people do =====================================
+
+    /** the address's query as last set (tab=...&item=...), and the address last logged */
+    private String shownQuery = "";
+    private String loggedAddress = "";
+
+    /** where the page is: its path and what's looked at there (/clients/capo.client.10?tab=Compare&view=...) */
+    public String address()
+    {
+        String path = getInternalPath();
+        return (path == null || path.isEmpty() ? "/" : path) + (shownQuery.isEmpty() ? "" : "?" + shownQuery);
+    }
+
+    /**
+     * Logs one thing someone did on the page - a push, an import, an approval, a task started - and how it came out,
+     * with who and where they were, so the server's log says who did what (like FeatureBase's action log).
+     */
+    public void logAction(String what)
+    {
+        if (userName != null && what != null && what.isBlank() == false)
+        {
+            CapoApplication.logger.log(Level.INFO, "Web action: " + actor("web") + " at " + address() + ": " + what.replace('\n', ' '));
+        }
+    }
+
+    /** each request, then where the page went, once - however many levels of its address it changed */
+    @Override
+    protected void notify(eu.webtoolkit.jwt.WEvent event) throws java.io.IOException
+    {
+        super.notify(event);
+        if (userName != null)
+        {
+            String address = address();
+            if (address.equals(loggedAddress) == false)
+            {
+                loggedAddress = address;
+                CapoApplication.logger.log(Level.INFO, "Web view: " + actor("web") + " at " + address);
+            }
+        }
     }
 
     /** what the address opened with asked for at this level, if the tab it asked for is this one - once */

@@ -43,7 +43,7 @@ import eu.webtoolkit.jwt.WText;
  * default), files under one or more directories or packages; their configuration and integrity; and their updates and
  * control.
  */
-public class WClientGroupPanel extends WContainerWidget implements ClientNames, QuietRefresh, HeadedTables
+public class WClientGroupPanel extends WContainerWidget implements UserActions, ClientNames, QuietRefresh, HeadedTables
 {
     /** says the tag's clients changed, rather than redoing a comparison someone may be reading */
     private WChangedNotice changedNotice;
@@ -957,7 +957,7 @@ public class WClientGroupPanel extends WContainerWidget implements ClientNames, 
                 cell.addWidget(new WText(cells.get(column), TextFormat.Plain));
                 String value = cells.get(column);
                 String color = column == 0 ? "" : value.equals("same") || value.equals("there") ? " color: #8a949e;" : value.equals(NOT_THERE_TEXT) ? " color: #a94442; font-weight: bold;" : value.equals(ONLY_THERE_TEXT) ? " color: #3c763d; font-weight: bold;" : " color: #8a6d3b;";
-                cell.setAttributeValue("style", "padding: 3px 8px; cursor: pointer; border-bottom: 1px solid #fff; background: " + background + ";" + color + (column == 0 ? " word-break: break-all; font-family: monospace;" : " white-space: nowrap;"));
+                cell.setAttributeValue("style", "padding: 3px 8px; cursor: pointer; border-bottom: 1px solid #fff; background: " + background + ";" + color + (column == 0 ? " white-space: nowrap; font-family: monospace;" : " white-space: nowrap;"));
                 cell.clicked().addListener(this, () -> {
                     selected = row.key;
                     leftHost = null;
@@ -1337,12 +1337,15 @@ public class WClientGroupPanel extends WContainerWidget implements ClientNames, 
     {
         try
         {
-            feedback.setText(action.call());
+            String said = action.call();
+            logOutcome("", said, null);
+            feedback.setText(said);
             feedback.setAttributeValue("style", "color: #3c763d; font-weight: bold; white-space: pre-wrap; margin-top: 4px;");
         }
         catch (Exception exception)
         {
             CapoApplication.logger.log(Level.WARNING, "Group action failed", exception);
+            logOutcome("", null, exception);
             feedback.setText("Couldn't: " + exception.getMessage());
             feedback.setAttributeValue("style", "color: #a94442; font-weight: bold; white-space: pre-wrap; margin-top: 4px;");
         }
