@@ -255,6 +255,108 @@ public class ApiCalls implements Secured
             return "Imported " + path + " from " + request.client() + " to " + server.getConfigurationService().importForClient(request.client(), path).getResourceURI().getResourceURIString();
         });
 
+        //---- configuration policies: files and packages for the clients each applies to
+        add("GET", "/api/configuration/policies", ANY_USER, "Configuration > Policies", "Every configuration policy: whom it applies to, its priority, schedule (every, minutes) and update mode, its files (rules) and packages", request -> {
+            List<Map<String, Object>> shown = new java.util.ArrayList<Map<String, Object>>();
+            for (com.delcyon.capo.configuration.ConfigurationService.Policy policy : server.getConfigurationService().getPolicies())
+            {
+                shown.add(policyMap(policy));
+            }
+            return shown;
+        });
+        add("GET", "/api/configuration/policies/{policy}", ANY_USER, "Configuration > Policies > a policy", "One configuration policy, with its files and packages", request -> policyMap(server.getConfigurationService().getPolicy(request.path.get("policy"))));
+        add("POST", "/api/configuration/policies/{policy}", ANY_USER, "Configuration > Policies > Save", "Makes or changes a policy (needs Copy rules on each client it applies to, before and after; Library > Configuration for one that applies to none): all (true/false), tags, clients (comma-separated), priority, every (minutes between its clients' configuration checks; empty for none of its own), update (manual, keep-client-changes, server-wins; empty for the default), description. What isn't given is kept", request -> {
+            com.delcyon.capo.configuration.ConfigurationService configuration = server.getConfigurationService();
+            com.delcyon.capo.configuration.ConfigurationService.Policy policy;
+            try
+            {
+                policy = configuration.getPolicy(request.path.get("policy"));
+            }
+            catch (IllegalArgumentException none)
+            {
+                policy = new com.delcyon.capo.configuration.ConfigurationService.Policy();
+                policy.name = request.path.get("policy");
+            }
+            policy.all = request.flag("all", policy.all);
+            if (request.text("tags", null) != null)
+            {
+                policy.tags.clear();
+                policy.tags.addAll(request.list("tags"));
+            }
+            if (request.text("clients", null) != null)
+            {
+                policy.clients.clear();
+                policy.clients.addAll(request.list("clients"));
+            }
+            String priority = request.text("priority", "");
+            if (priority.isBlank() == false)
+            {
+                policy.priority = Integer.parseInt(priority.trim());
+            }
+            String every = request.text("every", null);
+            if (every != null)
+            {
+                policy.every = every.isBlank() ? null : Integer.valueOf(every.trim());
+            }
+            policy.update = request.text("update", policy.update).trim();
+            policy.description = request.text("description", policy.description);
+            configuration.savePolicy(policy);
+            return policyMap(configuration.getPolicy(policy.name));
+        });
+        add("POST", "/api/configuration/policies/{policy}/delete", ANY_USER, "Configuration > Policies > Delete", "Deletes a policy with its rules and packages (needs Copy rules on each client it applies to) (library files stay; nothing on any client changes)", request -> {
+            server.getConfigurationService().deletePolicy(request.path.get("policy"));
+            return "deleted policy " + request.path.get("policy");
+        });
+        add("POST", "/api/configuration/policies/{policy}/packages/{package}", ANY_USER, "Configuration > Policies > a package", "Puts a package in the policy (needs Copy rules on each client it applies to): state (installed or absent, default installed), version (empty for any), update (its own mode; empty for the policy's). A client's own policy, client-<id>, is made if need be. remove=true takes it out", request -> {
+            com.delcyon.capo.configuration.ConfigurationService configuration = server.getConfigurationService();
+            if (request.flag("remove", false))
+            {
+                configuration.removePackage(request.path.get("policy"), request.path.get("package"));
+                return "took " + request.path.get("package") + " out of " + request.path.get("policy");
+            }
+            com.delcyon.capo.configuration.ConfigurationService.PackageWanted wanted = new com.delcyon.capo.configuration.ConfigurationService.PackageWanted();
+            wanted.name = request.path.get("package");
+            wanted.state = request.text("state", com.delcyon.capo.configuration.ConfigurationService.PackageWanted.INSTALLED).trim();
+            wanted.version = request.text("version", "").trim();
+            wanted.update = request.text("update", "").trim();
+            configuration.savePackage(request.path.get("policy"), wanted);
+            return policyMap(configuration.getPolicy(request.path.get("policy")));
+        });
+        add("GET", "/api/clients/{client}/configuration/policies", Permission.VIEW.getPath(), "a client's Configuration tab > Policies", "The configuration policies it's in, most closely aimed (then highest priority) first; its own, client-<id>, always", request -> {
+            List<Map<String, Object>> shown = new java.util.ArrayList<Map<String, Object>>();
+            for (com.delcyon.capo.configuration.ConfigurationService.Policy policy : server.getConfigurationService().policiesFor(request.client()))
+            {
+                shown.add(policyMap(policy));
+            }
+            return shown;
+        });
+        add("GET", "/api/clients/{client}/configuration/packages", Permission.VIEW.getPath(), "a client's Configuration tab > Packages", "The packages its policies say it should have (or not), each beside what its last package list says: in place or not, from which policy, its mode, and what it beat or fights with", request -> {
+            List<Map<String, Object>> shown = new java.util.ArrayList<Map<String, Object>>();
+            for (com.delcyon.capo.configuration.ConfigurationService.PackageStatus status : server.getConfigurationService().packageStatus(request.client()))
+            {
+                Map<String, Object> one = new java.util.LinkedHashMap<String, Object>();
+                one.put("package", status.applied.wanted.name);
+                one.put("wanted", status.applied.wanted.describe());
+                one.put("policy", status.applied.wanted.policy);
+                one.put("installed", status.installed);
+                one.put("inPlace", status.inPlace);
+                one.put("update", status.update.value);
+                one.put("overrides", status.applied.overridden.stream().map(other -> other.describe() + " (policy " + other.policy + ")").toList());
+                one.put("conflicts", status.applied.tied.stream().map(other -> other.describe() + " (policy " + other.policy + ")").toList());
+                if (status.problem.isEmpty() == false)
+                {
+                    one.put("problem", status.problem);
+                }
+                shown.add(one);
+            }
+            return shown;
+        });
+        add("POST", "/api/clients/{client}/configuration/packages/apply", Permission.PACKAGES_CHANGE.getPath(), "Configuration > Packages > Install / remove", "Installs or removes its packages that aren't as its policies say (packages: these names; all of them if left out), as one change; follow it with GET .../packages/job", request -> {
+            List<String> names = request.list("packages");
+            com.delcyon.capo.resources.PackageService.PackageJob job = server.getConfigurationService().applyPackages(request.client(), names.isEmpty() ? null : names);
+            return job == null ? "nothing to change on " + request.client() : "changing " + request.client() + "'s packages: " + String.join(", ", job.plan.changes().keySet());
+        });
+
         //---- servers/compliance
         add("POST", "/api/clients/{client}/compliance/policies/{policy}", Permission.COMPLIANCE_ASSIGN.getPath(), "Compliance > Assign a policy", "Gives it the policy (assign=false takes it away)", request -> server.getConformanceService().assign(request.path.get("policy"), request.client(), request.flag("assign", true)));
         add("POST", "/api/clients/{client}/compliance/tests/{test}", Permission.COMPLIANCE_ASSIGN.getPath(), "Compliance > Add a test", "Gives it the test (add=false takes it away)", request -> server.getConformanceService().chooseTest(request.client(), request.path.get("test"), request.flag("add", true)));
@@ -284,6 +386,45 @@ public class ApiCalls implements Secured
             server.getReleaseService().setAssignments(request.path.get("release"), server.getReleaseService().getTagReleases());
             return "the default is " + request.path.get("release");
         });
+    }
+
+    /** a configuration policy as the API shows it */
+    private Map<String, Object> policyMap(com.delcyon.capo.configuration.ConfigurationService.Policy policy)
+    {
+        Map<String, Object> shown = new java.util.LinkedHashMap<String, Object>();
+        shown.put("name", policy.name);
+        shown.put("appliesTo", policy.appliesTo());
+        shown.put("all", policy.all);
+        shown.put("tags", policy.tags);
+        shown.put("clients", policy.clients);
+        shown.put("priority", policy.priority);
+        shown.put("every", policy.every);
+        shown.put("update", policy.update);
+        shown.put("description", policy.description);
+        List<Map<String, String>> files = new java.util.ArrayList<Map<String, String>>();
+        for (com.delcyon.capo.configuration.ConfigurationService.Rule rule : policy.rules)
+        {
+            Map<String, String> file = new java.util.LinkedHashMap<String, String>();
+            file.put("rule", rule.name);
+            file.put("path", rule.path);
+            file.put("file", rule.file);
+            file.put("ownership", rule.ownership());
+            file.put("update", rule.update);
+            files.add(file);
+        }
+        shown.put("files", files);
+        List<Map<String, String>> packages = new java.util.ArrayList<Map<String, String>>();
+        for (com.delcyon.capo.configuration.ConfigurationService.PackageWanted wanted : policy.packages)
+        {
+            Map<String, String> one = new java.util.LinkedHashMap<String, String>();
+            one.put("package", wanted.name);
+            one.put("state", wanted.state);
+            one.put("version", wanted.version);
+            one.put("update", wanted.update);
+            packages.add(one);
+        }
+        shown.put("packages", packages);
+        return shown;
     }
 
     private void add(String method, String path, String node, String page, String about, Handler handler)

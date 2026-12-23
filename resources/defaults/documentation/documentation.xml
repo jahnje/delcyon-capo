@@ -23,7 +23,7 @@
     <page name="variables" title="Variable references"/>
     <page name="tasks" title="Tasks"/>
     <page name="compliance" title="Compliance"/>
-    <page name="configuration" title="Configuration files"/>
+    <page name="configuration" title="Configuration"/>
     <page name="packages" title="Packages"/>
     <page name="security" title="Users, roles and the API"/>
     <page name="elements" title="XML Element Reference" elements="true"/>

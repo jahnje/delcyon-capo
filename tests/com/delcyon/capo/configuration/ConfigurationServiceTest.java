@@ -75,6 +75,68 @@ public class ConfigurationServiceTest
         Assert.assertEquals(List.of(release), applied.get(1).overridden);
     }
 
+    /** two policies as closely aimed at a client (two of its tags): the higher priority wins; the same, a conflict */
+    @Test
+    public void aHigherPriorityBreaksATieBetweenPolicies()
+    {
+        Rule release9 = rule("redhat-release-el9", "/etc/redhat-release", "etc/redhat-release@el9", false, List.of("el9"), List.of());
+        Rule release10 = rule("redhat-release-el10", "/etc/redhat-release", "etc/redhat-release@el10", false, List.of("el10"), List.of());
+        release10.priority = 5;
+        List<ConfigurationService.Applied> applied = service.appliedFor("capo.client.6", List.of("el9", "el10"), List.of(release9, release10));
+        Assert.assertSame(release10, applied.get(0).rule);
+        Assert.assertEquals(List.of(release9), applied.get(0).overridden);
+        Assert.assertTrue(applied.get(0).tied.isEmpty());
+        //priority only settles a tie: a policy naming the client still beats a tag's at any priority
+        Rule own = rule("redhat-release-6", "/etc/redhat-release", "etc/redhat-release@6", false, List.of(), List.of("capo.client.6"));
+        applied = service.appliedFor("capo.client.6", List.of("el9", "el10"), List.of(release9, release10, own));
+        Assert.assertSame(own, applied.get(0).rule);
+        Assert.assertEquals(List.of(release9, release10), applied.get(0).overridden);
+    }
+
+    private ConfigurationService.PackageWanted wanted(String name, String state, String version, int priority, boolean all, List<String> tags, List<String> clients)
+    {
+        ConfigurationService.PackageWanted wanted = new ConfigurationService.PackageWanted();
+        wanted.name = name;
+        wanted.state = state;
+        wanted.version = version;
+        wanted.priority = priority;
+        wanted.all = all;
+        wanted.tags.addAll(tags);
+        wanted.clients.addAll(clients);
+        return wanted;
+    }
+
+    /** packages from several policies add up; for one package the most closely aimed, then the higher priority, wins */
+    @Test
+    public void packagesFromPoliciesAddUpAndTheClosestWins()
+    {
+        ConfigurationService.PackageWanted aide = wanted("aide", "installed", "", 0, true, List.of(), List.of());
+        ConfigurationService.PackageWanted yumUtils = wanted("yum-utils", "installed", "", 0, false, List.of("el6"), List.of());
+        ConfigurationService.PackageWanted noTelnet = wanted("telnet", "absent", "", 0, false, List.of("el6"), List.of());
+        ConfigurationService.PackageWanted telnetHere = wanted("telnet", "installed", "", 0, false, List.of(), List.of("capo.client.10"));
+        ConfigurationService.PackageWanted aideOld = wanted("aide", "installed", "0.14", 0, false, List.of("el6"), List.of());
+        ConfigurationService.PackageWanted aideOther = wanted("aide", "installed", "0.15", 0, false, List.of("legacy"), List.of());
+        List<ConfigurationService.AppliedPackage> applied = service.packagesAppliedFor("capo.client.10", List.of("el6"), List.of(aide, yumUtils, noTelnet, telnetHere, aideOld));
+        Assert.assertEquals(List.of("aide", "yum-utils", "telnet"), applied.stream().map(one -> one.wanted.name).toList());
+        Assert.assertSame(aideOld, applied.get(0).wanted);
+        Assert.assertEquals(List.of(aide), applied.get(0).overridden);
+        Assert.assertSame(telnetHere, applied.get(2).wanted);
+        Assert.assertEquals(List.of(noTelnet), applied.get(2).overridden);
+        //two tags saying different versions: a conflict, unless one has the higher priority
+        applied = service.packagesAppliedFor("capo.client.10", List.of("el6", "legacy"), List.of(aideOld, aideOther));
+        Assert.assertEquals(List.of(aideOther), applied.get(0).tied);
+        aideOther.priority = 1;
+        applied = service.packagesAppliedFor("capo.client.10", List.of("el6", "legacy"), List.of(aideOld, aideOther));
+        Assert.assertSame(aideOther, applied.get(0).wanted);
+        Assert.assertTrue(applied.get(0).tied.isEmpty());
+        //two saying the same thing don't fight
+        ConfigurationService.PackageWanted aideSame = wanted("aide", "installed", "0.14", 0, false, List.of("legacy"), List.of());
+        applied = service.packagesAppliedFor("capo.client.10", List.of("el6", "legacy"), List.of(aideOld, aideSame));
+        Assert.assertTrue(applied.get(0).tied.isEmpty());
+        //no policy for it: nothing
+        Assert.assertTrue(service.packagesAppliedFor("capo.client.3", List.of("el9"), List.of(yumUtils, noTelnet, telnetHere)).isEmpty());
+    }
+
     @Test
     public void variantNamesCarryWhomTheyreFor()
     {

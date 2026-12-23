@@ -110,6 +110,11 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
     private final WCheckBox showImported = new WCheckBox("Imported (this client only)");
     /** the default update mode (on the every-client view) */
     private final WContainerWidget defaultMode = new WContainerWidget();
+    /** Files (managed files, as before), Packages and Policies */
+    private final eu.webtoolkit.jwt.WTabWidget kindTabs = new eu.webtoolkit.jwt.WTabWidget();
+    private final WContainerWidget filesTab = new WContainerWidget();
+    private final WConfigurationPackages packagesView = new WConfigurationPackages();
+    private final WConfigurationPolicies policiesView = new WConfigurationPolicies();
 
     public WConfigurationPanel()
     {
@@ -134,7 +139,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         bar.addWidget(checkAll);
         bar.addWidget(pushChecked);
         bar.addWidget(newRule);
-        addWidget(bar);
+        filesTab.addWidget(bar);
         WContainerWidget filters = new WContainerWidget();
         filters.setMargin(6, Side.Top);
         filters.addWidget(new WText("Show only: ", TextFormat.Plain));
@@ -146,23 +151,39 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
             filters.addWidget(filter);
         }
         defaultMode.setMargin(6, Side.Top);
-        addWidget(defaultMode);
+        filesTab.addWidget(defaultMode);
         ruleForm.setAttributeValue("style", "border: 1px solid #ddd; background: #fafbfc; padding: 8px 12px; margin: 6px 0;");
         ruleForm.setHidden(true);
-        addWidget(ruleForm);
+        filesTab.addWidget(ruleForm);
         message.setInline(false);
-        addWidget(message);
+        filesTab.addWidget(message);
         //the filter sits on the table it filters
-        addWidget(filters);
+        filesTab.addWidget(filters);
         WContainerWidget tableBox = new WContainerWidget();
         tableBox.setAttributeValue("style", "max-height: 420px; overflow: auto; border: 1px solid #ddd; margin-top: 6px;");
         table.setAttributeValue("style", "border-collapse: collapse; width: 100%; font-size: 13px;");
         tableBox.addWidget(table);
-        addWidget(tableBox);
+        filesTab.addWidget(tableBox);
         detail.setAttributeValue("style", "margin-top: 10px;");
-        addWidget(detail);
+        filesTab.addWidget(detail);
         values.setAttributeValue("style", "margin-top: 14px;");
-        addWidget(values);
+        filesTab.addWidget(values);
+    //the files, the packages, the policies
+        kindTabs.addStyleClass("capo-subtabs");
+        kindTabs.addTab(filesTab, "Files", eu.webtoolkit.jwt.ContentLoading.Eager);
+        kindTabs.addTab(packagesView, "Packages", eu.webtoolkit.jwt.ContentLoading.Eager);
+        kindTabs.addTab(policiesView, "Policies", eu.webtoolkit.jwt.ContentLoading.Eager);
+        kindTabs.currentChanged().addListener(this, (Integer index) -> {
+            if (index == 1)
+            {
+                packagesView.load();
+            }
+            else if (index == 2)
+            {
+                policiesView.load();
+            }
+        });
+        addWidget(kindTabs);
     }
 
     /** one client's rules; null for every rule on every client */
@@ -177,6 +198,8 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
             message.setText("");
         }
         this.clientID = clientID;
+        packagesView.setClient(clientID);
+        policiesView.setClient(clientID);
     }
 
     private ConfigurationService service()
@@ -187,6 +210,14 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
     public void load()
     {
         loadRules();
+        if (kindTabs.getCurrentIndex() == 1)
+        {
+            packagesView.load();
+        }
+        else if (kindTabs.getCurrentIndex() == 2)
+        {
+            policiesView.load();
+        }
         //one client's few files: check the ones not checked yet straight away (all of them the first time)
         List<Pair> notChecked = pairs.stream().filter(pair -> pair.status == null).toList();
         if (clientID != null && notChecked.isEmpty() == false && busy.isBusy() == false)
@@ -200,8 +231,8 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
     {
         title.setText(clientID == null ? "Configuration" : "Configuration of " + clientID);
         introduction.setText(clientID == null
-                ? "Every managed file on every client: copy rules (a library file for every client, a tag or some clients) and files imported from a client, managed for it alone. Rules and values are in configuration.xml (its Edit tab); the files are under library. From a client's Files tab: Import (this client only) or Add to library (a tag, everyone)."
-                : "The files managed on " + clientID + ": copy rules from the library, and the files imported from it (managed for it alone, ahead of any rule). From the Files tab: Import (this client only) or Add to library (a tag, everyone). Each has an update mode; Hold leaves one alone here, as a local override.");
+                ? "What configuration policies put on every client: files (copy rules: a library file for every client, a tag or some clients, and files imported from a client, for it alone) and packages. A client gets everything from every policy it's in; where two disagree, the one aimed more closely at it wins, then the higher priority. Policies and values are in configuration.xml (its Edit tab); the files are under library. From a client's Files tab: Import (this client only) or Add to library (a tag, everyone)."
+                : "What " + clientID + "'s configuration policies put on it: files (copy rules from the library, and the files imported from it - its own policy, ahead of any other) and packages. From the Files tab: Import (this client only) or Add to library (a tag, everyone). Each has an update mode; Hold leaves a file alone here, as a local override.");
         showDefaultMode();
         Map<String, Status> known = new java.util.HashMap<String, Status>();
         for (Pair pair : pairs)
@@ -230,15 +261,13 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         try
         {
             //what was found stays; its mode and hold are as they are now
-            ConfigurationService.Update byDefault = service().getDefaultUpdate();
             Map<String, ConfigurationService.Hold> holds = service().activeHolds();
             for (Pair pair : pairs)
             {
                 pair.status = known.get(pair.key());
                 if (pair.status != null)
                 {
-                    ConfigurationService.Update own = ConfigurationService.Update.of(pair.rule.update);
-                    pair.status.update = own == null ? byDefault : own;
+                    pair.status.update = service().updateFor(pair.rule);
                     pair.status.hold = holds.get(pair.clientID + "|" + pair.rule.path);
                 }
             }
@@ -486,7 +515,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
     private void showTable()
     {
         table.clear();
-        String[] headers = clientID == null ? new String[] { "", "Path", "Client", "Rule", "For", "Library file", "Owner, mode", "Updates", "Status" } : new String[] { "", "Path", "Rule", "For", "Library file", "Owner, mode", "Updates", "Status" };
+        String[] headers = clientID == null ? new String[] { "", "Path", "Client", "Rule", "Policy (for)", "Library file", "Owner, mode", "Updates", "Status" } : new String[] { "", "Path", "Rule", "Policy (for)", "Library file", "Owner, mode", "Updates", "Status" };
         for (int column = 0; column < headers.length; column++)
         {
             table.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
@@ -526,7 +555,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
                 texts.add(pair.clientID);
             }
             texts.add(pair.rule.isImported() ? "imported" : pair.rule.name);
-            texts.add(pair.rule.appliesTo() + (pair.applied.tied.isEmpty() ? "" : " \u26a0 ties with " + pair.applied.tied.get(0).name));
+            texts.add(pair.rule.policy + " (" + pair.rule.appliesTo() + ")" + (pair.applied.tied.isEmpty() ? "" : " \u26a0 ties with " + pair.applied.tied.get(0).name + " in " + pair.applied.tied.get(0).policy + " - same priority"));
             texts.add(pair.rule.isImported() ? "its own copy" : pair.rule.file);
             texts.add(pair.rule.ownership().isEmpty() ? "as it is" : pair.rule.ownership());
             texts.add(updateText(pair.rule));
@@ -581,7 +610,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
     {
         try
         {
-            return service().updateFor(rule).label + (ConfigurationService.Update.of(rule.update) == null ? " (default)" : "");
+            return service().updateFor(rule).label + (ConfigurationService.Update.of(rule.update) != null ? "" : ConfigurationService.Update.of(rule.policyUpdate) != null ? " (its policy's)" : " (default)");
         }
         catch (Exception exception)
         {
@@ -709,14 +738,14 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         heading.setInline(false);
         heading.setAttributeValue("style", "font-weight: bold; font-size: 15px; font-family: monospace;");
         detail.addWidget(heading);
-        detail.addWidget(line("For " + rule.appliesTo() + (rule.ownership().isEmpty() ? "" : "; " + rule.ownership()), "color: #6c757d;"));
+        detail.addWidget(line("Policy " + rule.policy + (rule.priority == 0 ? "" : " (priority " + rule.priority + ")") + ", for " + rule.appliesTo() + (rule.ownership().isEmpty() ? "" : "; " + rule.ownership()), "color: #6c757d;"));
         showUpdateAndHold(pair);
         if (pair.applied.tied.isEmpty() == false)
         {
             List<String> tied = new ArrayList<String>();
             for (Rule other : pair.applied.tied)
             {
-                tied.add(other.name + " (" + other.appliesTo() + ")");
+                tied.add(other.name + " (policy " + other.policy + ", " + other.appliesTo() + ")");
             }
             detail.addWidget(line("\u26a0 " + String.join(", ", tied) + " also puts " + rule.path + " on " + pair.clientID + ", aimed at it as closely - the two fight. Aim one more closely (at the client itself), or change one.", "font-weight: bold; color: #a94442;"));
         }
@@ -725,7 +754,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
             List<String> overridden = new ArrayList<String>();
             for (Rule other : pair.applied.overridden)
             {
-                overridden.add(other.name + " (" + other.file + ", for " + other.appliesTo() + ")");
+                overridden.add(other.name + " (" + other.file + ", policy " + other.policy + ", for " + other.appliesTo() + ")");
             }
             detail.addWidget(line("On " + pair.clientID + " this overrides " + String.join(", ", overridden) + ".", "color: #31708f;"));
         }

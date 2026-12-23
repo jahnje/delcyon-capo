@@ -251,6 +251,12 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         public String update = "";
         /** for a file imported from a client: where it's kept (repo:/clients/&lt;client&gt;/resources/...); "" for a library rule */
         public String imported = "";
+        /** the configuration policy it's in (whose audience it has); a client's imported files are in client-&lt;id&gt; */
+        public String policy = "";
+        /** its policy's priority: between two as closely aimed at a client, the higher wins */
+        public int priority;
+        /** its policy's update mode, for a rule without its own ("" for the configuration's default) */
+        public String policyUpdate = "";
 
         /** imported from its one client and managed for it alone, not a library file */
         public boolean isImported()
@@ -334,6 +340,112 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         }
     }
 
+    /**
+     * A configuration policy: files (copy rules) - and packages - for the clients it applies to: every client, those
+     * with its tags, or those it names. A client gets everything from every policy it's in; where two say different
+     * things about one path (or package), the one aimed more closely at it wins - its imported copy, then a policy
+     * naming it, then one for a tag it has, then one for every client - and, as closely aimed, the higher priority.
+     * Each client has its own, client-&lt;id&gt;, for what's for it alone (with its imported files).
+     */
+    public static class Policy
+    {
+        public String name = "";
+        public String description = "";
+        public boolean all;
+        public final Set<String> tags = new LinkedHashSet<String>();
+        public final Set<String> clients = new LinkedHashSet<String>();
+        public int priority;
+        /** minutes between its clients' configuration checks; null when it doesn't say */
+        public Integer every;
+        /** the update mode of its rules (and packages) that don't set their own; "" for the configuration's default */
+        public String update = "";
+        public final List<Rule> rules = new ArrayList<Rule>();
+        public final List<PackageWanted> packages = new ArrayList<PackageWanted>();
+
+        /** a client's own policy: client-&lt;id&gt;, for that client alone */
+        public boolean isClientOwn()
+        {
+            return clients.size() == 1 && tags.isEmpty() && all == false && name.equals(CLIENT_POLICY_PREFIX + clients.iterator().next());
+        }
+
+        /** as Rule.level: CLIENT, TAG, EVERY_CLIENT, or 0 when it doesn't apply */
+        public int level(String clientID, List<String> clientTags)
+        {
+            if (clients.contains(clientID))
+            {
+                return Rule.CLIENT;
+            }
+            for (String tag : clientTags)
+            {
+                if (tags.contains(tag))
+                {
+                    return Rule.TAG;
+                }
+            }
+            return all ? Rule.EVERY_CLIENT : 0;
+        }
+
+        /** "every client", "tags web, db; capo.client.3", or "nobody yet" */
+        public String appliesTo()
+        {
+            if (all)
+            {
+                return "every client";
+            }
+            List<String> parts = new ArrayList<String>();
+            if (tags.isEmpty() == false)
+            {
+                parts.add((tags.size() == 1 ? "tag " : "tags ") + String.join(", ", tags));
+            }
+            if (clients.isEmpty() == false)
+            {
+                parts.add(String.join(", ", clients));
+            }
+            return parts.isEmpty() ? "nobody yet" : String.join("; ", parts);
+        }
+
+        /** the same clients as a rule's (all, tags, clients) */
+        boolean sameAudience(boolean all, Set<String> tags, Set<String> clients)
+        {
+            return this.all == all && this.tags.equals(tags) && this.clients.equals(clients);
+        }
+    }
+
+    /** a package a policy wants installed, or absent */
+    public static class PackageWanted
+    {
+        public String name = "";
+        /** installed or absent */
+        public String state = INSTALLED;
+        /** a version (version-release, or just version) it should be at; "" for any */
+        public String version = "";
+        /** its own update mode; "" for its policy's, else the configuration's */
+        public String update = "";
+        public String policy = "";
+        public int priority;
+        public String policyUpdate = "";
+        public boolean all;
+        public final Set<String> tags = new LinkedHashSet<String>();
+        public final Set<String> clients = new LinkedHashSet<String>();
+
+        public static final String INSTALLED = "installed";
+        public static final String ABSENT = "absent";
+
+        public boolean wantsInstalled()
+        {
+            return ABSENT.equals(state) == false;
+        }
+
+        /** "installed", "absent", "installed at 1.2-3" */
+        public String describe()
+        {
+            return state + (version.isEmpty() || wantsInstalled() == false ? "" : " at " + version);
+        }
+    }
+
+    /** a client's own configuration policy is named this, then its id */
+    public static final String CLIENT_POLICY_PREFIX = "client-";
+
     public Document getDocument() throws Exception
     {
         Document document = readDocument(DOCUMENT);
@@ -342,7 +454,630 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             ensureConfigurationNode();
             document = readDocument(DOCUMENT);
         }
+        if (children(document.getDocumentElement(), "rule").isEmpty() == false)
+        {
+            migrateRules(document);
+        }
         return document;
+    }
+
+    /**
+     * Rules from before policies, each with its own audience, go into the policy for that audience - every-client,
+     * tag-&lt;tag&gt;, client-&lt;id&gt; or for-&lt;names&gt; - made as needed. Nothing else about them changes.
+     */
+    private synchronized void migrateRules(Document document) throws Exception
+    {
+        Element root = document.getDocumentElement();
+        List<Element> loose = children(root, "rule");
+        if (loose.isEmpty())
+        {
+            return;
+        }
+        for (Element element : loose)
+        {
+            boolean all = element.getAttribute("all").equals("true") || element.getAttribute("all").equals("1");
+            Set<String> tags = new LinkedHashSet<String>(names(element.getAttribute("tags")));
+            Set<String> clients = new LinkedHashSet<String>(names(element.getAttribute("clients")));
+            Element policy = policyElementFor(document, all, tags, clients);
+            for (String attribute : List.of("all", "tags", "clients"))
+            {
+                element.removeAttribute(attribute);
+            }
+            Node before = element.getPreviousSibling();
+            if (before != null && before.getNodeType() == Node.TEXT_NODE && before.getTextContent().isBlank())
+            {
+                root.removeChild(before);
+            }
+            root.removeChild(element);
+            policy.appendChild(document.createTextNode("\n        "));
+            policy.appendChild(element);
+        }
+        for (Element policy : children(root, "policy"))
+        {
+            Node last = policy.getLastChild();
+            if (last != null && (last.getNodeType() != Node.TEXT_NODE || last.getTextContent().isBlank() == false))
+            {
+                policy.appendChild(document.createTextNode("\n    "));
+            }
+        }
+        saveDocument(document);
+        CapoApplication.logger.log(java.util.logging.Level.INFO, "Configuration: " + loose.size() + " copy rules moved into policies for their clients");
+    }
+
+    /** the policy element for exactly these clients, made (named for them) if there's none */
+    private Element policyElementFor(Document document, boolean all, Set<String> tags, Set<String> clients)
+    {
+        Element root = document.getDocumentElement();
+        for (Element element : children(root, "policy"))
+        {
+            Policy policy = readPolicy(element, false);
+            if (policy.sameAudience(all, tags, clients))
+            {
+                return element;
+            }
+        }
+        List<String> everyone = new ArrayList<String>(tags);
+        everyone.addAll(clients);
+        String base = all ? "every-client" : tags.size() == 1 && clients.isEmpty() ? "tag-" + tags.iterator().next()
+                : clients.size() == 1 && tags.isEmpty() ? CLIENT_POLICY_PREFIX + clients.iterator().next() : "for-" + String.join("-", everyone);
+        String name = base;
+        for (int number = 2; policyElement(document, name) != null; number++)
+        {
+            name = base + "-" + number;
+        }
+        Element element = document.createElementNS(null, "policy");
+        element.setAttributeNS(null, "name", name);
+        if (all)
+        {
+            element.setAttributeNS(null, "all", "true");
+        }
+        setIfThere(element, "tags", String.join(",", tags));
+        setIfThere(element, "clients", String.join(",", clients));
+        Node after = firstAfterPolicies(root);
+        root.insertBefore(element, after);
+        root.insertBefore(document.createTextNode("\n    "), after);
+        return element;
+    }
+
+    private Element policyElement(Document document, String name)
+    {
+        for (Element element : children(document.getDocumentElement(), "policy"))
+        {
+            if (element.getAttribute("name").equals(name))
+            {
+                return element;
+            }
+        }
+        return null;
+    }
+
+    /** a policy element read; with its rules and packages if asked */
+    private Policy readPolicy(Element element, boolean withContents)
+    {
+        Policy policy = new Policy();
+        policy.name = element.getAttribute("name");
+        policy.description = element.getAttribute("description");
+        policy.all = element.getAttribute("all").equals("true") || element.getAttribute("all").equals("1");
+        policy.tags.addAll(names(element.getAttribute("tags")));
+        policy.clients.addAll(names(element.getAttribute("clients")));
+        policy.priority = element.getAttribute("priority").matches("-?[0-9]+") ? Integer.parseInt(element.getAttribute("priority")) : 0;
+        policy.every = element.getAttribute("every").matches("[0-9]+") ? Integer.valueOf(element.getAttribute("every")) : null;
+        policy.update = element.getAttribute("update").trim();
+        if (withContents)
+        {
+            for (Element child : children(element, "rule"))
+            {
+                Rule rule = readRule(child);
+                rule.policy = policy.name;
+                rule.priority = policy.priority;
+                rule.policyUpdate = policy.update;
+                rule.all = policy.all;
+                rule.tags.addAll(policy.tags);
+                rule.clients.addAll(policy.clients);
+                policy.rules.add(rule);
+            }
+            for (Element child : children(element, "package"))
+            {
+                PackageWanted wanted = new PackageWanted();
+                wanted.name = child.getAttribute("name");
+                wanted.state = child.getAttribute("state").isEmpty() ? PackageWanted.INSTALLED : child.getAttribute("state");
+                wanted.version = child.getAttribute("version").trim();
+                wanted.update = child.getAttribute("update").trim();
+                wanted.policy = policy.name;
+                wanted.priority = policy.priority;
+                wanted.policyUpdate = policy.update;
+                wanted.all = policy.all;
+                wanted.tags.addAll(policy.tags);
+                wanted.clients.addAll(policy.clients);
+                policy.packages.add(wanted);
+            }
+        }
+        return policy;
+    }
+
+    private Rule readRule(Element element)
+    {
+        Rule rule = new Rule();
+        rule.name = element.getAttribute("name");
+        rule.file = element.getAttribute("file");
+        rule.path = element.getAttribute("path");
+        rule.owner = element.getAttribute("owner").trim();
+        rule.group = element.getAttribute("group").trim();
+        rule.mode = element.getAttribute("mode").trim();
+        rule.all = element.getAttribute("all").equals("true") || element.getAttribute("all").equals("1");
+        rule.tags.addAll(names(element.getAttribute("tags")));
+        rule.clients.addAll(names(element.getAttribute("clients")));
+        rule.update = element.getAttribute("update").trim();
+        return rule;
+    }
+
+    /** every rule element, in its policy or (from before policies) on its own */
+    private List<Element> ruleElements(Document document)
+    {
+        List<Element> elements = new ArrayList<Element>();
+        for (Element policy : children(document.getDocumentElement(), "policy"))
+        {
+            elements.addAll(children(policy, "rule"));
+        }
+        elements.addAll(children(document.getDocumentElement(), "rule"));
+        return elements;
+    }
+
+    private Element ruleElement(Document document, String name)
+    {
+        for (Element element : ruleElements(document))
+        {
+            if (element.getAttribute("name").equals(name))
+            {
+                return element;
+            }
+        }
+        return null;
+    }
+
+    // ===================================== policies =====================================
+
+    /** every configuration policy, with its rules and packages, in the document's order */
+    public List<Policy> getPolicies() throws Exception
+    {
+        List<Policy> policies = new ArrayList<Policy>();
+        for (Element element : children(getDocument().getDocumentElement(), "policy"))
+        {
+            policies.add(readPolicy(element, true));
+        }
+        return policies;
+    }
+
+    public Policy getPolicy(String name) throws Exception
+    {
+        Element element = policyElement(getDocument(), name);
+        if (element == null)
+        {
+            throw new IllegalArgumentException("There's no configuration policy " + name);
+        }
+        return readPolicy(element, true);
+    }
+
+    /** the policies a client is in, most closely aimed (then highest priority) first; its own is always there */
+    public List<Policy> policiesFor(String clientID) throws Exception
+    {
+        List<String> tags = releaseService.getTags(clientID);
+        List<Policy> policies = new ArrayList<Policy>();
+        boolean own = false;
+        for (Policy policy : getPolicies())
+        {
+            if (policy.level(clientID, tags) > 0)
+            {
+                policies.add(policy);
+                own = own || policy.name.equals(clientPolicyName(clientID));
+            }
+        }
+        if (own == false)
+        {
+            //made when something's first put in it
+            Policy policy = new Policy();
+            policy.name = clientPolicyName(clientID);
+            policy.clients.add(clientID);
+            policies.add(policy);
+        }
+        policies.sort(java.util.Comparator.comparing((Policy policy) -> -policy.level(clientID, tags)).thenComparing(policy -> -policy.priority));
+        return policies;
+    }
+
+    /**
+     * Puts a package in a policy (or changes what it says about one): installed or absent, at a version or any, with its
+     * own update mode or the policy's. A client's own policy is made when it's first given something.
+     */
+    public synchronized void savePackage(String policyName, PackageWanted wanted) throws Exception
+    {
+        if (wanted.name == null || wanted.name.matches("[A-Za-z0-9][A-Za-z0-9._+\\-]*") == false)
+        {
+            throw new IllegalArgumentException("A package's name is letters, digits, '.', '_', '+' and '-'");
+        }
+        if (List.of(PackageWanted.INSTALLED, PackageWanted.ABSENT).contains(wanted.state) == false)
+        {
+            throw new IllegalArgumentException("A package is wanted installed or absent, not " + wanted.state);
+        }
+        Document document = getDocument();
+        Element policy = policyElement(document, policyName);
+        if (policy == null && policyName.startsWith(CLIENT_POLICY_PREFIX))
+        {
+            String clientID = policyName.substring(CLIENT_POLICY_PREFIX.length());
+            policy = policyElementFor(document, false, new LinkedHashSet<String>(), new LinkedHashSet<String>(List.of(clientID)));
+        }
+        if (policy == null)
+        {
+            throw new IllegalArgumentException("There's no configuration policy " + policyName);
+        }
+        Policy read = readPolicy(policy, false);
+        requireAudience(read.all, read.tags, read.clients);
+        Element element = null;
+        for (Element existing : children(policy, "package"))
+        {
+            if (existing.getAttribute("name").equals(wanted.name))
+            {
+                element = existing;
+            }
+        }
+        if (element == null)
+        {
+            element = document.createElementNS(null, "package");
+            Node last = policy.getLastChild();
+            Node before = last != null && last.getNodeType() == Node.TEXT_NODE && last.getTextContent().isBlank() ? last : null;
+            policy.insertBefore(document.createTextNode("\n        "), before);
+            policy.insertBefore(element, before);
+            if (before == null)
+            {
+                policy.appendChild(document.createTextNode("\n    "));
+            }
+        }
+        for (String attribute : List.of("state", "version", "update"))
+        {
+            element.removeAttribute(attribute);
+        }
+        element.setAttributeNS(null, "name", wanted.name);
+        if (wanted.wantsInstalled() == false)
+        {
+            element.setAttributeNS(null, "state", PackageWanted.ABSENT);
+        }
+        setIfThere(element, "version", wanted.wantsInstalled() ? wanted.version : "");
+        setIfThere(element, "update", wanted.update);
+        saveDocument(document);
+        sayTies();
+    }
+
+    /** takes a package out of a policy (nothing on any client changes) */
+    public synchronized void removePackage(String policyName, String name) throws Exception
+    {
+        Document document = getDocument();
+        Element policy = policyElement(document, policyName);
+        if (policy == null)
+        {
+            throw new IllegalArgumentException("There's no configuration policy " + policyName);
+        }
+        Policy read = readPolicy(policy, false);
+        requireAudience(read.all, read.tags, read.clients);
+        boolean found = false;
+        for (Element existing : children(policy, "package"))
+        {
+            if (existing.getAttribute("name").equals(name))
+            {
+                Node before = existing.getPreviousSibling();
+                if (before != null && before.getNodeType() == Node.TEXT_NODE && before.getTextContent().isBlank())
+                {
+                    policy.removeChild(before);
+                }
+                policy.removeChild(existing);
+                found = true;
+            }
+        }
+        if (found == false)
+        {
+            throw new IllegalArgumentException("Policy " + policyName + " doesn't have " + name);
+        }
+        saveDocument(document);
+    }
+
+    /** a package's mode: its own, else its policy's, else the default */
+    public Update updateFor(PackageWanted wanted) throws Exception
+    {
+        Update update = Update.of(wanted.update);
+        if (update == null)
+        {
+            update = Update.of(wanted.policyUpdate);
+        }
+        return update == null ? getDefaultUpdate() : update;
+    }
+
+    /** a package a client's policies say something about, beside what it has (from its last package list) */
+    public static class PackageStatus
+    {
+        public final AppliedPackage applied;
+        /** the versions installed now (epoch:version-release.arch); empty when it isn't */
+        public final List<String> installed = new ArrayList<String>();
+        /** name.arch of each installed one (what removing takes) */
+        final List<String> keys = new ArrayList<String>();
+        public boolean inPlace;
+        /** when the package list was read */
+        public String listed = "";
+        public Update update = Update.manual;
+        public String problem = "";
+
+        PackageStatus(AppliedPackage applied)
+        {
+            this.applied = applied;
+        }
+
+        /** "installed 0.14-7.el6.x86_64", "not installed", "installed 0.15-1 - wants 0.14" */
+        public String describe()
+        {
+            if (problem.isEmpty() == false)
+            {
+                return problem;
+            }
+            String now = installed.isEmpty() ? "not installed" : "installed " + String.join(", ", installed);
+            return inPlace ? now : now + " - wants " + applied.wanted.describe();
+        }
+    }
+
+    private com.delcyon.capo.resources.PackageService packageService()
+    {
+        return ((com.delcyon.capo.server.CapoServer) CapoApplication.getApplication()).getPackageService();
+    }
+
+    /** the packages a client's policies want, each beside what its last package list says it has */
+    public List<PackageStatus> packageStatus(String clientID) throws Exception
+    {
+        List<AppliedPackage> applied = packagesAppliedFor(clientID);
+        List<PackageStatus> statuses = new ArrayList<PackageStatus>();
+        if (applied.isEmpty())
+        {
+            return statuses;
+        }
+        com.delcyon.capo.resources.PackageService.PackageList list = null;
+        String problem = "";
+        try
+        {
+            list = packageService().latestOrRead(clientID);
+        }
+        catch (Exception exception)
+        {
+            problem = "couldn't read its packages: " + (exception.getMessage() == null ? exception.toString() : exception.getMessage());
+        }
+        for (AppliedPackage one : applied)
+        {
+            PackageStatus status = new PackageStatus(one);
+            status.update = updateFor(one.wanted);
+            if (list == null)
+            {
+                status.problem = problem;
+                statuses.add(status);
+                continue;
+            }
+            status.listed = list.id;
+            boolean versionFound = false;
+            for (com.delcyon.capo.resources.PackageService.InstalledPackage installed : list.packages)
+            {
+                if (installed.name.equals(one.wanted.name))
+                {
+                    status.installed.add(installed.evr() + (installed.arch.isEmpty() ? "" : "." + installed.arch));
+                    status.keys.add(installed.key());
+                    versionFound = versionFound || versionMatches(installed, one.wanted.version);
+                }
+            }
+            status.inPlace = one.wanted.wantsInstalled() ? status.installed.isEmpty() == false && (one.wanted.version.isEmpty() || versionFound) : status.installed.isEmpty();
+            statuses.add(status);
+        }
+        return statuses;
+    }
+
+    /** "0.14", "0.14-7.el6" or "1:0.14-7.el6" against what's installed */
+    boolean versionMatches(com.delcyon.capo.resources.PackageService.InstalledPackage installed, String version)
+    {
+        String wanted = version.trim();
+        String withoutEpoch = wanted.replaceFirst("^[0-9]+:", "");
+        return wanted.equals(installed.evr()) || withoutEpoch.equals(installed.version) || withoutEpoch.equals(installed.version + "-" + installed.release);
+    }
+
+    /**
+     * Installs or removes, as its policies say, the client's packages that aren't so (these, by name; all of them for
+     * null) - in the background, as one change; null when there's nothing to do.
+     */
+    public com.delcyon.capo.resources.PackageService.PackageJob applyPackages(String clientID, java.util.Collection<String> names) throws Exception
+    {
+        List<String> install = new ArrayList<String>();
+        List<String> remove = new ArrayList<String>();
+        for (PackageStatus status : packageStatus(clientID))
+        {
+            if (status.inPlace || status.problem.isEmpty() == false || status.applied.tied.isEmpty() == false || (names != null && names.contains(status.applied.wanted.name) == false))
+            {
+                continue;
+            }
+            PackageWanted wanted = status.applied.wanted;
+            if (wanted.wantsInstalled())
+            {
+                install.add(wanted.version.isEmpty() ? wanted.name : wanted.name + "-" + wanted.version.replaceFirst("^[0-9]+:", ""));
+            }
+            else
+            {
+                remove.addAll(status.keys);
+            }
+        }
+        if (install.isEmpty() && remove.isEmpty())
+        {
+            return null;
+        }
+        return packageService().apply(packageService().planFor(clientID, install, remove), false);
+    }
+
+    /**
+     * Auto-update's packages: those whose mode isn't manual and aren't so, installed or removed together. A package
+     * can't tell which side changed it, so either automatic mode puts it as its policy says. Says what it started.
+     */
+    public String autoUpdatePackages(String clientID)
+    {
+        try
+        {
+            List<String> names = new ArrayList<String>();
+            for (PackageStatus status : packageStatus(clientID))
+            {
+                if (status.inPlace == false && status.update != Update.manual && status.problem.isEmpty() && status.applied.tied.isEmpty())
+                {
+                    names.add(status.applied.wanted.name);
+                }
+            }
+            if (names.isEmpty())
+            {
+                return "";
+            }
+            com.delcyon.capo.resources.PackageService.PackageJob job = applyPackages(clientID, names);
+            if (job == null)
+            {
+                return "";
+            }
+            CapoApplication.logger.log(java.util.logging.Level.INFO, "Auto-update: " + clientID + "'s packages " + String.join(", ", names) + ", as its configuration policies say");
+            return "packages " + String.join(", ", names);
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(java.util.logging.Level.WARNING, "Auto-update: couldn't put " + clientID + "'s packages as its policies say", exception);
+            return "";
+        }
+    }
+
+    /** a client's own policy's name: client-&lt;id&gt; */
+    public String clientPolicyName(String clientID)
+    {
+        return CLIENT_POLICY_PREFIX + clientID;
+    }
+
+    /** a policy's audience is changed by someone who may manage configuration on each client it applies to (or the library) */
+    private void requireAudience(boolean all, Set<String> tags, Set<String> clients) throws Exception
+    {
+        Rule audience = new Rule();
+        audience.all = all;
+        audience.tags.addAll(tags);
+        audience.clients.addAll(clients);
+        requireRule(audience);
+    }
+
+    /**
+     * Adds a policy, or changes one's description, clients, priority, schedule and update mode (its rules and packages
+     * stay). Refused if it doesn't fit the schema; saved but said if two rules then fight over a path on a client.
+     */
+    public synchronized void savePolicy(Policy policy) throws Exception
+    {
+        checkPolicyName(policy.name);
+        Document document = getDocument();
+        Element element = policyElement(document, policy.name);
+        if (element != null)
+        {
+            Policy was = readPolicy(element, false);
+            requireAudience(was.all, was.tags, was.clients);
+        }
+        requireAudience(policy.all, policy.tags, policy.clients);
+        if (element == null)
+        {
+            element = document.createElementNS(null, "policy");
+            Node after = firstAfterPolicies(document.getDocumentElement());
+            document.getDocumentElement().insertBefore(element, after);
+            document.getDocumentElement().insertBefore(document.createTextNode("\n    "), after);
+        }
+        for (String attribute : List.of("description", "all", "tags", "clients", "priority", "every", "update"))
+        {
+            element.removeAttribute(attribute);
+        }
+        element.setAttributeNS(null, "name", policy.name);
+        setIfThere(element, "description", policy.description);
+        if (policy.all)
+        {
+            element.setAttributeNS(null, "all", "true");
+        }
+        setIfThere(element, "tags", String.join(",", policy.tags));
+        setIfThere(element, "clients", String.join(",", policy.clients));
+        if (policy.priority != 0)
+        {
+            element.setAttributeNS(null, "priority", policy.priority + "");
+        }
+        if (policy.every != null)
+        {
+            element.setAttributeNS(null, "every", policy.every + "");
+        }
+        setIfThere(element, "update", policy.update);
+        saveDocument(document);
+        sayTies();
+    }
+
+    /** a policy, its rules and its packages, gone (the library files stay; nothing on any client changes) */
+    public synchronized void deletePolicy(String name) throws Exception
+    {
+        Document document = getDocument();
+        Element element = policyElement(document, name);
+        if (element == null)
+        {
+            throw new IllegalArgumentException("There's no configuration policy " + name);
+        }
+        Policy policy = readPolicy(element, false);
+        requireAudience(policy.all, policy.tags, policy.clients);
+        Node before = element.getPreviousSibling();
+        if (before != null && before.getNodeType() == Node.TEXT_NODE && before.getTextContent().isBlank())
+        {
+            element.getParentNode().removeChild(before);
+        }
+        element.getParentNode().removeChild(element);
+        saveDocument(document);
+    }
+
+    private String checkPolicyName(String name)
+    {
+        if (name == null || name.matches("[A-Za-z0-9._\\-]+") == false)
+        {
+            throw new IllegalArgumentException("A policy's name is letters, digits, '.', '-' and '_'");
+        }
+        return name;
+    }
+
+    /** where policies go: before the loose rules, imported files' settings, holds and values */
+    private Node firstAfterPolicies(Element root)
+    {
+        return firstOf(root, "rule", "imported", "hold", "values");
+    }
+
+    /**
+     * Two as closely aimed at a client, at the same priority, putting a file at one path (or saying different things
+     * about one package) fight: said, after saving, so one can be changed.
+     */
+    private void sayTies() throws Exception
+    {
+        for (String clientID : releaseService.listClients())
+        {
+            for (Applied applied : appliedFor(clientID))
+            {
+                if (applied.tied.isEmpty() == false)
+                {
+                    List<String> names = new ArrayList<String>();
+                    names.add(applied.rule.name + " (policy " + applied.rule.policy + ")");
+                    for (Rule tied : applied.tied)
+                    {
+                        names.add(tied.name + " (policy " + tied.policy + ")");
+                    }
+                    throw new IllegalArgumentException("Saved, but " + String.join(" and ", names) + " both put " + applied.rule.path + " on " + clientID + " at the same priority - give one policy a higher priority, or aim one more closely");
+                }
+            }
+            for (AppliedPackage applied : packagesAppliedFor(clientID))
+            {
+                if (applied.tied.isEmpty() == false)
+                {
+                    List<String> names = new ArrayList<String>();
+                    names.add(applied.wanted.describe() + " (policy " + applied.wanted.policy + ")");
+                    for (PackageWanted tied : applied.tied)
+                    {
+                        names.add(tied.describe() + " (policy " + tied.policy + ")");
+                    }
+                    throw new IllegalArgumentException("Saved, but policies say " + String.join(" and ", names) + " for " + applied.wanted.name + " on " + clientID + " at the same priority - give one a higher priority, or aim one more closely");
+                }
+            }
+        }
     }
 
     /**
@@ -377,23 +1112,13 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         }
     }
 
+    /** every copy rule, each with its policy's clients and priority, in the document's order */
     public List<Rule> getRules() throws Exception
     {
         List<Rule> rules = new ArrayList<Rule>();
-        for (Element element : children(getDocument().getDocumentElement(), "rule"))
+        for (Policy policy : getPolicies())
         {
-            Rule rule = new Rule();
-            rule.name = element.getAttribute("name");
-            rule.file = element.getAttribute("file");
-            rule.path = element.getAttribute("path");
-            rule.owner = element.getAttribute("owner").trim();
-            rule.group = element.getAttribute("group").trim();
-            rule.mode = element.getAttribute("mode").trim();
-            rule.all = element.getAttribute("all").equals("true") || element.getAttribute("all").equals("1");
-            rule.tags.addAll(names(element.getAttribute("tags")));
-            rule.clients.addAll(names(element.getAttribute("clients")));
-            rule.update = element.getAttribute("update").trim();
-            rules.add(rule);
+            rules.addAll(policy.rules);
         }
         return rules;
     }
@@ -439,8 +1164,9 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
     }
 
     /**
-     * the rules for a client, one a path: where several put a file at one path, the one aimed most closely at it - the
-     * client itself, then a tag it has, then every client. In the document's order.
+     * the rules for a client, one a path: where several put a file at one path, the one aimed most closely at it - its
+     * imported copy, then a policy naming it, then a tag it has, then every client - and, as closely aimed, the one in
+     * the policy with the higher priority. In the document's order.
      */
     public List<Applied> appliedFor(String clientID) throws Exception
     {
@@ -465,7 +1191,9 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             Rule winner = variants.get(0);
             for (Rule variant : variants)
             {
-                if (variant.level(clientID, tags) > winner.level(clientID, tags))
+                int level = variant.level(clientID, tags);
+                int winning = winner.level(clientID, tags);
+                if (level > winning || (level == winning && variant.priority > winner.priority))
                 {
                     winner = variant;
                 }
@@ -475,12 +1203,87 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             {
                 if (variant != winner)
                 {
-                    (variant.level(clientID, tags) == winner.level(clientID, tags) ? one.tied : one.overridden).add(variant);
+                    boolean tie = variant.level(clientID, tags) == winner.level(clientID, tags) && variant.priority == winner.priority;
+                    (tie ? one.tied : one.overridden).add(variant);
                 }
             }
             applied.add(one);
         }
         return applied;
+    }
+
+    /** the package a client gets from its policies for one name, and the others that said something about it */
+    public static class AppliedPackage
+    {
+        public final PackageWanted wanted;
+        public final List<PackageWanted> overridden = new ArrayList<PackageWanted>();
+        public final List<PackageWanted> tied = new ArrayList<PackageWanted>();
+
+        AppliedPackage(PackageWanted wanted)
+        {
+            this.wanted = wanted;
+        }
+    }
+
+    /** a client's packages from its policies, one a name: as with files, the most closely aimed, then the highest priority */
+    public List<AppliedPackage> packagesAppliedFor(String clientID) throws Exception
+    {
+        List<PackageWanted> all = new ArrayList<PackageWanted>();
+        for (Policy policy : getPolicies())
+        {
+            all.addAll(policy.packages);
+        }
+        return packagesAppliedFor(clientID, releaseService.getTags(clientID), all);
+    }
+
+    List<AppliedPackage> packagesAppliedFor(String clientID, List<String> tags, List<PackageWanted> wanted)
+    {
+        Map<String, List<PackageWanted>> byName = new java.util.LinkedHashMap<String, List<PackageWanted>>();
+        for (PackageWanted one : wanted)
+        {
+            if (level(one, clientID, tags) > 0)
+            {
+                byName.computeIfAbsent(one.name, name -> new ArrayList<PackageWanted>()).add(one);
+            }
+        }
+        List<AppliedPackage> applied = new ArrayList<AppliedPackage>();
+        for (List<PackageWanted> variants : byName.values())
+        {
+            PackageWanted winner = variants.get(0);
+            for (PackageWanted variant : variants)
+            {
+                int level = level(variant, clientID, tags);
+                int winning = level(winner, clientID, tags);
+                if (level > winning || (level == winning && variant.priority > winner.priority))
+                {
+                    winner = variant;
+                }
+            }
+            AppliedPackage one = new AppliedPackage(winner);
+            for (PackageWanted variant : variants)
+            {
+                if (variant == winner)
+                {
+                    continue;
+                }
+                boolean tie = level(variant, clientID, tags) == level(winner, clientID, tags) && variant.priority == winner.priority;
+                //two saying the same thing don't fight
+                boolean same = variant.state.equals(winner.state) && variant.version.equals(winner.version);
+                (tie && same == false ? one.tied : one.overridden).add(variant);
+            }
+            applied.add(one);
+        }
+        return applied;
+    }
+
+    /** how closely a policy's package is aimed at a client (as Rule.level) */
+    private int level(PackageWanted wanted, String clientID, List<String> tags)
+    {
+        Rule audience = new Rule();
+        audience.all = wanted.all;
+        audience.tags.addAll(wanted.tags);
+        audience.clients.addAll(wanted.clients);
+        return audience.level(clientID, tags);
     }
 
     /** the rules a client gets - one a path, the most closely aimed (appliedFor) - in the document's order */
@@ -519,22 +1322,32 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             throw new IllegalArgumentException("There's no library file " + rule.file);
         }
         Document document = getDocument();
-        Element root = document.getDocumentElement();
-        Element element = null;
-        for (Element existing : children(root, "rule"))
+        //its policy: the one named, if it's for the rule's clients, else the one for exactly them (made if need be)
+        Element policy = rule.policy.isEmpty() ? null : policyElement(document, rule.policy);
+        if (policy != null && readPolicy(policy, false).sameAudience(rule.all, rule.tags, rule.clients) == false)
         {
-            if (existing.getAttribute("name").equals(rule.name))
-            {
-                element = existing;
-            }
+            policy = null;
+        }
+        if (policy == null)
+        {
+            policy = policyElementFor(document, rule.all, rule.tags, rule.clients);
+        }
+        Element element = ruleElement(document, rule.name);
+        if (element != null && element.getParentNode() != policy)
+        {
+            element.getParentNode().removeChild(element);
+            element = null;
         }
         if (element == null)
         {
             element = document.createElementNS(null, "rule");
-            //rules first: before the imported files' settings, the holds and the values
-            Node after = firstAfterRules(root);
-            root.insertBefore(element, after);
-            root.insertBefore(document.createTextNode("\n    "), after);
+            Node after = firstOf(policy, "package");
+            policy.insertBefore(document.createTextNode("\n        "), after);
+            policy.insertBefore(element, after);
+            if (after == null)
+            {
+                policy.appendChild(document.createTextNode("\n    "));
+            }
         }
         for (String attribute : List.of("owner", "group", "mode", "all", "tags", "clients"))
         {
@@ -546,45 +1359,28 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         setIfThere(element, "owner", rule.owner);
         setIfThere(element, "group", rule.group);
         setIfThere(element, "mode", rule.mode);
-        if (rule.all)
-        {
-            element.setAttributeNS(null, "all", "true");
-        }
-        setIfThere(element, "tags", String.join(",", rule.tags));
-        setIfThere(element, "clients", String.join(",", rule.clients));
         element.removeAttribute("update");
         setIfThere(element, "update", rule.update);
         saveDocument(document);
-        //a rule for a client's tag overrides one for every client, and one for the client itself both; two as closely
-        //aimed at a client (for two tags it has) would fight
-        for (String clientID : releaseService.listClients())
-        {
-            for (Applied applied : appliedFor(clientID))
-            {
-                if (applied.tied.isEmpty() == false)
-                {
-                    List<String> names = new ArrayList<String>();
-                    names.add(applied.rule.name + " (" + applied.rule.appliesTo() + ")");
-                    for (Rule tied : applied.tied)
-                    {
-                        names.add(tied.name + " (" + tied.appliesTo() + ")");
-                    }
-                    throw new IllegalArgumentException("Saved, but " + String.join(" and ", names) + " both put " + applied.rule.path + " on " + clientID + " - aim one at it more closely, or change one");
-                }
-            }
-        }
+        rule.policy = policy.getAttribute("name");
+        //a policy for a client's tag overrides one for every client, and one naming the client both; two as closely
+        //aimed at a client (for two tags it has), at the same priority, fight
+        sayTies();
     }
 
     public synchronized void deleteRule(String name) throws Exception
     {
         requireRule(name);
         Document document = getDocument();
-        for (Element existing : children(document.getDocumentElement(), "rule"))
+        Element existing = ruleElement(document, name);
+        if (existing != null)
         {
-            if (existing.getAttribute("name").equals(name))
+            Node before = existing.getPreviousSibling();
+            if (before != null && before.getNodeType() == Node.TEXT_NODE && before.getTextContent().isBlank())
             {
-                existing.getParentNode().removeChild(existing);
+                existing.getParentNode().removeChild(before);
             }
+            existing.getParentNode().removeChild(existing);
         }
         saveDocument(document);
     }
@@ -1040,10 +1836,14 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         saveDocument(document);
     }
 
-    /** a rule's mode: its own, or the default */
+    /** a rule's mode: its own, else its policy's, else the default */
     public Update updateFor(Rule rule) throws Exception
     {
         Update update = Update.of(rule.update);
+        if (update == null)
+        {
+            update = Update.of(rule.policyUpdate);
+        }
         return update == null ? getDefaultUpdate() : update;
     }
 
@@ -1060,13 +1860,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         else
         {
             requireRule(rule);
-            for (Element existing : children(document.getDocumentElement(), "rule"))
-            {
-                if (existing.getAttribute("name").equals(rule.name))
-                {
-                    element = existing;
-                }
-            }
+            element = ruleElement(document, rule.name);
             if (element == null)
             {
                 throw new IllegalArgumentException("There's no copy rule " + rule.name);
@@ -1126,6 +1920,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             rule.path = path;
             rule.imported = root + path;
             rule.clients.add(clientID);
+            rule.policy = clientPolicyName(clientID);
             Element setting = settings.get(path);
             if (setting != null)
             {
@@ -1245,11 +2040,6 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
     }
 
     /** the first child after the rules: where a new rule goes */
-    private Node firstAfterRules(Element root)
-    {
-        return firstOf(root, "imported", "hold", "values");
-    }
-
     /** the first child that's one of these elements, or null */
     private Node firstOf(Element root, String... names)
     {
@@ -1548,6 +2338,12 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
                 }
             }
         }
+        //and its policies' packages
+        String packages = autoUpdatePackages(clientID);
+        if (packages.isEmpty() == false)
+        {
+            written.add(packages);
+        }
         return written;
     }
 
@@ -1558,9 +2354,17 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         {
             return true;
         }
-        for (String name : List.of("rule", "imported"))
+        Document document = getDocument();
+        List<Element> withModes = new ArrayList<Element>(ruleElements(document));
+        withModes.addAll(children(document.getDocumentElement(), "imported"));
+        for (Element policy : children(document.getDocumentElement(), "policy"))
         {
-            for (Element element : children(getDocument().getDocumentElement(), name))
+            withModes.add(policy);
+            withModes.addAll(children(policy, "package"));
+        }
+        for (List<Element> group : List.of(withModes))
+        {
+            for (Element element : group)
             {
                 Update update = Update.of(element.getAttribute("update"));
                 if (update != null && update != Update.manual)

@@ -1,6 +1,31 @@
-# Configuration files
+# Configuration
 
-Capo keeps configuration files on the server and puts them on clients. A file is managed one of two ways:
+Capo keeps configuration on the server and puts it on clients: files, and the packages they should (or shouldn't) have, gathered in **configuration policies**.
+
+## Policies
+
+A policy holds files (copy rules) and packages for the clients it applies to: every client, the clients with its tags, or the clients it names. A client gets everything from every policy it's in - they add up. Where two say different things about one path or one package, the one aimed more closely at the client wins:
+
+1. the client's **own policy**, `client-<id>`: what's for it alone, with the files imported from it (an imported file beats everything);
+2. a policy naming the client;
+3. a policy for a tag it has;
+4. a policy for every client.
+
+Between two as closely aimed - two of its tags, say - the policy with the higher **priority** wins. At the same priority they **conflict**: saving says so, the client's Configuration tab marks it, and auto-update leaves that path or package alone until one is changed.
+
+A policy can also say how often its clients' configuration is checked (**Check every**, minutes) and an **update mode** for its files and packages that don't set their own.
+
+The **Configuration** tab (on the configuration node, every client; on a client, that client) has three views:
+
+- **Files**: each managed file, its policy, whether it's in place (below);
+- **Packages**: each package a client's policies mention, what it should be (installed, at a version or any, or absent) and what its last package list says it is. Tick those that aren't so and **Install / remove checked** - one package change per client, its output on the Packages tab;
+- **Policies**: the policies (on a client, the ones it's in, most closely aimed first). Click one to change whom it's for, its priority, schedule, update mode and description, and to add or take out packages. **New policy** makes one for nobody yet.
+
+Configuration from before policies - copy rules each with their own clients - is moved into policies the first time it's read: one for every client (`every-client`), one per tag (`tag-<tag>`), one per client (`client-<id>`), as the rules were.
+
+## Files
+
+A file is managed one of two ways:
 
 - **Imported** (a client's **Files** tab, **Import**): kept for that one client, under `clients/<client>/resources/<its path>`, and managed there alone. Importing it again keeps a new version.
 - **In the library** (**Add to library…**): a library file and a **copy rule** that says where it goes and who gets it: every client, the clients with a tag, or named clients. `@@NAME@@` placeholders in it are filled in for each client from the values in `configuration.xml`.
@@ -45,9 +70,19 @@ On an imported file's row:
 
 Importing needs **Servers > Configuration > Copy rules** on the client; pushing and holding need **Push files**.
 
+## Packages
+
+A package in a policy is wanted **installed** (at a version - `0.14` or `0.14-7.el6` - or any) or **absent**. It's compared with the client's last package list (its Packages tab; read again after every package change). With the **Manual** mode it's shown, and installed or removed by hand; with either other mode it's installed or removed at the client's next configuration check. (A package can't tell which side changed it, so both automatic modes put it as the policy says.)
+
 ## The API
 
 - `GET /api/clients/<client>/configuration`: each managed file, its state, which side changed it, its mode and any hold.
 - `POST /api/clients/<client>/configuration/import` (`path`): imports a file, managed for that client from then on.
 - `POST /api/clients/<client>/configuration/push` (`path`): pushes the file managed at that path.
 - `POST /api/clients/<client>/configuration/hold` (`path`, `until`, `note`; `hold=false` lifts it).
+- `GET /api/configuration/policies` and `GET /api/configuration/policies/<policy>`: the policies, their clients, priority, schedule (`every`), mode, files and packages.
+- `POST /api/configuration/policies/<policy>` (`all`, `tags`, `clients`, `priority`, `every`, `update`, `description`; what isn't given is kept): makes or changes a policy. `POST .../<policy>/delete` deletes one.
+- `POST /api/configuration/policies/<policy>/packages/<package>` (`state` installed or absent, `version`, `update`; `remove=true` takes it out). A client's own policy, `client-<id>`, is made when it's first given something.
+- `GET /api/clients/<client>/configuration/policies`: the policies it's in. `GET /api/clients/<client>/configuration/packages`: its packages, each in place or not. `POST /api/clients/<client>/configuration/packages/apply` (`packages`, or all): installs or removes those that aren't so.
+
+Changing a policy needs **Copy rules** on each client it applies to (before and after the change); one for nobody yet, **Library > Configuration**.
