@@ -1,7 +1,11 @@
 <menu styleClass="btn btn-mini">
     <menu name="System">
         <menu name="Clients" path="/clients"/>
+        <menu name="Configuration" path="/configuration"/>
+        <menu name="Integrity" path="/integrity"/>
+        <menu name="Compliance" path="/compliance"/>
         <menu name="Tasks" path="/tasks"/>
+        <menu name="Releases" path="/releases"/>
         <menu name="Chores"/>
         <menu name="Groups"/>
         <menu name="Scripts"/>

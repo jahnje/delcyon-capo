@@ -92,12 +92,20 @@ border-color: lightgrey;
 }
 .diff_base_header
 {
-    background-color: beige;
+    /* the tables' header */
+    background-color: #e3eaf1;
+    color: #0f1f2c;
+    font-weight: 700;
+    border-bottom: 2px solid #0b62a4;
 }
 
 .diff_mod_header
 {
-    background-color: beige;
+    /* the tables' header */
+    background-color: #e3eaf1;
+    color: #0f1f2c;
+    font-weight: 700;
+    border-bottom: 2px solid #0b62a4;
 }
 .diff_base_addition
 {

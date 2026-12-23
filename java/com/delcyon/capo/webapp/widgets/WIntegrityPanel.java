@@ -29,7 +29,7 @@ import eu.webtoolkit.jwt.WText;
  * File integrity, on the /integrity node: the base policies, the tags' and clients' modifications of them, and any
  * client's effective policy - where each piece came from, any conflicts, and what it does with a given path.
  */
-public class WIntegrityPanel extends WContainerWidget implements ClientNames, QuietRefresh
+public class WIntegrityPanel extends WContainerWidget implements ClientNames, QuietRefresh, Located
 {
     /** the default policy has been chosen and not saved: reading the policies again leaves the choice */
     private boolean choosingDefaultPolicy;
@@ -138,6 +138,17 @@ public class WIntegrityPanel extends WContainerWidget implements ClientNames, Qu
         tabs.addTab(modificationsTab(), "Modifications", eu.webtoolkit.jwt.ContentLoading.Eager);
         tabs.addTab(effectiveTab(), "Effective policy", eu.webtoolkit.jwt.ContentLoading.Eager);
         tabs.addTab(packageKeys, "Package keys", eu.webtoolkit.jwt.ContentLoading.Eager);
+        tabs.addStyleClass("capo-subtabs");
+        tabs.currentChanged().addListener(this, (Integer index) -> reportLocation());
+    }
+
+    /** its views, as the address names them (?tab=Integrity&view=Policies) */
+    private static final String[] VIEWS = { "Clients", "Policies", "Modifications", "Effective policy", "Package keys" };
+
+    @Override
+    public void reportLocation()
+    {
+        located("view", VIEWS[Math.max(0, tabs.getCurrentIndex())]);
     }
 
     private final WPackageKeys packageKeys = new WPackageKeys();
@@ -149,6 +160,11 @@ public class WIntegrityPanel extends WContainerWidget implements ClientNames, Qu
 
     public void load()
     {
+        String view = requested("Integrity", "view");
+        if (view != null && java.util.Arrays.asList(VIEWS).contains(view))
+        {
+            tabs.setCurrentIndex(java.util.Arrays.asList(VIEWS).indexOf(view));
+        }
         loadClientsTable();
         loadPolicies();
         loadModificationTargets();

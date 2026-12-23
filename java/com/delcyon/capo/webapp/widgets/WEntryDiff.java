@@ -70,7 +70,7 @@ public class WEntryDiff extends WContainerWidget
         for (int column = 0; column < headers.length; column++)
         {
             table.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
-            table.getElementAt(0, column).setAttributeValue("style", "font-weight: bold; padding: 3px 6px; border-bottom: 2px solid #bbb; text-align: left;");
+            table.getElementAt(0, column).setAttributeValue("style", "font-weight: bold; font-size: 12.5px; padding: 4px 6px; background: #e3eaf1; color: #0f1f2c; border-bottom: 2px solid #0b62a4; text-align: left;");
         }
         int row = 1;
         for (String attribute : IntegrityPolicy.ATTRIBUTES)

@@ -43,7 +43,7 @@ import eu.webtoolkit.jwt.WText;
  * default), files under one or more directories or packages; their configuration and integrity; and their updates and
  * control.
  */
-public class WClientGroupPanel extends WContainerWidget implements UserActions, ClientNames, QuietRefresh, HeadedTables
+public class WClientGroupPanel extends WContainerWidget implements UserActions, ClientNames, QuietRefresh, HeadedTables, Located
 {
     /** says the tag's clients changed, rather than redoing a comparison someone may be reading */
     private WChangedNotice changedNotice;
@@ -169,6 +169,18 @@ public class WClientGroupPanel extends WContainerWidget implements UserActions, 
         }
     }
 
+    /** what's done to the clients together: comparing them, their configuration, integrity, updates */
+    private final eu.webtoolkit.jwt.WTabWidget tabs = new eu.webtoolkit.jwt.WTabWidget();
+
+    /** its views, as the address names them (?tab=Group&view=Integrity) */
+    private static final String[] VIEWS = { "Compare", "Configuration", "Integrity", "Updates and control" };
+
+    @Override
+    public void reportLocation()
+    {
+        located("view", VIEWS[Math.max(0, tabs.getCurrentIndex())]);
+    }
+
     public WClientGroupPanel()
     {
         setMargin(10);
@@ -177,14 +189,15 @@ public class WClientGroupPanel extends WContainerWidget implements UserActions, 
         addWidget(heading);
         members.setAttributeValue("style", "border-collapse: collapse; font-size: 13px; margin-top: 6px;");
         addWidget(members);
-        eu.webtoolkit.jwt.WTabWidget tabs = new eu.webtoolkit.jwt.WTabWidget();
         tabs.setMargin(10, Side.Top);
+        tabs.addStyleClass("capo-subtabs");
         WContainerWidget compareTab = new WContainerWidget();
         compareTab.setMargin(6, Side.Top);
         tabs.addTab(compareTab, "Compare", eu.webtoolkit.jwt.ContentLoading.Eager);
         tabs.addTab(new WGroupConfigurationPanel(this::allTicked, this::label), "Configuration", eu.webtoolkit.jwt.ContentLoading.Eager);
         tabs.addTab(new WGroupIntegrityPanel(this::allTicked, this::label), "Integrity", eu.webtoolkit.jwt.ContentLoading.Eager);
         tabs.addTab(new WGroupUpdatesPanel(this::allTicked, this::label), "Updates and control", eu.webtoolkit.jwt.ContentLoading.Eager);
+        tabs.currentChanged().addListener(this, (Integer index) -> reportLocation());
         addWidget(tabs);
 
         WContainerWidget compareRow = new WContainerWidget();
@@ -319,6 +332,11 @@ public class WClientGroupPanel extends WContainerWidget implements UserActions, 
             detail.clear();
         }
         heading.setText(title + " (" + clients.size() + ")");
+        String view = requested("Group", "view");
+        if (view != null && java.util.Arrays.asList(VIEWS).contains(view))
+        {
+            tabs.setCurrentIndex(java.util.Arrays.asList(VIEWS).indexOf(view));
+        }
         showMembers();
         chooseReference();
     }
