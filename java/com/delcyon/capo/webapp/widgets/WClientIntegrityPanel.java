@@ -152,7 +152,15 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         approvedTab.setMargin(4, Side.Left);
         views.addWidget(waitingTab);
         views.addWidget(approvedTab);
-        addWidget(views);
+        //what's tracked, in two tabs: the files' changes, and the tasks' baselines
+        WContainerWidget filesTab = new WContainerWidget();
+        filesTab.addWidget(views);
+        eu.webtoolkit.jwt.WTabWidget kindTabs = new eu.webtoolkit.jwt.WTabWidget();
+        kindTabs.addStyleClass("capo-subtabs");
+        kindTabs.setMargin(12, Side.Top);
+        kindTabs.addTab(filesTab, "Changes to files", eu.webtoolkit.jwt.ContentLoading.Eager);
+        kindTabs.addTab(taskBaselines, "Changes to task output", eu.webtoolkit.jwt.ContentLoading.Eager);
+        addWidget(kindTabs);
         styleViewTabs();
         changesHeading.setInline(false);
         changesHeading.setMargin(8, Side.Top);
@@ -181,7 +189,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         filterBar.setAttributeValue("style", "display: flex; align-items: center; gap: 6px; flex-wrap: wrap;");
         filterBar.addWidget(new WText("Show", TextFormat.Plain));
         filterBar.addWidget(kindBoxes);
-        filterBar.addWidget(new WText(" path ", TextFormat.Plain));
+        filterBar.addWidget(new WText(" filter ", TextFormat.Plain));
         pathFilter.setPlaceholderText("/etc/**, **/*.conf, !/var/cache/** - or part of a path");
         pathFilter.setToolTip("Only these paths: * is any name or part of one, ** any directories, ? one character; part of a path with no wildcards matches anywhere in it. Several, comma separated; one starting with ! leaves its paths out.");
         pathFilter.setAttributeValue("style", "width: 380px; display: inline-block;");
@@ -245,17 +253,17 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         listTab.addWidget(listColumn);
         //then the one selected: what it is and what to do about it, and its contents or diff
         changeDetail.setAttributeValue("style", "padding: 10px 4px;");
-        changeContent.setAttributeValue("style", "padding: 10px 4px;");
+        changeContent.setAttributeValue("style", "padding: 10px 4px; overflow-x: auto;");
         changeTabs.addTab(listTab, "Changes", eu.webtoolkit.jwt.ContentLoading.Eager);
         changeTabs.addTab(changeDetail, "Details", eu.webtoolkit.jwt.ContentLoading.Eager);
         changeTabs.addTab(changeContent, "Content / diff", eu.webtoolkit.jwt.ContentLoading.Eager);
         changeTabs.setTabHidden(DETAILS_TAB, true);
         changeTabs.setTabHidden(CONTENT_TAB, true);
         changeTabs.setMargin(8, Side.Top);
-        addWidget(changeTabs);
+        changeTabs.addStyleClass("capo-subtabs");
+        filesTab.addWidget(changeTabs);
         timer.setInterval(Duration.ofSeconds(3));
         timer.timeout().addListener(this, this::refreshStatus);
-        addWidget(taskBaselines);
     }
 
     public void setClient(String clientID)
@@ -562,8 +570,8 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
     {
         selectedPath = path;
         styleRows();
+        //its tabs are filled in; the list stays where it is
         showPathDetail();
-        changeTabs.setCurrentIndex(DETAILS_TAB);
     }
 
     /** the change waiting for the selected path, or null */
@@ -876,7 +884,6 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
                     try
                     {
                         loadApprovals();
-                        changeTabs.setCurrentIndex(DETAILS_TAB);
                     }
                     catch (Exception exception)
                     {

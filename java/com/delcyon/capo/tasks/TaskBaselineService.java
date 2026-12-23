@@ -67,6 +67,8 @@ public class TaskBaselineService implements RepositoryDocuments, com.delcyon.cap
         /** when its baseline was taken, or last changed by an approval (0: none yet) */
         public long baselineTime;
         public int baselineCount;
+        /** the run its baseline was first taken from ("" if none) - approvals since change its records, not this */
+        public String baselineRun = "";
         /** when it was last run, and that run */
         public long latestTime;
         public String latestRun = "";
@@ -318,6 +320,10 @@ public class TaskBaselineService implements RepositoryDocuments, com.delcyon.cap
         state.severity = task.records == null ? 0 : task.records.severity;
         Document baseline = read(clientID, task.name + ".baseline.xml");
         Document latest = read(clientID, task.name + ".latest.xml");
+        if (baseline != null)
+        {
+            state.baselineRun = baseline.getDocumentElement().getAttribute("run");
+        }
         if (latest != null)
         {
             state.latestTime = number(latest.getDocumentElement().getAttribute("time"));
@@ -604,6 +610,25 @@ public class TaskBaselineService implements RepositoryDocuments, com.delcyon.cap
             records.put(record.key, record);
         }
         return records;
+    }
+
+    /**
+     * What a run of a task wrote in the step its records are made from - the output the records came from, for the
+     * pages to show and diff. Null when the run isn't kept any more, or wrote nothing there.
+     */
+    public String output(String clientID, String taskName, String runID) throws Exception
+    {
+        if (runID == null || runID.isEmpty())
+        {
+            return null;
+        }
+        TaskService.Run run = taskService.getRun(clientID, runID);
+        TaskService.Task task = taskService.getTask(taskName);
+        if (run == null || task == null || task.records == null)
+        {
+            return null;
+        }
+        return run.stepOutput(task.records.step);
     }
 
     /** a client's latest or baseline records of a task, for the pages (null when there aren't any) */

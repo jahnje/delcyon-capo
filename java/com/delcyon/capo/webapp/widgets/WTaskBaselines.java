@@ -24,9 +24,11 @@ import eu.webtoolkit.jwt.WTable;
 import eu.webtoolkit.jwt.WText;
 
 /**
- * A client's task baselines (in its Integrity tab): each task baselined there, its baseline and last run, and what's
- * changed since - a record added, gone, or different - to approve (checked, or all) into the baseline; approvals can
- * be undone. Baseline a task adds one (a task with &lt;records&gt;: make them in the task's Workbench).
+ * A client's task baselines (its Integrity tab's Changes to task output): each task baselined there, its baseline and
+ * last run; then what's changed since - a record added, gone, or different - laid out as the files' changes are: the
+ * Changes tab lists them (filtered right above the list) to approve, checked or all; selecting one fills Details (the
+ * record beside its baseline) and Content / diff (the task's output in the baseline's run beside its last run).
+ * Approvals can be undone. Baseline a task adds one (a task with &lt;records&gt;: make them in the task's Workbench).
  */
 public class WTaskBaselines extends WContainerWidget
 {
@@ -40,18 +42,32 @@ public class WTaskBaselines extends WContainerWidget
     private final WContainerWidget body = new WContainerWidget();
     private final BusyButtons busy = new BusyButtons(text -> message.setText(escape(text)));
     private String clientID;
-    /** the tasks whose changes or approvals are open */
-    private final Set<String> open = new LinkedHashSet<String>();
+    /** the tasks whose approvals are open */
     private final Set<String> approvalsOpen = new LinkedHashSet<String>();
     /** the tasks whose baselined records are showing */
     private final Set<String> contentsOpen = new LinkedHashSet<String>();
     /** what each showing task's records are filtered by, kept across reloads */
     private final java.util.Map<String, String> contentsFilter = new java.util.HashMap<String, String>();
     private java.util.function.Consumer<String> openPath;
+    //the changes, as the files' are: a list, then the selected one's details and content
+    private static final String[] KINDS = { "added", "removed", "changed" };
+    private final Set<String> kindsShown = new LinkedHashSet<String>(List.of(KINDS));
+    /** the task the list is narrowed to ("": every task) and the text it's filtered by */
+    private String taskShown = "";
+    private String needle = "";
+    /** the changes ticked, as task + "\n" + record key */
+    private final Set<String> checkedChanges = new LinkedHashSet<String>();
+    private String selectedTask;
+    private String selectedKey;
+    private int currentTab = 0;
+    private eu.webtoolkit.jwt.WTabWidget changeTabs;
+    private WContainerWidget detailsTab;
+    private WContainerWidget contentTab;
+    private final java.util.Map<String, eu.webtoolkit.jwt.WTableRow> rows = new java.util.HashMap<String, eu.webtoolkit.jwt.WTableRow>();
 
     public WTaskBaselines()
     {
-        setAttributeValue("style", "margin-top: 24px; border-top: 1px solid #ddd; padding-top: 10px;");
+        setAttributeValue("style", "padding-top: 6px;");
         WText heading = new WText("Task baselines", TextFormat.Plain);
         heading.setInline(false);
         heading.setAttributeValue("style", "font-size: 1.15em; font-weight: 600;");
@@ -86,8 +102,12 @@ public class WTaskBaselines extends WContainerWidget
         if (clientID.equals(this.clientID) == false)
         {
             message.setText("");
-            open.clear();
             approvalsOpen.clear();
+            checkedChanges.clear();
+            selectedTask = null;
+            selectedKey = null;
+            taskShown = "";
+            currentTab = 0;
             contentsOpen.clear();
             contentsFilter.clear();
         }
@@ -125,23 +145,23 @@ public class WTaskBaselines extends WContainerWidget
                     showRow(table, row++, baseline);
                 }
                 body.addWidget(table);
-                for (Baseline baseline : baselines)
-                {
-                    if (contentsOpen.contains(baseline.task))
-                    {
-                        showContents(baseline);
-                    }
-                    if (open.contains(baseline.task) && baseline.changes.isEmpty() == false)
-                    {
-                        showChanges(baseline);
-                    }
-                    if (approvalsOpen.contains(baseline.task))
-                    {
-                        showApprovals(baseline);
-                    }
-                }
             }
             showAdd(baselines);
+            for (Baseline baseline : baselines)
+            {
+                if (contentsOpen.contains(baseline.task))
+                {
+                    showContents(baseline);
+                }
+                if (approvalsOpen.contains(baseline.task))
+                {
+                    showApprovals(baseline);
+                }
+            }
+            if (baselines.isEmpty() == false)
+            {
+                showChangeTabs(baselines);
+            }
         }
         catch (Exception exception)
         {
@@ -183,12 +203,14 @@ public class WTaskBaselines extends WContainerWidget
         else
         {
             String color = baseline.high() > 0 ? FAIL : WARN;
-            WText changes = link(baseline.changes.size() + (baseline.changes.size() == 1 ? " change" : " changes") + (baseline.high() > 0 ? " (high)" : ""), "Show them, to approve", () -> {
-                if (open.remove(task) == false)
-                {
-                    open.add(task);
-                }
+            WText changes = link(baseline.changes.size() + (baseline.changes.size() == 1 ? " change" : " changes") + (baseline.high() > 0 ? " (high)" : ""), "List just this task's changes, below", () -> {
+                taskShown = task;
+                currentTab = 0;
                 load();
+                if (changeTabs != null)
+                {
+                    changeTabs.doJavaScript(changeTabs.getJsRef() + ".scrollIntoView({behavior: 'smooth', block: 'start'});");
+                }
             });
             changes.setAttributeValue("style", changes.getAttributeValue("style") + " color: " + color + "; font-weight: 600;");
             table.getElementAt(row, 3).addWidget(changes);
@@ -326,85 +348,413 @@ public class WTaskBaselines extends WContainerWidget
         body.addWidget(box);
     }
 
-    private void showChanges(Baseline baseline)
+    /** a waiting change and the task it's from */
+    private static class TaskChange
     {
-        String task = baseline.task;
-        WContainerWidget box = new WContainerWidget();
-        box.setAttributeValue("style", "margin: 6px 0 14px 0;");
-        box.addWidget(html("<div style='font-weight: 600; margin-bottom: 4px;'>" + escape(task + ": changes since its baseline") + "</div>"));
-        List<WCheckBox> boxes = new ArrayList<WCheckBox>();
+        final Baseline baseline;
+        final Change change;
+
+        TaskChange(Baseline baseline, Change change)
+        {
+            this.baseline = baseline;
+            this.change = change;
+        }
+
+        String id()
+        {
+            return baseline.task + "\n" + change.key;
+        }
+    }
+
+    /**
+     * The changes in tabs, as the files' are: Changes (approve, filter, the list), then - once one's selected -
+     * Details (the record beside its baseline) and Content / diff (the task's output, the baseline's run beside the
+     * last). Selecting one fills them; it doesn't leave the list.
+     */
+    private void showChangeTabs(List<Baseline> baselines)
+    {
+        List<TaskChange> all = new ArrayList<TaskChange>();
+        for (Baseline baseline : baselines)
+        {
+            for (Change change : baseline.changes)
+            {
+                all.add(new TaskChange(baseline, change));
+            }
+        }
+        Set<String> ids = new LinkedHashSet<String>();
+        all.forEach(each -> ids.add(each.id()));
+        checkedChanges.retainAll(ids);
+        if (taskShown.isEmpty() == false && baselines.stream().noneMatch(baseline -> baseline.task.equals(taskShown)))
+        {
+            taskShown = "";
+        }
+        changeTabs = new eu.webtoolkit.jwt.WTabWidget();
+        changeTabs.addStyleClass("capo-subtabs");
+        changeTabs.setAttributeValue("style", "margin-top: 12px;");
+        WContainerWidget listTab = new WContainerWidget();
+        detailsTab = new WContainerWidget();
+        detailsTab.setAttributeValue("style", "padding: 10px 4px;");
+        contentTab = new WContainerWidget();
+        contentTab.setAttributeValue("style", "padding: 10px 4px; overflow-x: auto;");
+        changeTabs.addTab(listTab, "Changes", eu.webtoolkit.jwt.ContentLoading.Eager);
+        changeTabs.addTab(detailsTab, "Details", eu.webtoolkit.jwt.ContentLoading.Eager);
+        changeTabs.addTab(contentTab, "Content / diff", eu.webtoolkit.jwt.ContentLoading.Eager);
+        changeTabs.currentChanged().addListener(this, (Integer index) -> currentTab = index);
+        body.addWidget(changeTabs);
+
+        WText heading = html("<div style='font-weight: 600; margin: 4px 0 6px 0;'>" + escape(all.isEmpty() ? "No changes to task output waiting since their baselines." : String.format("%,d", all.size()) + (all.size() == 1 ? " change" : " changes") + " to task output waiting since their baselines:") + "</div>");
+        listTab.addWidget(heading);
+        //what acts on them
+        WContainerWidget buttons = new WContainerWidget();
+        buttons.setAttributeValue("style", "display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px;");
+        WPushButton approveChecked = new WPushButton("Approve checked (" + checkedChanges.size() + ")");
+        approveChecked.addStyleClass("btn-primary");
+        approveChecked.setDisabled(checkedChanges.isEmpty());
+        WPushButton approveShown = new WPushButton("Approve all shown");
+        buttons.addWidget(approveChecked);
+        buttons.addWidget(approveShown);
+        listTab.addWidget(buttons);
+        //then what narrows the list, right on top of it
+        WContainerWidget filterBar = new WContainerWidget();
+        filterBar.setAttributeValue("style", "display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px;");
+        filterBar.addWidget(new WText("Show", TextFormat.Plain));
+        List<WCheckBox> kindBoxes = new ArrayList<WCheckBox>();
+        for (String kind : KINDS)
+        {
+            WCheckBox box = new WCheckBox(kind + " (" + all.stream().filter(each -> each.change.kind.equals(kind)).count() + ")");
+            box.setChecked(kindsShown.contains(kind));
+            kindBoxes.add(box);
+            filterBar.addWidget(box);
+        }
+        filterBar.addWidget(new WText("task", TextFormat.Plain));
+        WComboBox taskBox = new WComboBox();
+        taskBox.addItem("every task");
+        for (Baseline baseline : baselines)
+        {
+            taskBox.addItem(baseline.task);
+            if (baseline.task.equals(taskShown))
+            {
+                taskBox.setCurrentIndex(taskBox.getCount() - 1);
+            }
+        }
+        taskBox.setAttributeValue("style", "display: inline-block; width: auto;");
+        filterBar.addWidget(taskBox);
+        filterBar.addWidget(new WText("filter", TextFormat.Plain));
+        eu.webtoolkit.jwt.WLineEdit filter = new eu.webtoolkit.jwt.WLineEdit(needle);
+        filter.setPlaceholderText("part of a record or what changed");
+        filter.setAttributeValue("style", "width: 22em; display: inline-block;");
+        filterBar.addWidget(filter);
+        listTab.addWidget(filterBar);
+        WContainerWidget tableBox = new WContainerWidget();
+        tableBox.setAttributeValue("style", "max-height: 640px; overflow: auto; border: 1px solid #ddd;");
+        listTab.addWidget(tableBox);
+        List<TaskChange> shown = new ArrayList<TaskChange>();
+
+        Runnable showList = () -> {
+            tableBox.clear();
+            rows.clear();
+            shown.clear();
+            String find = needle.trim().toLowerCase();
+            for (TaskChange each : all)
+            {
+                if (kindsShown.contains(each.change.kind) && (taskShown.isEmpty() || each.baseline.task.equals(taskShown)) && (find.isEmpty() || (each.change.key + " " + what(each.change)).toLowerCase().contains(find)))
+                {
+                    shown.add(each);
+                }
+            }
+            approveShown.setText("Approve all shown (" + shown.size() + ")");
+            approveShown.setDisabled(shown.isEmpty());
+            if (shown.isEmpty())
+            {
+                tableBox.addWidget(html("<div style='padding: 6px;'>" + muted(all.isEmpty() ? "Nothing waiting." : "None shown - the filters leave nothing.") + "</div>"));
+                return;
+            }
+            WTable table = new WTable();
+            table.addStyleClass("table table-condensed table-striped");
+            table.setHeaderCount(1);
+            table.setAttributeValue("style", "font-size: 12px; margin-bottom: 0;");
+            String[] headers = { "", "Task", "Change", "Record", "What" };
+            for (int column = 0; column < headers.length; column++)
+            {
+                table.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
+            }
+            WCheckBox every = new WCheckBox();
+            every.setToolTip("Tick every change shown");
+            every.setChecked(shown.stream().allMatch(each -> checkedChanges.contains(each.id())));
+            table.getElementAt(0, 0).addWidget(every);
+            List<WCheckBox> boxes = new ArrayList<WCheckBox>();
+            int row = 1;
+            for (TaskChange each : shown)
+            {
+                if (row > SHOWN)
+                {
+                    break;
+                }
+                WCheckBox check = new WCheckBox();
+                check.setChecked(checkedChanges.contains(each.id()));
+                eu.webtoolkit.jwt.Signal.Listener toggled = () -> {
+                    if (check.isChecked())
+                    {
+                        checkedChanges.add(each.id());
+                    }
+                    else
+                    {
+                        checkedChanges.remove(each.id());
+                    }
+                    approveChecked.setText("Approve checked (" + checkedChanges.size() + ")");
+                    approveChecked.setDisabled(checkedChanges.isEmpty());
+                };
+                check.checked().addListener(this, toggled);
+                check.unChecked().addListener(this, toggled);
+                boxes.add(check);
+                table.getElementAt(row, 0).addWidget(check);
+                String color = each.change.kind.equals("added") ? WARN : each.change.kind.equals("removed") ? FAIL : "#337ab7";
+                table.getElementAt(row, 1).addWidget(new WText(each.baseline.task, TextFormat.Plain));
+                table.getElementAt(row, 2).addWidget(html("<span style='color: " + color + "; font-weight: 600;'>" + escape(each.change.kind) + "</span>"));
+                table.getElementAt(row, 3).addWidget(new WText(each.change.key, TextFormat.Plain));
+                String what = what(each.change);
+                WText whatText = new WText(what.length() > 220 ? what.substring(0, 220) + "..." : what, TextFormat.Plain);
+                whatText.setToolTip(what);
+                table.getElementAt(row, 4).addWidget(whatText);
+                for (int column = 1; column <= 4; column++)
+                {
+                    table.getElementAt(row, column).setAttributeValue("style", "cursor: pointer;");
+                    //selecting one fills its tabs; the list stays
+                    table.getElementAt(row, column).clicked().addListener(this, () -> select(each));
+                }
+                rows.put(each.id(), table.getRowAt(row));
+                row++;
+            }
+            eu.webtoolkit.jwt.Signal.Listener everyToggled = () -> {
+                for (TaskChange each : shown)
+                {
+                    if (every.isChecked())
+                    {
+                        checkedChanges.add(each.id());
+                    }
+                    else
+                    {
+                        checkedChanges.remove(each.id());
+                    }
+                }
+                boxes.forEach(box -> box.setChecked(every.isChecked()));
+                approveChecked.setText("Approve checked (" + checkedChanges.size() + ")");
+                approveChecked.setDisabled(checkedChanges.isEmpty());
+            };
+            every.checked().addListener(this, everyToggled);
+            every.unChecked().addListener(this, everyToggled);
+            tableBox.addWidget(table);
+            if (shown.size() > SHOWN)
+            {
+                tableBox.addWidget(html("<div style='padding: 4px 6px;'>" + muted("The first " + SHOWN + " of " + shown.size() + " shown; Approve all shown takes every one.") + "</div>"));
+            }
+            markSelected();
+        };
+        for (int index = 0; index < KINDS.length; index++)
+        {
+            String kind = KINDS[index];
+            WCheckBox box = kindBoxes.get(index);
+            box.checked().addListener(this, () -> {
+                kindsShown.add(kind);
+                showList.run();
+            });
+            box.unChecked().addListener(this, () -> {
+                kindsShown.remove(kind);
+                showList.run();
+            });
+        }
+        taskBox.changed().addListener(this, () -> {
+            taskShown = taskBox.getCurrentIndex() <= 0 ? "" : taskBox.getCurrentText().toString();
+            showList.run();
+        });
+        filter.textInput().addListener(this, () -> {
+            needle = filter.getText();
+            showList.run();
+        });
+        approveChecked.clicked().addListener(this, () -> approveChanges(approveChecked, all.stream().filter(each -> checkedChanges.contains(each.id())).collect(java.util.stream.Collectors.toList())));
+        approveShown.clicked().addListener(this, () -> approveChanges(approveShown, new ArrayList<TaskChange>(shown)));
+        showList.run();
+
+        //the one selected (still waiting), or the first shown
+        TaskChange selected = all.stream().filter(each -> each.baseline.task.equals(selectedTask) && each.change.key.equals(selectedKey)).findFirst().orElse(shown.isEmpty() ? null : shown.get(0));
+        if (selected == null)
+        {
+            selectedTask = null;
+            selectedKey = null;
+            changeTabs.setTabHidden(1, true);
+            changeTabs.setTabHidden(2, true);
+            currentTab = 0;
+        }
+        else
+        {
+            select(selected);
+        }
+        changeTabs.setCurrentIndex(currentTab);
+    }
+
+    /** what a change is, in a line: what differs, or what the record has */
+    private String what(Change change)
+    {
+        if (change.kind.equals("changed"))
+        {
+            return String.join("; ", change.differences);
+        }
+        List<String> fields = new ArrayList<String>();
+        (change.after != null ? change.after : change.before).fields.forEach((field, value) -> fields.add(field + "=" + value));
+        return String.join("  ", fields);
+    }
+
+    private void markSelected()
+    {
+        rows.forEach((id, row) -> row.setStyleClass(id.equals(selectedTask + "\n" + selectedKey) ? "info" : ""));
+    }
+
+    /** a change selected: its Details and Content / diff tabs filled in - the list stays showing */
+    private void select(TaskChange selected)
+    {
+        selectedTask = selected.baseline.task;
+        selectedKey = selected.change.key;
+        markSelected();
+        changeTabs.setTabHidden(1, false);
+        changeTabs.setTabHidden(2, false);
+        String name = selected.change.key.length() > 40 ? selected.change.key.substring(0, 40) + "..." : selected.change.key;
+        changeTabs.setTabText(1, "Details: " + name);
+        showDetails(selected);
+        showOutput(selected);
+    }
+
+    /** what the change is, approving it, and the record's fields: its baseline beside now */
+    private void showDetails(TaskChange selected)
+    {
+        detailsTab.clear();
+        Change change = selected.change;
+        Baseline baseline = selected.baseline;
+        WText title = new WText(change.key, TextFormat.Plain);
+        title.setInline(false);
+        title.setAttributeValue("style", "font-family: monospace; font-weight: bold; font-size: 15px; word-break: break-all;");
+        detailsTab.addWidget(title);
+        detailsTab.addWidget(html("<div style='margin: 2px 0;'>" + muted(change.kind + " record - task " + baseline.task + (baseline.title.equals(baseline.task) ? "" : " (" + baseline.title + ")") + ", severity " + baseline.severity + " - baseline " + (baseline.baselineTime == 0 ? "none yet" : when(baseline.baselineTime)) + ", last run " + (baseline.latestTime == 0 ? "not yet" : when(baseline.latestTime))) + "</div>"));
+        WContainerWidget actions = new WContainerWidget();
+        actions.setAttributeValue("style", "display: flex; align-items: center; gap: 8px; margin: 8px 0;");
+        WPushButton approve = new WPushButton("Approve - make this the baseline");
+        approve.addStyleClass("btn-primary");
+        approve.setToolTip(change.kind.equals("removed") ? "Take it out of " + baseline.task + "'s baseline" : "Put the record as it is now into " + baseline.task + "'s baseline");
+        approve.clicked().addListener(this, () -> approveChanges(approve, List.of(selected)));
+        actions.addWidget(approve);
+        actions.addWidget(link("Workbench", "Open the task's Workbench: how it runs and what it records", () -> {
+            if (openPath != null)
+            {
+                openPath.accept("/tasks/" + baseline.task + ".xml");
+            }
+        }));
+        actions.addWidget(link("Approvals", "What's been approved into its baseline, to undo", () -> {
+            approvalsOpen.add(baseline.task);
+            load();
+        }));
+        detailsTab.addWidget(actions);
+        detailsTab.addWidget(html("<div style='font-weight: 600; margin-top: 10px; border-bottom: 1px solid #ddd;'>Fields</div>"));
+        List<String> fields = new ArrayList<String>();
+        for (com.delcyon.capo.tasks.Records.Record record : new com.delcyon.capo.tasks.Records.Record[] { change.before, change.after })
+        {
+            if (record != null)
+            {
+                record.fields.keySet().stream().filter(field -> fields.contains(field) == false).forEach(fields::add);
+            }
+        }
         WTable table = new WTable();
-        table.addStyleClass("table table-condensed table-striped");
+        table.addStyleClass("table table-condensed");
         table.setHeaderCount(1);
-        table.setAttributeValue("style", "font-size: 12px; max-width: 90em;");
-        String[] headers = { "", "Change", "Record", "What" };
+        table.setAttributeValue("style", "font-size: 13px; margin-top: 4px;");
+        String[] headers = { "", "Baseline", "Now" };
         for (int column = 0; column < headers.length; column++)
         {
             table.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
         }
         int row = 1;
-        for (Change change : baseline.changes)
+        if (change.before != null && change.before.count > 1 || change.after != null && change.after.count > 1)
         {
-            if (row > SHOWN)
+            fields.add(0, "(times seen)");
+        }
+        for (String field : fields)
+        {
+            String before = change.before == null ? null : field.equals("(times seen)") ? change.before.count + "" : change.before.fields.get(field);
+            String after = change.after == null ? null : field.equals("(times seen)") ? change.after.count + "" : change.after.fields.get(field);
+            boolean differs = java.util.Objects.equals(before, after) == false;
+            table.getElementAt(row, 0).addWidget(new WText(field, TextFormat.Plain));
+            table.getElementAt(row, 1).addWidget(html(before == null ? muted(change.before == null ? "(not in the baseline)" : "(none)") : "<span style='white-space: pre-wrap; word-break: break-all;'>" + escape(before) + "</span>"));
+            table.getElementAt(row, 2).addWidget(html(after == null ? muted(change.after == null ? "(gone)" : "(none)") : "<span style='white-space: pre-wrap; word-break: break-all;'>" + escape(after) + "</span>"));
+            table.getElementAt(row, 0).setAttributeValue("style", "font-weight: bold; white-space: nowrap;");
+            if (differs)
             {
-                break;
+                table.getRowAt(row).setStyleClass("warning");
             }
-            WCheckBox check = new WCheckBox();
-            check.setObjectName(change.key);
-            boxes.add(check);
-            table.getElementAt(row, 0).addWidget(check);
-            String color = change.kind.equals("added") ? WARN : change.kind.equals("removed") ? FAIL : "#337ab7";
-            table.getElementAt(row, 1).addWidget(html("<span style='color: " + color + "; font-weight: 600;'>" + escape(change.kind) + "</span>"));
-            table.getElementAt(row, 2).addWidget(new WText(change.key, TextFormat.Plain));
-            String what;
-            if (change.kind.equals("changed"))
+            row++;
+        }
+        detailsTab.addWidget(table);
+    }
+
+    /** the task's output - the step its records come from - in the baseline's run beside the last run, diffed */
+    private void showOutput(TaskChange selected)
+    {
+        contentTab.clear();
+        Baseline baseline = selected.baseline;
+        WText title = new WText(baseline.task + " - " + selected.change.key, TextFormat.Plain);
+        title.setInline(false);
+        title.setAttributeValue("style", "font-family: monospace; font-weight: bold; font-size: 15px; word-break: break-all;");
+        contentTab.addWidget(title);
+        try
+        {
+            String before = service().output(clientID, baseline.task, baseline.baselineRun);
+            String after = service().output(clientID, baseline.task, baseline.latestRun);
+            contentTab.addWidget(html("<div style='margin: 2px 0 8px 0;'>" + muted("What " + baseline.task + " wrote in the step its records are made from: the run its baseline was taken from (approvals since change the baseline's records, not this) beside its last run. The record is " + selected.change.key + ".") + "</div>"));
+            if (before != null && after != null && baseline.baselineRun.equals(baseline.latestRun) == false)
             {
-                what = String.join("; ", change.differences);
+                com.delcyon.capo.util.diff.Diff diff = new com.delcyon.capo.util.diff.Diff(new java.io.ByteArrayInputStream(before.getBytes(java.nio.charset.StandardCharsets.UTF_8)), new java.io.ByteArrayInputStream(after.getBytes(java.nio.charset.StandardCharsets.UTF_8)), com.delcyon.capo.util.diff.InputStreamTokenizer.TokenList.NEW_LINE);
+                WDiffWidget diffWidget = new WDiffWidget();
+                diffWidget.setHeaders("Baseline's run", "Last run, " + when(baseline.latestTime));
+                diffWidget.setDiff(diff.getDifferences(), WDiffWidget.DiffFormat.CAPO);
+                contentTab.addWidget(diffWidget);
+            }
+            else if (after != null || before != null)
+            {
+                contentTab.addWidget(html("<div>" + muted(after != null ? (before == null ? "Last run (the baseline's run isn't kept any more):" : "Last run (the baseline was taken from it):") : "The baseline's run (the last run isn't kept any more):") + "</div>"));
+                WText text = new WText(after != null ? after : before, TextFormat.Plain);
+                text.setInline(false);
+                text.setAttributeValue("style", "white-space: pre; font-family: monospace; font-size: 12px; overflow: auto; max-height: 640px; border: 1px solid #ddd; background: #fff; padding: 6px;");
+                contentTab.addWidget(text);
             }
             else
             {
-                List<String> fields = new ArrayList<String>();
-                (change.after != null ? change.after : change.before).fields.forEach((field, value) -> fields.add(field + "=" + value));
-                what = String.join("  ", fields);
+                contentTab.addWidget(html(muted("Neither run's output is kept any more.")));
             }
-            WText whatText = new WText(what.length() > 220 ? what.substring(0, 220) + "..." : what, TextFormat.Plain);
-            whatText.setToolTip(what);
-            table.getElementAt(row, 3).addWidget(whatText);
-            row++;
         }
-        WContainerWidget buttons = new WContainerWidget();
-        buttons.setAttributeValue("style", "margin-bottom: 4px;");
-        WPushButton approveChecked = new WPushButton("Approve checked");
-        approveChecked.addStyleClass("btn-primary");
-        approveChecked.clicked().addListener(this, () -> {
-            List<String> keys = new ArrayList<String>();
-            boxes.stream().filter(WCheckBox::isChecked).forEach(check -> keys.add(check.getObjectName()));
-            if (keys.isEmpty())
-            {
-                message.setText(escape("Tick the changes to approve first."));
-                return;
-            }
-            approve(approveChecked, task, keys);
-        });
-        buttons.addWidget(approveChecked);
-        WPushButton approveAll = new WPushButton("Approve all " + baseline.changes.size());
-        approveAll.setAttributeValue("style", "margin-left: 6px;");
-        approveAll.clicked().addListener(this, () -> approve(approveAll, task, null));
-        buttons.addWidget(approveAll);
-        box.addWidget(buttons);
-        box.addWidget(table);
-        if (baseline.changes.size() > SHOWN)
+        catch (Exception exception)
         {
-            box.addWidget(html(muted("The first " + SHOWN + " shown; Approve all takes every one.")));
+            contentTab.addWidget(html("<span style='color: " + FAIL + ";'>" + escape("Couldn't read its output: " + exception.getMessage()) + "</span>"));
         }
-        body.addWidget(box);
     }
 
-    private void approve(WPushButton button, String task, List<String> keys)
+    /** approves changes, each into its own task's baseline */
+    private void approveChanges(WPushButton button, List<TaskChange> changes)
     {
+        if (changes.isEmpty())
+        {
+            message.setText(escape("Tick the changes to approve first."));
+            return;
+        }
+        java.util.Map<String, List<String>> byTask = new java.util.LinkedHashMap<String, List<String>>();
+        changes.forEach(each -> byTask.computeIfAbsent(each.baseline.task, task -> new ArrayList<String>()).add(each.change.key));
         String by = ((com.delcyon.capo.webapp.servlets.CapoWebApplication) WApplication.getInstance()).actor("web");
-        busy.run(button, "Approving", () -> service().approve(clientID, task, keys, by), (String id) -> {
-            message.setText("<span style='color: " + PASS + ";'>\u2713 " + escape("Approved into " + task + "'s baseline (" + id + "). Undo it under Approvals.") + "</span>");
+        busy.run(button, "Approving", () -> {
+            List<String> done = new ArrayList<String>();
+            for (java.util.Map.Entry<String, List<String>> entry : byTask.entrySet())
+            {
+                done.add(entry.getValue().size() + " into " + entry.getKey() + "'s baseline (" + service().approve(clientID, entry.getKey(), entry.getValue(), by) + ")");
+            }
+            return String.join(", ", done);
+        }, (String done) -> {
+            changes.forEach(each -> checkedChanges.remove(each.id()));
+            message.setText("<span style='color: " + PASS + ";'>\u2713 " + escape("Approved " + done + ". Undo it under the task's Approvals.") + "</span>");
             load();
         }, exception -> message.setText(escape("Couldn't approve them: " + exception.getMessage())));
     }
