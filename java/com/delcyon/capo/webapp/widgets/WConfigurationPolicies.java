@@ -91,6 +91,11 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
 
     public void load()
     {
+        if (clientID != null)
+        {
+            loadClient();
+            return;
+        }
         introduction.setText(clientID == null
                 ? "Each policy has files (copy rules) and packages for every client, some tags or some clients. A client gets everything from every policy it's in; where two say different things about one path or package, the one aimed more closely at it wins - a client's own (client-<id>, with its imported files), then a policy naming it, then a tag it has, then every client - and, as closely aimed, the higher priority. A policy can set how often its clients' configuration is checked (every, minutes) and its update mode."
                 : "The policies " + clientID + " is in, most closely aimed first: what each says about a path or package beats those below it. Its own, " + service().clientPolicyName(clientID) + ", is for it alone - with the files imported from it - and is edited here; a shared one (\u2197) opens in the policy editor.");
@@ -140,6 +145,334 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
         {
             fail("Couldn't read the configuration policies", exception);
         }
+    }
+
+    // ===================================== one client =====================================
+
+    /** a policy to assign or take off, waiting for its effects to be confirmed */
+    private String proposed;
+    private boolean proposedAssign;
+
+    /**
+     * every shared policy - whether it applies here and how, with Assign / Take it off (its effects shown first) - then
+     * what the client gets from them all: the effective policy, its own settings and packages changed here
+     */
+    private void loadClient()
+    {
+        String own = service().clientPolicyName(clientID);
+        introduction.setText("Every shared configuration policy, and whether it applies to " + clientID + ". Assign names it in one (Take it off undoes that); each shows what it would change first. A policy for a tag it has or every client applies anyway - change that in the policy editor (\u2197). Below: what it gets from them all, and its own policy, " + own + ", for what's for it alone.");
+        newBar.setHidden(true);
+        table.clear();
+        detail.clear();
+        String[] headers = { "Policy", "For", "Applies here", "Priority", "Files", "Packages", "" };
+        for (int column = 0; column < headers.length; column++)
+        {
+            table.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
+        }
+        try
+        {
+            List<String> tags = releases().getTags(clientID);
+            int row = 1;
+            for (Policy policy : service().getPolicies())
+            {
+                if (policy.isClientOwn())
+                {
+                    //its own is below; other clients' own are theirs
+                    continue;
+                }
+                table.getElementAt(row, 0).addWidget(navLink(policy.name + " \u2197", "Open it in the policy editor (Configuration, every client) - Back returns here", () -> openShared.accept(policy.name)));
+                table.getElementAt(row, 1).addWidget(new WText(policy.appliesTo(), TextFormat.Plain));
+                int level = policy.level(clientID, tags);
+                String applies = level == Rule.CLIENT ? "\u2713 names it" : level == Rule.TAG ? "\u2713 by tag " + String.join(", ", policy.tags.stream().filter(tags::contains).toList()) : level == Rule.EVERY_CLIENT ? "\u2713 every client" : "no";
+                WText appliesText = new WText(applies, TextFormat.Plain);
+                appliesText.setAttributeValue("style", level > 0 ? "color: #3c763d; font-weight: 600;" : "color: #6c757d;");
+                table.getElementAt(row, 2).addWidget(appliesText);
+                table.getElementAt(row, 3).addWidget(new WText(policy.priority + "", TextFormat.Plain));
+                table.getElementAt(row, 4).addWidget(new WText(policy.rules.size() + "", TextFormat.Plain));
+                table.getElementAt(row, 5).addWidget(new WText(policy.packages.size() + "", TextFormat.Plain));
+                if (policy.clients.contains(clientID))
+                {
+                    WPushButton off = new WPushButton("Take it off\u2026");
+                    off.setToolTip("Stop naming " + clientID + " in " + policy.name + " - see what that changes first" + (policy.all || policy.tags.stream().anyMatch(tags::contains) ? " (it would still apply by tag or every client)" : ""));
+                    off.clicked().addListener(this, () -> propose(policy.name, false));
+                    table.getElementAt(row, 6).addWidget(off);
+                }
+                else if (level > 0)
+                {
+                    WText anyway = hint("applies anyway");
+                    anyway.setToolTip("It's for " + policy.appliesTo() + ", so it applies to " + clientID + " without naming it; change whom it's for in the policy editor (\u2197)");
+                    table.getElementAt(row, 6).addWidget(anyway);
+                }
+                else
+                {
+                    WPushButton assign = new WPushButton("Assign\u2026");
+                    assign.setToolTip("Name " + clientID + " in " + policy.name + " - see what that changes first");
+                    assign.clicked().addListener(this, () -> propose(policy.name, true));
+                    table.getElementAt(row, 6).addWidget(assign);
+                }
+                if (policy.name.equals(proposed))
+                {
+                    table.getRowAt(row).setStyleClass("info");
+                }
+                row++;
+            }
+            if (row == 1)
+            {
+                table.getElementAt(1, 0).addWidget(new WText("No shared policies yet: make one in the policy editor (Configuration, every client).", TextFormat.Plain));
+            }
+            if (proposed != null)
+            {
+                showProposal();
+            }
+            showEffective();
+        }
+        catch (Exception exception)
+        {
+            fail("Couldn't read the configuration policies", exception);
+        }
+    }
+
+    private void propose(String name, boolean assign)
+    {
+        proposed = name;
+        proposedAssign = assign;
+        message.setText("");
+        load();
+    }
+
+    /** what assigning (or taking off) the proposed policy would change, and the button that does it */
+    private void showProposal() throws Exception
+    {
+        WContainerWidget box = new WContainerWidget();
+        box.setAttributeValue("style", "border: 1px solid #bce8f1; background: #f4fafd; padding: 8px 12px; margin-bottom: 10px;");
+        WText heading = new WText((proposedAssign ? "Assign " : "Take ") + proposed + (proposedAssign ? " to " : " off ") + clientID + "?", TextFormat.Plain);
+        heading.setInline(false);
+        heading.setAttributeValue("style", "font-weight: bold; margin-bottom: 4px;");
+        box.addWidget(heading);
+        List<String> effects = service().effectsOf(clientID, proposed, proposedAssign);
+        if (effects.isEmpty())
+        {
+            box.addWidget(line("Nothing would change on " + clientID + (proposedAssign ? " - what it says is already said by a policy aimed more closely, or it has nothing yet" : " - it would still apply, or what it says comes from elsewhere too") + ".", "color: #6c757d;"));
+        }
+        for (String effect : effects)
+        {
+            box.addWidget(line("\u2022 " + effect, effect.startsWith("CONFLICT") ? "color: #a94442; font-weight: 600;" : ""));
+        }
+        box.addWidget(line("Files and packages change on the client at its next configuration check, by their update modes (Manual: only when pushed or applied).", "color: #6c757d; font-size: 12px; margin-top: 4px;"));
+        WContainerWidget buttons = new WContainerWidget();
+        buttons.setMargin(6, Side.Top);
+        WPushButton confirm = new WPushButton(proposedAssign ? "Assign it" : "Take it off");
+        confirm.addStyleClass("btn-primary");
+        confirm.clicked().addListener(this, () -> {
+            String name = proposed;
+            boolean assign = proposedAssign;
+            try
+            {
+                service().assignPolicy(name, clientID, assign);
+                say((assign ? "Assigned " + name + " to " : "Took " + name + " off ") + clientID, true);
+            }
+            catch (Exception exception)
+            {
+                fail("Couldn't " + (assign ? "assign " : "take off ") + name, exception);
+            }
+            proposed = null;
+            load();
+        });
+        buttons.addWidget(confirm);
+        WText cancel = navLink("Cancel", "Leave it as it is", () -> {
+            proposed = null;
+            load();
+        });
+        cancel.setMargin(10, Side.Left);
+        buttons.addWidget(cancel);
+        box.addWidget(buttons);
+        detail.addWidget(box);
+    }
+
+    /** what the client gets from all its policies: schedule, its own settings, its files and packages, each with its policy */
+    private void showEffective() throws Exception
+    {
+        String ownName = service().clientPolicyName(clientID);
+        Policy own = service().policiesFor(clientID).stream().filter(Policy::isClientOwn).findFirst().orElse(null);
+        detail.addWidget(subheading("Effective policy for " + clientID));
+        WContainerWidget settings = new WContainerWidget();
+        settings.setAttributeValue("style", "border: 1px solid #ddd; background: #fafbfc; padding: 8px 12px; margin-bottom: 10px;");
+        com.delcyon.capo.server.Schedule schedule = ((CapoServer) CapoApplication.getApplication()).getClientStatusService().schedulesFor(clientID).get(0);
+        settings.addWidget(row("Checked", new WText(schedule.describe() + (schedule.notes.isEmpty() ? "" : "; " + String.join("; ", schedule.notes)), TextFormat.Plain)));
+        WLineEdit every = new WLineEdit(own == null || own.every == null ? "" : own.every + "");
+        every.setPlaceholderText("minutes");
+        every.setWidth(new eu.webtoolkit.jwt.WLength(90));
+        settings.addWidget(row("Its own every", every, hint(" minutes, beating every shared policy's; empty: theirs (above); 0: not scheduled")));
+        WComboBox update = updateChooser(own == null ? "" : own.update, "the default (" + service().getDefaultUpdate().label + ")");
+        settings.addWidget(row("Its own mode", update, hint(" for its own files and packages that don't set their own")));
+        WPushButton save = new WPushButton("Save its own settings");
+        save.setMargin(6, Side.Top);
+        save.clicked().addListener(this, () -> {
+            try
+            {
+                Policy changed = service().policiesFor(clientID).stream().filter(Policy::isClientOwn).findFirst().orElseThrow();
+                changed.every = every.getText().isBlank() ? null : Integer.valueOf(every.getText().trim());
+                changed.update = modeValue(update);
+                service().savePolicy(changed);
+                say("Saved " + ownName, true);
+            }
+            catch (NumberFormatException notNumber)
+            {
+                say("Its own every is a whole number of minutes", false);
+            }
+            catch (Exception exception)
+            {
+                fail("Couldn't save " + ownName, exception);
+            }
+            load();
+        });
+        settings.addWidget(save);
+        detail.addWidget(settings);
+
+        ConfigurationService.Effective effective = service().effectiveFor(clientID);
+        detail.addWidget(subheading("Files (" + effective.files.size() + ")"));
+        WTable files = headed();
+        files.setAttributeValue("style", "border-collapse: collapse; font-size: 13px;");
+        String[] fileHeaders = { "Path", "From", "Library file", "Owner, mode", "Update mode", "Beats / ties" };
+        for (int column = 0; column < fileHeaders.length; column++)
+        {
+            files.getElementAt(0, column).addWidget(new WText(fileHeaders[column], TextFormat.Plain));
+        }
+        int row = 1;
+        for (ConfigurationService.Applied applied : effective.files)
+        {
+            Rule rule = applied.rule;
+            files.getElementAt(row, 0).addWidget(new WText(rule.path, TextFormat.Plain));
+            files.getElementAt(row, 1).addWidget(new WText(rule.isImported() ? "imported (its own)" : rule.policy + (rule.policy.equals(ownName) ? " (its own)" : ""), TextFormat.Plain));
+            String keptURI = rule.isImported() ? rule.imported : service().libraryURI(rule.file);
+            files.getElementAt(row, 2).addWidget(navLink(rule.isImported() ? "the imported copy" : rule.file, "In the tree: " + keptURI.replaceFirst("^repo:", ""),
+                    () -> ((com.delcyon.capo.webapp.servlets.CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance()).openInTree(keptURI)));
+            files.getElementAt(row, 3).addWidget(new WText(rule.ownership(), TextFormat.Plain));
+            files.getElementAt(row, 4).addWidget(new WText(service().updateFor(rule).label, TextFormat.Plain));
+            files.getElementAt(row, 5).addWidget(beats(applied.overridden.stream().map(other -> other.policy + " (" + other.file + ")").toList(), applied.tied.stream().map(other -> other.policy + " (" + other.file + ")").toList()));
+            row++;
+        }
+        if (effective.files.isEmpty())
+        {
+            files.getElementAt(1, 0).addWidget(new WText("None.", TextFormat.Plain));
+        }
+        detail.addWidget(files);
+        WText filesHint = hint("Its own files come from its Files tab (Import); a shared policy's from Add to library there, or the Files view's New rule.");
+        filesHint.setInline(false);
+        detail.addWidget(filesHint);
+
+        detail.addWidget(subheading("Packages (" + effective.packages.size() + ")"));
+        WTable packages = headed();
+        packages.setAttributeValue("style", "border-collapse: collapse; font-size: 13px;");
+        String[] packageHeaders = { "Package", "Should be", "From", "Update mode", "Beats / ties", "" };
+        for (int column = 0; column < packageHeaders.length; column++)
+        {
+            packages.getElementAt(0, column).addWidget(new WText(packageHeaders[column], TextFormat.Plain));
+        }
+        row = 1;
+        for (ConfigurationService.AppliedPackage applied : effective.packages)
+        {
+            PackageWanted wanted = applied.wanted;
+            boolean ownOne = wanted.policy.equals(ownName);
+            packages.getElementAt(row, 0).addWidget(new WText(wanted.name, TextFormat.Plain));
+            packages.getElementAt(row, 1).addWidget(new WText(wanted.describe(), TextFormat.Plain));
+            packages.getElementAt(row, 2).addWidget(new WText(wanted.policy + (ownOne ? " (its own)" : ""), TextFormat.Plain));
+            packages.getElementAt(row, 3).addWidget(new WText(service().updateFor(wanted).label, TextFormat.Plain));
+            packages.getElementAt(row, 4).addWidget(beats(applied.overridden.stream().map(other -> other.policy + " (" + other.describe() + ")").toList(), applied.tied.stream().map(other -> other.policy + " (" + other.describe() + ")").toList()));
+            if (ownOne)
+            {
+                WPushButton remove = new WPushButton("Take out");
+                remove.setToolTip("Take " + wanted.name + " out of its own policy; a shared policy's say about it applies again, and nothing on the client changes now");
+                remove.clicked().addListener(this, () -> {
+                    try
+                    {
+                        service().removePackage(ownName, wanted.name);
+                        say("Took " + wanted.name + " out of " + ownName, true);
+                    }
+                    catch (Exception exception)
+                    {
+                        fail("Couldn't take " + wanted.name + " out", exception);
+                    }
+                    load();
+                });
+                packages.getElementAt(row, 5).addWidget(remove);
+            }
+            row++;
+        }
+        if (effective.packages.isEmpty())
+        {
+            packages.getElementAt(1, 0).addWidget(new WText("None.", TextFormat.Plain));
+        }
+        detail.addWidget(packages);
+        detail.addWidget(addPackageRow(ownName, "for " + clientID + " alone: beats what a shared policy says about it"));
+        WText packagesHint = hint("Whether each is in place: the Packages view.");
+        packagesHint.setInline(false);
+        detail.addWidget(packagesHint);
+    }
+
+    private WText beats(List<String> overridden, List<String> tied)
+    {
+        List<String> parts = new ArrayList<String>();
+        if (overridden.isEmpty() == false)
+        {
+            parts.add("beats " + String.join(", ", overridden));
+        }
+        if (tied.isEmpty() == false)
+        {
+            parts.add("CONFLICT with " + String.join(", ", tied) + " - same priority");
+        }
+        WText text = new WText(String.join("; ", parts), TextFormat.Plain);
+        text.setAttributeValue("style", tied.isEmpty() ? "color: #6c757d;" : "color: #a94442; font-weight: 600;");
+        return text;
+    }
+
+    private WText line(String text, String style)
+    {
+        WText line = new WText(text, TextFormat.Plain);
+        line.setInline(false);
+        line.setAttributeValue("style", style);
+        return line;
+    }
+
+    /** name, state, version, mode, Add: into this policy */
+    private WContainerWidget addPackageRow(String policyName, String tip)
+    {
+        WContainerWidget add = new WContainerWidget();
+        add.setMargin(6, Side.Top);
+        WLineEdit name = new WLineEdit();
+        name.setPlaceholderText("package name: aide, yum-utils");
+        WComboBox state = new WComboBox();
+        state.addItem("installed");
+        state.addItem("absent");
+        WLineEdit version = new WLineEdit();
+        version.setPlaceholderText("version (any)");
+        version.setWidth(new eu.webtoolkit.jwt.WLength(130));
+        WComboBox mode = updateChooser("", "the policy's");
+        WPushButton addPackage = new WPushButton("Add the package");
+        addPackage.setToolTip("Into " + policyName + ": " + tip);
+        addPackage.clicked().addListener(this, () -> {
+            try
+            {
+                PackageWanted wanted = new PackageWanted();
+                wanted.name = name.getText().trim();
+                wanted.state = state.getCurrentText().toString();
+                wanted.version = version.getText().trim();
+                wanted.update = modeValue(mode);
+                service().savePackage(policyName, wanted);
+                say("Added " + wanted.name + " (" + wanted.describe() + ") to " + policyName, true);
+            }
+            catch (Exception exception)
+            {
+                fail("Couldn't add the package", exception);
+            }
+            load();
+        });
+        for (eu.webtoolkit.jwt.WWidget widget : List.of(name, state, version, mode, addPackage))
+        {
+            widget.setMargin(6, Side.Right);
+            add.addWidget(widget);
+        }
+        return add;
     }
 
     private void make()
@@ -349,41 +682,7 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
             row++;
         }
         detail.addWidget(packages);
-        WContainerWidget add = new WContainerWidget();
-        add.setMargin(6, Side.Top);
-        WLineEdit name = new WLineEdit();
-        name.setPlaceholderText("package name: aide, yum-utils");
-        WComboBox state = new WComboBox();
-        state.addItem("installed");
-        state.addItem("absent");
-        WLineEdit version = new WLineEdit();
-        version.setPlaceholderText("version (any)");
-        version.setWidth(new eu.webtoolkit.jwt.WLength(130));
-        WComboBox mode = updateChooser("", "the policy's");
-        WPushButton addPackage = new WPushButton("Add the package");
-        addPackage.clicked().addListener(this, () -> {
-            try
-            {
-                PackageWanted wanted = new PackageWanted();
-                wanted.name = name.getText().trim();
-                wanted.state = state.getCurrentText().toString();
-                wanted.version = version.getText().trim();
-                wanted.update = modeValue(mode);
-                service().savePackage(policy.name, wanted);
-                say("Added " + wanted.name + " (" + wanted.describe() + ") to " + policy.name, true);
-            }
-            catch (Exception exception)
-            {
-                fail("Couldn't add the package", exception);
-            }
-            load();
-        });
-        for (eu.webtoolkit.jwt.WWidget widget : List.of(name, state, version, mode, addPackage))
-        {
-            widget.setMargin(6, Side.Right);
-            add.addWidget(widget);
-        }
-        detail.addWidget(add);
+        detail.addWidget(addPackageRow(policy.name, "for the clients it's for"));
 
         //its files
         detail.addWidget(subheading("Files"));

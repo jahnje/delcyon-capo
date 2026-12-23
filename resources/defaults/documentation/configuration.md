@@ -19,7 +19,8 @@ The **Configuration** tab (on the configuration node, every client; on a client,
 
 - **Files**: each managed file, its policy, whether it's in place (below);
 - **Packages**: each package a client's policies mention, what it should be (installed, at a version or any, or absent) and what its last package list says it is. Tick those that aren't so and **Install / remove checked** - one package change per client, its output on the Packages tab;
-- **Policies**: the policies (on a client, the ones it's in, most closely aimed first). Click one to change whom it's for, its priority, schedule, update mode and description, and to add or take out packages. **New policy** makes one for nobody yet.
+- **Policies**, on the configuration node: the policy editor - every policy; click one to change whom it's for, its priority, schedule, update mode and description, and to add or take out packages. **New policy** makes one for nobody yet.
+- **Policies**, on a client: every shared policy and whether it applies there (names it, by a tag it has, every client, or no). **Assign…** names the client in one and **Take it off…** stops naming it; each first shows what it would change there - files and packages it adds, takes over, stops managing, or fights over (a conflict) - and does it only when you confirm. A shared policy's name (↗) opens it in the policy editor; Back returns. Below is its **effective policy**: when it's checked, its own schedule and update mode (in its own policy, `client-<id>`), and each file and package it gets with the policy it comes from and what that beat. Packages added there go in its own policy.
 
 Configuration from before policies - copy rules each with their own clients - is moved into policies the first time it's read: one for every client (`every-client`), one per tag (`tag-<tag>`), one per client (`client-<id>`), as the rules were.
 

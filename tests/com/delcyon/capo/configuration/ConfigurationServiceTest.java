@@ -106,6 +106,39 @@ public class ConfigurationServiceTest
         return wanted;
     }
 
+    /** assigning a policy: what it adds, what it takes over, and a conflict it brings, in words */
+    @Test
+    public void theEffectsOfAssigningAPolicyAreSaid()
+    {
+        Rule aideConf = rule("aide.conf", "/etc/aide.conf", "etc/aide.conf", true, List.of(), List.of());
+        aideConf.policy = "every-client";
+        Rule aideOld = rule("aide.conf-el6", "/etc/aide.conf", "etc/aide.conf@el6", false, List.of(), List.of("capo.client.10"));
+        aideOld.policy = "sl6";
+        Rule motd = rule("motd-sl6", "/etc/motd", "etc/motd@sl6", false, List.of(), List.of("capo.client.10"));
+        motd.policy = "sl6";
+        ConfigurationService.PackageWanted aide = wanted("aide", "installed", "", 0, true, List.of(), List.of());
+        aide.policy = "every-client";
+        ConfigurationService.PackageWanted aide14 = wanted("aide", "installed", "0.14", 0, false, List.of(), List.of("capo.client.10"));
+        aide14.policy = "sl6";
+        ConfigurationService.PackageWanted telnet = wanted("telnet", "absent", "", 0, false, List.of(), List.of("capo.client.10"));
+        telnet.policy = "sl6";
+        ConfigurationService.PackageWanted telnetToo = wanted("telnet", "installed", "", 0, false, List.of(), List.of("capo.client.10"));
+        telnetToo.policy = "legacy";
+        List<String> tags = List.of("el6");
+        ConfigurationService.Effective before = new ConfigurationService.Effective(service.appliedFor("capo.client.10", tags, List.of(aideConf)), service.packagesAppliedFor("capo.client.10", tags, List.of(aide, telnetToo)));
+        ConfigurationService.Effective after = new ConfigurationService.Effective(service.appliedFor("capo.client.10", tags, List.of(aideConf, aideOld, motd)), service.packagesAppliedFor("capo.client.10", tags, List.of(aide, aide14, telnet, telnetToo)));
+        Assert.assertEquals(List.of(
+                "/etc/aide.conf: etc/aide.conf@el6 from sl6 instead of etc/aide.conf from every-client",
+                "puts /etc/motd (etc/motd@sl6, from sl6)",
+                "aide: installed at 0.14 from sl6 instead of installed from every-client",
+                "CONFLICT: package telnet - sl6 and legacy at the same priority"), service.differences(before, after));
+        Assert.assertEquals(List.of(
+                "/etc/aide.conf: etc/aide.conf from every-client instead of etc/aide.conf@el6 from sl6",
+                "stops managing /etc/motd (the file on the client stays)",
+                "aide: installed from every-client instead of installed at 0.14 from sl6",
+                "telnet: installed from legacy instead of absent from sl6"), service.differences(after, before));
+    }
+
     /** packages from several policies add up; for one package the most closely aimed, then the higher priority, wins */
     @Test
     public void packagesFromPoliciesAddUpAndTheClosestWins()

@@ -658,7 +658,6 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         return readPolicy(element, true);
     }
 
-    /** the policies a client is in, most closely aimed (then highest priority) first; its own is always there */
     /** how often its configuration is checked: its policies' every, the closest (then highest priority) winning; else the server's */
     public com.delcyon.capo.server.Schedule scheduleFor(String clientID, int defaultMinutes) throws Exception
     {
@@ -675,6 +674,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         return new com.delcyon.capo.server.Schedule("configuration").choose(candidates, defaultMinutes, "the server's default");
     }
 
+    /** the policies a client is in, most closely aimed (then highest priority) first; its own is always there */
     public List<Policy> policiesFor(String clientID) throws Exception
     {
         List<String> tags = releaseService.getTags(clientID);
@@ -981,6 +981,148 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
      * Adds a policy, or changes one's description, clients, priority, schedule and update mode (its rules and packages
      * stay). Refused if it doesn't fit the schema; saved but said if two rules then fight over a path on a client.
      */
+    /** a client's files and packages from its policies, merged: one a path, one a package name, each with what it beat */
+    public static class Effective
+    {
+        public final List<Applied> files;
+        public final List<AppliedPackage> packages;
+
+        Effective(List<Applied> files, List<AppliedPackage> packages)
+        {
+            this.files = files;
+            this.packages = packages;
+        }
+    }
+
+    /** what a client gets from its policies as they are */
+    public Effective effectiveFor(String clientID) throws Exception
+    {
+        return effectiveFor(clientID, null, false);
+    }
+
+    /** what a client would get if this policy were assigned to it (assign) or taken off it - nothing saved; policyName null: as they are */
+    public Effective effectiveFor(String clientID, String policyName, boolean assign) throws Exception
+    {
+        List<String> tags = releaseService.getTags(clientID);
+        List<Rule> rules = new ArrayList<Rule>();
+        List<PackageWanted> packages = new ArrayList<PackageWanted>();
+        for (Policy policy : getPolicies())
+        {
+            if (policy.name.equals(policyName))
+            {
+                policy.clients.remove(clientID);
+                if (assign)
+                {
+                    policy.clients.add(clientID);
+                }
+                for (Rule rule : policy.rules)
+                {
+                    rule.clients.clear();
+                    rule.clients.addAll(policy.clients);
+                }
+                for (PackageWanted wanted : policy.packages)
+                {
+                    wanted.clients.clear();
+                    wanted.clients.addAll(policy.clients);
+                }
+            }
+            rules.addAll(policy.rules);
+            packages.addAll(policy.packages);
+        }
+        rules.addAll(importedFor(clientID));
+        return new Effective(appliedFor(clientID, tags, rules), packagesAppliedFor(clientID, tags, packages));
+    }
+
+    /** what assigning a policy to a client (or taking it off) would change there, in words; none: nothing */
+    public List<String> effectsOf(String clientID, String policyName, boolean assign) throws Exception
+    {
+        return differences(effectiveFor(clientID), effectiveFor(clientID, policyName, assign));
+    }
+
+    List<String> differences(Effective before, Effective after)
+    {
+        List<String> said = new ArrayList<String>();
+        Map<String, Applied> was = new java.util.LinkedHashMap<String, Applied>();
+        before.files.forEach(one -> was.put(one.rule.path, one));
+        Map<String, Applied> will = new java.util.LinkedHashMap<String, Applied>();
+        after.files.forEach(one -> will.put(one.rule.path, one));
+        for (Applied one : after.files)
+        {
+            Applied old = was.get(one.rule.path);
+            if (one.tied.isEmpty() == false)
+            {
+                //a tie has no real winner: say only that they fight
+                if (old == null || old.tied.isEmpty())
+                {
+                    said.add("CONFLICT: " + one.rule.path + " - " + one.rule.policy + " and " + one.tied.get(0).policy + " at the same priority");
+                }
+                continue;
+            }
+            if (old == null)
+            {
+                said.add("puts " + one.rule.path + " (" + one.rule.file + ", from " + one.rule.policy + ")");
+            }
+            else if (old.rule.policy.equals(one.rule.policy) == false || old.rule.name.equals(one.rule.name) == false)
+            {
+                said.add(one.rule.path + ": " + one.rule.file + " from " + one.rule.policy + " instead of " + (old.rule.isImported() ? "its imported copy" : old.rule.file + " from " + old.rule.policy));
+            }
+        }
+        for (Applied old : before.files)
+        {
+            if (will.containsKey(old.rule.path) == false)
+            {
+                said.add("stops managing " + old.rule.path + " (the file on the client stays)");
+            }
+        }
+        Map<String, AppliedPackage> wasPackages = new java.util.LinkedHashMap<String, AppliedPackage>();
+        before.packages.forEach(one -> wasPackages.put(one.wanted.name, one));
+        Map<String, AppliedPackage> willPackages = new java.util.LinkedHashMap<String, AppliedPackage>();
+        after.packages.forEach(one -> willPackages.put(one.wanted.name, one));
+        for (AppliedPackage one : after.packages)
+        {
+            AppliedPackage old = wasPackages.get(one.wanted.name);
+            if (one.tied.isEmpty() == false)
+            {
+                if (old == null || old.tied.isEmpty())
+                {
+                    said.add("CONFLICT: package " + one.wanted.name + " - " + one.wanted.policy + " and " + one.tied.get(0).policy + " at the same priority");
+                }
+                continue;
+            }
+            if (old == null)
+            {
+                said.add("wants " + one.wanted.name + " " + one.wanted.describe() + " (from " + one.wanted.policy + ")");
+            }
+            else if (old.wanted.describe().equals(one.wanted.describe()) == false || old.wanted.policy.equals(one.wanted.policy) == false)
+            {
+                said.add(one.wanted.name + ": " + one.wanted.describe() + " from " + one.wanted.policy + " instead of " + old.wanted.describe() + " from " + old.wanted.policy);
+            }
+        }
+        for (AppliedPackage old : before.packages)
+        {
+            if (willPackages.containsKey(old.wanted.name) == false)
+            {
+                said.add("no longer says anything about " + old.wanted.name + " (it stays as it is)");
+            }
+        }
+        return said;
+    }
+
+    /** names a client in a shared policy, or takes it off; a client's own policy is always its own */
+    public synchronized void assignPolicy(String policyName, String clientID, boolean assign) throws Exception
+    {
+        Policy policy = getPolicy(policyName);
+        if (policy.isClientOwn())
+        {
+            throw new IllegalArgumentException(policyName + " is a client's own policy: it's for that client alone");
+        }
+        if (assign ? policy.clients.add(clientID) == false : policy.clients.remove(clientID) == false)
+        {
+            throw new IllegalArgumentException(assign ? policyName + " names " + clientID + " already" : policyName + " doesn't name " + clientID + " - it applies by " + (policy.all ? "every client" : "a tag it has") + "; change that in the policy editor");
+        }
+        savePolicy(policy);
+    }
+
     public synchronized void savePolicy(Policy policy) throws Exception
     {
         checkPolicyName(policy.name);
