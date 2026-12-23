@@ -29,7 +29,7 @@ import eu.webtoolkit.jwt.WText;
  * applies to (the configuration node). Each row is a rule on a client - its status checked by reading the client's
  * copy now - and selecting one shows the difference, the values filled in, and Push / Take into the library.
  */
-public class WConfigurationPanel extends WContainerWidget implements QuietRefresh
+public class WConfigurationPanel extends WContainerWidget implements QuietRefresh, HeadedTables
 {
     /**
      * Rules, library files or tags changed: the rules read again, keeping what's been found and ticked - except for the
@@ -96,7 +96,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
     private final WText message = new WText("", TextFormat.Plain);
     private final WPushButton checkAll = new WPushButton("Check");
     private final WPushButton pushChecked = new WPushButton("Push checked (0)");
-    private final WTable table = new WTable();
+    private final WTable table = headed();
     private final WContainerWidget detail = new WContainerWidget();
     private final WContainerWidget values = new WContainerWidget();
     private final BusyButtons busy = new BusyButtons(this::notice);

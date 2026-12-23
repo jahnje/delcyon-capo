@@ -31,7 +31,7 @@ import eu.webtoolkit.jwt.WText;
  * or the ticked packages on each, reboot them, restart capo on them - each client in parallel, its state and output
  * shown as it goes. Anything that changes a machine asks first.
  */
-public class WGroupUpdatesPanel extends WContainerWidget implements com.delcyon.capo.security.Secured
+public class WGroupUpdatesPanel extends WContainerWidget implements com.delcyon.capo.security.Secured, HeadedTables
 {
     private static final String MUTED = " color: #6c757d;";
     private final Supplier<List<String>> ticked;
@@ -48,10 +48,10 @@ public class WGroupUpdatesPanel extends WContainerWidget implements com.delcyon.
     private final WResultLines results = new WResultLines();
     /** the package managers' questions, put to whoever's on the page */
     private final WPackageQuestions questions;
-    private final WTable status = new WTable();
+    private final WTable status = headed();
     private final WText checkedSummary = new WText("", TextFormat.Plain);
     private final WContainerWidget updatesBox = new WContainerWidget();
-    private final WTable updatesTable = new WTable();
+    private final WTable updatesTable = headed();
     private final WContainerWidget output = new WContainerWidget();
 
     /** client -> its available updates, from the last check */

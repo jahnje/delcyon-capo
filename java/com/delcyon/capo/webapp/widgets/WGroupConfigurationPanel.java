@@ -31,7 +31,7 @@ import eu.webtoolkit.jwt.WText;
  * the copy rule it gets there and whether its file is in place - colored as a diff; a row's detail diffs the library's
  * file (filled in for a host) with the host's, and Push puts it in place on the hosts where it isn't.
  */
-public class WGroupConfigurationPanel extends WContainerWidget implements com.delcyon.capo.security.Secured
+public class WGroupConfigurationPanel extends WContainerWidget implements com.delcyon.capo.security.Secured, HeadedTables
 {
     private static final long TIMEOUT = 30000;
     private static final String MUTED = " color: #6c757d;";
@@ -45,7 +45,7 @@ public class WGroupConfigurationPanel extends WContainerWidget implements com.de
     /** what the last push did, a line a host */
     private final WResultLines results = new WResultLines();
     private final WText progress = new WText("", TextFormat.Plain);
-    private final WTable matrix = new WTable();
+    private final WTable matrix = headed();
     private final WContainerWidget detail = new WContainerWidget();
 
     private List<String> hosts = new ArrayList<String>();

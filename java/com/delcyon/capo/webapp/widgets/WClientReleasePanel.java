@@ -64,7 +64,7 @@ public class WClientReleasePanel extends WContainerWidget implements QuietRefres
         message.setInline(false);
         message.setAttributeValue("style", "font-weight: bold; margin-bottom: 10px;");
         addWidget(message);
-        statusTable.addStyleClass("table table-condensed");
+        statusTable.addStyleClass("table table-condensed capo-keyvalue");
         addWidget(statusTable);
         updateNow.setMargin(10, Side.Bottom);
         updateNow.clicked().addListener(this, this::updateNow);

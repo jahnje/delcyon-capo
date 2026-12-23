@@ -43,7 +43,7 @@ import eu.webtoolkit.jwt.WText;
  * default), files under one or more directories or packages; their configuration and integrity; and their updates and
  * control.
  */
-public class WClientGroupPanel extends WContainerWidget implements QuietRefresh
+public class WClientGroupPanel extends WContainerWidget implements QuietRefresh, HeadedTables
 {
     /** says the tag's clients changed, rather than redoing a comparison someone may be reading */
     private WChangedNotice changedNotice;
@@ -95,7 +95,7 @@ public class WClientGroupPanel extends WContainerWidget implements QuietRefresh
     private static final String ONLY_THERE_TEXT = "only there";
 
     private final WText heading = new WText("", TextFormat.Plain);
-    private final WTable members = new WTable();
+    private final WTable members = headed();
     private final Map<String, WCheckBox> ticks = new LinkedHashMap<String, WCheckBox>();
     private final WComboBox reference = new WComboBox();
     private final List<String> referenceClients = new ArrayList<String>();
@@ -125,7 +125,7 @@ public class WClientGroupPanel extends WContainerWidget implements QuietRefresh
     private final WContainerWidget packageActions = new WContainerWidget();
     private final WPushButton matchShown = new WPushButton("");
     private final WContainerWidget matrixBox = new WContainerWidget();
-    private final WTable matrix = new WTable();
+    private final WTable matrix = headed();
     private final WContainerWidget detail = new WContainerWidget();
     private final BusyButtons busy = new BusyButtons(this::notice);
 
@@ -1214,6 +1214,7 @@ public class WClientGroupPanel extends WContainerWidget implements QuietRefresh
     private WTable packageVersions(Row row)
     {
         WTable table = new WTable();
+        table.addStyleClass("capo-keyvalue");
         table.setAttributeValue("style", "border-collapse: collapse; font-size: 13px; margin-top: 8px;");
         int index = 0;
         for (String host : hosts)

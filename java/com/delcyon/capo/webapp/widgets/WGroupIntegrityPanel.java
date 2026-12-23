@@ -31,7 +31,7 @@ import eu.webtoolkit.jwt.WText;
  * a diff (added, removed, changed) - so a change several hosts share is seen once, diffed against its baseline and
  * approved on all of them.
  */
-public class WGroupIntegrityPanel extends WContainerWidget
+public class WGroupIntegrityPanel extends WContainerWidget implements HeadedTables
 {
     private static final String MUTED = " color: #6c757d;";
     private final Supplier<List<String>> ticked;
@@ -45,10 +45,10 @@ public class WGroupIntegrityPanel extends WContainerWidget
     private final WText message = new WText("", TextFormat.Plain);
     /** what the last approval did, a line a host */
     private final WResultLines results = new WResultLines();
-    private final WTable hostsTable = new WTable();
+    private final WTable hostsTable = headed();
     private final WText changesTitle = new WText("", TextFormat.Plain);
     private final WContainerWidget filters = new WContainerWidget();
-    private final WTable matrix = new WTable();
+    private final WTable matrix = headed();
     private final WContainerWidget detail = new WContainerWidget();
 
     private List<String> hosts = new ArrayList<String>();

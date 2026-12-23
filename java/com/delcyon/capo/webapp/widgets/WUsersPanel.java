@@ -33,7 +33,7 @@ import eu.webtoolkit.jwt.WText;
  * An API user (for agents and MCPs) is a user like any other - the same roles, the same checks - with tokens in place
  * of a password: it can't log in to the page, and /api is what it uses.
  */
-public class WUsersPanel extends WContainerWidget
+public class WUsersPanel extends WContainerWidget implements HeadedTables
 {
     private final String self;
     private final WText message = new WText("", TextFormat.Plain);
@@ -299,7 +299,7 @@ public class WUsersPanel extends WContainerWidget
             //shown once: gone when the page is drawn again
             madeToken = null;
         }
-        WTable tokens = new WTable();
+        WTable tokens = headed();
         tokens.addStyleClass("table table-condensed");
         tokens.setAttributeValue("style", "max-width: 900px; margin: 4px 0;");
         String[] titles = { "Token", "For", "Made", "Last used", "From", "" };

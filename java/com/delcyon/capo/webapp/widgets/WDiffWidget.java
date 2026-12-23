@@ -41,6 +41,8 @@ public class WDiffWidget extends WCompositeWidget
         containerWidget.addWidget(table);
         setImplementation(containerWidget);
         setStyleClass("diff");
+        //a diff's lines stay in their order: not a data table to sort
+        table.addStyleClass("capo-plain");
         table.setHeaderCount(1);
     }
     

@@ -36,7 +36,7 @@ import eu.webtoolkit.jwt.WText;
  * one opening the same way. From there either side can be imported (kept and managed in the repository), baselined
  * (integrity) or pushed to the other side (control).
  */
-public class WComparePanel extends WContainerWidget
+public class WComparePanel extends WContainerWidget implements HeadedTables
 {
     private static final int MAXIMUM_ROWS = 500;
     private static final long TIMEOUT = 30000;
@@ -54,7 +54,7 @@ public class WComparePanel extends WContainerWidget
     private final WCheckBox showDifferent = new WCheckBox("different");
     private final WContainerWidget byDirectory = new WContainerWidget();
     private final WContainerWidget listColumn = new WContainerWidget();
-    private final WTable list = new WTable();
+    private final WTable list = headed();
     private final WContainerWidget detail = new WContainerWidget();
     private Result result;
     private List<Difference> shown = new ArrayList<Difference>();

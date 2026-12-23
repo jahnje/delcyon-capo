@@ -300,3 +300,119 @@ border-width: 0 1px 0 0;
     padding: 4px 10px 10px 10px;
     background: #ffffff;
 }
+
+/* every data table (capo-tables.js marks them): white, even rows shaded, and headers that read clearly - dark on a light blue-grey, bold, a blue rule under them, kept in view while the rows scroll */
+table.capo-table {
+    background-color: #ffffff;
+    border-collapse: collapse;
+    margin-bottom: 0;
+}
+table.capo-table > thead > tr > th {
+    background: #e3eaf1 !important;
+    color: #0f1f2c !important;
+    font-weight: 700 !important;
+    font-size: 12.5px !important;
+    text-align: left !important;
+    vertical-align: bottom !important;
+    padding: 6px 12px 6px 8px !important;
+    border-top: none !important;
+    border-left: none !important;
+    border-right: 1px solid #c8d3de !important;
+    border-bottom: 2px solid #0b62a4 !important;
+    position: sticky !important;
+    top: 0;
+    z-index: 2;
+    user-select: none;
+}
+table.capo-table > thead > tr > th.capo-sortable {
+    cursor: pointer;
+}
+table.capo-table > thead > tr > th.capo-sortable:hover {
+    background: #d4dfea !important;
+}
+table.capo-table > thead > tr > th .capo-sort {
+    margin-left: 5px;
+    color: #0b62a4;
+    font-size: 10px;
+}
+table.capo-table > thead > tr > th.capo-drop-before {
+    box-shadow: inset 3px 0 0 #0b62a4;
+}
+table.capo-table > thead > tr > th.capo-drop-after {
+    box-shadow: inset -3px 0 0 #0b62a4;
+}
+table.capo-table > tbody > tr > td {
+    padding: 4px 8px;
+    border-top: none;
+    border-bottom: 1px solid #e3e8ee;
+    vertical-align: top;
+    overflow-wrap: break-word;
+}
+table.capo-table > tbody > tr:nth-child(even) > td {
+    background-color: #f5f7f9;
+}
+table.capo-table > tbody > tr:hover > td {
+    background-color: #eaf2fb;
+}
+table.capo-table .capo-hidden {
+    display: none;
+}
+.capo-resize {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 7px;
+    height: 100%;
+    cursor: col-resize;
+    z-index: 3;
+}
+.capo-resize:hover {
+    background: rgba(11, 98, 164, 0.35);
+}
+body.capo-resizing, body.capo-resizing * {
+    cursor: col-resize !important;
+    user-select: none !important;
+}
+.capo-table-menu {
+    position: absolute;
+    z-index: 10000;
+    background: #ffffff;
+    border: 1px solid #b8c2cc;
+    border-radius: 4px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+    padding: 4px 0;
+    font-size: 13px;
+    min-width: 220px;
+}
+.capo-table-menu > div {
+    padding: 5px 14px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.capo-table-menu > div:hover {
+    background: #e3eaf1;
+}
+.capo-table-menu > div.disabled {
+    color: #9aa5b1;
+    cursor: default;
+    background: none;
+}
+
+/* a table of labels and values (no header row): the same white and rules as the data tables, its labels bold on the left */
+table.capo-keyvalue {
+    background-color: #ffffff;
+    border: 1px solid #dfe5eb;
+}
+table.capo-keyvalue > tbody > tr > td {
+    padding: 5px 10px;
+    border-top: none;
+    border-bottom: 1px solid #e3e8ee;
+    background: #ffffff;
+}
+table.capo-keyvalue > tbody > tr > td:first-child {
+    background: #e3eaf1;
+    color: #0f1f2c;
+    font-weight: 700;
+    white-space: nowrap;
+    width: 1%;
+}

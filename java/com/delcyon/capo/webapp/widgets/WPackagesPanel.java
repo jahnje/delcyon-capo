@@ -29,7 +29,7 @@ import eu.webtoolkit.jwt.WText;
  * A client's installed packages: read them now, look through them, update them, remove what's checked, and find and
  * install more. Comparing them with another client's, and making them match, is on the Compare tab.
  */
-public class WPackagesPanel extends WContainerWidget implements QuietRefresh
+public class WPackagesPanel extends WContainerWidget implements QuietRefresh, HeadedTables
 {
     /**
      * Its package list was read again (by a change finishing, another page, the group pages): the newest list shown,
@@ -64,7 +64,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
     private final WText status = new WText("", TextFormat.Plain);
     private final WLineEdit filter = new WLineEdit();
     private final WText heading = new WText("", TextFormat.Plain);
-    private final WTable table = new WTable();
+    private final WTable table = headed();
     private PackageList packages;
     private final WPushButton reboot = new WPushButton("Reboot\u2026");
     private final WText rebootState = new WText("", TextFormat.Plain);
@@ -82,7 +82,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
     private final WLineEdit searchTerm = new WLineEdit();
     private final WComboBox searchBy = new WComboBox();
     private final WText searchStatus = new WText("", TextFormat.Plain);
-    private final WTable searchTable = new WTable();
+    private final WTable searchTable = headed();
     private final WPushButton installChecked = new WPushButton("Install checked");
     private final Set<String> checkedAvailable = new LinkedHashSet<String>();
     private List<InstalledPackage> found = new ArrayList<InstalledPackage>();

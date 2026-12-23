@@ -61,6 +61,8 @@ public class CapoWebApplication extends WApplication {
         //setCssTheme("polished");
         setTitle("Capo");
         require("/wr/ace/ace.js");
+        //every data table sortable, its columns movable, resizable and hideable
+        require("/wr/js/capo-tables.js");
         WApplication.getInstance().enableUpdates(true);
         try
         {

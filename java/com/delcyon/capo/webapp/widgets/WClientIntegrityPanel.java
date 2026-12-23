@@ -27,7 +27,7 @@ import eu.webtoolkit.jwt.WTimer;
  * One client's file integrity, on its node: bring it in (scan it and make that its baseline, then scan it every day),
  * scan it now, stop tracking it; how a scan is going, and the changes waiting since its baseline.
  */
-public class WClientIntegrityPanel extends WContainerWidget implements QuietRefresh, com.delcyon.capo.util.PathGlobs
+public class WClientIntegrityPanel extends WContainerWidget implements QuietRefresh, com.delcyon.capo.util.PathGlobs, HeadedTables
 {
     /** its scans, baseline or changes moved on: status and changes read again, ticks and the selected change kept */
     @Override
@@ -119,7 +119,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         message.setInline(false);
         message.setAttributeValue("style", "font-weight: bold; margin-bottom: 10px;");
         addWidget(message);
-        statusTable.addStyleClass("table table-condensed");
+        statusTable.addStyleClass("table table-condensed capo-keyvalue");
         addWidget(statusTable);
         progressBar.setRange(0, 100);
         progressBar.setWidth(new eu.webtoolkit.jwt.WLength(600));
@@ -1320,7 +1320,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
     /** the path as the baseline has it beside how the last scan found it, the differences marked */
     private WTable properties(IntegrityService.ChangeDetail detail)
     {
-        WTable table = new WTable();
+        WTable table = headed();
         table.setAttributeValue("style", "width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 4px;");
         String[] headers = { "", beforeLabel, afterLabel };
         for (int column = 0; column < headers.length; column++)
