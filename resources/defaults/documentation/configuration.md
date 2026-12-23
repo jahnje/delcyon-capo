@@ -32,6 +32,13 @@ A file is managed one of two ways:
 
 On the **Files** tab, the **Managed** column shows which files in a directory are already managed: **imported**, or **rule** *name* (*who it's for*); click it to open the kept copy. To take several at once, tick them (the header box ticks every file listed) and use **Import checked**, or **Add checked to library** - each gets a library name from its path, one already in the library isn't replaced, and **and make copy rules** adds a rule for each, for this client, a tag or every client, with the owner, group and mode the file has now. When it's done, the line above the list says how many were taken, and the Managed column shows each one - or why it wasn't. The list scrolls in its own box; **Up** goes to the directory above, and a file you open has **Back to** *its directory* at the top (the browser's back button does the same).
 
+Four more columns say how each file stands, as last checked (nothing is asked of the client for them; hover for detail):
+
+- **Package**: from the last **Compare > Files with its packages**: *as installed*, *changed from* its package (*config*: its package expects it to be edited), *from no package* (made here), or *can't tell*. Blank where that didn't look; the line above the list says when it looked and under what, and **Compare** *this directory* **with its packages now** looks here too (only reading its last integrity scan and its packages).
+- **Configuration**: a managed file's state at its last check: *in place*, how it differs and which side changed it, or *held here*.
+- **Integrity**: changes since its integrity baseline waiting to be approved.
+- **Compliance**: whether the policy tests that look at the file pass, fail or couldn't be checked.
+
 Where several put a file at one path on a client, the one aimed most closely at it wins: the client's own imported copy, then a rule naming the client, then one for a tag it has, then one for every client. A client's **Configuration** tab lists what it gets; **Open the imported copy** / **Open the library file** go to it in the tree, where it can be edited.
 
 ## In place or not

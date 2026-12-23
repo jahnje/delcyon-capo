@@ -231,7 +231,7 @@ public class PackageFiles implements RepositoryDocuments, PathGlobs, com.delcyon
     }
 
     /** the directories (a plain path: it and everything under it) or globs, comma separated; none is everything */
-    List<Pattern> underPatterns(String under)
+    public List<Pattern> underPatterns(String under)
     {
         List<Pattern> patterns = new ArrayList<Pattern>();
         for (String one : (under == null ? "" : under).split(","))

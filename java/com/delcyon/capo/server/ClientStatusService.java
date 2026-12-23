@@ -513,6 +513,13 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
         }
     }
 
+    /** rule name -> its file's last state on the client (same, differs...; then |held, |client, |server...), as last checked */
+    public Map<String, String> getFileStates(String clientID) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        return fileStates(clientID);
+    }
+
     /** rule name -> its last state on the client */
     private Map<String, String> fileStates(String clientID) throws Exception
     {
