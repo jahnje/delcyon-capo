@@ -26,8 +26,8 @@ import eu.webtoolkit.jwt.WText;
 
 /**
  * One client's installed packages beside another's, on the Compare tab: what only one has and what they have in
- * different versions, from each one's last list read (read now when there's none, or asked). Making them match is
- * on the Packages tab.
+ * different versions, from each one's last list read (read now when there's none, or asked) - and, for the packages
+ * ticked, making either one match the other (a plan, previewed and applied on the one that changes).
  */
 public class WPackageCompare extends WContainerWidget
 {
@@ -46,10 +46,20 @@ public class WPackageCompare extends WContainerWidget
     private final BusyButtons busy = new BusyButtons(text -> message.setText(escape(text)));
     private List<PackageDifference> differences;
     private String comparedWith = "";
+    /** the two lists compared: this client's, the other's */
+    private PackageList leftList;
+    private PackageList rightList;
+    /** the packages ticked to make match, by key */
+    private final Set<String> checked = new LinkedHashSet<String>();
+    private final WContainerWidget matchBar = new WContainerWidget();
+    private final WPushButton matchThere = new WPushButton("");
+    private final WPushButton matchHere = new WPushButton("");
+    /** making one match the other, and how it's going */
+    private final WPackagePlan planner = new WPackagePlan(text -> message.setText(escape(text)), this::finished);
 
     public WPackageCompare()
     {
-        addWidget(new WText("This client's installed packages beside another's: what only one of them has, and what they have in different versions. To make them match, use the Packages tab's Compare with.", TextFormat.Plain));
+        addWidget(new WText("This client's installed packages beside another's: what only one of them has, and what they have in different versions. Tick the ones to change, then make either machine match the other - previewed first, then applied on the one that changes.", TextFormat.Plain));
         WContainerWidget bar = new WContainerWidget();
         bar.setAttributeValue("style", "display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap;");
         bar.addWidget(new WText("With", TextFormat.Plain));
@@ -89,6 +99,16 @@ public class WPackageCompare extends WContainerWidget
         filterBar.addWidget(nameFilter);
         filterBar.setHidden(true);
         addWidget(filterBar);
+        //what's ticked, made to match: either way round - right above the list
+        matchBar.setAttributeValue("style", "display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: wrap;");
+        matchThere.addStyleClass("btn-primary");
+        matchThere.clicked().addListener(this, () -> makePlan(true));
+        matchHere.clicked().addListener(this, () -> makePlan(false));
+        matchBar.addWidget(matchThere);
+        matchBar.addWidget(matchHere);
+        matchBar.setHidden(true);
+        addWidget(matchBar);
+        addWidget(planner);
         tableBox.setMargin(6, Side.Top);
         addWidget(tableBox);
     }
@@ -103,6 +123,11 @@ public class WPackageCompare extends WContainerWidget
         if (clientID.equals(this.clientID) == false)
         {
             differences = null;
+            leftList = null;
+            rightList = null;
+            checked.clear();
+            planner.clear();
+            matchBar.setHidden(true);
             message.setText("");
             tableBox.clear();
             filterBar.setHidden(true);
@@ -153,11 +178,62 @@ public class WPackageCompare extends WContainerWidget
             List<PackageDifference> found = (List<PackageDifference>) done[2];
             differences = found;
             comparedWith = theirs;
+            leftList = left;
+            rightList = right;
+            checked.clear();
+            planner.clear();
+            matchBar.setHidden(found.isEmpty());
             message.setText("<b>" + escape(mine) + "</b>" + muted(" (" + left.packages.size() + " packages, " + left.manager + ", read " + read(left) + ")") + " beside <b>" + escape(theirs) + "</b>" + muted(" (" + right.packages.size() + " packages, " + right.manager + ", read " + read(right) + ")") + ": "
                     + (found.isEmpty() ? "the same packages, in the same versions." : found.size() + " differ."));
             filterBar.setHidden(found.isEmpty());
             showTable();
         }, exception -> message.setText(escape("Couldn't compare: " + exception.getMessage())));
+    }
+
+    /** the plan for what's ticked: there = make the other client match this one */
+    private void makePlan(boolean there)
+    {
+        if (leftList == null || rightList == null || checked.isEmpty())
+        {
+            return;
+        }
+        PackageService.PackagePlan plan = there ? service().plan(leftList, rightList, checked) : service().plan(rightList, leftList, checked);
+        planner.show(plan, "Make " + plan.target + " match " + plan.source + ":");
+    }
+
+    /** a change made: both lists as they are now, compared again */
+    private void finished(PackageService.PackagePlan plan, PackageService.PackageJob job)
+    {
+        if (job.preview || leftList == null || rightList == null)
+        {
+            return;
+        }
+        try
+        {
+            PackageList left = service().latest(leftList.clientID);
+            PackageList right = service().latest(rightList.clientID);
+            leftList = left == null ? leftList : left;
+            rightList = right == null ? rightList : right;
+            differences = service().compare(leftList, rightList);
+            checked.clear();
+            matchBar.setHidden(differences.isEmpty());
+            message.setText("<b>" + escape(leftList.clientID) + "</b> beside <b>" + escape(rightList.clientID) + "</b> again, after the change on " + escape(plan.target) + ": " + (differences.isEmpty() ? "the same packages, in the same versions." : differences.size() + " differ."));
+            showTable();
+        }
+        catch (Exception exception)
+        {
+            message.setText(escape("Couldn't compare again: " + exception.getMessage()));
+        }
+    }
+
+    private void updateMatchButtons()
+    {
+        matchThere.setText("Make " + comparedWith + " match " + clientID + " (" + checked.size() + ")");
+        matchThere.setToolTip("On " + comparedWith + ": install what only " + clientID + " has, at its exact version; remove what only " + comparedWith + " has; move different versions to " + clientID + "'s");
+        matchHere.setText("Make " + clientID + " match " + comparedWith + " (" + checked.size() + ")");
+        matchHere.setToolTip("The other way round: change " + clientID + " to match " + comparedWith);
+        matchThere.setDisabled(checked.isEmpty());
+        matchHere.setDisabled(checked.isEmpty());
     }
 
     private String read(PackageList list)
@@ -198,6 +274,7 @@ public class WPackageCompare extends WContainerWidget
             kindBoxes.get(index).setText(label(kind) + " (" + named.stream().filter(difference -> difference.kind == kind).count() + ")");
         }
         List<PackageDifference> shown = named.stream().filter(difference -> shownKinds.contains(difference.kind)).collect(Collectors.toList());
+        updateMatchButtons();
         if (shown.isEmpty())
         {
             return;
@@ -206,19 +283,56 @@ public class WPackageCompare extends WContainerWidget
         table.addStyleClass("table table-condensed table-striped");
         table.setHeaderCount(1);
         table.setAttributeValue("style", "font-size: 13px; max-width: 90em;");
-        String[] headers = { "Package", clientID, comparedWith, "Summary" };
-        for (int column = 0; column < headers.length; column++)
+        String[] headers = { "", "Package", clientID, comparedWith, "Summary" };
+        for (int column = 1; column < headers.length; column++)
         {
             table.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
         }
+        //every one shown, ticked or not
+        WCheckBox all = new WCheckBox();
+        all.setToolTip("Tick every package shown");
+        all.setChecked(shown.stream().allMatch(difference -> checked.contains(difference.key)));
+        eu.webtoolkit.jwt.Signal.Listener allToggled = () -> {
+            for (PackageDifference difference : shown)
+            {
+                if (all.isChecked())
+                {
+                    checked.add(difference.key);
+                }
+                else
+                {
+                    checked.remove(difference.key);
+                }
+            }
+            showTable();
+        };
+        all.checked().addListener(this, allToggled);
+        all.unChecked().addListener(this, allToggled);
+        table.getElementAt(0, 0).addWidget(all);
         int row = 1;
         for (PackageDifference difference : shown)
         {
-            table.getElementAt(row, 0).addWidget(new WText(difference.key, TextFormat.Plain));
-            table.getElementAt(row, 1).addWidget(new WText(versions(difference.left), TextFormat.Plain));
-            table.getElementAt(row, 2).addWidget(new WText(versions(difference.right), TextFormat.Plain));
+            WCheckBox check = new WCheckBox();
+            check.setChecked(checked.contains(difference.key));
+            eu.webtoolkit.jwt.Signal.Listener toggled = () -> {
+                if (check.isChecked())
+                {
+                    checked.add(difference.key);
+                }
+                else
+                {
+                    checked.remove(difference.key);
+                }
+                updateMatchButtons();
+            };
+            check.checked().addListener(this, toggled);
+            check.unChecked().addListener(this, toggled);
+            table.getElementAt(row, 0).addWidget(check);
+            table.getElementAt(row, 1).addWidget(new WText(difference.key, TextFormat.Plain));
+            table.getElementAt(row, 2).addWidget(new WText(versions(difference.left), TextFormat.Plain));
+            table.getElementAt(row, 3).addWidget(new WText(versions(difference.right), TextFormat.Plain));
             List<InstalledPackage> any = difference.left.isEmpty() ? difference.right : difference.left;
-            table.getElementAt(row, 3).addWidget(new WText(any.isEmpty() ? "" : any.get(0).summary, TextFormat.Plain));
+            table.getElementAt(row, 4).addWidget(new WText(any.isEmpty() ? "" : any.get(0).summary, TextFormat.Plain));
             row++;
         }
         tableBox.addWidget(table);

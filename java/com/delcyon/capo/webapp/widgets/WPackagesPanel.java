@@ -12,7 +12,6 @@ import java.util.logging.Level;
 import com.delcyon.capo.CapoApplication;
 import com.delcyon.capo.resources.PackageService;
 import com.delcyon.capo.resources.PackageService.InstalledPackage;
-import com.delcyon.capo.resources.PackageService.PackageDifference;
 import com.delcyon.capo.resources.PackageService.PackageList;
 import com.delcyon.capo.server.CapoServer;
 
@@ -27,14 +26,14 @@ import eu.webtoolkit.jwt.WTable;
 import eu.webtoolkit.jwt.WText;
 
 /**
- * A client's installed packages: read them now, look through them, and compare them with another client's (only here,
- * only there, a different version), checking the ones to act on.
+ * A client's installed packages: read them now, look through them, update them, remove what's checked, and find and
+ * install more. Comparing them with another client's, and making them match, is on the Compare tab.
  */
 public class WPackagesPanel extends WContainerWidget implements QuietRefresh
 {
     /**
      * Its package list was read again (by a change finishing, another page, the group pages): the newest list shown,
-     * what's ticked, searched and compared kept. Not while something's running here - that shows its own result.
+     * what's ticked and searched kept. Not while something's running here - that shows its own result.
      */
     @Override
     public void changed(com.delcyon.capo.server.RepositoryChanges.Changes changes)
@@ -63,43 +62,18 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
     private String clientID;
     private final WText message = new WText("", TextFormat.Plain);
     private final WText status = new WText("", TextFormat.Plain);
-    private final WComboBox otherClient = new WComboBox();
     private final WLineEdit filter = new WLineEdit();
-    private final WContainerWidget kinds = new WContainerWidget();
-    private final WCheckBox showOnlyHere = new WCheckBox("only here");
-    private final WCheckBox showOnlyThere = new WCheckBox("only there");
-    private final WCheckBox showDifferent = new WCheckBox("different version");
     private final WText heading = new WText("", TextFormat.Plain);
-    private final WText checkedText = new WText("", TextFormat.Plain);
     private final WTable table = new WTable();
     private PackageList packages;
-    private PackageList otherPackages;
-    private List<PackageDifference> differences;
-    private final Set<String> checked = new LinkedHashSet<String>();
-    //making one side match the other
-    private final WContainerWidget matchBar = new WContainerWidget();
-    private final WPushButton matchThere = new WPushButton("");
-    private final WPushButton matchHere = new WPushButton("");
-    private final WContainerWidget planBox = new WContainerWidget();
-    private final eu.webtoolkit.jwt.WTimer jobTimer = new eu.webtoolkit.jwt.WTimer();
-    //the job shown, and its parts, kept between refreshes
-    private WContainerWidget shownJobBox;
-    private PackageService.PackageJob shownJob;
-    private WText jobState;
-    private WText jobOutput;
-    private eu.webtoolkit.jwt.WMemoryResource jobLog;
-    private eu.webtoolkit.jwt.WAnchor jobSave;
-    //the machine: whether it needs a reboot, and rebooting it
     private final WPushButton reboot = new WPushButton("Reboot\u2026");
     private final WText rebootState = new WText("", TextFormat.Plain);
     //said once, after it comes back from a reboot
     private String backFromReboot = "";
     //old kernels, once it's running the newest
     private final WContainerWidget kernelBox = new WContainerWidget();
-    private PackageService.PackagePlan plan;
-    //the plan's Preview and Apply: hidden while it runs, and for good once a real change is done
-    private WContainerWidget planButtons;
-    private WPushButton applyButton;
+    /** a change to make here, and how it's going */
+    private final WPackagePlan planner = new WPackagePlan(this::failed, this::finished);
     //this client on its own: remove what's installed, find what to install
     private final Set<String> checkedInstalled = new LinkedHashSet<String>();
     private final WContainerWidget listBar = new WContainerWidget();
@@ -118,18 +92,15 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
     private final Set<String> checkedUpdates = new LinkedHashSet<String>();
     private final WPushButton updateChecked = new WPushButton("Update checked");
     private final WPushButton updateAll = new WPushButton("Update all");
+    private final WPushButton backToList = new WPushButton("Back to the installed list");
     private final WPushButton read = new WPushButton("Read now");
     private final WPushButton checkForUpdates = new WPushButton("Check for updates");
-    private final WPushButton compare = new WPushButton("Compare");
     private final WPushButton searchButton = new WPushButton("Search");
     //slow work (asking the client) runs off the request; its button says it's going
     private final BusyButtons busy = new BusyButtons(text -> {
         message.setText(text);
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; color: #8a6d3b;");
     });
-
-    /** the package manager's questions, put to whoever's on the page */
-    private final WPackageQuestions questions = new WPackageQuestions(null);
 
     public WPackagesPanel()
     {
@@ -138,7 +109,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
         title.setInline(false);
         title.setAttributeValue("style", "font-size: 17px; font-weight: bold;");
         addWidget(title);
-        addWidget(new WText("What's installed, read from the machine with its package manager's own list (rpm or dpkg). Kept here each time it's read, to compare with other machines.", TextFormat.Plain));
+        addWidget(new WText("What's installed, read from the machine with its package manager's own list (rpm or dpkg). Kept here each time it's read; the Compare tab compares it with another machine's and makes them match.", TextFormat.Plain));
         WContainerWidget statusBar = new WContainerWidget();
         statusBar.setMargin(8, Side.Top);
         status.setMargin(8, Side.Right);
@@ -159,25 +130,6 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
         kernelBox.setMargin(4, Side.Top);
         addWidget(kernelBox);
 
-        WContainerWidget compareBar = new WContainerWidget();
-        compareBar.setMargin(8, Side.Top);
-        compareBar.addWidget(new WText("Compare with ", TextFormat.Plain));
-        compareBar.addWidget(otherClient);
-        compare.addStyleClass("btn-primary");
-        compare.setMargin(6, Side.Left);
-        compare.clicked().addListener(this, this::compare);
-        compareBar.addWidget(compare);
-        WPushButton listOnly = new WPushButton("Just this client's list");
-        listOnly.setMargin(6, Side.Left);
-        listOnly.clicked().addListener(this, () -> {
-            differences = null;
-            viewUpdates = false;
-            checked.clear();
-            showPackages();
-        });
-        compareBar.addWidget(listOnly);
-        addWidget(compareBar);
-
         WContainerWidget filterBar = new WContainerWidget();
         filterBar.setMargin(8, Side.Top);
         filterBar.addWidget(new WText("Search installed packages ", TextFormat.Plain));
@@ -185,40 +137,20 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
         filter.setAttributeValue("style", "width: 260px; display: inline-block;");
         filter.keyWentUp().addListener(this, this::showPackages);
         filterBar.addWidget(filter);
-        for (WCheckBox kind : List.of(showOnlyHere, showOnlyThere, showDifferent))
-        {
-            kind.setChecked(true);
-            kind.setMargin(10, Side.Left);
-            kind.checked().addListener(this, this::showPackages);
-            kind.unChecked().addListener(this, this::showPackages);
-            kinds.addWidget(kind);
-        }
-        kinds.setInline(true);
-        filterBar.addWidget(kinds);
-
         message.setInline(false);
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;");
         addWidget(message);
-        addWidget(questions);
         heading.setInline(false);
         heading.setAttributeValue("style", "font-weight: bold; margin-top: 12px; font-size: 15px;");
-        checkedText.setInline(false);
-        checkedText.setAttributeValue("style", "margin: 4px 0; color: #6c757d;");
         //this client on its own: remove what's checked in its list
         removeChecked.setDisabled(true);
-        removeChecked.clicked().addListener(this, () -> {
-            plan = service().planFor(clientID, List.of(), new ArrayList<String>(checkedInstalled));
-            showPlan("Remove from " + clientID + ":");
-        });
+        removeChecked.clicked().addListener(this, () -> planner.show(service().planFor(clientID, List.of(), new ArrayList<String>(checkedInstalled)), "Remove from " + clientID + ":"));
         listBar.setMargin(4, Side.Bottom);
         listBar.addWidget(removeChecked);
         //updates, checked or all
         updateChecked.addStyleClass("btn-primary");
         updateChecked.setDisabled(true);
-        updateChecked.clicked().addListener(this, () -> {
-            plan = service().planUpdates(clientID, updatesFor(checkedUpdates));
-            showPlan("Update on " + clientID + ":");
-        });
+        updateChecked.clicked().addListener(this, () -> planner.show(service().planUpdates(clientID, updatesFor(checkedUpdates)), "Update on " + clientID + ":"));
         updateAll.setMargin(6, Side.Left);
         updateAll.clicked().addListener(this, () -> {
             java.util.Set<String> all = new LinkedHashSet<String>();
@@ -226,11 +158,17 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
             {
                 all.add(update.key());
             }
-            plan = service().planUpdates(clientID, updatesFor(all));
-            showPlan("Update everything on " + clientID + ":");
+            planner.show(service().planUpdates(clientID, updatesFor(all)), "Update everything on " + clientID + ":");
         });
         listBar.addWidget(updateChecked);
         listBar.addWidget(updateAll);
+        //back from the updates to what's installed
+        backToList.setMargin(6, Side.Left);
+        backToList.clicked().addListener(this, () -> {
+            viewUpdates = false;
+            showPackages();
+        });
+        listBar.addWidget(backToList);
         //and find what its repositories offer, to install
         searchBox.setAttributeValue("style", "border: 1px solid #ddd; padding: 8px 12px; margin: 8px 0;");
         WText searchTitle = new WText("Find packages to install", TextFormat.Plain);
@@ -272,30 +210,15 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
                     install.add(available.version.isEmpty() ? available.name : available.nevra());
                 }
             }
-            plan = service().planFor(clientID, install, List.of());
-            showPlan("Install on " + clientID + ":");
+            planner.show(service().planFor(clientID, install, List.of()), "Install on " + clientID + ":");
         });
         searchBox.addWidget(installChecked);
         addWidget(searchBox);
-        //what's checked, made to match: either way round
-        matchThere.addStyleClass("btn-primary");
-        matchThere.clicked().addListener(this, () -> makePlan(true));
-        matchHere.setMargin(6, Side.Left);
-        matchHere.clicked().addListener(this, () -> makePlan(false));
-        matchBar.addWidget(matchThere);
-        matchBar.addWidget(matchHere);
-        matchBar.setMargin(4, Side.Bottom);
-        planBox.setAttributeValue("style", "border: 1px solid #ddd; background: #fafbfc; padding: 8px 12px; margin: 6px 0;");
-        planBox.setHidden(true);
-        addWidget(planBox);
-        jobTimer.setInterval(java.time.Duration.ofSeconds(2));
-        jobTimer.timeout().addListener(this, this::showJob);
+        addWidget(planner);
         //the list, with what acts on it right above it
         addWidget(heading);
         addWidget(filterBar);
-        addWidget(checkedText);
         addWidget(listBar);
-        addWidget(matchBar);
         WContainerWidget tableBox = new WContainerWidget();
         tableBox.setAttributeValue("style", "max-height: 640px; overflow: auto; border: 1px solid #ddd;");
         table.setAttributeValue("style", "width: 100%; border-collapse: collapse; font-size: 13px;");
@@ -313,9 +236,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
         if (clientID.equals(this.clientID) == false)
         {
             packages = null;
-            otherPackages = null;
-            differences = null;
-            checked.clear();
+            planner.clear();
             message.setText("");
             rebootState.setText("");
             kernelBox.clear();
@@ -325,33 +246,17 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
         this.clientID = clientID;
     }
 
-    /** the last list read (read now if there's none), and the other clients to compare with */
+    /** the last list read (read now if there's none), and a change running there */
     public void load()
     {
         try
         {
-            String current = otherClient.getCount() == 0 ? null : otherClient.getCurrentText().toString();
-            otherClient.clear();
-            List<String> others = new ArrayList<String>();
-            for (String other : ((CapoServer) CapoApplication.getApplication()).getReleaseService().listVisibleClients())
-            {
-                if (other.equals(clientID) == false)
-                {
-                    others.add(other);
-                    otherClient.addItem(other);
-                }
-            }
-            String chosen = current != null && others.contains(current) ? current : ((CapoServer) CapoApplication.getApplication()).getLikelyOtherClient(clientID);
-            if (others.contains(chosen))
-            {
-                otherClient.setCurrentIndex(others.indexOf(chosen));
-            }
             if (packages == null)
             {
                 packages = service().latest(clientID);
             }
             showPackages();
-            showRunningJob();
+            planner.follow(clientID);
         }
         catch (Exception exception)
         {
@@ -359,61 +264,51 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
         }
     }
 
-    /**
-     * a change running on this client that this page didn't start - picked up after the server restarted, or started
-     * from a group page or by someone else: its plan and its progress, followed here (and its questions put here, if
-     * nobody else is answering them)
-     */
-    private void showRunningJob()
-    {
-        PackageService.PackageJob job = service().getJob(clientID);
-        //one picked up after a restart is shown when it's done as well: nobody was watching it finish
-        if (job == null || (job.running == false && job.resumed == false) || job.plan == plan)
-        {
-            return;
-        }
-        plan = job.plan;
-        if (job.questions == null)
-        {
-            job.questions = questions;
-        }
-        showPlan((job.resumed ? "Picked up after the server restarted: " : "Running now: ") + (job.preview ? "a preview" : "a package change") + " on " + clientID + (job.running ? "" : " (finished)"));
-        if (planButtons != null)
-        {
-            planButtons.setHidden(true);
-        }
-        jobTimer.start();
-    }
-
     private void readNow()
     {
         String client = clientID;
         busy.run(read, "Reading " + client, () -> service().refresh(client), (PackageList read) -> {
             packages = read;
-            if (differences != null && otherPackages != null)
-            {
-                differences = service().compare(packages, otherPackages);
-            }
             showPackages();
         }, exception -> fail("Couldn't read " + client + "'s packages", exception));
     }
 
-    private void compare()
+    /** a change couldn't start */
+    private void failed(String text)
     {
-        String client = clientID;
-        PackageList mine = packages;
-        String other = otherClient.getCurrentText().toString();
-        busy.run(compare, "Reading " + other + (mine == null ? " and " + client : ""), () -> {
-            //the other side as it is now
-            return new PackageList[] { mine != null ? mine : service().refresh(client), service().refresh(other) };
-        }, (PackageList[] both) -> {
-            packages = both[0];
-            otherPackages = both[1];
-            differences = service().compare(packages, otherPackages);
-            viewUpdates = false;
-            checked.clear();
+        message.setText(text);
+        message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap; color: #a94442;");
+    }
+
+    /** a change shown here is done: what it changed read again */
+    private void finished(PackageService.PackagePlan plan, PackageService.PackageJob job)
+    {
+        if (job.changed)
+        {
+            //what it said about old kernels may be out of date now (Check for updates says again)
+            kernelBox.clear();
+        }
+        if (job.preview || plan.target.equals(clientID) == false)
+        {
+            return;
+        }
+        try
+        {
+            packages = service().latest(clientID);
+            checkedInstalled.clear();
+            checkedAvailable.clear();
+            if (viewUpdates)
+            {
+                //what's left to update
+                checkUpdates();
+                return;
+            }
             showPackages();
-        }, exception -> fail("Couldn't compare", exception));
+        }
+        catch (Exception exception)
+        {
+            fail("Couldn't read the packages again", exception);
+        }
     }
 
     private void fail(String what, Exception exception)
@@ -431,14 +326,11 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
     private void showPackages()
     {
         table.clear();
-        kinds.setHidden(differences == null);
-        checkedText.setHidden(differences == null);
-        matchBar.setHidden(differences == null);
-        listBar.setHidden(differences != null);
-        searchBox.setHidden(differences != null || viewUpdates);
+        searchBox.setHidden(viewUpdates);
         removeChecked.setHidden(viewUpdates);
         updateChecked.setHidden(viewUpdates == false);
         updateAll.setHidden(viewUpdates == false);
+        backToList.setHidden(viewUpdates == false);
         if (packages == null)
         {
             status.setText(clientID + ": not read yet.");
@@ -450,13 +342,9 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
         {
             showUpdates();
         }
-        else if (differences == null)
-        {
-            showList();
-        }
         else
         {
-            showDifferences();
+            showList();
         }
     }
 
@@ -503,165 +391,6 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
         }
     }
 
-    private void showDifferences()
-    {
-        List<PackageDifference> shown = new ArrayList<PackageDifference>();
-        int onlyHere = 0;
-        int onlyThere = 0;
-        int different = 0;
-        for (PackageDifference difference : differences)
-        {
-            switch (difference.kind)
-            {
-                case onlyLeft:
-                    onlyHere++;
-                    break;
-                case onlyRight:
-                    onlyThere++;
-                    break;
-                default:
-                    different++;
-            }
-            boolean kindShown = (difference.kind == PackageDifference.Kind.onlyLeft && showOnlyHere.isChecked()) || (difference.kind == PackageDifference.Kind.onlyRight && showOnlyThere.isChecked())
-                    || (difference.kind == PackageDifference.Kind.differentVersion && showDifferent.isChecked());
-            if (kindShown && matches(difference.key + " " + versions(difference.left) + " " + versions(difference.right)))
-            {
-                shown.add(difference);
-            }
-        }
-        String other = otherPackages.clientID;
-        int same = packages.byKey().size() - onlyHere - different;
-        heading.setText(clientID + " compared with " + other + " (read " + when(otherPackages.id) + "): " + String.format("%,d the same, %,d only here, %,d only on %s, %,d in different versions", same, onlyHere, onlyThere, other, different)
-                + (shown.size() == differences.size() ? "" : String.format(" - %,d shown", shown.size())));
-        updateChecked();
-        WCheckBox all = new WCheckBox();
-        all.setToolTip("Check every package shown");
-        all.setChecked(shown.isEmpty() == false && shown.stream().allMatch(difference -> checked.contains(difference.key)));
-        eu.webtoolkit.jwt.Signal.Listener allToggled = () -> {
-            for (PackageDifference difference : shown)
-            {
-                if (all.isChecked())
-                {
-                    checked.add(difference.key);
-                }
-                else
-                {
-                    checked.remove(difference.key);
-                }
-            }
-            showPackages();
-        };
-        all.checked().addListener(this, allToggled);
-        all.unChecked().addListener(this, allToggled);
-        header("", "Package", "Here (" + clientID + ")", "On " + other, "");
-        table.getElementAt(0, 0).clear();
-        table.getElementAt(0, 0).addWidget(all);
-        int row = 1;
-        for (PackageDifference difference : shown.subList(0, Math.min(shown.size(), MAXIMUM_ROWS)))
-        {
-            WCheckBox check = new WCheckBox();
-            check.setChecked(checked.contains(difference.key));
-            eu.webtoolkit.jwt.Signal.Listener toggled = () -> {
-                if (check.isChecked())
-                {
-                    checked.add(difference.key);
-                }
-                else
-                {
-                    checked.remove(difference.key);
-                }
-                updateChecked();
-            };
-            check.checked().addListener(this, toggled);
-            check.unChecked().addListener(this, toggled);
-            String kind = difference.kind == PackageDifference.Kind.onlyLeft ? "only here" : difference.kind == PackageDifference.Kind.onlyRight ? "only on " + other : "different version";
-            cells(row, check, difference.key, versions(difference.left), versions(difference.right), kind);
-            row++;
-        }
-    }
-
-    private void updateChecked()
-    {
-        String other = otherPackages == null ? "the other client" : otherPackages.clientID;
-        checkedText.setText(checked.size() + " checked.");
-        matchThere.setText("Make " + other + " match " + clientID + " (" + checked.size() + ")");
-        matchThere.setToolTip("On " + other + ": install what only " + clientID + " has, at its exact version; remove what only " + other + " has; move different versions to " + clientID + "'s");
-        matchHere.setText("Make " + clientID + " match " + other + " (" + checked.size() + ")");
-        matchHere.setToolTip("The other way round: change " + clientID + " to match " + other);
-        matchThere.setDisabled(checked.isEmpty());
-        matchHere.setDisabled(checked.isEmpty());
-    }
-
-    // ===================================== making them match =====================================
-
-    /** the plan for what's checked: there = make the other client match this one */
-    private void makePlan(boolean there)
-    {
-        plan = there ? service().plan(packages, otherPackages, checked) : service().plan(otherPackages, packages, checked);
-        showPlan("Make " + plan.target + " match " + plan.source + ":");
-    }
-
-    /** the plan, with Preview and Apply */
-    private void showPlan(String heading)
-    {
-        boolean matching = plan.source.equals(plan.target) == false;
-        planBox.clear();
-        planBox.setHidden(false);
-        WText title = new WText(heading, TextFormat.Plain);
-        title.setInline(false);
-        title.setAttributeValue("style", "font-weight: bold;");
-        planBox.addWidget(title);
-        if (plan.isEmpty())
-        {
-            planBox.addWidget(line("Nothing to change for what's checked."));
-        }
-        group(matching ? "Install (at " + plan.source + "'s version)" : "Install", plan.install);
-        group(matching ? "Upgrade to " + plan.source + "'s version" : "Update", plan.upgrade);
-        group("Downgrade to " + plan.source + "'s version", plan.downgrade);
-        group(matching ? "Remove (" + plan.source + " hasn't got them)" : "Remove (and anything that needs them - Preview shows what)", plan.remove);
-        for (String alone : plan.leftAlone)
-        {
-            planBox.addWidget(line("Note: " + alone));
-        }
-        if (plan.isEmpty() == false)
-        {
-            WContainerWidget buttons = new WContainerWidget();
-            buttons.setMargin(8, Side.Top);
-            WPushButton preview = new WPushButton("Preview on " + plan.target);
-            preview.setToolTip("Ask " + plan.target + "'s package manager what it would do, changing nothing");
-            preview.clicked().addListener(this, () -> run(false));
-            WPushButton apply = new WPushButton("Apply on " + plan.target);
-            apply.setMargin(6, Side.Left);
-            apply.setToolTip("Install, upgrade, downgrade and remove these on " + plan.target + " now (as root)");
-            apply.clicked().addListener(this, () -> {
-                if (apply.getText().toString().startsWith("Apply"))
-                {
-                    apply.setText("Really change " + plan.target + "'s packages?");
-                    apply.addStyleClass("btn-danger");
-                    revertLater(apply, "Apply on " + plan.target);
-                    return;
-                }
-                run(true);
-            });
-            buttons.addWidget(preview);
-            buttons.addWidget(apply);
-            planBox.addWidget(buttons);
-            planButtons = buttons;
-            applyButton = apply;
-        }
-        else
-        {
-            planButtons = null;
-            applyButton = null;
-        }
-        WContainerWidget jobBox = new WContainerWidget();
-        jobBox.setObjectName("job");
-        planBox.addWidget(jobBox);
-        showJob();
-        //it's above the list the button was pressed under: bring it into view
-        planBox.doJavaScript(planBox.getJsRef() + ".scrollIntoView({behavior: 'smooth', block: 'start'});");
-    }
-
     private void updateRemoveChecked()
     {
         removeChecked.setText("Remove checked (" + checkedInstalled.size() + ")");
@@ -675,7 +404,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
         String client = clientID;
         PackageList mine = packages;
         busy.run(checkForUpdates, "Checking " + client + " for updates", () -> {
-            List<InstalledPackage> newer = service().updates(client, questions);
+            List<InstalledPackage> newer = service().updates(client, planner.getQuestions());
             return new Object[] { newer, mine != null ? mine : service().latestOrRead(client), rebootNeeded(client), oldKernels(client) };
         }, (Object[] answer) -> {
             showRebootNeeded((String[]) answer[2]);
@@ -683,7 +412,6 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
             updates = (List<InstalledPackage>) answer[0];
             packages = (PackageList) answer[1];
             viewUpdates = true;
-            differences = null;
             checkedUpdates.clear();
             showPackages();
         }, exception -> fail("Couldn't check for updates", exception));
@@ -709,7 +437,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
     {
         try
         {
-            return service().oldKernels(client, questions);
+            return service().oldKernels(client, planner.getQuestions());
         }
         catch (Exception exception)
         {
@@ -735,8 +463,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
         WPushButton remove = new WPushButton("Remove old kernels\u2026");
         remove.setToolTip("Plan dnf remove of " + String.join(" ", old.packages) + " - Preview, then Apply");
         remove.clicked().addListener(this, () -> {
-            plan = service().planFor(client, List.of(), old.packages);
-            showPlan("Remove " + client + "'s old kernels (it's running " + old.running + "):");
+            planner.show(service().planFor(client, List.of(), old.packages), "Remove " + client + "'s old kernels (it's running " + old.running + "):");
         });
         kernelBox.addWidget(remove);
     }
@@ -903,7 +630,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
         String client = clientID;
         boolean provides = searchBy.getCurrentIndex() == 1;
         searchStatus.setText("");
-        busy.run(searchButton, "Searching", () -> service().search(client, term, provides, questions), (List<InstalledPackage> answer) -> {
+        busy.run(searchButton, "Searching", () -> service().search(client, term, provides, planner.getQuestions()), (List<InstalledPackage> answer) -> {
             found = answer;
             searchStatus.setText(found.isEmpty() ? "Nothing in " + client + "'s repositories matches." : found.size() + " in " + client + "'s repositories" + (found.size() >= 500 ? " (the first 500 - narrow it)" : "") + ":");
             searchStatus.setAttributeValue("style", "margin: 4px 0;");
@@ -960,158 +687,12 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
         installChecked.setText("Install checked (0)");
     }
 
-    private void group(String title, List<String> names)
-    {
-        if (names.isEmpty())
-        {
-            return;
-        }
-        planBox.addWidget(line(title + " - " + names.size() + ":"));
-        WText list = new WText(String.join("  ", names), TextFormat.Plain);
-        list.setInline(false);
-        list.setAttributeValue("style", "font-family: monospace; font-size: 12px; margin: 2px 0 6px 12px; max-height: 120px; overflow: auto; word-break: break-all;");
-        planBox.addWidget(list);
-    }
-
     private WText line(String text)
     {
         WText line = new WText(text, TextFormat.Plain);
         line.setInline(false);
         line.setAttributeValue("style", "margin: 2px 0;");
         return line;
-    }
-
-    private void run(boolean forReal)
-    {
-        try
-        {
-            service().apply(plan, forReal == false).questions = questions;
-            //running: its progress takes the buttons' place
-            if (planButtons != null)
-            {
-                planButtons.setHidden(true);
-                applyButton.setText("Apply on " + plan.target);
-                applyButton.removeStyleClass("btn-danger");
-            }
-            jobTimer.start();
-            showJob();
-        }
-        catch (Exception exception)
-        {
-            fail("Couldn't start it", exception);
-        }
-    }
-
-    /** how the plan's target's change is going: its output, kept up to date while it runs */
-    private void showJob()
-    {
-        if (plan == null)
-        {
-            jobTimer.stop();
-            return;
-        }
-        WContainerWidget jobBox = (WContainerWidget) planBox.find("job");
-        if (jobBox == null)
-        {
-            return;
-        }
-        PackageService.PackageJob job = service().getJob(plan.target);
-        if (job == null || job.plan != plan)
-        {
-            jobBox.clear();
-            jobTimer.stop();
-            return;
-        }
-        //made once per job and box, then only their text changes: the output keeps its scroll
-        if (jobBox != shownJobBox || job != shownJob)
-        {
-            jobBox.clear();
-            shownJobBox = jobBox;
-            shownJob = job;
-            jobState = new WText("", TextFormat.Plain);
-            jobState.setInline(false);
-            jobBox.addWidget(jobState);
-            jobOutput = new WText("", TextFormat.Plain);
-            jobOutput.setInline(false);
-            jobOutput.setAttributeValue("style", "white-space: pre; font-family: monospace; font-size: 12px; overflow: auto; max-height: 420px; border: 1px solid #ddd; background: #fff; padding: 6px; margin-top: 4px;");
-            jobOutput.setHidden(true);
-            jobBox.addWidget(jobOutput);
-            //follows the end unless someone's scrolled up to read
-            jobOutput.doJavaScript("var e = " + jobOutput.getJsRef() + "; e.onscroll = function() { e.dataset.follow = (e.scrollHeight - e.scrollTop - e.clientHeight < 40) ? 'yes' : 'no'; };");
-            jobLog = new eu.webtoolkit.jwt.WMemoryResource("text/plain; charset=UTF-8");
-            jobLog.suggestFileName(plan.target + "-packages-" + new SimpleDateFormat("yyyyMMdd-HHmmss").format(new java.util.Date(job.started)) + (job.preview ? "-preview" : "") + ".log");
-            jobSave = new eu.webtoolkit.jwt.WAnchor(new eu.webtoolkit.jwt.WLink(jobLog), "Save output");
-            jobSave.addStyleClass("btn btn-default");
-            jobSave.setToolTip("Download what the package manager wrote, as a text file");
-            jobSave.setAttributeValue("style", "margin-top: 6px;");
-            jobSave.setHidden(true);
-            jobBox.addWidget(jobSave);
-        }
-        jobState.setText(job.running ? (job.preview ? "Asking " : "Changing packages on ") + plan.target + " - " + (System.currentTimeMillis() - job.started) / 1000 + " s" : job.summary);
-        jobState.setAttributeValue("style", "font-weight: bold; margin-top: 8px;" + (job.running ? "" : job.failed ? " color: #a94442;" : " color: #3c763d;"));
-        if (job.output.isEmpty() == false)
-        {
-            if (job.output.equals(jobOutput.getText().toString()) == false)
-            {
-                jobOutput.setText(job.output);
-                jobOutput.doJavaScript("var e = " + jobOutput.getJsRef() + "; if (e.dataset.follow !== 'no') { e.scrollTop = e.scrollHeight; }");
-            }
-            jobOutput.setHidden(false);
-            //what it wrote, as a file - so far, while it's running
-            String started = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new java.util.Date(job.started));
-            jobLog.setData(((job.preview ? "Preview" : "Package change") + " on " + plan.target + ", started " + started + "\n" + (job.running ? "(still running when saved)" : job.summary) + "\n\n" + job.output).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            jobSave.setHidden(false);
-        }
-        if (job.running == false)
-        {
-            jobTimer.stop();
-            //a real change that's done leaves nothing to apply; after a preview, or a failure, they're back to go on or try again
-            if (planButtons != null)
-            {
-                planButtons.setHidden(job.changed);
-            }
-            if (job.changed)
-            {
-                //what it said about old kernels may be out of date now (Check for updates says again)
-                kernelBox.clear();
-            }
-            if (job.preview == false)
-            {
-                //the target's list was read again: show it, or compare afresh
-                try
-                {
-                    if (differences == null)
-                    {
-                        packages = service().latest(clientID);
-                        checkedInstalled.clear();
-                        checkedAvailable.clear();
-                        if (viewUpdates)
-                        {
-                            //what's left to update
-                            checkUpdates();
-                            return;
-                        }
-                        showPackages();
-                        return;
-                    }
-                    if (plan.target.equals(clientID))
-                    {
-                        packages = service().latest(clientID);
-                    }
-                    else
-                    {
-                        otherPackages = service().latest(plan.target);
-                    }
-                    differences = service().compare(packages, otherPackages);
-                    checked.clear();
-                    showPackages();
-                }
-                catch (Exception exception)
-                {
-                    fail("Couldn't compare again", exception);
-                }
-            }
-        }
     }
 
     private String versions(List<InstalledPackage> packages)

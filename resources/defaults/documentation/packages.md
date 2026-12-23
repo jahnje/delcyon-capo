@@ -6,7 +6,9 @@ A client's **Packages** tab lists what's installed, read with the machine's own 
 
 On the Compare tab, choose **Packages with another client's**, pick the other client and click **Compare packages**. It uses each one's last list read (tick **read both lists now** to read them first). It lists the packages only one of them has, and those at different versions; tick or untick each kind, and filter by name.
 
-To make them match, use the Packages tab's **Compare with**: it plans the installs, upgrades and removals.
+To make them match, tick the packages to change (the box in the header ticks every one shown), then **Make *other* match *this***, or **Make *this* match *other***. It plans what the machine that changes needs: installs at the other's exact version, upgrades or downgrades to it, and removals of what the other hasn't got. **Preview** asks its package manager what it would do, changing nothing; **Apply** (pressed twice) does it, as root, with its output as it runs, any question the package manager asks put to you, and **Save output**. When it's done, both lists are compared again.
+
+The Packages tab is for one machine on its own: its list, Check for updates, removing what's ticked, and finding packages to install.
 
 ## Files vs packages
 
