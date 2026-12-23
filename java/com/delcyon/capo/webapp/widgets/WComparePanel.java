@@ -67,9 +67,8 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
     private boolean detailMaximized;
     /** the Properties / Content tab last chosen, kept from path to path; null for whichever differs */
     private String detailTab;
-    /** each side's files as last checked (managed, package, configuration, integrity, compliance), for this result */
+    /** the source (left) machine's files as last checked (managed, package, configuration, integrity, compliance), for this result */
     private FileStates leftStates;
-    private FileStates rightStates;
     private Result statesFor;
     private final BusyButtons busy = new BusyButtons(this::notice);
     private final WPushButton compareButton = new WPushButton("Compare");
@@ -579,17 +578,8 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
             byDirectory.addWidget(chip);
         });
         list.clear();
-        //the same states as the Files tab, each side in its own column: Package (gateway.gal), Package (axy.gal)
-        String[] kinds = { "Managed", "Package", "Configuration", "Integrity", "Compliance" };
-        String[] headers = new String[3 + kinds.length * 2];
-        headers[0] = "Path";
-        headers[1] = "";
-        headers[2] = "What differs";
-        for (int kind = 0; kind < kinds.length; kind++)
-        {
-            headers[3 + kind * 2] = kinds[kind] + " (" + nameOf(result.left.clientID) + ")";
-            headers[4 + kind * 2] = kinds[kind] + " (" + nameOf(result.right.clientID) + ")";
-        }
+        //how each path differs from the right side's, and the Files tab's states for the source (left) machine only
+        String[] headers = { "Path", "", "What differs", "Managed", "Package", "Configuration", "Integrity", "Compliance" };
         for (int column = 0; column < headers.length; column++)
         {
             list.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
@@ -600,7 +590,6 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         {
             statesFor = result;
             leftStates = new FileStates(result.left.clientID);
-            rightStates = new FileStates(result.right.clientID);
         }
         //a row clicked shows it's on its way at once, in the browser, before the server's read and compared it
         eu.webtoolkit.jwt.JSlot opening = new eu.webtoolkit.jwt.JSlot("function (o, e) { var b = document.getElementById('" + this.opening.getId() + "'); if (!b) return;"
@@ -612,7 +601,6 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
             String[] cells = { difference.relative.isEmpty() ? "(the path itself)" : difference.relative, kind, describe(difference) };
             String background = difference.relative.equals(selected) && detailClosed == false ? "#d9edf7" : row % 2 == 0 ? "#f4f6f8" : "#ffffff";
             String leftPath = result.left.path.equals("/") ? difference.relative : result.left.path.replaceAll("/+$", "") + difference.relative;
-            String rightPath = result.right.path.equals("/") ? difference.relative : result.right.path.replaceAll("/+$", "") + difference.relative;
             for (int column = 0; column < headers.length; column++)
             {
                 WTableCell cell = list.getElementAt(row, column);
@@ -622,10 +610,8 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
                 }
                 else
                 {
-                    //a state's left side, then its right; nothing when that side hasn't the path
-                    int state = 3 + (column - cells.length) / 2;
-                    boolean leftColumn = (column - cells.length) % 2 == 0;
-                    cell.addWidget(leftColumn ? sides(state, leftStates, leftPath, difference.left != null, result.left.clientID) : sides(state, rightStates, rightPath, difference.right != null, result.right.clientID));
+                    //the source machine's state; nothing when it hasn't the path
+                    cell.addWidget(sides(column, leftStates, leftPath, difference.left != null, result.left.clientID));
                 }
                 //one line a row: the path and states whole (the list scrolls sideways), what differs wrapping in its column
                 cell.setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + "; vertical-align: top;" + (column == 2 ? " min-width: 14em; max-width: 22em;" : " white-space: nowrap;") + (column >= cells.length ? " font-size: 12px;" : ""));
