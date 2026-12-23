@@ -37,7 +37,7 @@ The last result is kept, and shown again next time.
 
 Click a path to see it beside the list: what it is, which package it's from, what differs, and its owner, group and mode. **Compare with** picks what it's diffed against:
 
-- **its package's copy (signed)**, where a changed file starts. The server fetches the package from its repository, checks its signature against the keys trusted under Integrity, takes the file out and checks it against the signed digest, so that side is the distribution's file, not what the client says. It's kept, so the next look is quick. A package can't be checked if its key isn't trusted, or its repository no longer has that version.
+- **its package's copy (signed)**, where a changed file starts. The server fetches the package from its repository, checks its signature against the keys trusted under Integrity, takes the file out and checks it against the signed digest, so that side is the distribution's file, not what the client says. It's kept, so the next look is quick. A package can't be checked if its key isn't trusted, or its repository no longer has that version. RSA and DSA keys work - DSA for older distributions such as Scientific Linux 6 - and a client with an old rpm (RHEL 6's 4.8) or without yum-utils is asked in ways it understands.
 - **the library's** copies of the path (its copy rule's first, then each tag's variant).
 - **another client's, now**: the same path read from that client.
 - **nothing - just show it**: the file as it is now. A file from no package starts here, unless the library has it.

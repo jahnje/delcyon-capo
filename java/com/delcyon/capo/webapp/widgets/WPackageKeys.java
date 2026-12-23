@@ -133,7 +133,7 @@ public class WPackageKeys extends WContainerWidget
         text.addWidget(fingerprint);
         if (from.isEmpty() == false || key.isUsable() == false)
         {
-            WText note = new WText(from + (key.isUsable() ? "" : (from.isEmpty() ? "" : " - ") + "capo can't check signatures with this key (algorithm " + key.algorithm + "; RSA only)"), TextFormat.Plain);
+            WText note = new WText(from + (key.isUsable() ? "" : (from.isEmpty() ? "" : " - ") + "capo can't check signatures with this key (algorithm " + key.algorithm + "; RSA and DSA only - an Elgamal or other subkey is for encrypting, not signing)"), TextFormat.Plain);
             note.setInline(false);
             note.setAttributeValue("style", "color: #666666; font-size: 12px;");
             text.addWidget(note);
