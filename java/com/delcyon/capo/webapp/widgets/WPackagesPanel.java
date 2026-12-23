@@ -217,8 +217,9 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh
         addWidget(planner);
         //the list, with what acts on it right above it
         addWidget(heading);
-        addWidget(filterBar);
         addWidget(listBar);
+        //the filter sits on the table it filters
+        addWidget(filterBar);
         WContainerWidget tableBox = new WContainerWidget();
         tableBox.setAttributeValue("style", "max-height: 640px; overflow: auto; border: 1px solid #ddd;");
         table.setAttributeValue("style", "width: 100%; border-collapse: collapse; font-size: 13px;");

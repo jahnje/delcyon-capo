@@ -132,7 +132,6 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
         pathFilter.enterPressed().addListener(this, this::showTable);
         pathFilter.blurred().addListener(this, this::showTable);
         filterBar.addWidget(pathFilter);
-        addWidget(filterBar);
         //take them in
         importBar.setAttributeValue("style", "display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap;");
         addToLibrary.setToolTip("Reads each ticked file from the client and keeps it in the configuration library (one already there isn't replaced)");
@@ -148,6 +147,8 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
         result.setInline(false);
         result.setAttributeValue("style", "margin-top: 6px; font-weight: bold; white-space: pre-wrap;");
         addWidget(result);
+        //the filter sits on the table it filters
+        addWidget(filterBar);
         shownText.setInline(false);
         shownText.setAttributeValue("style", "margin-top: 6px; color: " + MUTED + ";");
         addWidget(shownText);

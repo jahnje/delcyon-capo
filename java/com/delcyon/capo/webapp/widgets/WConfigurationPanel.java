@@ -145,7 +145,6 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
             filter.unChecked().addListener(this, this::showTable);
             filters.addWidget(filter);
         }
-        addWidget(filters);
         defaultMode.setMargin(6, Side.Top);
         addWidget(defaultMode);
         ruleForm.setAttributeValue("style", "border: 1px solid #ddd; background: #fafbfc; padding: 8px 12px; margin: 6px 0;");
@@ -153,6 +152,8 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         addWidget(ruleForm);
         message.setInline(false);
         addWidget(message);
+        //the filter sits on the table it filters
+        addWidget(filters);
         WContainerWidget tableBox = new WContainerWidget();
         tableBox.setAttributeValue("style", "max-height: 420px; overflow: auto; border: 1px solid #ddd; margin-top: 6px;");
         table.setAttributeValue("style", "border-collapse: collapse; width: 100%; font-size: 13px;");

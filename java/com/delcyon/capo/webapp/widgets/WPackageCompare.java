@@ -98,7 +98,6 @@ public class WPackageCompare extends WContainerWidget
         nameFilter.textInput().addListener(this, this::showTable);
         filterBar.addWidget(nameFilter);
         filterBar.setHidden(true);
-        addWidget(filterBar);
         //what's ticked, made to match: either way round - right above the list
         matchBar.setAttributeValue("style", "display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: wrap;");
         matchThere.addStyleClass("btn-primary");
@@ -109,6 +108,8 @@ public class WPackageCompare extends WContainerWidget
         matchBar.setHidden(true);
         addWidget(matchBar);
         addWidget(planner);
+        //the filter sits on the table it filters
+        addWidget(filterBar);
         tableBox.setMargin(6, Side.Top);
         addWidget(tableBox);
     }

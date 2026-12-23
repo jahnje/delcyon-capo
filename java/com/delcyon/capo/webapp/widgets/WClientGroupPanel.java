@@ -256,13 +256,14 @@ public class WClientGroupPanel extends WContainerWidget implements QuietRefresh
         byDirectory.setAttributeValue("style", "font-size: 12px;");
         filters.addWidget(byDirectory);
         filters.setHidden(true);
-        compareTab.addWidget(filters);
         packageActions.setMargin(6, Side.Top);
         matchShown.setToolTip("Each host gets the reference's version of each package shown: installed, upgraded or downgraded to it, or removed where only the host has it - untick 'only there' to keep what they have that the reference hasn't");
         matchShown.clicked().addListener(this, () -> match(SHOWN, matchShown));
         packageActions.addWidget(matchShown);
         packageActions.setHidden(true);
         compareTab.addWidget(packageActions);
+        //the filter sits on the table it filters
+        compareTab.addWidget(filters);
         matrixBox.setAttributeValue("style", "max-height: 520px; overflow: auto; border: 1px solid #ddd; margin-top: 6px;");
         matrix.setAttributeValue("style", "border-collapse: collapse; font-size: 13px; width: 100%;");
         matrixBox.addWidget(matrix);
