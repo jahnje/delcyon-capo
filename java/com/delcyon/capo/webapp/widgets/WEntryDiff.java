@@ -153,7 +153,8 @@ public class WEntryDiff extends WContainerWidget
     {
         WText text = new WText(content, TextFormat.Plain);
         text.setInline(false);
-        text.setAttributeValue("style", "white-space: pre; font-family: monospace; font-size: 12px; overflow: auto; max-height: 400px; border: 1px solid #ddd; padding: 5px; margin-top: 4px;");
+        text.addStyleClass("capo-text-pane");
+        text.setAttributeValue("style", "white-space: pre; font-family: monospace; font-size: 12px; overflow: auto; border: 1px solid #ddd; padding: 5px; margin-top: 4px;");
         return text;
     }
 

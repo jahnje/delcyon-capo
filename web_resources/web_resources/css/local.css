@@ -426,3 +426,37 @@ table.capo-keyvalue > tbody > tr > td:first-child {
 .capo-link:hover {
     color: #084a7c;
 }
+
+/* something's on its way: a spinning icon (.capo-spin on a Bootstrap icon) in a muted line */
+@keyframes capo-spin {
+    to { transform: rotate(360deg); }
+}
+.capo-spin {
+    display: inline-block;
+    animation: capo-spin 1s linear infinite;
+}
+.capo-busy {
+    color: #6c757d;
+    padding: 10px 14px;
+    border: 1px solid #ddd;
+}
+
+/* a diff's two sides share its width evenly; their line numbers take only what they need */
+.diff table {
+    width: 100%;
+}
+.diff td[class$="_linenumber"] {
+    width: 1%;
+    white-space: nowrap;
+}
+.diff td:not([class$="_linenumber"]):not(.diff_base_header) {
+    width: 50%;
+}
+
+/* a file's text: a pane that scrolls; maximized (Compare's path), it takes all the height there is */
+.capo-text-pane {
+    max-height: 400px;
+}
+.capo-maximized .capo-text-pane {
+    max-height: none;
+}

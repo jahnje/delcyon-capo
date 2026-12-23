@@ -56,11 +56,15 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
     private final WContainerWidget listColumn = new WContainerWidget();
     private final WTable list = headed();
     private final WContainerWidget detail = new WContainerWidget();
+    /** "Reading and comparing /ssh_config…" with a spinning icon: shown by the browser the moment a row's clicked, hidden once its panel's drawn */
+    private final WText opening = new WText("", TextFormat.XHTML);
     private Result result;
     private List<Difference> shown = new ArrayList<Difference>();
     private String selected;
     /** the path's panel closed (its close link): the list takes the width, until a path is picked again */
     private boolean detailClosed;
+    /** the path's panel maximized: the list's hidden and it has the width, until it's restored or closed */
+    private boolean detailMaximized;
     /** the Properties / Content tab last chosen, kept from path to path; null for whichever differs */
     private String detailTab;
     /** each side's files as last checked (managed, package, configuration, integrity, compliance), for this result */
@@ -257,6 +261,10 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         filters.setHidden(true);
         filesView.addWidget(filters);
 
+        opening.setInline(false);
+        opening.addStyleClass("capo-busy");
+        opening.setAttributeValue("style", "display: none; margin-top: 8px;");
+        filesView.addWidget(opening);
         WContainerWidget row = new WContainerWidget();
         row.setAttributeValue("style", "display: flex; gap: 12px; align-items: flex-start; margin-top: 8px;");
         listColumn.setAttributeValue("style", "flex: 1 1 45%; min-width: 0; max-height: 640px; overflow: auto; border: 1px solid #ddd;");
@@ -510,7 +518,11 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         }
         heading.setText(sideName(result.left) + "  \u21c4  " + sideName(result.right) + ": " + String.format("%,d the same, %,d only left, %,d only right, %,d different", result.same, onlyLeft, onlyRight, different));
         filters.setHidden(result.differences.isEmpty());
-        listColumn.setHidden(result.differences.isEmpty());
+        boolean maximized = detailMaximized && selected != null && detailClosed == false;
+        listColumn.setHidden(result.differences.isEmpty() || maximized);
+        //maximized, it has the width and the window's height, and its panes all of that
+        detail.setAttributeValue("style", maximized ? "flex: 1 1 100%; min-width: 0; max-height: calc(100vh - 120px); overflow: auto;" : "flex: 1 1 55%; min-width: 0; max-height: 640px; overflow: auto;");
+        detail.toggleStyleClass("capo-maximized", maximized);
         String prefix = filterPath.getText().trim();
         shown = new ArrayList<Difference>();
         Map<String, Integer> directories = new TreeMap<String, Integer>();
@@ -554,6 +566,9 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
             leftStates = new FileStates(result.left.clientID);
             rightStates = new FileStates(result.right.clientID);
         }
+        //a row clicked shows it's on its way at once, in the browser, before the server's read and compared it
+        eu.webtoolkit.jwt.JSlot opening = new eu.webtoolkit.jwt.JSlot("function (o, e) { var b = document.getElementById('" + this.opening.getId() + "'); if (!b) return;"
+                + " b.innerHTML = '<i class=\"icon-refresh capo-spin\"></i> '; b.appendChild(document.createTextNode('Reading and comparing ' + o.parentNode.cells[0].textContent + '\u2026')); b.style.display = 'block'; }", list);
         int row = 1;
         for (Difference difference : shown.subList(0, Math.min(shown.size(), MAXIMUM_ROWS)))
         {
@@ -585,6 +600,7 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
                 }
                 //one line a row: the path and states whole (the list scrolls sideways), what differs wrapping in its column
                 cell.setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + "; vertical-align: top;" + (column == 2 ? " min-width: 14em; max-width: 22em;" : " white-space: nowrap;") + (column >= cells.length ? " font-size: 12px;" : ""));
+                cell.clicked().addListener(opening);
                 cell.clicked().addListener(this, () -> {
                     selected = difference.relative;
                     detailClosed = false;
@@ -648,6 +664,8 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
     /** the selected path: both sides' settings, their contents as a diff, and what to do with either side */
     private void showDetail()
     {
+        //whatever the browser said was on its way has come
+        doJavaScript("var b = document.getElementById('" + opening.getId() + "'); if (b) b.style.display = 'none';");
         detail.clear();
         detail.setHidden(result == null || selected == null || detailClosed);
         if (result == null || selected == null || detailClosed)
@@ -666,8 +684,17 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
             //the list takes the width again; a path picked opens it again
             WContainerWidget closeBar = new WContainerWidget();
             closeBar.setAttributeValue("style", "float: right;");
-            closeBar.addWidget(navLink("\u2715 close", "Close this and give the list the width", () -> {
+            //or it takes the width: the list hidden, until it's shown again
+            WText maximize = iconLink(detailMaximized ? "resize-small" : "resize-full", detailMaximized ? "Show the list beside this again" : "Maximize: hide the list and give this the width and height", () -> {
+                detailMaximized = detailMaximized == false;
+                logAction(detailMaximized ? "maximize " + relative : "show the list again");
+                showResult();
+            });
+            maximize.setMargin(4, Side.Right);
+            closeBar.addWidget(maximize);
+            closeBar.addWidget(iconLink("remove", "Close this and give the list the width", () -> {
                 detailClosed = true;
+                detailMaximized = false;
                 selected = null;
                 located("item", null);
                 showResult();
