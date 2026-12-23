@@ -463,7 +463,7 @@ public class ReleaseService implements RepositoryDocuments, com.delcyon.capo.sec
 
     /**
      * The tag for an OS, from /etc/os-release's ID, ID_LIKE and VERSION_ID: el + the major version for Red Hat and its
-     * rebuilds (rhel, centos, rocky, almalinux, ol... - el9, el10), otherwise the ID and the major version (fedora43,
+     * rebuilds (rhel, centos, rocky, almalinux, ol, scientific... - el6, el9, el10), otherwise the ID and the major version (fedora43,
      * ubuntu24, debian12); "" when there's no ID.
      */
     public String osTag(String id, String idLike, String versionID)
@@ -476,7 +476,7 @@ public class ReleaseService implements RepositoryDocuments, com.delcyon.capo.sec
         String major = versionID == null ? "" : versionID.trim().replaceAll("[^0-9.].*$", "");
         major = major.contains(".") ? major.substring(0, major.indexOf('.')) : major;
         List<String> like = Arrays.asList((idLike == null ? "" : idLike.toLowerCase()).trim().split("\\s+"));
-        boolean redHat = List.of("rhel", "centos", "rocky", "almalinux", "ol", "eurolinux", "circle", "navy").contains(cleanID) || like.contains("rhel") || like.contains("centos");
+        boolean redHat = List.of("rhel", "centos", "rocky", "almalinux", "ol", "eurolinux", "circle", "navy", "scientific").contains(cleanID) || like.contains("rhel") || like.contains("centos");
         String tag = (redHat ? "el" : cleanID) + major;
         tag = tag.replaceAll("[^A-Za-z0-9._-]", "_");
         return tag.matches(NAME_PATTERN) ? tag : "";

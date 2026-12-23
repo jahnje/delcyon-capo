@@ -154,7 +154,42 @@ public class ControllerRequest extends XMLRequest
 		}
 		catch (Exception exception)
 		{
-			//no os-release: no OS tag
+			//no os-release (EL6 and older): what /etc/redhat-release says
+			values.putAll(redHatRelease());
+		}
+		return values;
+	}
+
+	/**
+	 * os-release's ID, ID_LIKE, VERSION_ID and PRETTY_NAME from /etc/redhat-release (or /etc/system-release), for a
+	 * machine too old for os-release: "Scientific Linux release 6.7 (Carbon)" is scientific, like rhel, 6.7. Empty
+	 * where there's neither.
+	 */
+	private java.util.Map<String, String> redHatRelease()
+	{
+		java.util.Map<String, String> values = new java.util.HashMap<String, String>();
+		for (String path : new String[] { "/etc/redhat-release", "/etc/system-release" })
+		{
+			try
+			{
+				String line = java.nio.file.Files.readAllLines(java.nio.file.Path.of(path)).get(0).trim();
+				java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("(?i)^(.*?)\\s+release\\s+([0-9][0-9.]*)").matcher(line);
+				if (matcher.find() == false)
+				{
+					continue;
+				}
+				String name = matcher.group(1).toLowerCase();
+				String id = name.startsWith("red hat") ? "rhel" : name.startsWith("centos") ? "centos" : name.startsWith("scientific") ? "scientific" : name.startsWith("oracle") ? "ol" : name.replaceAll("[^a-z0-9]+.*$", "");
+				values.put("ID", id);
+				values.put("ID_LIKE", "rhel");
+				values.put("VERSION_ID", matcher.group(2));
+				values.put("PRETTY_NAME", line);
+				return values;
+			}
+			catch (Exception exception)
+			{
+				//not this one
+			}
 		}
 		return values;
 	}

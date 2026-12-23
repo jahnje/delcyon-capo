@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <test name="time-synchronized" title="The clock is kept in time" severity="medium">
-    <description>chronyd keeps the clock right; logs, certificates and Kerberos depend on it.</description>
-    <parameter name="TIME_SERVICE" default="chronyd" description="The time service's unit (chronyd, systemd-timesyncd, ntpd)"/>
-    <service name="@@TIME_SERVICE@@" enabled="true" active="true"/>
+    <description>A time service keeps the clock right - chronyd, ntpd (EL6 and older) or systemd-timesyncd, any one of them, running and started at boot; logs, certificates and Kerberos depend on it.</description>
+    <parameter name="TIME_SERVICE" default="chronyd" description="Another time service's unit or init script that counts too (chronyd, ntpd and systemd-timesyncd always do)"/>
+    <or>
+        <service name="chronyd" enabled="true" active="true"/>
+        <service name="ntpd" enabled="true" active="true"/>
+        <service name="systemd-timesyncd" enabled="true" active="true"/>
+        <service name="@@TIME_SERVICE@@" enabled="true" active="true"/>
+    </or>
 </test>

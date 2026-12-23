@@ -13,6 +13,10 @@ public class ReleaseServiceOSTagTest
         Assert.assertEquals("el9", releaseService.osTag("almalinux", "rhel centos fedora", "9.6"));
         Assert.assertEquals("el10", releaseService.osTag("rhel", "fedora", "10.0"));
         Assert.assertEquals("el8", releaseService.osTag("rocky", "rhel centos fedora", "8.10"));
+        //EL6: no os-release; the client reads /etc/redhat-release ("Scientific Linux release 6.7 (Carbon)": scientific, like rhel)
+        Assert.assertEquals("el6", releaseService.osTag("scientific", "rhel", "6.7"));
+        Assert.assertEquals("el6", releaseService.osTag("scientific", "", "6.10"));
+        Assert.assertEquals("el6", releaseService.osTag("centos", "rhel", "6.9"));
         Assert.assertEquals("el6", releaseService.osTag("centos", "", "6"));
         Assert.assertEquals("el9", releaseService.osTag("ol", "fedora", "9.4"));
         Assert.assertEquals("el9", releaseService.osTag("someclone", "rhel fedora", "9"));

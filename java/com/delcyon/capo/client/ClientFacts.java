@@ -184,7 +184,22 @@ public class ClientFacts
         }
         catch (Exception exception)
         {
-            //no os-release
+            //no os-release (EL6 and older): /etc/redhat-release's line, "Scientific Linux release 6.7 (Carbon)"
+            for (String path : List.of("/etc/redhat-release", "/etc/system-release"))
+            {
+                try
+                {
+                    String line = Files.readAllLines(Path.of(path)).get(0).trim();
+                    if (line.isEmpty() == false)
+                    {
+                        return line;
+                    }
+                }
+                catch (Exception notThere)
+                {
+                    //not this one
+                }
+            }
         }
         return System.getProperty("os.name", "");
     }
