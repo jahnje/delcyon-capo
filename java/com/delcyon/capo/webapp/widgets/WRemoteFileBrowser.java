@@ -25,8 +25,10 @@ import eu.webtoolkit.jwt.WText;
 
 /**
  * Browses a client's own file system, live, through OnDemandService: type a path or click through directories, open
- * a file to see it, and import a text file into the client's resources in the repository (versioned). Everything goes
- * through the client, so its policy decides what can be seen - a never-read file shows as refused.
+ * a file to see it, and import a text file into the client's resources in the repository (versioned). The list says
+ * which files are managed (imported, or put there by a copy rule); ticked files are imported, or added to the library
+ * (with a copy rule each if asked), together. Everything goes through the client, so its policy decides what can be
+ * seen - a never-read file shows as refused.
  */
 public class WRemoteFileBrowser extends WContainerWidget
 {
@@ -49,6 +51,16 @@ public class WRemoteFileBrowser extends WContainerWidget
     private java.util.function.Consumer<String> openInIntegrity;
     /** compares a path with another side (set by the editor holding both) */
     private java.util.function.Consumer<String> compareWith;
+    //several files at once: ticked in the list, then imported for this client or added to the library
+    private final java.util.Set<String> ticked = new java.util.LinkedHashSet<String>();
+    private final WContainerWidget bulkBar = new WContainerWidget();
+    private final WPushButton importChecked = new WPushButton("Import checked (0)");
+    private final WPushButton addChecked = new WPushButton("Add checked to library (0)");
+    private final eu.webtoolkit.jwt.WCheckBox makeRules = new eu.webtoolkit.jwt.WCheckBox("and make copy rules");
+    private final WContainerWidget forWhomBox = new WContainerWidget();
+    private WAudienceChooser forWhom;
+    private final WText bulkResult = new WText("", TextFormat.Plain);
+    private final BusyButtons busy = new BusyButtons(text -> bulkResult.setText(text));
 
     public WRemoteFileBrowser()
     {
@@ -69,6 +81,26 @@ public class WRemoteFileBrowser extends WContainerWidget
         integrityBar.setAttributeValue("style", "margin: 0 5px 8px 5px; padding: 6px 8px; background: #f8f9fa; border: 1px solid #e3e3e3;");
         integrityBar.setHidden(true);
         addWidget(integrityBar);
+        //what acts on the ticked files, right above the list
+        bulkBar.setAttributeValue("style", "display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 5px 6px 5px;");
+        importChecked.addStyleClass("btn-primary");
+        importChecked.setToolTip("Keep each ticked file on the server for " + "this client alone, managed from its Configuration tab (a new version if it's been imported before)");
+        importChecked.clicked().addListener(this, this::importTicked);
+        addChecked.setToolTip("Keep each ticked file once in the configuration library (one already there by that name isn't replaced), with a copy rule each if asked");
+        addChecked.clicked().addListener(this, this::addTicked);
+        makeRules.setToolTip("A copy rule for each, putting it back at its path - on this client, the clients with a tag, or every client - with the owner, group and mode it has now");
+        makeRules.checked().addListener(this, () -> forWhomBox.setHidden(false));
+        makeRules.unChecked().addListener(this, () -> forWhomBox.setHidden(true));
+        forWhomBox.setHidden(true);
+        bulkBar.addWidget(importChecked);
+        bulkBar.addWidget(addChecked);
+        bulkBar.addWidget(makeRules);
+        bulkBar.addWidget(forWhomBox);
+        bulkBar.setHidden(true);
+        addWidget(bulkBar);
+        bulkResult.setInline(false);
+        bulkResult.setAttributeValue("style", "margin: 0 5px 6px 5px; font-weight: bold; white-space: pre-wrap;");
+        addWidget(bulkResult);
         table.addStyleClass("table table-condensed");
         table.setHeaderCount(1);
         addWidget(table);
@@ -85,6 +117,19 @@ public class WRemoteFileBrowser extends WContainerWidget
             loaded = false;
             table.clear();
             previewContainer.clear();
+            ticked.clear();
+            bulkResult.setText("");
+            forWhomBox.clear();
+            try
+            {
+                CapoServer server = (CapoServer) CapoApplication.getApplication();
+                forWhom = new WAudienceChooser(List.of(clientID), server.getReleaseService().listTags(), server.getReleaseService().getOSTags(clientID));
+            }
+            catch (Exception exception)
+            {
+                forWhom = new WAudienceChooser(List.of(clientID), List.of(), List.of());
+            }
+            forWhomBox.addWidget(forWhom);
         }
         this.clientID = clientID;
         this.clientNode = clientNode;
@@ -125,6 +170,11 @@ public class WRemoteFileBrowser extends WContainerWidget
         pathEdit.setText(path);
         table.clear();
         previewContainer.clear();
+        bulkBar.setHidden(true);
+        if (path.equals(currentPath) == false)
+        {
+            ticked.clear();
+        }
         if (onDemandService().isStandingBy(clientID) == false)
         {
             statusText.setText(clientID + " isn't connected right now; asking anyway - it answers when it next checks in.");
@@ -154,11 +204,30 @@ public class WRemoteFileBrowser extends WContainerWidget
             showIntegrity(path, true);
             NodeList entries = listing.getElementsByTagName(ListElement.ENTRY);
             statusText.setText(clientID + ": " + path + " - " + entries.getLength() + " entries" + ("true".equals(listing.getAttribute(ListElement.Attributes.truncated.toString())) ? " (only the first " + ListElement.MAXIMUM_ENTRIES + ")" : ""));
-            String[] headers = {"Name", "Type", "Size", "Modified", "Readable"};
-            for (int column = 0; column < headers.length; column++)
+            String[] headers = {"", "Name", "Type", "Size", "Modified", "Readable", "Managed"};
+            for (int column = 1; column < headers.length; column++)
             {
                 table.getElementAt(0, column).addWidget(new WText(headers[column]));
             }
+            //which of them the server manages here: imported for this client, or put there by a copy rule
+            java.util.Map<String, com.delcyon.capo.configuration.ConfigurationService.Rule> managedHere = new java.util.HashMap<String, com.delcyon.capo.configuration.ConfigurationService.Rule>();
+            try
+            {
+                for (com.delcyon.capo.configuration.ConfigurationService.Rule rule : configuration().rulesFor(clientID))
+                {
+                    managedHere.putIfAbsent(rule.path, rule);
+                }
+            }
+            catch (Exception exception)
+            {
+                CapoApplication.logger.log(Level.FINE, "Couldn't read the rules for " + clientID, exception);
+            }
+            //tick every file listed
+            List<String> files = new java.util.ArrayList<String>();
+            List<eu.webtoolkit.jwt.WCheckBox> boxes = new java.util.ArrayList<eu.webtoolkit.jwt.WCheckBox>();
+            eu.webtoolkit.jwt.WCheckBox every = new eu.webtoolkit.jwt.WCheckBox();
+            every.setToolTip("Tick every file listed");
+            table.getElementAt(0, 0).addWidget(every);
             for (int index = 0; index < entries.getLength(); index++)
             {
                 Element entry = (Element) entries.item(index);
@@ -166,19 +235,62 @@ public class WRemoteFileBrowser extends WContainerWidget
                 String name = entry.getAttribute(ListElement.Attributes.name.toString());
                 String type = entry.getAttribute(ListElement.Attributes.type.toString());
                 String childPath = path.endsWith("/") ? path + name : path + "/" + name;
+                if ("file".equals(type) && entry.hasAttribute(ListElement.Attributes.refused.toString()) == false)
+                {
+                    files.add(childPath);
+                    eu.webtoolkit.jwt.WCheckBox check = new eu.webtoolkit.jwt.WCheckBox();
+                    check.setChecked(ticked.contains(childPath));
+                    eu.webtoolkit.jwt.Signal.Listener toggled = () -> {
+                        if (check.isChecked())
+                        {
+                            ticked.add(childPath);
+                        }
+                        else
+                        {
+                            ticked.remove(childPath);
+                        }
+                        updateTicked();
+                    };
+                    check.checked().addListener(this, toggled);
+                    check.unChecked().addListener(this, toggled);
+                    boxes.add(check);
+                    table.getElementAt(row, 0).addWidget(check);
+                }
+                com.delcyon.capo.configuration.ConfigurationService.Rule rule = managedHere.get(childPath);
+                if (rule != null)
+                {
+                    table.getElementAt(row, 6).addWidget(managedLink(rule));
+                }
                 WText nameText = new WText(name + ("directory".equals(type) ? "/" : ""), TextFormat.Plain);
                 if ("directory".equals(type) || "file".equals(type))
                 {
                     nameText.setAttributeValue("style", "cursor: pointer; color: #0b62a4;");
                     nameText.clicked().addListener(this, () -> browse(childPath));
                 }
-                table.getElementAt(row, 0).addWidget(nameText);
-                table.getElementAt(row, 1).addWidget(new WText(type, TextFormat.Plain));
-                table.getElementAt(row, 2).addWidget(new WText("directory".equals(type) ? "" : entry.getAttribute(ListElement.Attributes.size.toString()), TextFormat.Plain));
-                table.getElementAt(row, 3).addWidget(new WText(when(entry.getAttribute(ListElement.Attributes.lastModified.toString())), TextFormat.Plain));
+                table.getElementAt(row, 1).addWidget(nameText);
+                table.getElementAt(row, 2).addWidget(new WText(type, TextFormat.Plain));
+                table.getElementAt(row, 3).addWidget(new WText("directory".equals(type) ? "" : entry.getAttribute(ListElement.Attributes.size.toString()), TextFormat.Plain));
+                table.getElementAt(row, 4).addWidget(new WText(when(entry.getAttribute(ListElement.Attributes.lastModified.toString())), TextFormat.Plain));
                 String readable = entry.hasAttribute(ListElement.Attributes.refused.toString()) ? "never read" : entry.getAttribute(ListElement.Attributes.readable.toString());
-                table.getElementAt(row, 4).addWidget(new WText(readable, TextFormat.Plain));
+                table.getElementAt(row, 5).addWidget(new WText(readable, TextFormat.Plain));
             }
+            every.setChecked(files.isEmpty() == false && ticked.containsAll(files));
+            eu.webtoolkit.jwt.Signal.Listener everyToggled = () -> {
+                if (every.isChecked())
+                {
+                    ticked.addAll(files);
+                }
+                else
+                {
+                    ticked.removeAll(files);
+                }
+                boxes.forEach(box -> box.setChecked(every.isChecked()));
+                updateTicked();
+            };
+            every.checked().addListener(this, everyToggled);
+            every.unChecked().addListener(this, everyToggled);
+            bulkBar.setHidden(files.isEmpty());
+            updateTicked();
         }
         catch (Exception exception)
         {
@@ -348,6 +460,160 @@ public class WRemoteFileBrowser extends WContainerWidget
         {
             integrityBar.addWidget(new WText("Integrity: couldn't work out the policy - " + exception.getMessage(), TextFormat.Plain));
         }
+    }
+
+    private com.delcyon.capo.configuration.ConfigurationService configuration()
+    {
+        return ((CapoServer) CapoApplication.getApplication()).getConfigurationService();
+    }
+
+    /** how the server manages a path here, as a link to where it's kept */
+    private WText managedLink(com.delcyon.capo.configuration.ConfigurationService.Rule rule)
+    {
+        WText link = new WText(rule.isImported() ? "imported" : "rule " + rule.name + " (" + rule.appliesTo() + ")", TextFormat.Plain);
+        String keptURI;
+        try
+        {
+            keptURI = rule.isImported() ? rule.imported : configuration().libraryURI(rule.file);
+        }
+        catch (Exception exception)
+        {
+            return link;
+        }
+        link.setAttributeValue("style", "cursor: pointer; color: #3c763d; text-decoration: underline;");
+        link.setToolTip((rule.isImported() ? "Managed for this client alone: its imported copy" : "Put here by copy rule " + rule.name + " from the library file " + rule.file) + " - click to open " + keptURI.replaceFirst("^repo:", "") + " in the tree");
+        com.delcyon.capo.webapp.servlets.CapoWebApplication application = (com.delcyon.capo.webapp.servlets.CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance();
+        link.clicked().addListener(this, () -> application.openInTree(keptURI));
+        return link;
+    }
+
+    private void updateTicked()
+    {
+        importChecked.setText("Import checked (" + ticked.size() + ")");
+        addChecked.setText("Add checked to library (" + ticked.size() + ")");
+        importChecked.setDisabled(ticked.isEmpty());
+        addChecked.setDisabled(ticked.isEmpty());
+    }
+
+    /** the ticked files, each imported for this client - then the list again, with what's managed now */
+    private void importTicked()
+    {
+        List<String> paths = new java.util.ArrayList<String>(ticked);
+        String client = clientID;
+        busy.run(importChecked, "Importing " + paths.size(), () -> {
+            List<String> done = new java.util.ArrayList<String>();
+            List<String> not = new java.util.ArrayList<String>();
+            for (String path : paths)
+            {
+                try
+                {
+                    configuration().importForClient(client, path);
+                    done.add(path);
+                }
+                catch (Exception exception)
+                {
+                    not.add(path + " - " + exception.getMessage());
+                }
+            }
+            CapoApplication.logger.log(Level.INFO, "Files: imported " + done.size() + " of " + client + "'s files" + (not.isEmpty() ? "; " + not.size() + " not" : ""));
+            return new List[] { done, not };
+        }, (List<String>[] result) -> {
+            ticked.removeAll(result[0]);
+            say((result[0].isEmpty() ? "Nothing imported." : "Imported " + result[0].size() + " for " + client + ", managed from its Configuration tab:\n  " + String.join("\n  ", result[0]))
+                    + (result[1].isEmpty() ? "" : "\nNot imported (" + result[1].size() + "):\n  " + String.join("\n  ", result[1])), result[1].isEmpty());
+            browse(currentPath);
+        }, exception -> say("Couldn't import them: " + exception.getMessage(), false));
+    }
+
+    /** the ticked files into the library (a name each, from its path), with a copy rule each if asked */
+    private void addTicked()
+    {
+        List<String> paths = new java.util.ArrayList<String>(ticked);
+        boolean rules = makeRules.isChecked();
+        String plus = rules ? forWhom.getAudience("+") : "";
+        String minus = rules ? forWhom.getAudience("-") : "";
+        if (rules)
+        {
+            try
+            {
+                forWhom.applyTo(new com.delcyon.capo.configuration.ConfigurationService.Rule());
+            }
+            catch (IllegalArgumentException noTag)
+            {
+                say(noTag.getMessage(), false);
+                return;
+            }
+        }
+        String client = clientID;
+        busy.run(addChecked, "Adding " + paths.size(), () -> {
+            com.delcyon.capo.configuration.ConfigurationService configuration = configuration();
+            java.util.Set<String> ruleNames = new java.util.HashSet<String>();
+            configuration.getRules().forEach(rule -> ruleNames.add(rule.name));
+            List<String> done = new java.util.ArrayList<String>();
+            List<String> not = new java.util.ArrayList<String>();
+            for (String path : paths)
+            {
+                String name = configuration.suggestLibraryName(path, plus);
+                try
+                {
+                    if (configuration.getLibraryFile(name) != null)
+                    {
+                        not.add(path + " - the library has " + name + " already");
+                        continue;
+                    }
+                    configuration.importToLibrary(client, path, name);
+                    String made = "";
+                    if (rules)
+                    {
+                        com.delcyon.capo.configuration.ConfigurationService.Rule rule = new com.delcyon.capo.configuration.ConfigurationService.Rule();
+                        String ruleName = configuration.suggestRuleName(path, minus);
+                        for (int number = 2; ruleNames.contains(ruleName); number++)
+                        {
+                            ruleName = configuration.suggestRuleName(path, minus) + "-" + number;
+                        }
+                        rule.name = ruleName;
+                        rule.file = name;
+                        rule.path = path;
+                        try
+                        {
+                            com.delcyon.capo.integrity.ScanEntry now = configuration.live(client, configuration.resolve(client, path));
+                            if (now != null && "file".equals(now.type))
+                            {
+                                rule.owner = now.owner;
+                                rule.group = now.group;
+                                rule.mode = now.mode;
+                            }
+                        }
+                        catch (Exception exception)
+                        {
+                            //it keeps whatever owner and mode the file has
+                        }
+                        forWhom.applyTo(rule);
+                        configuration.saveRule(rule);
+                        ruleNames.add(rule.name);
+                        made = ", rule " + rule.name;
+                    }
+                    done.add(path + " as " + name + made);
+                }
+                catch (Exception exception)
+                {
+                    not.add(path + " - " + exception.getMessage());
+                }
+            }
+            CapoApplication.logger.log(Level.INFO, "Files: took " + done.size() + " of " + client + "'s files into the library" + (rules ? " with copy rules for " + plus : "") + (not.isEmpty() ? "; " + not.size() + " not" : ""));
+            return new List[] { done, not };
+        }, (List<String>[] result) -> {
+            result[0].forEach(line -> ticked.remove(line.substring(0, line.indexOf(" as "))));
+            say((result[0].isEmpty() ? "Nothing added." : "Added " + result[0].size() + " to the library" + (rules ? ", each with a copy rule - see the Configuration tab" : "") + ":\n  " + String.join("\n  ", result[0]))
+                    + (result[1].isEmpty() ? "" : "\nNot added (" + result[1].size() + "):\n  " + String.join("\n  ", result[1])), result[1].isEmpty());
+            browse(currentPath);
+        }, exception -> say("Couldn't add them: " + exception.getMessage(), false));
+    }
+
+    private void say(String text, boolean fine)
+    {
+        bulkResult.setText(text);
+        bulkResult.setAttributeValue("style", "margin: 0 5px 6px 5px; font-weight: bold; white-space: pre-wrap; color: " + (fine ? "#3c763d" : "#8a5d00") + ";");
     }
 
     private void importFile(String path, WText result)

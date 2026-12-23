@@ -5,6 +5,8 @@ Capo keeps configuration files on the server and puts them on clients. A file is
 - **Imported** (a client's **Files** tab, **Import**): kept for that one client, under `clients/<client>/resources/<its path>`, and managed there alone. Importing it again keeps a new version.
 - **In the library** (**Add to library…**): a library file and a **copy rule** that says where it goes and who gets it: every client, the clients with a tag, or named clients. `@@NAME@@` placeholders in it are filled in for each client from the values in `configuration.xml`.
 
+On the **Files** tab, the **Managed** column shows which files in a directory are already managed: **imported**, or **rule** *name* (*who it's for*); click it to open the kept copy. To take several at once, tick them (the header box ticks every file listed) and use **Import checked**, or **Add checked to library** - each gets a library name from its path, one already in the library isn't replaced, and **and make copy rules** adds a rule for each, for this client, a tag or every client, with the owner, group and mode the file has now.
+
 Where several put a file at one path on a client, the one aimed most closely at it wins: the client's own imported copy, then a rule naming the client, then one for a tag it has, then one for every client. A client's **Configuration** tab lists what it gets; **Open the imported copy** / **Open the library file** go to it in the tree, where it can be edited.
 
 ## In place or not
