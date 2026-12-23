@@ -258,6 +258,16 @@ public class PackageSignatures implements RepositoryDocuments
                     BigInteger exponent = mpi(body, at);
                     publicKey = KeyFactory.getInstance("RSA").generatePublic(new RSAPublicKeySpec(modulus, exponent));
                 }
+                else if (algorithm == 17)
+                {
+                    //DSA: p, q, g, y - older distributions' keys (Scientific Linux 6, CentOS 5)
+                    int[] at = { 6 };
+                    BigInteger p = mpi(body, at);
+                    BigInteger q = mpi(body, at);
+                    BigInteger g = mpi(body, at);
+                    BigInteger y = mpi(body, at);
+                    publicKey = KeyFactory.getInstance("DSA").generatePublic(new java.security.spec.DSAPublicKeySpec(y, p, q, g));
+                }
                 keys.add(new Key(fingerprint, userID, algorithm, publicKey, armored));
             }
             catch (Exception exception)
@@ -460,10 +470,11 @@ public class PackageSignatures implements RepositoryDocuments
             System.arraycopy(data, headerStart, header, 0, headerLength);
             checked.headerDigest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(header));
             Map<Integer, Object> signatureTags = tags(data, signatureStart, Map.of(268, true, 267, true));
-            byte[] signature = (byte[]) signatureTags.get(268);
+            //the header's RSA signature, or its DSA one (older distributions')
+            byte[] signature = (byte[]) (signatureTags.containsKey(268) ? signatureTags.get(268) : signatureTags.get(267));
             if (signature == null)
             {
-                checked.why = signatureTags.containsKey(267) ? "it's signed with a DSA key, which capo can't check" : "it isn't signed";
+                checked.why = "it isn't signed";
                 return checked;
             }
             Map<Integer, Object> headerTags = tags(header, 0, null);
@@ -841,7 +852,7 @@ public class PackageSignatures implements RepositoryDocuments
         {
             return "!its signature is OpenPGP version " + version + ", which capo can't check yet";
         }
-        if (algorithm != 1 && algorithm != 3)
+        if (algorithm != 1 && algorithm != 3 && algorithm != 17)
         {
             return "!it's signed with an algorithm capo can't check (" + algorithm + ")";
         }
@@ -860,6 +871,8 @@ public class PackageSignatures implements RepositoryDocuments
         }
         int[] position = { at };
         BigInteger value = mpi(body, position);
+        //a DSA signature is two numbers, r and s
+        BigInteger dsaS = algorithm == 17 ? mpi(body, position) : null;
         boolean namedKeyTrusted = false;
         for (Key key : keys)
         {
@@ -871,7 +884,23 @@ public class PackageSignatures implements RepositoryDocuments
             {
                 continue;
             }
+            if ((algorithm == 17) != (key.algorithm == 17))
+            {
+                continue;
+            }
             namedKeyTrusted = true;
+            if (algorithm == 17)
+            {
+                Signature verifier = Signature.getInstance(hashName + "withDSA");
+                verifier.initVerify(key.publicKey);
+                verifier.update(data);
+                verifier.update(hashedTrailer);
+                if (verifier.verify(derSignature(value, dsaS)))
+                {
+                    return key.fingerprint;
+                }
+                continue;
+            }
             java.security.interfaces.RSAPublicKey rsa = (java.security.interfaces.RSAPublicKey) key.publicKey;
             int size = (rsa.getModulus().bitLength() + 7) / 8;
             byte[] raw = value.toByteArray();
@@ -888,6 +917,24 @@ public class PackageSignatures implements RepositoryDocuments
             }
         }
         return namedKeyTrusted ? "!its signature doesn't verify - the header isn't what " + issuer + " signed" : "!it's signed by key " + (issuer.isEmpty() ? "(not named)" : issuer) + ", which isn't trusted here";
+    }
+
+    /** a DSA signature's r and s as Java takes them: DER, SEQUENCE { INTEGER r, INTEGER s } */
+    private byte[] derSignature(BigInteger r, BigInteger s) throws Exception
+    {
+        ByteArrayOutputStream integers = new ByteArrayOutputStream();
+        for (BigInteger number : new BigInteger[] { r, s })
+        {
+            byte[] bytes = number.toByteArray();
+            integers.write(0x02);
+            integers.write(bytes.length);
+            integers.write(bytes);
+        }
+        ByteArrayOutputStream sequence = new ByteArrayOutputStream();
+        sequence.write(0x30);
+        sequence.write(integers.size());
+        integers.writeTo(sequence);
+        return sequence.toByteArray();
     }
 
     /** the issuer key ID (subpacket 16) or fingerprint (33) among signature subpackets */
