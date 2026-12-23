@@ -31,7 +31,7 @@ import eu.webtoolkit.jwt.WText;
  * on a client, its policies' tests one by one - passed, failed (and what was seen), or couldn't be checked - with each
  * check under its test. A test or policy's name opens its file to edit; a client's, the client.
  */
-public class WConformancePanel extends WContainerWidget implements QuietRefresh
+public class WConformancePanel extends WContainerWidget implements ClientNames, QuietRefresh, Located
 {
     private static final String INK = "#191919";
     private static final String MUTED = "#666666";
@@ -113,8 +113,29 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
         }
     }
 
+    /** the address's view: the tests shown, by how they did (pass,fail,error,ignored) */
+    @Override
+    public void reportLocation()
+    {
+        if (clientID != null)
+        {
+            located("view", String.join(",", java.util.List.of("pass", "fail", "error", "ignored").stream().filter(shownKinds::contains).toList()));
+        }
+    }
+
     public void load()
     {
+        //the address can ask which tests show (?tab=Compliance&view=fail,error)
+        String asked = requested("Compliance", "view");
+        if (asked != null)
+        {
+            java.util.List<String> kinds = java.util.Arrays.stream(asked.split(",")).map(String::trim).filter(java.util.List.of("pass", "fail", "error", "ignored")::contains).toList();
+            if (kinds.isEmpty() == false)
+            {
+                shownKinds.clear();
+                shownKinds.addAll(kinds);
+            }
+        }
         body.clear();
         try
         {
@@ -183,14 +204,14 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
             }
             Results result = results.get(client);
             String hostname = server().getReleaseService().getHostname(client);
-            clientTable.getElementAt(row, 0).addWidget(link(hostname.isEmpty() || hostname.equals(client) ? client : hostname + " (" + client + ")", "Open " + client, () -> openClient(client)));
+            clientTable.getElementAt(row, 0).addWidget(link(nameOf(client), "Open " + nameOf(client), () -> openClient(client)));
             clientTable.getElementAt(row, 1).addWidget(text(names.isEmpty() ? "none now" : String.join(", ", names)));
             clientTable.getElementAt(row, 2).addWidget(html(result == null ? muted("not checked") : result.problem.isEmpty() == false ? "<span style='color: " + WARN + ";'>" + escape(result.problem) + "</span>" : result.policies.isEmpty() ? muted("no policy then") : counts(result)));
             clientTable.getElementAt(row, 3).addWidget(html(result == null ? "" : muted(ago(result.time))));
             if (server().getOnDemandService().isConnected(client))
             {
                 WPushButton one = new WPushButton("Check now");
-                one.setToolTip("Runs " + client + "'s policies' tests now - only looking");
+                one.setToolTip("Runs " + nameOf(client) + "'s policies' tests now - only looking");
                 one.clicked().addListener(this, () -> checkClients(List.of(client), one));
                 clientTable.getElementAt(row, 4).addWidget(one);
             }
@@ -207,7 +228,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
         for (Policy policy : policies)
         {
             String uri = ConformanceService.POLICIES + "/" + policy.name + ".xml";
-            policyTable.getElementAt(row, 0).addWidget(link(policy.name + (policy.title.equals(policy.name) ? "" : " - " + policy.title), "Edit " + policy.name + "'s policy", () -> open(uri)));
+            policyTable.getElementAt(row, 0).addWidget(link(named(policy.name + (policy.title.equals(policy.name) ? "" : " - " + policy.title)), "Edit " + named(policy.name) + "'s policy", () -> open(uri)));
             policyTable.getElementAt(row, 1).addWidget(text(policy.appliesTo()));
             policyTable.getElementAt(row, 2).addWidget(text(String.join(", ", policy.tests.keySet())));
             int passed = 0, failed = 0, errors = 0;
@@ -296,16 +317,16 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
     private void loadClient() throws Exception
     {
         String hostname = server().getReleaseService().getHostname(clientID);
-        title.setText("Compliance of " + (hostname.isEmpty() ? clientID : hostname + " (" + clientID + ")"));
+        title.setText("Compliance of " + nameOf(clientID));
         List<Policy> policies = service().policiesFor(clientID);
         Results results = service().getResults(clientID);
         List<String> names = new ArrayList<String>();
         policies.forEach(policy -> names.add(policy.name));
         introduction.setText(policies.isEmpty()
-                ? "No policy applies to " + clientID + ". A policy applies to it when it names " + clientID + ", one of its tags, or every client - see Compliance at the top of the tree."
-                : clientID + "'s policies: " + String.join(", ", names) + ". Their tests are run with its daily status check, or now; checks only look." + (results == null ? "" : " Last checked " + ago(results.time) + "."));
+                ? "No policy applies to " + nameOf(clientID) + ". A policy applies to it when it names " + nameOf(clientID) + ", one of its tags, or every client - see Compliance at the top of the tree."
+                : nameOf(clientID) + "'s policies: " + String.join(", ", names) + ". Their tests are run with its daily status check, or now; checks only look." + (results == null ? "" : " Last checked " + ago(results.time) + "."));
         check.setText("Check now");
-        check.setToolTip("Runs " + clientID + "'s policies' tests now - only looking");
+        check.setToolTip("Runs " + nameOf(clientID) + "'s policies' tests now - only looking");
         check.setHidden(policies.isEmpty() || server().getOnDemandService().isConnected(clientID) == false);
         showConformance(policies, results);
         showAssigning(policies);
@@ -398,12 +419,13 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
         WContainerWidget filters = new WContainerWidget();
         filters.setAttributeValue("style", "margin-bottom: 8px; display: flex; gap: 16px; align-items: center;");
         filters.addWidget(new WText("Show", TextFormat.Plain));
+        reportLocation();
         for (int index = 0; index < kinds.length; index++)
         {
             String kind = kinds[index];
             eu.webtoolkit.jwt.WCheckBox box = new eu.webtoolkit.jwt.WCheckBox(labels[index] + " (" + counts[index] + ")");
             box.setChecked(shownKinds.contains(kind));
-            box.setToolTip(kind.equals("ignored") ? "Its policies' tests ignored on " + clientID + " - they aren't run here" : "The tests that " + labels[index].substring(2).toLowerCase());
+            box.setToolTip(kind.equals("ignored") ? "Its policies' tests ignored on " + nameOf(clientID) + " - they aren't run here" : "The tests that " + labels[index].substring(2).toLowerCase());
             box.changed().addListener(this, () -> {
                 if (box.isChecked())
                 {
@@ -466,7 +488,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
                     errors++;
                 }
             }
-            eu.webtoolkit.jwt.WTreeTableNode policyNode = node(root, "<b>" + escape(policy.name + (policy.title.equals(policy.name) ? "" : " - " + policy.title)) + "</b>", "Edit the policy " + policy.name,
+            eu.webtoolkit.jwt.WTreeTableNode policyNode = node(root, "<b>" + escape(named(policy.name + (policy.title.equals(policy.name) ? "" : " - " + policy.title))) + "</b>", "Edit the policy " + policy.name,
                     () -> open(ConformanceService.POLICIES + "/" + policy.name + ".xml"));
             policyNode.setColumnWidget(2, html(counts(passed, failed, errors) + (ignoring > 0 ? " &#160; " + muted("\u2013 " + ignoring + " ignored") : "")));
             policyNode.addStyleClass("ct-policy");
@@ -480,7 +502,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
                         test.name + (test.description.isEmpty() ? "" : "\n" + test.description) + "\n\nClick to edit it.", () -> open(ConformanceService.TESTS + "/" + test.name + ".xml"));
                 testNode.addStyleClass("ct-test");
                 testNode.setColumnWidget(1, text(test.severity));
-                testNode.setColumnWidget(2, html(line.ignored() ? muted("ignored on " + clientID + " - " + policy.name + " still runs it on its other clients")
+                testNode.setColumnWidget(2, html(line.ignored() ? muted("ignored on " + nameOf(clientID) + " - " + policy.name + " still runs it on its other clients")
                         : test.result.equals("pass") ? muted("passed") : "<span style='color: " + (test.result.equals("fail") ? FAIL : WARN) + ";'>" + escape(test.message) + "</span>"));
                 //in a holder: a column's widget is made the column's width
                 WContainerWidget action = new WContainerWidget();
@@ -503,7 +525,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
         }
         else
         {
-            body.addWidget(html(muted(shownKinds.isEmpty() ? "Tick a state above to see its tests." : shownKinds.equals(java.util.Set.of("ignored")) ? "No test is ignored on " + clientID + "." : "No test here is in those states.")));
+            body.addWidget(html(muted(shownKinds.isEmpty() ? "Tick a state above to see its tests." : shownKinds.equals(java.util.Set.of("ignored")) ? "No test is ignored on " + nameOf(clientID) + "." : "No test here is in those states.")));
         }
     }
 
@@ -557,9 +579,9 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
         button.addStyleClass("btn-xs");
         //no taller than the tree's rows
         button.setAttributeValue("style", "padding: 0 8px; font-size: 12px; line-height: 1.5;");
-        button.setToolTip(line.ignored() ? "Run " + test + " on " + clientID + " again"
-                : own ? "Take " + test + " out of " + clientID + "'s own tests"
-                : "Don't run " + test + " on " + clientID + " - " + policy + " keeps it for its other clients");
+        button.setToolTip(line.ignored() ? "Run " + test + " on " + nameOf(clientID) + " again"
+                : own ? "Take " + test + " out of " + nameOf(clientID) + "'s own tests"
+                : "Don't run " + test + " on " + nameOf(clientID) + " - " + policy + " keeps it for its other clients");
         button.clicked().addListener(this, () -> busy.run(button, line.ignored() ? "Putting it back" : own ? "Removing" : "Ignoring",
                 () -> line.ignored() ? service().skip(clientID, test, false) : service().removeTest(clientID, test, policy), (String said) -> {
                     load();
@@ -592,7 +614,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
             html.append(" <span style='display: inline-block; background: #eef1f5; border-radius: 10px; padding: 0 8px; margin: 1px 0 1px 4px; white-space: nowrap;'>");
             if (name.isEmpty() == false)
             {
-                html.append("<span style='font-size: 11px; color: ").append(MUTED).append(";'>").append(escape(name)).append(" </span>");
+                html.append("<span style='font-size: 11px; color: ").append(MUTED).append(";'>").append(escape(named(name))).append(" </span>");
             }
             html.append("<span style='").append(CODE).append("'>").append(escape(value)).append("</span></span>");
         }
@@ -720,7 +742,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
             int policyFailed = (int) policy.tests.stream().filter(test -> test.result.equals("fail")).count();
             int policyErrors = policyTotal - policyPassed - policyFailed;
             int percent = policyTotal == 0 ? 100 : percent(policyPassed, policyTotal);
-            html.append("<span style='font-weight: 600;'>").append(escape(policy.name + (policy.title.equals(policy.name) ? "" : " - " + policy.title))).append("</span>");
+            html.append("<span style='font-weight: 600;'>").append(escape(named(policy.name + (policy.title.equals(policy.name) ? "" : " - " + policy.title)))).append("</span>");
             html.append("<span>").append(meter(percent)).append("</span>");
             html.append("<span style='text-align: right; font-weight: 600;'>").append(policyTotal == 0 ? "\u2014" : percent + "%").append("</span>");
             html.append("<span>").append(counts(policyPassed, policyFailed, policyErrors)).append("</span>");
@@ -758,7 +780,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
                 continue;
             }
             Policy policy = service().getPolicy(name);
-            table.getElementAt(row, 0).addWidget(link(name + (policy.title.equals(name) ? "" : " - " + policy.title), "Edit the policy " + name, () -> open(ConformanceService.POLICIES + "/" + name + ".xml")));
+            table.getElementAt(row, 0).addWidget(link(named(name + (policy.title.equals(name) ? "" : " - " + policy.title)), "Edit the policy " + named(name), () -> open(ConformanceService.POLICIES + "/" + name + ".xml")));
             boolean named = policy.clients.contains(clientID);
             boolean applies = policy.appliesTo(clientID, tags);
             List<String> how = new ArrayList<String>();
@@ -771,10 +793,10 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
                 how.add("every client");
             }
             tags.stream().filter(policy.tags::contains).forEach(tag -> how.add("tag " + tag));
-            table.getElementAt(row, 1).addWidget(html(applies ? "<span style='color: " + PASS + ";'>\u2713</span> " + escape(String.join(", ", how)) : muted("no - " + policy.tests.size() + " tests, for " + policy.appliesTo())));
+            table.getElementAt(row, 1).addWidget(html(applies ? "<span style='color: " + PASS + ";'>\u2713</span> " + escape(String.join(", ", how)) : muted("no - " + policy.tests.size() + " tests, for " + named(policy.appliesTo()))));
             WPushButton change = new WPushButton(named ? "Take it off" : "Assign");
             change.addStyleClass("btn-xs");
-            change.setToolTip(named ? "Stops " + name + " naming " + clientID + (how.size() > 1 ? " (it still applies by " + String.join(", ", how.subList(1, how.size())) + ")" : "") : "Names " + clientID + " in " + name + ", so its tests are checked here");
+            change.setToolTip(named ? "Stops " + name + " naming " + nameOf(clientID) + (how.size() > 1 ? " (it still applies by " + String.join(", ", how.subList(1, how.size())) + ")" : "") : "Names " + nameOf(clientID) + " in " + name + ", so its tests are checked here");
             change.clicked().addListener(this, () -> busy.run(change, named ? "Taking it off" : "Assigning", () -> service().assign(name, clientID, named == false), (String said) -> {
                 load();
                 message.setText(said);
@@ -790,7 +812,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
         Policy mine = service().listPolicies().contains(own) ? service().getPolicy(own) : null;
         WContainerWidget tests = new WContainerWidget();
         tests.setAttributeValue("style", "margin: 6px 0 16px 0;");
-        tests.addWidget(html("<div style='font-weight: 600; margin-bottom: 4px;'>" + escape("Tests for " + clientID + " alone") + " " + muted("(kept in the policy " + own + ")") + "</div>"));
+        tests.addWidget(html("<div style='font-weight: 600; margin-bottom: 4px;'>" + escape("Tests for " + nameOf(clientID) + " alone") + " " + muted("(kept in the policy " + named(own) + ")") + "</div>"));
         if (mine != null)
         {
             for (String test : mine.tests.keySet())
@@ -849,7 +871,7 @@ public class WConformancePanel extends WContainerWidget implements QuietRefresh
         {
             add.addWidget(choice);
             WPushButton addButton = new WPushButton("Add the test");
-            addButton.setToolTip("Checks this test on " + clientID + " as well as its policies' tests");
+            addButton.setToolTip("Checks this test on " + nameOf(clientID) + " as well as its policies' tests");
             addButton.clicked().addListener(this, () -> {
                 String test = choices.get(Math.max(0, choice.getCurrentIndex()));
                 busy.run(addButton, "Adding", () -> service().chooseTest(clientID, test, true), (String said) -> {

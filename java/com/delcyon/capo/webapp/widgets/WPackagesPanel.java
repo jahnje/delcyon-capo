@@ -29,7 +29,7 @@ import eu.webtoolkit.jwt.WText;
  * A client's installed packages: read them now, look through them, update them, remove what's checked, and find and
  * install more. Comparing them with another client's, and making them match, is on the Compare tab.
  */
-public class WPackagesPanel extends WContainerWidget implements QuietRefresh, HeadedTables, NavLinks
+public class WPackagesPanel extends WContainerWidget implements ClientNames, QuietRefresh, HeadedTables, NavLinks, Located
 {
     /**
      * Its package list was read again (by a change finishing, another page, the group pages): the newest list shown,
@@ -147,13 +147,13 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh, He
         heading.setAttributeValue("style", "font-weight: bold; margin-top: 12px; font-size: 15px;");
         //this client on its own: remove what's checked in its list
         removeChecked.setDisabled(true);
-        removeChecked.clicked().addListener(this, () -> planner.show(service().planFor(clientID, List.of(), new ArrayList<String>(checkedInstalled)), "Remove from " + clientID + ":"));
+        removeChecked.clicked().addListener(this, () -> planner.show(service().planFor(clientID, List.of(), new ArrayList<String>(checkedInstalled)), "Remove from " + nameOf(clientID) + ":"));
         listBar.setMargin(4, Side.Bottom);
         listBar.addWidget(removeChecked);
         //updates, checked or all
         updateChecked.addStyleClass("btn-primary");
         updateChecked.setDisabled(true);
-        updateChecked.clicked().addListener(this, () -> planner.show(service().planUpdates(clientID, updatesFor(checkedUpdates)), "Update on " + clientID + ":"));
+        updateChecked.clicked().addListener(this, () -> planner.show(service().planUpdates(clientID, updatesFor(checkedUpdates)), "Update on " + nameOf(clientID) + ":"));
         updateAll.setMargin(6, Side.Left);
         updateAll.clicked().addListener(this, () -> {
             java.util.Set<String> all = new LinkedHashSet<String>();
@@ -161,7 +161,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh, He
             {
                 all.add(update.key());
             }
-            planner.show(service().planUpdates(clientID, updatesFor(all)), "Update everything on " + clientID + ":");
+            planner.show(service().planUpdates(clientID, updatesFor(all)), "Update everything on " + nameOf(clientID) + ":");
         });
         listBar.addWidget(updateChecked);
         listBar.addWidget(updateAll);
@@ -209,7 +209,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh, He
                     install.add(available.version.isEmpty() ? available.name : available.nevra());
                 }
             }
-            planner.show(service().planFor(clientID, install, List.of()), "Install on " + clientID + ":");
+            planner.show(service().planFor(clientID, install, List.of()), "Install on " + nameOf(clientID) + ":");
         });
         searchBox.addWidget(installChecked);
         addWidget(searchBox);
@@ -270,7 +270,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh, He
         busy.run(read, "Reading " + client, () -> service().refresh(client), (PackageList read) -> {
             packages = read;
             showPackages();
-        }, exception -> fail("Couldn't read " + client + "'s packages", exception));
+        }, exception -> fail("Couldn't read " + nameOf(client) + "'s packages", exception));
     }
 
     /** a change couldn't start */
@@ -323,8 +323,15 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh, He
 
     // ===================================== showing them =====================================
 
+    @Override
+    public void reportLocation()
+    {
+        located("view", viewUpdates ? "Updates" : "Installed");
+    }
+
     private void showPackages()
     {
+        reportLocation();
         table.clear();
         searchBox.setHidden(viewUpdates);
         removeChecked.setHidden(viewUpdates);
@@ -333,11 +340,11 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh, He
         backToList.setHidden(viewUpdates == false);
         if (packages == null)
         {
-            status.setText(clientID + ": not read yet.");
+            status.setText(nameOf(clientID) + ": not read yet.");
             heading.setText("");
             return;
         }
-        status.setText(clientID + ": " + String.format("%,d", packages.packages.size()) + " packages (" + packages.manager + "), read " + when(packages.id) + ".");
+        status.setText(nameOf(clientID) + ": " + String.format("%,d", packages.packages.size()) + " packages (" + packages.manager + "), read " + when(packages.id) + ".");
         if (viewUpdates)
         {
             showUpdates();
@@ -403,7 +410,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh, He
     {
         String client = clientID;
         PackageList mine = packages;
-        busy.run(checkForUpdates, "Checking " + client + " for updates", () -> {
+        busy.run(checkForUpdates, "Checking " + nameOf(client) + " for updates", () -> {
             List<InstalledPackage> newer = service().updates(client, planner.getQuestions());
             return new Object[] { newer, mine != null ? mine : service().latestOrRead(client), rebootNeeded(client), oldKernels(client) };
         }, (Object[] answer) -> {
@@ -463,7 +470,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh, He
         WPushButton remove = new WPushButton("Remove old kernels\u2026");
         remove.setToolTip("Plan dnf remove of " + String.join(" ", old.packages) + " - Preview, then Apply");
         remove.clicked().addListener(this, () -> {
-            planner.show(service().planFor(client, List.of(), old.packages), "Remove " + client + "'s old kernels (it's running " + old.running + "):");
+            planner.show(service().planFor(client, List.of(), old.packages), "Remove " + nameOf(client) + "'s old kernels (it's running " + old.running + "):");
         });
         kernelBox.addWidget(remove);
     }
@@ -493,7 +500,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh, He
         }
         String back = backFromReboot;
         backFromReboot = "";
-        rebootState.setText(back + (needed[0].equals("true") ? clientID + " needs a reboot" + (needed[1].isEmpty() ? "" : ": " + needed[1]) : clientID + " doesn't need a reboot."));
+        rebootState.setText(back + (needed[0].equals("true") ? nameOf(clientID) + " needs a reboot" + (needed[1].isEmpty() ? "" : ": " + needed[1]) : nameOf(clientID) + " doesn't need a reboot."));
         rebootState.setAttributeValue("style", "margin-top: 4px; white-space: pre-wrap; " + (needed[0].equals("true") ? "font-weight: bold; color: #8a6d3b;" : "color: #6c757d;"));
     }
 
@@ -501,7 +508,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh, He
     {
         if (reboot.getText().toString().startsWith("Reboot\u2026"))
         {
-            reboot.setText("Really reboot " + clientID + " now?");
+            reboot.setText("Really reboot " + nameOf(clientID) + " now?");
             reboot.addStyleClass("btn-danger");
             revertLater(reboot, "Reboot\u2026");
             return;
@@ -511,7 +518,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh, He
         kernelBox.clear();
         rebootState.setText(client + " is rebooting - this updates itself when it's back.");
         rebootState.setAttributeValue("style", "margin-top: 4px; font-weight: bold; color: #8a6d3b;");
-        busy.run(reboot, "Rebooting " + client + " and waiting for it to come back", () -> service().rebootAndWait(client), (String[] needed) -> {
+        busy.run(reboot, "Rebooting " + nameOf(client) + " and waiting for it to come back", () -> service().rebootAndWait(client), (String[] needed) -> {
             reboot.setText("Reboot\u2026");
             if (client.equals(clientID) == false)
             {
@@ -553,7 +560,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh, He
                 shown.add(update);
             }
         }
-        heading.setText(updates.isEmpty() ? clientID + " is up to date - its repositories have nothing newer." : String.format("%,d", updates.size()) + " updates for " + clientID + (shown.size() == updates.size() ? "" : String.format(" - %,d shown", shown.size())) + ":");
+        heading.setText(updates.isEmpty() ? clientID + " is up to date - its repositories have nothing newer." : String.format("%,d", updates.size()) + " updates for " + nameOf(clientID) + (shown.size() == updates.size() ? "" : String.format(" - %,d shown", shown.size())) + ":");
         updateUpdateButtons();
         WCheckBox all = new WCheckBox();
         all.setToolTip("Check every update shown");
@@ -632,7 +639,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh, He
         searchStatus.setText("");
         busy.run(searchButton, "Searching", () -> service().search(client, term, provides, planner.getQuestions()), (List<InstalledPackage> answer) -> {
             found = answer;
-            searchStatus.setText(found.isEmpty() ? "Nothing in " + client + "'s repositories matches." : found.size() + " in " + client + "'s repositories" + (found.size() >= 500 ? " (the first 500 - narrow it)" : "") + ":");
+            searchStatus.setText(found.isEmpty() ? "Nothing in " + nameOf(client) + "'s repositories matches." : found.size() + " in " + nameOf(client) + "'s repositories" + (found.size() >= 500 ? " (the first 500 - narrow it)" : "") + ":");
             searchStatus.setAttributeValue("style", "margin: 4px 0;");
             showFound();
         }, exception -> {

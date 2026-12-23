@@ -101,6 +101,16 @@ public class WCapoResourceExplorer extends WCompositeWidget implements QuietRefr
         return capoResourceTreeView;
     }
  
+    /** every client's name shown again, in the tree and the page (User > Show client ids changed) */
+    public void reshow()
+    {
+        if (getCapoResourceTreeView().getModel() instanceof com.delcyon.capo.webapp.models.ResourceDescriptorItemModel model)
+        {
+            model.relabelAll();
+        }
+        getResourceEditor().reshow();
+    }
+
     private WCapoResourceEditor getResourceEditor() 
     {
         if (capoResourceEditor == null)

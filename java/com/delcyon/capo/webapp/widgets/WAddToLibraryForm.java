@@ -22,7 +22,7 @@ import eu.webtoolkit.jwt.WText;
  * Takes a client's file into the configuration library, and - checked - makes a copy rule that keeps it on clients:
  * this one, a tag's, or every client, with an owner, group and mode (filled in from the file as it is now).
  */
-public class WAddToLibraryForm extends WContainerWidget
+public class WAddToLibraryForm extends WContainerWidget implements ClientNames
 {
     private final String clientID;
     private final String path;
@@ -163,7 +163,7 @@ public class WAddToLibraryForm extends WContainerWidget
             existing.addWidget(heading);
             for (ConfigurationService.Rule variant : variants)
             {
-                WText line = new WText("\u2022 " + variant.name + ": " + variant.file + " for " + variant.appliesTo() + (variant == gets || (gets != null && gets.name.equals(variant.name)) ? "  \u2190 " + clientID + " gets this one" : ""), TextFormat.Plain);
+                WText line = new WText("\u2022 " + variant.name + ": " + variant.file + " for " + named(variant.appliesTo()) + (variant == gets || (gets != null && gets.name.equals(variant.name)) ? "  \u2190 " + clientID + " gets this one" : ""), TextFormat.Plain);
                 line.setInline(false);
                 line.setAttributeValue("style", "margin-left: 12px; font-family: monospace; font-size: 12px;");
                 existing.addWidget(line);
@@ -228,7 +228,7 @@ public class WAddToLibraryForm extends WContainerWidget
                 List<String> users = new ArrayList<String>();
                 for (ConfigurationService.Rule using : configuration.rulesUsing(name))
                 {
-                    users.add(using.name + " (" + using.appliesTo() + ")");
+                    users.add(using.name + " (" + named(using.appliesTo()) + ")");
                 }
                 replaces.add("library file " + name + (users.isEmpty() ? "" : ", used by " + String.join(", ", users)));
             }
@@ -238,7 +238,7 @@ public class WAddToLibraryForm extends WContainerWidget
                 {
                     if (other.name.equals(rule.name))
                     {
-                        replaces.add("rule " + other.name + " (" + other.file + " to " + other.path + " for " + other.appliesTo() + ")");
+                        replaces.add("rule " + other.name + " (" + other.file + " to " + other.path + " for " + named(other.appliesTo()) + ")");
                     }
                 }
             }
@@ -267,7 +267,7 @@ public class WAddToLibraryForm extends WContainerWidget
             }
             return name;
         }, (String added) -> {
-            result.setText("Added to the library as " + added + (madeRule != null ? "; copy rule " + madeRule.name + " puts it at " + path + " for " + madeRule.appliesTo() + " - see the Configuration tab" : "") + ".");
+            result.setText("Added to the library as " + added + (madeRule != null ? "; copy rule " + madeRule.name + " puts it at " + path + " for " + named(madeRule.appliesTo()) + " - see the Configuration tab" : "") + ".");
             result.setAttributeValue("style", "margin-top: 6px; font-weight: bold; color: #3c763d; white-space: pre-wrap;");
             showExisting(configuration);
         }, exception -> {

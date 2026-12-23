@@ -426,6 +426,24 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 	    return row < 0 ? null : createIndex(row, 0, node);
 	}
 
+	/** every client's row drawn again: how clients are named changed (User > Show client ids) */
+	public void relabelAll()
+	{
+	    for (java.util.Map.Entry<String, List<String>> parent : told.entrySet())
+	    {
+	        List<String> children = parent.getValue();
+	        for (int row = 0; row < children.size(); row++)
+	        {
+	            ResourceDescriptor node = descriptors.get(children.get(row));
+	            if (node != null && CLIENT_NODE.matcher(children.get(row)).matches())
+	            {
+	                WModelIndex index = createIndex(row, 0, node);
+	                dataChanged().trigger(index, index);
+	            }
+	        }
+	    }
+	}
+
 	/** a client's rows (under clients, and under its tags) drawn again: its hostname may have changed */
 	private void relabel(String clientID)
 	{
@@ -471,7 +489,10 @@ public class ResourceDescriptorItemModel extends WAbstractItemModel
 	    }
 	    //what people know it by first: its hostname, then its chips, then its id
 	    String known = summary.name();
-	    return known.equals(name) ? labelled : known + (chips.isEmpty() ? "" : "  " + chips) + "  (" + name + ")";
+	    //its id only when asked for (User > Show client ids)
+	    boolean ids = (eu.webtoolkit.jwt.WApplication.getInstance() instanceof com.delcyon.capo.webapp.servlets.CapoWebApplication application && application.isShowingClientIds())
+	        || (com.delcyon.capo.CapoApplication.getApplication() instanceof com.delcyon.capo.server.CapoServer server && server.getReleaseService().sharesHostname(name));
+	    return known.equals(name) ? labelled : known + (chips.isEmpty() ? "" : "  " + chips) + (ids ? "  (" + name + ")" : "");
 	}
 
 	/** a client's node's status, or its clients' together for the clients node and a tag's; null for any other node */

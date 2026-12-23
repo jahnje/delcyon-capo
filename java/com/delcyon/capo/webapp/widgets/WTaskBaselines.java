@@ -30,7 +30,7 @@ import eu.webtoolkit.jwt.WText;
  * record beside its baseline) and Content / diff (the task's output in the baseline's run beside its last run).
  * Approvals can be undone. Baseline a task adds one (a task with &lt;records&gt;: make them in the task's Workbench).
  */
-public class WTaskBaselines extends WContainerWidget
+public class WTaskBaselines extends WContainerWidget implements ClientNames
 {
     private static final String MUTED = "#666666";
     private static final String PASS = "#006c10";
@@ -216,11 +216,11 @@ public class WTaskBaselines extends WContainerWidget
             table.getElementAt(row, 3).addWidget(changes);
         }
         WContainerWidget actions = new WContainerWidget();
-        WPushButton runNow = small("Run now", "Runs " + task + " on " + clientID + " now, and compares");
+        WPushButton runNow = small("Run now", "Runs " + task + " on " + nameOf(clientID) + " now, and compares");
         //not disabled while it's between check-ins: the run waits for it, or says it isn't connected
         runNow.setDisabled(baseline.running.isEmpty() == false);
         runNow.clicked().addListener(this, () -> busy.run(runNow, "Running " + task, () -> service().runNow(clientID, task), (Object run) -> {
-            message.setText("<span style='color: " + PASS + ";'>" + escape("Running " + task + " on " + clientID + ": it's compared when it's done.") + "</span>");
+            message.setText("<span style='color: " + PASS + ";'>" + escape("Running " + task + " on " + nameOf(clientID) + ": it's compared when it's done.") + "</span>");
             load();
         }, exception -> message.setText(escape("Couldn't run it: " + exception.getMessage()))));
         actions.addWidget(runNow);
@@ -821,7 +821,7 @@ public class WTaskBaselines extends WContainerWidget
         line.addWidget(new WText("Baseline a task here:", TextFormat.Plain));
         line.addWidget(tasks);
         WPushButton start = new WPushButton("Baseline it");
-        start.setToolTip("Runs it on " + clientID + " now; its records become the baseline");
+        start.setToolTip("Runs it on " + nameOf(clientID) + " now; its records become the baseline");
         String by = ((com.delcyon.capo.webapp.servlets.CapoWebApplication) WApplication.getInstance()).actor("web");
         start.clicked().addListener(this, () -> {
             String task = tasks.getCurrentText().toString();
@@ -829,7 +829,7 @@ public class WTaskBaselines extends WContainerWidget
                 service().start(clientID, task, by);
                 return task;
             }, (String started) -> {
-                message.setText("<span style='color: " + PASS + ";'>" + escape("Baselining " + started + ": running it on " + clientID + " now.") + "</span>");
+                message.setText("<span style='color: " + PASS + ";'>" + escape("Baselining " + started + ": running it on " + nameOf(clientID) + " now.") + "</span>");
                 load();
             }, exception -> message.setText(escape("Couldn't baseline it: " + exception.getMessage())));
         });

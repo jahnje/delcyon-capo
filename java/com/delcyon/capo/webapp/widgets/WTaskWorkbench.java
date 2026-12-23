@@ -35,7 +35,7 @@ import eu.webtoolkit.jwt.WTimer;
  * baseline would keep them; a rule (where, count, expect) is tried against them, and written out for a conformance
  * test. Save puts the records in the task; Baseline on a client starts tracking its results there.
  */
-public class WTaskWorkbench extends WContainerWidget
+public class WTaskWorkbench extends WContainerWidget implements ClientNames
 {
     private static final String MUTED = "#666666";
     private static final String PASS = "#006c10";
@@ -51,7 +51,7 @@ public class WTaskWorkbench extends WContainerWidget
     private final WTimer runTimer = new WTimer();
     private String taskName;
     //made again on each load
-    private WComboBox clients;
+    private WClientCombo clients;
     private WComboBox recentRuns;
     private final List<String> recentRunIDs = new ArrayList<String>();
     private WTextArea sample;
@@ -161,12 +161,11 @@ public class WTaskWorkbench extends WContainerWidget
         heading("1. Some output");
         WContainerWidget line = new WContainerWidget();
         line.setAttributeValue("style", "margin: 4px 0;");
-        clients = new WComboBox();
+        clients = new WClientCombo();
         clients.setAttributeValue("style", "display: inline-block; width: auto; min-width: 16em; margin-right: 6px;");
         for (String clientID : server().getReleaseService().listVisibleClients())
         {
-            String hostname = server().getReleaseService().getHostname(clientID);
-            clients.addItem(clientID + (hostname.isEmpty() || hostname.equals(clientID) ? "" : " - " + hostname) + (server().getOnDemandService().isStandingBy(clientID) ? "" : " (not connected)"));
+            clients.addClient(clientID, server().getOnDemandService().isStandingBy(clientID) ? "" : " (not connected)");
         }
         clients.changed().addListener(this, this::showRecentRuns);
         line.addWidget(new WText("Client: ", TextFormat.Plain));
@@ -194,8 +193,7 @@ public class WTaskWorkbench extends WContainerWidget
 
     private String chosenClient()
     {
-        String text = clients == null || clients.getCurrentIndex() < 0 ? "" : clients.getCurrentText().toString();
-        return text.isEmpty() ? null : text.replaceFirst("[ ].*$", "");
+        return clients == null ? null : clients.getClientID();
     }
 
     /** the client's recent runs of this task that finished, to take one's output */
@@ -252,10 +250,10 @@ public class WTaskWorkbench extends WContainerWidget
             return;
         }
         String by = ((com.delcyon.capo.webapp.servlets.CapoWebApplication) WApplication.getInstance()).actor("workbench");
-        busy.run(button, "Starting " + taskName + " on " + clientID, () -> service().run(clientID, taskName, Map.of(), by), (Run run) -> {
+        busy.run(button, "Starting " + taskName + " on " + nameOf(clientID), () -> service().run(clientID, taskName, Map.of(), by), (Run run) -> {
             watching = run.id;
             watchingClient = clientID;
-            message.setText(escape("Running " + taskName + " on " + clientID + "..."));
+            message.setText(escape("Running " + taskName + " on " + nameOf(clientID) + "..."));
             follow();
             if (run.isFinished() == false)
             {
@@ -303,7 +301,7 @@ public class WTaskWorkbench extends WContainerWidget
         int stepNumber = number(step.getText(), 0);
         String output = run.stepOutput(stepNumber);
         String how = run.status.equals("done") ? "<span style='color: " + PASS + ";'>\u2713 " : "<span style='color: " + (run.status.equals("denied") ? FAIL : WARN) + ";'>";
-        message.setText(how + escape(taskName + " on " + run.clientID + " - " + run.status + (run.status.equals("failed") ? " (exit " + run.exit + ")" : "") + (run.message.isEmpty() || run.status.equals("denied") ? "" : ": " + run.message)) + "</span>"
+        message.setText(how + escape(taskName + " on " + nameOf(run.clientID) + " - " + run.status + (run.status.equals("failed") ? " (exit " + run.exit + ")" : "") + (run.message.isEmpty() || run.status.equals("denied") ? "" : ": " + run.message)) + "</span>"
                 + (output == null ? escape(" - it has no step " + (stepNumber == 0 ? "" : stepNumber) + " output") : muted(" - " + (stepNumber == 0 ? "the last step's" : "step " + stepNumber + "'s") + " output, " + output.lines().count() + " lines")));
         if (output != null)
         {
@@ -668,7 +666,7 @@ public class WTaskWorkbench extends WContainerWidget
                 return;
             }
             String by = ((com.delcyon.capo.webapp.servlets.CapoWebApplication) WApplication.getInstance()).actor("web");
-            busy.run(baseline, "Baselining " + taskName + " on " + clientID, () -> {
+            busy.run(baseline, "Baselining " + taskName + " on " + nameOf(clientID), () -> {
                 server().getTaskBaselineService().start(clientID, taskName, by);
                 return clientID;
             }, (String done) -> message.setText("<span style='color: " + PASS + ";'>\u2713 " + escape("Baselining " + taskName + " on " + done + ": it's running there now; its records become the baseline when it's done. See " + done + "'s Integrity tab.") + "</span>"),

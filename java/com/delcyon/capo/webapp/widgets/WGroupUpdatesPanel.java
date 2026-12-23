@@ -31,7 +31,7 @@ import eu.webtoolkit.jwt.WText;
  * or the ticked packages on each, reboot them, restart capo on them - each client in parallel, its state and output
  * shown as it goes. Anything that changes a machine asks first.
  */
-public class WGroupUpdatesPanel extends WContainerWidget implements com.delcyon.capo.security.Secured, HeadedTables
+public class WGroupUpdatesPanel extends WContainerWidget implements ClientNames, com.delcyon.capo.security.Secured, HeadedTables
 {
     private static final String MUTED = " color: #6c757d;";
     private final Supplier<List<String>> ticked;
@@ -449,7 +449,7 @@ public class WGroupUpdatesPanel extends WContainerWidget implements com.delcyon.
             for (int column = 0; column < 2; column++)
             {
                 WTableCell cell = status.getElementAt(row, column);
-                cell.addWidget(new WText(column == 0 ? clientID : state, TextFormat.Plain));
+                cell.addWidget(new WText(column == 0 ? nameOf(clientID) : state, TextFormat.Plain));
                 cell.setAttributeValue("style", "padding: 3px 10px; border-bottom: 1px solid #eee; cursor: pointer; background: " + background + ";" + (column == 0 ? " font-weight: bold; white-space: nowrap;" : color + " word-break: break-word;"));
                 cell.setToolTip("Click to see its output");
                 cell.clicked().addListener(this, () -> {

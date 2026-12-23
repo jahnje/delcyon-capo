@@ -20,7 +20,7 @@ import eu.webtoolkit.jwt.WText;
  * questions put to whoever's on the page, and Save output. The Packages tab's updates, installs and removals use it,
  * and the Compare tab's Make ... match ....
  */
-public class WPackagePlan extends WContainerWidget
+public class WPackagePlan extends WContainerWidget implements ClientNames
 {
     /** told when a change that was shown finishes */
     public interface Finished
@@ -166,7 +166,7 @@ public class WPackagePlan extends WContainerWidget
         {
             job.questions = questions;
         }
-        show(job.plan, (job.resumed ? "Picked up after the server restarted: " : "Running now: ") + (job.preview ? "a preview" : "a package change") + " on " + clientID + (job.running ? "" : " (finished)"));
+        show(job.plan, (job.resumed ? "Picked up after the server restarted: " : "Running now: ") + (job.preview ? "a preview" : "a package change") + " on " + nameOf(clientID) + (job.running ? "" : " (finished)"));
         if (planButtons != null)
         {
             planButtons.setHidden(true);

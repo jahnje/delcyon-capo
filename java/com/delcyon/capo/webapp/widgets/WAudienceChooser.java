@@ -16,7 +16,7 @@ import eu.webtoolkit.jwt.WText;
 /**
  * Whom a copy rule is for: one client, the clients with any of the checked tags, or every client.
  */
-public class WAudienceChooser extends WContainerWidget
+public class WAudienceChooser extends WContainerWidget implements ClientNames
 {
     private static final String TAGGED = "the clients tagged (any of):";
     private static final String EVERYONE = "every client";
@@ -36,7 +36,7 @@ public class WAudienceChooser extends WContainerWidget
         this.clients = clients;
         for (String client : clients)
         {
-            kind.addItem(client);
+            kind.addItem(nameOf(client));
         }
         if (tags.isEmpty() == false)
         {
@@ -89,8 +89,8 @@ public class WAudienceChooser extends WContainerWidget
     /** the client chosen alone, or null */
     public String getClient()
     {
-        String chosen = kind.getCurrentText().toString();
-        return clients.contains(chosen) ? chosen : null;
+        int index = kind.getCurrentIndex();
+        return index >= 0 && index < clients.size() ? clients.get(index) : null;
     }
 
     /** the tags checked, when it's for tagged clients; else none */

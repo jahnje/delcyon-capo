@@ -25,7 +25,7 @@ import eu.webtoolkit.jwt.WText;
  * has - for one client, or every client. Those not so can be ticked and installed or removed together; a mode other
  * than manual has it done at the client's configuration check.
  */
-public class WConfigurationPackages extends WContainerWidget implements HeadedTables
+public class WConfigurationPackages extends WContainerWidget implements ClientNames, HeadedTables
 {
     private String clientID;
     private final WText introduction = new WText("", TextFormat.Plain);
@@ -108,7 +108,7 @@ public class WConfigurationPackages extends WContainerWidget implements HeadedTa
                     {
                         ticked.remove(key);
                     }
-                    table.getElementAt(row, 1).addWidget(new WText(client, TextFormat.Plain));
+                    table.getElementAt(row, 1).addWidget(new WText(nameOf(client), TextFormat.Plain));
                     table.getElementAt(row, 2).addWidget(new WText(status.applied.wanted.name, TextFormat.Plain));
                     table.getElementAt(row, 3).addWidget(new WText(status.applied.wanted.describe(), TextFormat.Plain));
                     String now = status.problem.isEmpty() ? (status.installed.isEmpty() ? "not installed" : String.join(", ", status.installed)) : status.problem;
@@ -131,7 +131,7 @@ public class WConfigurationPackages extends WContainerWidget implements HeadedTa
             }
             if (row == 1)
             {
-                table.getElementAt(1, 1).addWidget(new WText("No policy says anything about packages" + (clientID == null ? "" : " for " + clientID) + " - add them to a policy on the Policies view", TextFormat.Plain));
+                table.getElementAt(1, 1).addWidget(new WText("No policy says anything about packages" + (clientID == null ? "" : " for " + nameOf(clientID)) + " - add them to a policy on the Policies view", TextFormat.Plain));
             }
         }
         catch (Exception exception)

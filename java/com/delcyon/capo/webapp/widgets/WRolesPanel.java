@@ -34,7 +34,7 @@ import eu.webtoolkit.jwt.WText;
  * tags, or servers by name. A role with none of those does nothing on any server. The admin role is everything,
  * everywhere.
  */
-public class WRolesPanel extends WContainerWidget
+public class WRolesPanel extends WContainerWidget implements ClientNames
 {
     private final WText message = new WText("", TextFormat.Plain);
     private final WTable table = new WTable();
@@ -162,7 +162,7 @@ public class WRolesPanel extends WContainerWidget
     private String hostname(String clientID)
     {
         String hostname = releases().getHostname(clientID);
-        return hostname == null || hostname.isEmpty() ? clientID : hostname + " (" + clientID + ")";
+        return nameOf(clientID);
     }
 
     private ReleaseService releases()
@@ -231,7 +231,7 @@ public class WRolesPanel extends WContainerWidget
             pickedServers.add("all");
         }
         role.tags.forEach(tag -> pickedServers.add("tag:" + tag));
-        role.clients.forEach(clientID -> pickedServers.add("client:" + clientID));
+        role.clients.forEach(clientID -> pickedServers.add("client:" + nameOf(clientID)));
         WCheckTree servers = new WCheckTree(serverNodes(role), pickedServers);
         editor.addWidget(servers);
 
@@ -417,7 +417,7 @@ public class WRolesPanel extends WContainerWidget
         {
             WCheckTree.Node none = all.add(new WCheckTree.Node("untagged", "no tag", "", false));
             untagged.forEach(clientID -> none.add(new WCheckTree.Node("client:" + clientID, hostname(clientID), "", true)));
-            gone.forEach(clientID -> none.add(new WCheckTree.Node("client:" + clientID, clientID + " (not there)", "A server this role names that isn't registered any more", true)));
+            gone.forEach(clientID -> none.add(new WCheckTree.Node("client:" + clientID, nameOf(clientID) + " (not there)", "A server this role names that isn't registered any more", true)));
         }
         return List.of(all);
     }

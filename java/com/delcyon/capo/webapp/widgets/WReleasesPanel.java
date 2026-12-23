@@ -28,7 +28,7 @@ import eu.webtoolkit.jwt.WText;
  * release each tag gets, and see every client - its tags, pin, the release it should run (and why), the one it runs
  * and its last update.
  */
-public class WReleasesPanel extends WContainerWidget implements QuietRefresh, com.delcyon.capo.security.Secured
+public class WReleasesPanel extends WContainerWidget implements ClientNames, QuietRefresh, com.delcyon.capo.security.Secured
 {
     /** the default or a tag's release has been chosen and not saved: reading again leaves the choice */
     private boolean choosingDefault;
@@ -175,7 +175,7 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh, co
                 if ("default".equals(releaseService.resolve(clientID).reason))
                 {
                     String hostname = releaseService.getHostname(clientID);
-                    following.add(hostname.isEmpty() ? clientID : hostname + " (" + clientID + ")");
+                    following.add(nameOf(clientID));
                 }
             }
             defaultText.setText("<span style='font-size: 120%;'>Default release: <b>" + (current.isEmpty() ? "none" : escape(current)) + "</b></span>"
@@ -245,7 +245,7 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh, co
                 {
                     behind++;
                     WPushButton now = new WPushButton("Update now");
-                    now.setToolTip("Restart " + clientID + " so it switches to " + release + " now, not at its next check-in");
+                    now.setToolTip("Restart " + nameOf(clientID) + " so it switches to " + release + " now, not at its next check-in");
                     now.clicked().addListener(this, () -> updateNow(List.of(clientID)));
                     clientsTable.getElementAt(row, 6).addWidget(now);
                 }
@@ -255,7 +255,7 @@ public class WReleasesPanel extends WContainerWidget implements QuietRefresh, co
                 }
                 Resolution resolution = releaseService.resolve(clientID);
                 Element update = releaseService.getLastUpdate(clientID);
-                cell(clientsTable, row, 0, clientID);
+                cell(clientsTable, row, 0, nameOf(clientID));
                 cell(clientsTable, row, 1, String.join(", ", releaseService.getTags(clientID)));
                 cell(clientsTable, row, 2, releaseService.getPinnedRelease(clientID));
                 cell(clientsTable, row, 3, resolution.toString());

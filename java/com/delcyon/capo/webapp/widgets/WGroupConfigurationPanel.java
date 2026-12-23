@@ -31,7 +31,7 @@ import eu.webtoolkit.jwt.WText;
  * the copy rule it gets there and whether its file is in place - colored as a diff; a row's detail diffs the library's
  * file (filled in for a host) with the host's, and Push puts it in place on the hosts where it isn't.
  */
-public class WGroupConfigurationPanel extends WContainerWidget implements com.delcyon.capo.security.Secured, HeadedTables
+public class WGroupConfigurationPanel extends WContainerWidget implements ClientNames, com.delcyon.capo.security.Secured, HeadedTables
 {
     private static final long TIMEOUT = 30000;
     private static final String MUTED = " color: #6c757d;";
@@ -348,7 +348,7 @@ public class WGroupConfigurationPanel extends WContainerWidget implements com.de
             showDetail();
         });
         bar.addWidget(chooser);
-        bar.addWidget(new WText(" by rule " + status.rule.name + " (" + status.rule.appliesTo() + "), from " + status.rule.file + (status.followed.isEmpty() ? "" : " - through its symlink to " + status.followed), TextFormat.Plain));
+        bar.addWidget(new WText(" by rule " + status.rule.name + " (" + named(status.rule.appliesTo()) + "), from " + status.rule.file + (status.followed.isEmpty() ? "" : " - through its symlink to " + status.followed), TextFormat.Plain));
         List<Status[]> rowTargets = offTargets(selected);
         if (rowTargets.isEmpty() == false)
         {

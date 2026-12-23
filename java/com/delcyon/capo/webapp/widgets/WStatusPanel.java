@@ -23,7 +23,7 @@ import eu.webtoolkit.jwt.WText;
  * a bar for its updates and changes (each column on its own scale) and a meter for its files in place. Refreshes
  * itself when what it shows changes.
  */
-public class WStatusPanel extends WContainerWidget implements QuietRefresh
+public class WStatusPanel extends WContainerWidget implements ClientNames, QuietRefresh
 {
     private static final String INK = "#191919";
     private static final String MUTED = "#666666";
@@ -104,7 +104,7 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
         if (openClientTab != null)
         {
             figure.setAttributeValue("style", "cursor: pointer;");
-            figure.setToolTip("Open " + clientID + "'s " + tab + " tab");
+            figure.setToolTip("Open " + nameOf(clientID) + "'s " + tab + " tab");
             figure.clicked().addListener(this, () -> openClientTab.accept(clientID, tab));
         }
         return figure;
@@ -126,7 +126,7 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
     public void showClient(String clientID)
     {
         String hostname = server().getReleaseService().getHostname(clientID);
-        show(hostname.isEmpty() ? clientID : hostname + " (" + clientID + ")", "The updates " + clientID + " is waiting for, the changes since its integrity baseline to approve, how many of its configuration files are in place, and how many of its policies' tests pass.", () -> List.of(clientID));
+        show(nameOf(clientID), "The updates " + nameOf(clientID) + " is waiting for, the changes since its integrity baseline to approve, how many of its configuration files are in place, and how many of its policies' tests pass.", () -> List.of(clientID));
     }
 
     private void show(String titleText, String introductionText, Callable<List<String>> clients)
@@ -217,7 +217,7 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
         if (clientID != null && tab != null && openClientTab != null)
         {
             tile.setAttributeValue("style", "cursor: pointer;");
-            tile.setToolTip("Open " + clientID + "'s " + tab + " tab");
+            tile.setToolTip("Open " + nameOf(clientID) + "'s " + tab + " tab");
             tile.clicked().addListener(this, () -> openClientTab.accept(clientID, tab));
         }
         tiles.addWidget(tile);
@@ -272,7 +272,7 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
                 name.setAttributeValue("style", "font-weight: 600;");
             }
             table.getElementAt(row, 0).addWidget(name);
-            if (summary.name().equals(summary.clientID) == false)
+            if (summary.name().equals(summary.clientID) == false && (showsClientIds() || server().getReleaseService().sharesHostname(summary.clientID)))
             {
                 table.getElementAt(row, 0).addWidget(html(" " + muted(summary.clientID, "")));
             }
@@ -304,7 +304,7 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
             if (summary.standingBy)
             {
                 WPushButton check = new WPushButton("Check now");
-                check.setToolTip("Asks " + summary.clientID + " for its updates, checks its configuration files and runs its policies' tests now - only reading");
+                check.setToolTip("Asks " + nameOf(summary.clientID) + " for its updates, checks its configuration files and runs its policies' tests now - only reading");
                 check.clicked().addListener(this, () -> check(List.of(summary.clientID), check));
                 table.getElementAt(row, 10).addWidget(check);
             }
@@ -356,7 +356,7 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
         system.addWidget(heading);
         if (facts == null)
         {
-            system.addWidget(html(muted(summary.clientID + " hasn't reported its system yet: clients report it from release 0.1.18.30, every " + "10 minutes while connected (and on Check now).", "")));
+            system.addWidget(html(muted(nameOf(summary.clientID) + " hasn't reported its system yet: clients report it from release 0.1.18.30, every " + "10 minutes while connected (and on Check now).", "")));
             return;
         }
         StringBuilder html = new StringBuilder("<div style='display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 10px;'>");

@@ -36,7 +36,7 @@ import eu.webtoolkit.jwt.WTimer;
  * writes. A task the client's policy denies says so, with "Allow it on this client" - which changes the client's
  * policy, or, where the server can't write it, says what to run on the machine. Its recent runs are listed under it.
  */
-public class WTasksPanel extends WContainerWidget implements QuietRefresh
+public class WTasksPanel extends WContainerWidget implements ClientNames, QuietRefresh, Located
 {
     private static final String MUTED = "#666666";
     private static final String PASS = "#006c10";
@@ -137,6 +137,15 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
         }
     }
 
+    @Override
+    public void reportLocation()
+    {
+        if (clientID != null && chooser.getCount() > 0)
+        {
+            located("item", chooser.getCurrentText().toString());
+        }
+    }
+
     public void load()
     {
         body.clear();
@@ -216,8 +225,8 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
     private void loadClient() throws Exception
     {
         String hostname = server().getReleaseService().getHostname(clientID);
-        title.setText("Run tasks on " + (hostname.isEmpty() || hostname.equals(clientID) ? clientID : hostname + " (" + clientID + ")"));
-        introduction.setText("Run a task from the library here: pick it, check its commands (filled in with " + clientID + "'s values - change any), and Run. " + clientID + "'s policy decides by the task's name whether it may run.");
+        title.setText("Run tasks on " + nameOf(clientID));
+        introduction.setText("Run a task from the library here: pick it, check its commands (filled in with " + nameOf(clientID) + "'s values - change any), and Run. " + nameOf(clientID) + "'s policy decides by the task's name whether it may run.");
         chooser = new WComboBox();
         form = new WContainerWidget();
         runBox = new WContainerWidget();
@@ -228,11 +237,19 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
         {
             chooser.addItem(name);
         }
+        //the address can ask for a task (?tab=Run&item=aide-check)
+        String asked = requested("Run", "item");
+        if (asked != null && names.contains(asked))
+        {
+            chosen = asked;
+        }
         chooser.setCurrentIndex(Math.max(0, names.indexOf(chosen)));
         chooser.changed().addListener(this, () -> {
             chosen = chooser.getCurrentText().toString();
+            reportLocation();
             showForm();
         });
+        reportLocation();
         WContainerWidget pick = new WContainerWidget();
         pick.setAttributeValue("style", "margin: 4px 0 8px 0;");
         WText label = new WText("Task: ", TextFormat.Plain);
@@ -241,9 +258,9 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
         pick.addWidget(chooser);
         WPushButton policy = new WPushButton("What its policy allows");
         policy.setAttributeValue("style", "margin-left: 12px;");
-        policy.setToolTip("Asks " + clientID + " which tasks its policy lets run");
+        policy.setToolTip("Asks " + nameOf(clientID) + " which tasks its policy lets run");
         policy.clicked().addListener(this, () -> busy.run(policy, "Asking", () -> service().clientPolicy(clientID),
-                (TaskService.ClientPolicyCopy copy) -> message.setText(clientID + "'s policy (" + copy.path + "): tasks " + copy.tasks + "."),
+                (TaskService.ClientPolicyCopy copy) -> message.setText(nameOf(clientID) + "'s policy (" + copy.path + "): tasks " + copy.tasks + "."),
                 exception -> message.setText("Couldn't ask: " + exception.getMessage())));
         pick.addWidget(policy);
         body.addWidget(pick);
@@ -314,13 +331,13 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
             WContainerWidget commands = new WContainerWidget();
             commands.setObjectName("commands");
             form.addWidget(commands);
-            WPushButton run = new WPushButton("Run " + name + " on " + clientID);
+            WPushButton run = new WPushButton("Run " + name + " on " + nameOf(clientID));
             run.addStyleClass("btn-primary");
             run.setAttributeValue("style", "margin-top: 6px;");
             //not disabled between its check-ins: the run waits for it, or says it isn't connected
             if (server().getOnDemandService().isConnected(clientID) == false)
             {
-                run.setToolTip(clientID + " isn't connected now: the run waits a little for it");
+                run.setToolTip(nameOf(clientID) + " isn't connected now: the run waits a little for it");
             }
             run.clicked().addListener(this, () -> run(name, run));
             //their roles decide what they may run here: shown, not hidden, so they can see why
@@ -329,8 +346,8 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
                 if (server().getSecurityService().actorMayRunTask(name, service().getTask(name).isReadOnly(), clientID) == false)
                 {
                     run.setDisabled(true);
-                    run.setToolTip("Your roles don't let you run " + name + " on " + clientID);
-                    run.setText("Run " + name + " on " + clientID + " (not allowed)");
+                    run.setToolTip("Your roles don't let you run " + name + " on " + nameOf(clientID));
+                    run.setText("Run " + name + " on " + nameOf(clientID) + " (not allowed)");
                 }
             }
             catch (Exception exception)
@@ -448,7 +465,7 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
             WContainerWidget buttons = new WContainerWidget();
             buttons.setAttributeValue("style", "margin-top: 6px;");
             runLog = new WMemoryResource("text/plain; charset=UTF-8");
-            runLog.suggestFileName(clientID + "-" + run.id + ".log");
+            runLog.suggestFileName(nameOf(clientID) + "-" + run.id + ".log");
             runSave = new WAnchor(new WLink(runLog), "Save output");
             runSave.addStyleClass("btn btn-default");
             runSave.setToolTip("Download what it wrote, as a text file");
@@ -472,7 +489,7 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
         }
         runOutput.setHidden(run.output.isEmpty());
         String started = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new java.util.Date(run.started));
-        runLog.setData(("Task " + run.task + " on " + clientID + ", started " + started + " by " + run.by + "\n" + run.status + (run.isFinished() ? ", exit " + run.exit : " (still running when saved)") + "\n\n" + String.join("\n", run.commands) + "\n\n" + run.output).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        runLog.setData(("Task " + run.task + " on " + nameOf(clientID) + ", started " + started + " by " + run.by + "\n" + run.status + (run.isFinished() ? ", exit " + run.exit : " (still running when saved)") + "\n\n" + String.join("\n", run.commands) + "\n\n" + run.output).getBytes(java.nio.charset.StandardCharsets.UTF_8));
         runSave.setHidden(run.output.isEmpty());
         cancel.setHidden(run.isFinished());
         if (run.status.equals("denied") && allowBox.getCount() == 0)

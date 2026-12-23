@@ -36,7 +36,7 @@ import eu.webtoolkit.jwt.WText;
  * one opening the same way. From there either side can be imported (kept and managed in the repository), baselined
  * (integrity) or pushed to the other side (control).
  */
-public class WComparePanel extends WContainerWidget implements HeadedTables
+public class WComparePanel extends WContainerWidget implements ClientNames, HeadedTables, Located
 {
     private static final int MAXIMUM_ROWS = 500;
     private static final long TIMEOUT = 30000;
@@ -69,7 +69,7 @@ public class WComparePanel extends WContainerWidget implements HeadedTables
     /** one side: client, source, path */
     private class SideChooser extends WContainerWidget
     {
-        final WComboBox client = new WComboBox();
+        final WClientCombo client = new WClientCombo();
         final WComboBox source = new WComboBox();
         final WLineEdit path = new WLineEdit();
 
@@ -94,15 +94,10 @@ public class WComparePanel extends WContainerWidget implements HeadedTables
 
         void setClients(List<String> clients, String chosen)
         {
-            String current = chosen != null ? chosen : client.getCount() == 0 ? null : client.getCurrentText().toString();
-            client.clear();
-            for (String each : clients)
+            client.setClients(clients);
+            if (chosen != null)
             {
-                client.addItem(each);
-            }
-            if (current != null && clients.contains(current))
-            {
-                client.setCurrentIndex(clients.indexOf(current));
+                client.setClientID(chosen);
             }
         }
 
@@ -119,7 +114,7 @@ public class WComparePanel extends WContainerWidget implements HeadedTables
             {
                 if (each.isBlank() == false)
                 {
-                    sides.add(new com.delcyon.capo.compare.CompareService.Side(client.getCurrentText().toString(), Source.values()[Math.max(0, source.getCurrentIndex())], each.trim()));
+                    sides.add(new com.delcyon.capo.compare.CompareService.Side(client.getClientID(), Source.values()[Math.max(0, source.getCurrentIndex())], each.trim()));
                 }
             }
             if (sides.isEmpty())
@@ -131,15 +126,7 @@ public class WComparePanel extends WContainerWidget implements HeadedTables
 
         void set(String clientID, Source chosenSource, String chosenPath)
         {
-            List<String> clients = new ArrayList<String>();
-            for (int index = 0; index < client.getCount(); index++)
-            {
-                clients.add(client.getItemText(index).toString());
-            }
-            if (clients.contains(clientID))
-            {
-                client.setCurrentIndex(clients.indexOf(clientID));
-            }
+            client.setClientID(clientID);
             source.setCurrentIndex(chosenSource.ordinal());
             path.setText(chosenPath);
         }
@@ -157,13 +144,30 @@ public class WComparePanel extends WContainerWidget implements HeadedTables
     /** 0 files and directories, 1 packages with another client's, 2 files with its packages */
     private void showMode(int mode)
     {
+        this.mode = mode;
+        located("view", MODES[mode]);
         filesView.setHidden(mode != 0);
         packagesView.setHidden(mode != 1);
         packageFilesView.setHidden(mode != 2);
         if (clientID != null && mode == 2)
         {
             packageFiles.setClient(clientID);
+            packageFiles.reportLocation();
         }
+        if (mode == 0 && selected != null && selected.isEmpty() == false)
+        {
+            located("item", selected);
+        }
+    }
+
+    /** what's compared: the address's view */
+    private static final String[] MODES = { "Files and directories", "Packages with another client's", "Files with its packages" };
+    private int mode;
+
+    @Override
+    public void reportLocation()
+    {
+        showMode(mode);
     }
 
     public WComparePanel()
@@ -175,7 +179,7 @@ public class WComparePanel extends WContainerWidget implements HeadedTables
         WText modeLabel = new WText("Compare", TextFormat.Plain);
         modeLabel.setAttributeValue("style", "font-weight: bold;");
         modeBar.addWidget(modeLabel);
-        String[] modes = { "Files and directories", "Packages with another client's", "Files with its packages" };
+        String[] modes = MODES;
         WContainerWidget[] views = { filesView, packagesView, packageFilesView };
         for (int index = 0; index < modes.length; index++)
         {
@@ -266,6 +270,14 @@ public class WComparePanel extends WContainerWidget implements HeadedTables
     public void setClient(String clientID)
     {
         this.clientID = clientID;
+        //the address can ask for a view (?tab=Compare&view=Files with its packages)
+        String askedView = requested("Compare", "view");
+        if (askedView != null && java.util.Arrays.asList(MODES).contains(askedView))
+        {
+            int asked = java.util.Arrays.asList(MODES).indexOf(askedView);
+            modeGroup.setCheckedButton(modeGroup.getButton(asked));
+            showMode(asked);
+        }
         packageCompare.setClient(clientID);
         if (packageFilesView.isHidden() == false)
         {
@@ -297,15 +309,10 @@ public class WComparePanel extends WContainerWidget implements HeadedTables
         showMode(0);
         setClient(clientID);
         leftChooser.set(clientID, Source.live, path);
-        String right = rightChooser.client.getCurrentText().toString();
-        if (right.equals(clientID))
+        String right = rightChooser.client.getClientID();
+        if (right == null || right.equals(clientID))
         {
-            List<String> clients = new ArrayList<String>();
-            for (int index = 0; index < rightChooser.client.getCount(); index++)
-            {
-                clients.add(rightChooser.client.getItemText(index).toString());
-            }
-            right = likelyOther(clientID, clients);
+            right = likelyOther(clientID, rightChooser.client.getClientIDs());
         }
         rightChooser.set(right, Source.live, path);
         runComparison();
@@ -388,7 +395,7 @@ public class WComparePanel extends WContainerWidget implements HeadedTables
     /** a side as the heading names it: the paths compared, when there were several */
     private String sideName(com.delcyon.capo.compare.CompareService.Side side)
     {
-        return comparedPaths == null ? side.toString() : side.clientID + " " + comparedPaths + " (" + side.source.label + ")";
+        return comparedPaths == null ? side.toString() : nameOf(side.clientID) + " " + comparedPaths + " (" + side.source.label + ")";
     }
 
     private void cancelComparison()
@@ -547,6 +554,7 @@ public class WComparePanel extends WContainerWidget implements HeadedTables
                 cell.setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + ";" + (column == 0 ? " word-break: break-all;" : " white-space: nowrap;"));
                 cell.clicked().addListener(this, () -> {
                     selected = difference.relative;
+                    located("item", selected);
                     showResult();
                 });
             }
@@ -593,7 +601,7 @@ public class WComparePanel extends WContainerWidget implements HeadedTables
         feedback.setInline(false);
         box.addWidget(actions(result.left, leftPath, left, result.leftContent(relative), result.right, rightPath, right, feedback));
         box.addWidget(feedback);
-        box.addWidget(new WEntryDiff("Left (" + result.left.clientID + ")", left, result.leftContent(relative), "Right (" + result.right.clientID + ")", right, result.rightContent(relative)));
+        box.addWidget(new WEntryDiff("Left (" + nameOf(result.left.clientID) + ")", left, result.leftContent(relative), "Right (" + nameOf(result.right.clientID) + ")", right, result.rightContent(relative)));
         detail.addWidget(box);
     }
 
@@ -610,26 +618,26 @@ public class WComparePanel extends WContainerWidget implements HeadedTables
             String otherPath = index == 0 ? rightPath : leftPath;
             ScanEntry entry = index == 0 ? left : right;
             WContainerWidget column = new WContainerWidget();
-            WText sideName = new WText((index == 0 ? "Left: " : "Right: ") + side.clientID + " (" + side.source.label + ")", TextFormat.Plain);
+            WText sideName = new WText((index == 0 ? "Left: " : "Right: ") + nameOf(side.clientID) + " (" + side.source.label + ")", TextFormat.Plain);
             sideName.setAttributeValue("style", "font-weight: bold;");
             column.addWidget(sideName);
             WContainerWidget buttons = new WContainerWidget();
             boolean file = entry != null && "file".equals(entry.type);
             if (side.source == Source.live && file)
             {
-                WPushButton importButton = small("Import", "Keep " + path + " in the repository for " + side.clientID + ", to manage it (versioned)");
+                WPushButton importButton = small("Import", "Keep " + path + " in the repository for " + nameOf(side.clientID) + ", to manage it (versioned)");
                 importButton.clicked().addListener(this, () -> act(feedback, () -> importFile(side.clientID, path)));
                 buttons.addWidget(importButton);
             }
             if (side.source == Source.live || side.source == Source.scan)
             {
-                WPushButton baseline = small("Baseline", "Watch " + path + " on " + side.clientID + " and take it as it is as its baseline");
+                WPushButton baseline = small("Baseline", "Watch " + path + " on " + nameOf(side.clientID) + " and take it as it is as its baseline");
                 baseline.clicked().addListener(this, () -> act(feedback, () -> baseline(side.clientID, path, entry)));
                 buttons.addWidget(baseline);
             }
             if (file)
             {
-                WPushButton push = small(index == 0 ? "Push \u2192" : "\u2190 Push", "Write this side's " + path + " to " + other.clientID + ":" + otherPath + " (where its policy allows)");
+                WPushButton push = small(index == 0 ? "Push \u2192" : "\u2190 Push", "Write this side's " + path + " to " + nameOf(other.clientID) + ":" + otherPath + " (where its policy allows)");
                 push.clicked().addListener(this, () -> act(feedback, () -> push(side, path, other.clientID, otherPath)));
                 buttons.addWidget(push);
             }
@@ -643,7 +651,7 @@ public class WComparePanel extends WContainerWidget implements HeadedTables
     {
         ResourceDescriptor clientNode = CapoApplication.getDataManager().getResourceDescriptor(null, "repo:/clients/" + clientID);
         ResourceDescriptor stored = server().getOnDemandService().importFile(clientID, path, clientNode, TIMEOUT);
-        return "Imported " + clientID + ":" + path + " to " + stored.getResourceURI().getResourceURIString() + " - it's in the repository tree, with a Client copy tab to push it back";
+        return "Imported " + nameOf(clientID) + ":" + path + " to " + stored.getResourceURI().getResourceURIString() + " - it's in the repository tree, with a Client copy tab to push it back";
     }
 
     /** watches the path and takes it as it is as the baseline (a rule for it if needed, then a scan) */

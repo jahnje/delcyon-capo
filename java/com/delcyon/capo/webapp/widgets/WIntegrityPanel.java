@@ -29,7 +29,7 @@ import eu.webtoolkit.jwt.WText;
  * File integrity, on the /integrity node: the base policies, the tags' and clients' modifications of them, and any
  * client's effective policy - where each piece came from, any conflicts, and what it does with a given path.
  */
-public class WIntegrityPanel extends WContainerWidget implements QuietRefresh
+public class WIntegrityPanel extends WContainerWidget implements ClientNames, QuietRefresh
 {
     /** the default policy has been chosen and not saved: reading the policies again leaves the choice */
     private boolean choosingDefaultPolicy;
@@ -111,6 +111,8 @@ public class WIntegrityPanel extends WContainerWidget implements QuietRefresh
     //modifications
     private final WText modificationsMessage = message();
     private final WComboBox modificationTarget = new WComboBox();
+    /** what each of modificationTarget's items opens ("client capo.client.3"), by its place: the items name clients by hostname */
+    private final List<String> modificationChoices = new java.util.ArrayList<String>();
     private final WLineEdit newTag = new WLineEdit();
     private final WText modificationHeading = new WText();
     private final WSchemaEditor modificationEditor = schemaEditor();
@@ -119,7 +121,7 @@ public class WIntegrityPanel extends WContainerWidget implements QuietRefresh
 
     //effective
     private final WText effectiveMessage = message();
-    private final WComboBox effectiveClient = new WComboBox();
+    private final WClientCombo effectiveClient = new WClientCombo();
     private final WContainerWidget effectiveNotes = new WContainerWidget();
     private final WText effectiveXML = new WText("", TextFormat.Plain);
     private final WLineEdit testPath = new WLineEdit();
@@ -201,7 +203,7 @@ public class WIntegrityPanel extends WContainerWidget implements QuietRefresh
                 boolean running = progress != null && progress.running;
                 anyRunning |= running;
                 boolean tracked = "true".equals(tracking.getAttribute("tracked"));
-                clientsTable.getElementAt(row, 0).addWidget(new WText(clientID, TextFormat.Plain));
+                clientsTable.getElementAt(row, 0).addWidget(new WText(nameOf(clientID), TextFormat.Plain));
                 clientsTable.getElementAt(row, 1).addWidget(new WText(String.join(", ", service().getTags(clientID)), TextFormat.Plain));
                 clientsTable.getElementAt(row, 2).addWidget(new WText(tracked ? "yes" : "no", TextFormat.Plain));
                 clientsTable.getElementAt(row, 3).addWidget(new WText(tracking.getAttribute("baseline"), TextFormat.Plain));
@@ -249,12 +251,12 @@ public class WIntegrityPanel extends WContainerWidget implements QuietRefresh
             if (tracked)
             {
                 integrityService().scanNow(clientID);
-                clientsMessage.setText("Scanning " + clientID + ".");
+                clientsMessage.setText("Scanning " + nameOf(clientID) + ".");
             }
             else
             {
                 integrityService().startTracking(clientID);
-                clientsMessage.setText("Bringing " + clientID + " in: scanning it now for its baseline.");
+                clientsMessage.setText("Bringing " + nameOf(clientID) + " in: scanning it now for its baseline.");
             }
         }
         catch (Exception exception)
@@ -459,7 +461,10 @@ public class WIntegrityPanel extends WContainerWidget implements QuietRefresh
         pickBar.addWidget(modificationTarget);
         WPushButton open = new WPushButton("Open");
         open.setMargin(5, Side.Left);
-        open.clicked().addListener(this, () -> openModification(modificationTarget.getCurrentText().toString()));
+        open.clicked().addListener(this, () -> {
+            int index = modificationTarget.getCurrentIndex();
+            openModification(index >= 0 && index < modificationChoices.size() ? modificationChoices.get(index) : "");
+        });
         pickBar.addWidget(open);
         pickBar.addWidget(new WText("  or a new tag "));
         pickBar.addWidget(newTag);
@@ -484,6 +489,7 @@ public class WIntegrityPanel extends WContainerWidget implements QuietRefresh
         {
             IntegrityPolicyService service = service();
             modificationTarget.clear();
+            modificationChoices.clear();
             for (Target target : Target.values())
             {
                 TreeSet<String> names = new TreeSet<String>(target == Target.tag ? service.listTags() : ((com.delcyon.capo.server.CapoServer) com.delcyon.capo.CapoApplication.getApplication()).getReleaseService().visibleOnly(service.listClients()));
@@ -491,7 +497,8 @@ public class WIntegrityPanel extends WContainerWidget implements QuietRefresh
                 names.addAll(existing);
                 for (String name : names)
                 {
-                    modificationTarget.addItem(target + " " + name + (existing.contains(name) ? " *" : ""));
+                    modificationChoices.add(target + " " + name);
+                    modificationTarget.addItem(target + " " + (target == Target.client ? nameOf(name) : name) + (existing.contains(name) ? " *" : ""));
                 }
             }
         }
@@ -515,7 +522,7 @@ public class WIntegrityPanel extends WContainerWidget implements QuietRefresh
             editingTarget = Target.valueOf(parts[0]);
             editingName = parts[1].trim();
             String text = service().getModificationText(editingTarget, editingName);
-            String heading = editingTarget + " " + editingName + "'s modification - Save checks it against its base; save it empty to remove it";
+            String heading = editingTarget + " " + (editingTarget == Target.client ? nameOf(editingName) : editingName) + "'s modification - Save checks it against its base; save it empty to remove it";
             if (editingTarget == Target.client)
             {
                 heading += " (tags: " + String.join(", ", service().getTags(editingName)) + ")";
@@ -591,17 +598,7 @@ public class WIntegrityPanel extends WContainerWidget implements QuietRefresh
     {
         try
         {
-            String current = effectiveClient.getCount() == 0 ? null : effectiveClient.getCurrentText().toString();
-            effectiveClient.clear();
-            List<String> clients = ((com.delcyon.capo.server.CapoServer) com.delcyon.capo.CapoApplication.getApplication()).getReleaseService().visibleOnly(service().listClients());
-            for (String client : clients)
-            {
-                effectiveClient.addItem(client);
-            }
-            if (current != null && clients.contains(current))
-            {
-                effectiveClient.setCurrentIndex(clients.indexOf(current));
-            }
+            effectiveClient.setClients(((com.delcyon.capo.server.CapoServer) com.delcyon.capo.CapoApplication.getApplication()).getReleaseService().visibleOnly(service().listClients()));
         }
         catch (Exception exception)
         {
@@ -615,9 +612,9 @@ public class WIntegrityPanel extends WContainerWidget implements QuietRefresh
         effectiveXML.setText("");
         try
         {
-            String clientID = effectiveClient.getCurrentText().toString();
+            String clientID = effectiveClient.getClientID();
             IntegrityPolicy policy = service().getEffectivePolicy(clientID);
-            effectiveMessage.setText(clientID + " (tags: " + String.join(", ", service().getTags(clientID)) + ")");
+            effectiveMessage.setText(nameOf(clientID) + " (tags: " + String.join(", ", service().getTags(clientID)) + ")");
             for (String note : policy.getNotes())
             {
                 WText noteText = new WText(note, TextFormat.Plain);
@@ -648,7 +645,7 @@ public class WIntegrityPanel extends WContainerWidget implements QuietRefresh
                 testResult.setText("Give an absolute path");
                 return;
             }
-            Decision decision = service().getEffectivePolicy(effectiveClient.getCurrentText().toString()).decide(path, testDirectory.isChecked());
+            Decision decision = service().getEffectivePolicy(effectiveClient.getClientID()).decide(path, testDirectory.isChecked());
             testResult.setText(path + ": " + decision + (testDirectory.isChecked() ? (decision.descend ? "; a scan goes into it" : "; a scan doesn't go into it") : ""));
         }
         catch (Exception exception)

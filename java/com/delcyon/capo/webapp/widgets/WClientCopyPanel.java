@@ -26,7 +26,7 @@ import eu.webtoolkit.jwt.WText;
  * client's own policy allows, keeps the old copy there, and - for a client whose integrity is tracked - goes into its
  * baseline as an approval that can be undone.
  */
-public class WClientCopyPanel extends WContainerWidget
+public class WClientCopyPanel extends WContainerWidget implements ClientNames
 {
     private static final long TIMEOUT = 30000;
 
@@ -77,8 +77,8 @@ public class WClientCopyPanel extends WContainerWidget
         //between two standby sessions a connected client isn't standing by for a moment
         Long lastStandby = onDemand.getLastStandby(clientID);
         boolean connected = onDemand.isStandingBy(clientID) || (lastStandby != null && System.currentTimeMillis() - lastStandby < 120000);
-        heading.setText("The repository's copy of " + path + " on " + clientID + (connected ? "" : " (not connected right now - it's asked when it next checks in)") + ".");
-        push.setText("Push to " + clientID);
+        heading.setText("The repository's copy of " + path + " on " + nameOf(clientID) + (connected ? "" : " (not connected right now - it's asked when it next checks in)") + ".");
+        push.setText("Push to " + nameOf(clientID));
     }
 
     private OnDemandService onDemand()
@@ -102,7 +102,7 @@ public class WClientCopyPanel extends WContainerWidget
             Element answer = onDemand().write(clientID, path, content, TIMEOUT);
             ScanEntry written = new ScanEntry(answer.getAttribute("entry"));
             String baselined = ((CapoServer) CapoApplication.getApplication()).getIntegrityService().recordPush(clientID, written, content);
-            result.setText("Written to " + clientID + ":" + path + " (" + content.length + " bytes, " + written.mode + " " + written.owner + ":" + written.group + ")"
+            result.setText("Written to " + nameOf(clientID) + ":" + path + " (" + content.length + " bytes, " + written.mode + " " + written.owner + ":" + written.group + ")"
                     + (answer.getAttribute("backup").isEmpty() ? " - it's new there" : " - the old copy is at " + answer.getAttribute("backup")) + (baselined.isEmpty() ? "" : "; " + baselined) + ".");
             result.setAttributeValue("style", "color: #3c763d; font-weight: bold; white-space: pre-wrap;");
         }
@@ -146,7 +146,7 @@ public class WClientCopyPanel extends WContainerWidget
             if (onDemand().isText(repository) && onDemand().isText(client))
             {
                 WDiffWidget diff = new WDiffWidget();
-                diff.setHeaders("On " + clientID, "In the repository");
+                diff.setHeaders("On " + nameOf(clientID), "In the repository");
                 diff.setDiff(new Diff(new ByteArrayInputStream(client), new ByteArrayInputStream(repository), TokenList.NEW_LINE).getDifferences(), WDiffWidget.DiffFormat.CAPO);
                 comparison.addWidget(diff);
             }

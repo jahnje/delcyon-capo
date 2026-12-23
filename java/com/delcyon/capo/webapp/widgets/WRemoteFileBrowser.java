@@ -31,7 +31,7 @@ import eu.webtoolkit.jwt.WText;
  * (with a copy rule each if asked), together. Everything goes through the client, so its policy decides what can be
  * seen - a never-read file shows as refused.
  */
-public class WRemoteFileBrowser extends WContainerWidget implements NavLinks
+public class WRemoteFileBrowser extends WContainerWidget implements ClientNames, NavLinks, Located
 {
     /** how long the page waits for a client to answer (ms) */
     private static final long TIMEOUT = 20000;
@@ -41,6 +41,8 @@ public class WRemoteFileBrowser extends WContainerWidget implements NavLinks
     private String clientID;
     private ResourceDescriptor clientNode;
     private String currentPath = "/";
+    /** the directory listed or the file shown: the address's item */
+    private String shownPath = "/";
     private boolean loaded = false;
     private final WLineEdit pathEdit = new WLineEdit();
     private final WText statusText = new WText();
@@ -175,6 +177,15 @@ public class WRemoteFileBrowser extends WContainerWidget implements NavLinks
         this.clientNode = clientNode;
     }
 
+    @Override
+    public void reportLocation()
+    {
+        if (loaded)
+        {
+            located("item", shownPath);
+        }
+    }
+
     /** what Compare with... does with a path */
     public void setCompareWith(java.util.function.Consumer<String> compareWith)
     {
@@ -192,7 +203,9 @@ public class WRemoteFileBrowser extends WContainerWidget implements NavLinks
     {
         if (loaded == false && clientID != null)
         {
-            browse(currentPath);
+            //the address can ask for a directory or file (?tab=Files&item=/etc/x)
+            String asked = requested("Files", "item");
+            browse(asked != null && asked.startsWith("/") ? asked : currentPath);
         }
     }
 
@@ -217,7 +230,7 @@ public class WRemoteFileBrowser extends WContainerWidget implements NavLinks
         tableBox.setHidden(true);
         if (onDemandService().isStandingBy(clientID) == false)
         {
-            statusText.setText(clientID + " isn't connected right now; asking anyway - it answers when it next checks in.");
+            statusText.setText(nameOf(clientID) + " isn't connected right now; asking anyway - it answers when it next checks in.");
         }
         try
         {
@@ -230,7 +243,7 @@ public class WRemoteFileBrowser extends WContainerWidget implements NavLinks
             }
             if ("false".equals(listing.getAttribute(ListElement.Attributes.exists.toString())))
             {
-                statusText.setText(path + " doesn't exist on " + clientID);
+                statusText.setText(path + " doesn't exist on " + nameOf(clientID));
                 return;
             }
             if ("directory".equals(listing.getAttribute(ListElement.Attributes.type.toString())) == false)
@@ -247,12 +260,14 @@ public class WRemoteFileBrowser extends WContainerWidget implements NavLinks
                 notDone.clear();
             }
             currentPath = path;
+            shownPath = path;
+            located("item", path);
             tableBox.setHidden(false);
             //back from a file (this page's button, or anywhere else): its step in the browser's history goes too
             doJavaScript("if (window.capoFileShown) { window.capoFileShown = false; history.back(); }");
             showIntegrity(path, true);
             NodeList entries = listing.getElementsByTagName(ListElement.ENTRY);
-            statusText.setText(clientID + ": " + path + " - " + entries.getLength() + " entries" + ("true".equals(listing.getAttribute(ListElement.Attributes.truncated.toString())) ? " (only the first " + ListElement.MAXIMUM_ENTRIES + ")" : ""));
+            statusText.setText(nameOf(clientID) + ": " + path + " - " + entries.getLength() + " entries" + ("true".equals(listing.getAttribute(ListElement.Attributes.truncated.toString())) ? " (only the first " + ListElement.MAXIMUM_ENTRIES + ")" : ""));
             String[] headers = {"", "Name", "Type", "Size", "Modified", "Readable", "Managed", "Package", "Configuration", "Integrity", "Compliance"};
             for (int column = 1; column < headers.length; column++)
             {
@@ -364,7 +379,7 @@ public class WRemoteFileBrowser extends WContainerWidget implements NavLinks
         catch (Exception exception)
         {
             CapoApplication.logger.log(Level.WARNING, "Couldn't list " + path + " on " + clientID, exception);
-            statusText.setText("Couldn't list " + path + " on " + clientID + ": " + exception.getMessage());
+            statusText.setText("Couldn't list " + path + " on " + nameOf(clientID) + ": " + exception.getMessage());
         }
     }
 
@@ -654,6 +669,8 @@ public class WRemoteFileBrowser extends WContainerWidget implements NavLinks
     {
         previewContainer.clear();
         pathEdit.setText(path);
+        shownPath = path;
+        located("item", path);
         showIntegrity(path, false);
         try
         {
@@ -672,7 +689,7 @@ public class WRemoteFileBrowser extends WContainerWidget implements NavLinks
             if (onDemandService().isText(content))
             {
                 WPushButton importButton = new WPushButton("Import");
-                importButton.setToolTip("Keep it on the server for " + clientID + " alone and manage it there from now on (its Configuration tab: checked, pushed back, held); Add to library is for a tag or every client");
+                importButton.setToolTip("Keep it on the server for " + nameOf(clientID) + " alone and manage it there from now on (its Configuration tab: checked, pushed back, held); Add to library is for a tag or every client");
                 importButton.setMargin(10, eu.webtoolkit.jwt.Side.Left);
                 WText importResult = new WText();
                 importResult.setMargin(10, eu.webtoolkit.jwt.Side.Left);
@@ -823,7 +840,7 @@ public class WRemoteFileBrowser extends WContainerWidget implements NavLinks
     /** how the server manages a path here, as a link to where it's kept */
     private WText managedLink(com.delcyon.capo.configuration.ConfigurationService.Rule rule)
     {
-        WText link = new WText(rule.isImported() ? "imported" : "rule " + rule.name + " (" + rule.appliesTo() + ")", TextFormat.Plain);
+        WText link = new WText(rule.isImported() ? "imported" : "rule " + rule.name + " (" + named(rule.appliesTo()) + ")", TextFormat.Plain);
         String keptURI;
         try
         {
@@ -1028,7 +1045,7 @@ public class WRemoteFileBrowser extends WContainerWidget implements NavLinks
             {
                 return kept;
             }
-            WText managed = new WText(rule.isImported() ? "Managed for this client (imported)" : "Managed by copy rule " + rule.name + " (" + rule.appliesTo() + ")", TextFormat.Plain);
+            WText managed = new WText(rule.isImported() ? "Managed for this client (imported)" : "Managed by copy rule " + rule.name + " (" + named(rule.appliesTo()) + ")", TextFormat.Plain);
             managed.setAttributeValue("style", "color: #3c763d; font-weight: normal;");
             kept.addWidget(managed);
             String keptURI = rule.isImported() ? rule.imported : configuration.libraryURI(rule.file);

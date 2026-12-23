@@ -174,6 +174,39 @@ public class ReleaseService implements RepositoryDocuments, com.delcyon.capo.sec
         return identity;
     }
 
+    /** the clients whose hostname another client has too (two installs on one machine), worked out at most once a minute */
+    private volatile java.util.Set<String> sharingHostnames = java.util.Set.of();
+    private volatile long sharingHostnamesAt = 0L;
+
+    /** whether another client has this client's hostname - so a page names it with its id, to tell them apart */
+    public boolean sharesHostname(String clientID)
+    {
+        if (System.currentTimeMillis() - sharingHostnamesAt > 60_000L)
+        {
+            java.util.Map<String, List<String>> byHostname = new java.util.HashMap<String, List<String>>();
+            try
+            {
+                for (String client : listClients())
+                {
+                    String hostname = getHostname(client);
+                    if (hostname.isEmpty() == false)
+                    {
+                        byHostname.computeIfAbsent(hostname, name -> new ArrayList<String>()).add(client);
+                    }
+                }
+            }
+            catch (Exception exception)
+            {
+                return false;
+            }
+            java.util.Set<String> sharing = new java.util.HashSet<String>();
+            byHostname.values().stream().filter(clients -> clients.size() > 1).forEach(sharing::addAll);
+            sharingHostnames = sharing;
+            sharingHostnamesAt = System.currentTimeMillis();
+        }
+        return sharingHostnames.contains(clientID);
+    }
+
     /** hostnames read, by client: the tree asks for them at every paint; forgotten at each check-in */
     private final java.util.concurrent.ConcurrentHashMap<String, String> hostnames = new java.util.concurrent.ConcurrentHashMap<String, String>();
 
@@ -490,6 +523,7 @@ public class ReleaseService implements RepositoryDocuments, com.delcyon.capo.sec
     {
         //its identity (and hostname) may have just been written
         hostnames.remove(clientID);
+        sharingHostnamesAt = 0L;
         String tag = osTag(id, idLike, versionID);
         if (tag.equals(recordedOSTags.get(clientID)))
         {

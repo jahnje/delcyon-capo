@@ -34,7 +34,7 @@ import eu.webtoolkit.jwt.WTimer;
  * are, config files only and path globs; the ones ticked are taken into the library, and - asked - kept on clients
  * with a copy rule each.
  */
-public class WPackageFiles extends WContainerWidget implements PathGlobs, com.delcyon.capo.util.LineDiff
+public class WPackageFiles extends WContainerWidget implements ClientNames, PathGlobs, com.delcyon.capo.util.LineDiff, Located
 {
     private static final String PASS = "#3c763d";
     private static final String FAIL = "#a94442";
@@ -287,6 +287,25 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
                 + "<span style='color: " + WARN + "; font-weight: 600;'>" + String.format("%,d", latest.count(Kind.differs)) + " changed from their package</span>, "
                 + muted(String.format("%,d", latest.count(Kind.unknown)) + " can't be told"));
         showTable();
+        //the address can ask for one file (?tab=Compare&view=Files with its packages&item=/etc/x&with=...)
+        String asked = requested("Compare", "item");
+        if (asked != null)
+        {
+            latest.found.stream().filter(one -> one.path.equals(asked)).findFirst().ifPresent(this::select);
+        }
+    }
+
+    /** the file open, and what it's compared with */
+    private String shownWith;
+
+    @Override
+    public void reportLocation()
+    {
+        if (selected != null)
+        {
+            located("item", selected);
+            located("with", shownWith);
+        }
     }
 
     private String label(Kind kind)
@@ -413,6 +432,8 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
     private void select(Found found)
     {
         selected = found.path;
+        shownWith = null;
+        located("item", found.path);
         showTable();
         detail.clear();
         detail.setHidden(false);
@@ -450,7 +471,13 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
             ConfigurationService.Rule rule = configuration.ruleForPath(clientID, found.path);
             String base = configuration.suggestLibraryName(found.path);
             List<String> names = new ArrayList<String>();
-            if (rule != null)
+            if (rule != null && rule.isImported())
+            {
+                //imported: its kept copy, not a library file
+                labels.add("its imported copy (kept on the server)");
+                sources.add(new String[] { "imported", rule.imported });
+            }
+            else if (rule != null && rule.file.isEmpty() == false)
             {
                 names.add(rule.file);
             }
@@ -472,7 +499,7 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
                 if (client.equals(clientID) == false)
                 {
                     String hostname = releases.getHostname(client);
-                    labels.add((hostname.isEmpty() ? client : hostname + " (" + client + ")") + "'s, now");
+                    labels.add(nameOf(client) + "'s, now");
                     sources.add(new String[] { "client", client });
                 }
             }
@@ -497,7 +524,7 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
         boolean contentsDiffer = found.kind == Kind.differs && found.why.contains("contents");
         for (int index = 0; index < sources.size(); index++)
         {
-            if ((sources.get(index)[0].equals("package") && contentsDiffer) || (sources.get(index)[0].equals("library") && first == labels.size() - 1 && contentsDiffer == false))
+            if ((sources.get(index)[0].equals("package") && contentsDiffer) || ((sources.get(index)[0].equals("library") || sources.get(index)[0].equals("imported")) && first == labels.size() - 1 && contentsDiffer == false))
             {
                 first = index;
                 break;
@@ -519,6 +546,7 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
             {
                 case "package" -> "Reading it, and fetching " + source[1] + " for its own copy";
                 case "library" -> "Reading it, and the library's " + source[1];
+                case "imported" -> "Reading it, and its imported copy";
                 case "client" -> "Reading it here and on " + source[1];
                 default -> "Reading it";
             };
@@ -536,12 +564,17 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
                         {
                             case "package" -> server.getIntegrityService().packageOriginal(client, source[1], found.path, 1024 * 1024);
                             case "library" -> configuration().getLibraryFile(source[1]);
+                            case "imported" -> configuration().readBytes(source[1]);
                             case "client" -> onDemand.read(source[1], found.path, 1024 * 1024, 60000);
                             default -> null;
                         };
                         if (other == null && source[0].equals("library"))
                         {
                             problem = "the library has no " + source[1] + " now";
+                        }
+                        else if (other == null && source[0].equals("imported"))
+                        {
+                            problem = "its imported copy isn't there now";
                         }
                     }
                     catch (Exception exception)
@@ -580,7 +613,7 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
                 else
                 {
                     //the changed lines, with a little around them; the whole files side by side, or the file now, on asking
-                    contents.addWidget(html(changedLines(otherText, nowText, label, "on " + client + " now")));
+                    contents.addWidget(html(changedLines(otherText, nowText, label, "on " + nameOf(client) + " now")));
                 }
                 WContainerWidget more = new WContainerWidget();
                 more.setMargin(6, Side.Top);
@@ -598,7 +631,7 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
                     {
                         com.delcyon.capo.util.diff.Diff diff = new com.delcyon.capo.util.diff.Diff(new java.io.ByteArrayInputStream(other), new java.io.ByteArrayInputStream(content), com.delcyon.capo.util.diff.InputStreamTokenizer.TokenList.NEW_LINE);
                         WDiffWidget diffWidget = new WDiffWidget();
-                        diffWidget.setHeaders(label, "on " + client + " now");
+                        diffWidget.setHeaders(label, "on " + nameOf(client) + " now");
                         diffWidget.setDiff(diff.getDifferences(), WDiffWidget.DiffFormat.CAPO);
                         extra.addWidget(diffWidget);
                     }
@@ -618,8 +651,22 @@ public class WPackageFiles extends WContainerWidget implements PathGlobs, com.de
                 contents.addWidget(html("<div style='color: " + FAIL + ";'>" + escape("Couldn't read it: " + exception.getMessage()) + "</div>"));
             });
         };
-        with.changed().addListener(this, compare::run);
+        //the address can say what it's compared with
+        String askedWith = requested("Compare", "with");
+        if (askedWith != null && labels.contains(askedWith))
+        {
+            with.setCurrentIndex(labels.indexOf(askedWith));
+        }
+        Runnable locateWith = () -> {
+            shownWith = labels.get(Math.max(0, with.getCurrentIndex()));
+            located("with", shownWith);
+        };
+        with.changed().addListener(this, () -> {
+            locateWith.run();
+            compare.run();
+        });
         read.clicked().addListener(this, compare::run);
+        locateWith.run();
         compare.run();
     }
 

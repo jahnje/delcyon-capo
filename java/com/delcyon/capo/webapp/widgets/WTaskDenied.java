@@ -12,7 +12,7 @@ import eu.webtoolkit.jwt.WText;
  * A task a client's policy denied, wherever that shows (its Run tab, a task baseline, the Workbench): what the
  * client said, in red, as a link to that client's policy - fetched from it, opened to edit, and sent back when saved.
  */
-public class WTaskDenied extends WText
+public class WTaskDenied extends WText implements ClientNames
 {
     private static final String FAIL = "#dc3c3d";
 
@@ -27,7 +27,7 @@ public class WTaskDenied extends WText
         setText(escape(denial));
         setInline(false);
         setAttributeValue("style", "color: " + FAIL + "; text-decoration: underline; cursor: pointer;");
-        setToolTip("Open " + clientID + "'s policy to edit; saving it sends it to " + clientID);
+        setToolTip("Open " + nameOf(clientID) + "'s policy to edit; saving it sends it to " + nameOf(clientID));
         clicked().addListener(this, () -> {
             try
             {
@@ -39,7 +39,7 @@ public class WTaskDenied extends WText
             }
             catch (Exception exception)
             {
-                say.accept(escape("Couldn't fetch " + clientID + "'s policy: " + exception.getMessage()));
+                say.accept(escape("Couldn't fetch " + nameOf(clientID) + "'s policy: " + exception.getMessage()));
             }
         });
     }

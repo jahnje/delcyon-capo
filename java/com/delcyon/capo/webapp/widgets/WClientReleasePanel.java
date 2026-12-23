@@ -26,7 +26,7 @@ import eu.webtoolkit.jwt.WText;
  * One client's release, on its node: its tags and pin (editable), the release it should run and why, the one it's
  * running, and its last update.
  */
-public class WClientReleasePanel extends WContainerWidget implements QuietRefresh
+public class WClientReleasePanel extends WContainerWidget implements ClientNames, QuietRefresh
 {
     /** someone has changed the tags, the clean tick or the pin and not saved: reading again leaves them be */
     private boolean editing;
@@ -115,7 +115,7 @@ public class WClientReleasePanel extends WContainerWidget implements QuietRefres
         restart.clicked().addListener(this, () -> {
             if (restart.getText().toString().equals("Restart client"))
             {
-                restart.setText("Really restart " + clientID + "?");
+                restart.setText("Really restart " + nameOf(clientID) + "?");
                 restart.addStyleClass("btn-danger");
                 return;
             }
@@ -124,11 +124,11 @@ public class WClientReleasePanel extends WContainerWidget implements QuietRefres
             try
             {
                 ((CapoServer) CapoApplication.getApplication()).getOnDemandService().restart(clientID, 30000);
-                message.setText(clientID + " is restarting; it checks in again within a minute or so.");
+                message.setText(nameOf(clientID) + " is restarting; it checks in again within a minute or so.");
             }
             catch (Exception exception)
             {
-                message.setText("Couldn't restart " + clientID + ": " + exception.getMessage());
+                message.setText("Couldn't restart " + nameOf(clientID) + ": " + exception.getMessage());
             }
         });
         restartBar.addWidget(restart);
@@ -148,7 +148,7 @@ public class WClientReleasePanel extends WContainerWidget implements QuietRefres
         }
         catch (Exception exception)
         {
-            message.setText("\u2718 couldn't update " + clientID + ": " + exception.getMessage());
+            message.setText("\u2718 couldn't update " + nameOf(clientID) + ": " + exception.getMessage());
         }
     }
 
@@ -213,7 +213,7 @@ public class WClientReleasePanel extends WContainerWidget implements QuietRefres
             row(3, "Last update", update == null ? "" : when(update.getAttribute("time")) + " - " + update.getAttribute("result"));
             String behind = releaseService.behind(clientID);
             updateNow.setText("Update now to " + behind);
-            updateNow.setToolTip("Restart " + clientID + " so it switches to " + behind + " now, not at its next check-in");
+            updateNow.setToolTip("Restart " + nameOf(clientID) + " so it switches to " + behind + " now, not at its next check-in");
             updateNow.setHidden(behind == null || updatingSince != 0);
             List<String> osTags = releaseService.getOSTags(clientID);
             row(4, "OS tag", osTags.isEmpty() ? "(none yet - it's set from the client's /etc/os-release when it checks in)" : String.join(", ", osTags) + " (from its /etc/os-release; it has it as well as the tags below)");
@@ -247,7 +247,7 @@ public class WClientReleasePanel extends WContainerWidget implements QuietRefres
             String pin = pinned.getCurrentText().toString();
             releaseService().setClientRelease(clientID, Arrays.asList(tags.getText().split(",")), NONE.equals(pin) ? "" : pin);
             editing = false;
-            message.setText("Saved. " + clientID + " picks it up at its next check-in.");
+            message.setText("Saved. " + nameOf(clientID) + " picks it up at its next check-in.");
         }
         catch (Exception exception)
         {

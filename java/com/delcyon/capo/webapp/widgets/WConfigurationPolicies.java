@@ -28,7 +28,7 @@ import eu.webtoolkit.jwt.WText;
  * client-&lt;id&gt;, always there. Click one to change whom it's for, its priority, its schedule and update mode, and
  * its packages; its files are made from a client's Files tab (Add to library) or the Files view's New rule.
  */
-public class WConfigurationPolicies extends WContainerWidget implements HeadedTables, NavLinks
+public class WConfigurationPolicies extends WContainerWidget implements ClientNames, HeadedTables, NavLinks, Located
 {
     private String clientID;
     private String selected;
@@ -73,6 +73,7 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
         if (java.util.Objects.equals(clientID, this.clientID) == false)
         {
             selected = null;
+            proposed = null;
             detail.clear();
             message.setText("");
         }
@@ -89,8 +90,37 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
         return ((CapoServer) CapoApplication.getApplication()).getReleaseService();
     }
 
+    @Override
+    public void reportLocation()
+    {
+        if (clientID == null && selected != null)
+        {
+            located("item", selected);
+        }
+        else if (clientID != null && proposed != null)
+        {
+            located("item", proposed);
+            located("with", proposedAssign ? "assign" : "take off");
+        }
+    }
+
     public void load()
     {
+        //the address can ask for a policy (the editor: open it; a client: what assigning or taking it off would do)
+        String item = requested("Configuration", "item");
+        if (item != null)
+        {
+            String with = requested("Configuration", "with");
+            if (clientID == null)
+            {
+                selected = item;
+            }
+            else
+            {
+                proposed = item;
+                proposedAssign = "take off".equals(with) == false;
+            }
+        }
         if (clientID != null)
         {
             loadClient();
@@ -98,7 +128,7 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
         }
         introduction.setText(clientID == null
                 ? "Each policy has files (copy rules) and packages for every client, some tags or some clients. A client gets everything from every policy it's in; where two say different things about one path or package, the one aimed more closely at it wins - a client's own (client-<id>, with its imported files), then a policy naming it, then a tag it has, then every client - and, as closely aimed, the higher priority. A policy can set how often its clients' configuration is checked (every, minutes) and its update mode."
-                : "The policies " + clientID + " is in, most closely aimed first: what each says about a path or package beats those below it. Its own, " + service().clientPolicyName(clientID) + ", is for it alone - with the files imported from it - and is edited here; a shared one (\u2197) opens in the policy editor.");
+                : "The policies " + nameOf(clientID) + " is in, most closely aimed first: what each says about a path or package beats those below it. Its own, " + service().clientPolicyName(clientID) + ", is for it alone - with the files imported from it - and is edited here; a shared one (\u2197) opens in the policy editor.");
         newBar.setHidden(clientID != null);
         table.clear();
         String[] headers = { "Policy", "For", "Priority", "Check every", "Update mode", "Files", "Packages" };
@@ -114,8 +144,8 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
             for (Policy policy : policies)
             {
                 boolean editHere = clientID == null || policy.isClientOwn();
-                WText name = editHere ? navLink(policy.name, "Its files, packages and settings", () -> select(policy.name))
-                        : navLink(policy.name + " \u2197", "Shared with other clients: open it in the policy editor (Configuration, every client) - Back returns here", () -> openShared.accept(policy.name));
+                WText name = editHere ? navLink(named(policy.name), "Its files, packages and settings", () -> select(policy.name))
+                        : navLink(named(policy.name) + " \u2197", "Shared with other clients: open it in the policy editor (Configuration, every client) - Back returns here", () -> openShared.accept(policy.name));
                 table.getElementAt(row, 0).addWidget(name);
                 if (policy.name.equals(selected))
                 {
@@ -127,7 +157,7 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
                     int level = policy.level(clientID, releases().getTags(clientID));
                     forWhom = level == Rule.CLIENT ? (policy.isClientOwn() ? "this client's own" : "names this client") : level == Rule.TAG ? forWhom + " (a tag it has)" : forWhom;
                 }
-                table.getElementAt(row, 1).addWidget(new WText(forWhom, TextFormat.Plain));
+                table.getElementAt(row, 1).addWidget(new WText(named(forWhom), TextFormat.Plain));
                 table.getElementAt(row, 2).addWidget(new WText(policy.priority + "", TextFormat.Plain));
                 table.getElementAt(row, 3).addWidget(new WText(policy.every == null ? "" : policy.every == 0 ? "not scheduled" : policy.every + " min", TextFormat.Plain));
                 table.getElementAt(row, 4).addWidget(new WText(policy.update.isEmpty() ? "" : ConfigurationService.Update.of(policy.update).label, TextFormat.Plain));
@@ -160,7 +190,7 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
     private void loadClient()
     {
         String own = service().clientPolicyName(clientID);
-        introduction.setText("Every shared configuration policy, and whether it applies to " + clientID + ". Assign names it in one (Take it off undoes that); each shows what it would change first. A policy for a tag it has or every client applies anyway - change that in the policy editor (\u2197). Below: what it gets from them all, and its own policy, " + own + ", for what's for it alone.");
+        introduction.setText("Every shared configuration policy, and whether it applies to " + nameOf(clientID) + ". Assign names it in one (Take it off undoes that); each shows what it would change first. A policy for a tag it has or every client applies anyway - change that in the policy editor (\u2197). Below: what it gets from them all, and its own policy, " + own + ", for what's for it alone.");
         newBar.setHidden(true);
         table.clear();
         detail.clear();
@@ -180,7 +210,7 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
                     //its own is below; other clients' own are theirs
                     continue;
                 }
-                table.getElementAt(row, 0).addWidget(navLink(policy.name + " \u2197", "Open it in the policy editor (Configuration, every client) - Back returns here", () -> openShared.accept(policy.name)));
+                table.getElementAt(row, 0).addWidget(navLink(named(policy.name) + " \u2197", "Open it in the policy editor (Configuration, every client) - Back returns here", () -> openShared.accept(policy.name)));
                 table.getElementAt(row, 1).addWidget(new WText(policy.appliesTo(), TextFormat.Plain));
                 int level = policy.level(clientID, tags);
                 String applies = level == Rule.CLIENT ? "\u2713 names it" : level == Rule.TAG ? "\u2713 by tag " + String.join(", ", policy.tags.stream().filter(tags::contains).toList()) : level == Rule.EVERY_CLIENT ? "\u2713 every client" : "no";
@@ -193,20 +223,20 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
                 if (policy.clients.contains(clientID))
                 {
                     WPushButton off = new WPushButton("Take it off\u2026");
-                    off.setToolTip("Stop naming " + clientID + " in " + policy.name + " - see what that changes first" + (policy.all || policy.tags.stream().anyMatch(tags::contains) ? " (it would still apply by tag or every client)" : ""));
+                    off.setToolTip("Stop naming " + nameOf(clientID) + " in " + policy.name + " - see what that changes first" + (policy.all || policy.tags.stream().anyMatch(tags::contains) ? " (it would still apply by tag or every client)" : ""));
                     off.clicked().addListener(this, () -> propose(policy.name, false));
                     table.getElementAt(row, 6).addWidget(off);
                 }
                 else if (level > 0)
                 {
                     WText anyway = hint("applies anyway");
-                    anyway.setToolTip("It's for " + policy.appliesTo() + ", so it applies to " + clientID + " without naming it; change whom it's for in the policy editor (\u2197)");
+                    anyway.setToolTip("It's for " + named(policy.appliesTo()) + ", so it applies to " + nameOf(clientID) + " without naming it; change whom it's for in the policy editor (\u2197)");
                     table.getElementAt(row, 6).addWidget(anyway);
                 }
                 else
                 {
                     WPushButton assign = new WPushButton("Assign\u2026");
-                    assign.setToolTip("Name " + clientID + " in " + policy.name + " - see what that changes first");
+                    assign.setToolTip("Name " + nameOf(clientID) + " in " + policy.name + " - see what that changes first");
                     assign.clicked().addListener(this, () -> propose(policy.name, true));
                     table.getElementAt(row, 6).addWidget(assign);
                 }
@@ -236,6 +266,7 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
     {
         proposed = name;
         proposedAssign = assign;
+        reportLocation();
         message.setText("");
         load();
     }
@@ -245,14 +276,14 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
     {
         WContainerWidget box = new WContainerWidget();
         box.setAttributeValue("style", "border: 1px solid #bce8f1; background: #f4fafd; padding: 8px 12px; margin-bottom: 10px;");
-        WText heading = new WText((proposedAssign ? "Assign " : "Take ") + proposed + (proposedAssign ? " to " : " off ") + clientID + "?", TextFormat.Plain);
+        WText heading = new WText((proposedAssign ? "Assign " : "Take ") + proposed + (proposedAssign ? " to " : " off ") + nameOf(clientID) + "?", TextFormat.Plain);
         heading.setInline(false);
         heading.setAttributeValue("style", "font-weight: bold; margin-bottom: 4px;");
         box.addWidget(heading);
         List<String> effects = service().effectsOf(clientID, proposed, proposedAssign);
         if (effects.isEmpty())
         {
-            box.addWidget(line("Nothing would change on " + clientID + (proposedAssign ? " - what it says is already said by a policy aimed more closely, or it has nothing yet" : " - it would still apply, or what it says comes from elsewhere too") + ".", "color: #6c757d;"));
+            box.addWidget(line("Nothing would change on " + nameOf(clientID) + (proposedAssign ? " - what it says is already said by a policy aimed more closely, or it has nothing yet" : " - it would still apply, or what it says comes from elsewhere too") + ".", "color: #6c757d;"));
         }
         for (String effect : effects)
         {
@@ -269,18 +300,20 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
             try
             {
                 service().assignPolicy(name, clientID, assign);
-                say((assign ? "Assigned " + name + " to " : "Took " + name + " off ") + clientID, true);
+                say((assign ? "Assigned " + name + " to " : "Took " + name + " off ") + nameOf(clientID), true);
             }
             catch (Exception exception)
             {
                 fail("Couldn't " + (assign ? "assign " : "take off ") + name, exception);
             }
             proposed = null;
+            located("item", null);
             load();
         });
         buttons.addWidget(confirm);
         WText cancel = navLink("Cancel", "Leave it as it is", () -> {
             proposed = null;
+            located("item", null);
             load();
         });
         cancel.setMargin(10, Side.Left);
@@ -294,7 +327,7 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
     {
         String ownName = service().clientPolicyName(clientID);
         Policy own = service().policiesFor(clientID).stream().filter(Policy::isClientOwn).findFirst().orElse(null);
-        detail.addWidget(subheading("Effective policy for " + clientID));
+        detail.addWidget(subheading("Effective policy for " + nameOf(clientID)));
         WContainerWidget settings = new WContainerWidget();
         settings.setAttributeValue("style", "border: 1px solid #ddd; background: #fafbfc; padding: 8px 12px; margin-bottom: 10px;");
         com.delcyon.capo.server.Schedule schedule = ((CapoServer) CapoApplication.getApplication()).getClientStatusService().schedulesFor(clientID).get(0);
@@ -343,13 +376,13 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
         {
             Rule rule = applied.rule;
             files.getElementAt(row, 0).addWidget(new WText(rule.path, TextFormat.Plain));
-            files.getElementAt(row, 1).addWidget(new WText(rule.isImported() ? "imported (its own)" : rule.policy + (rule.policy.equals(ownName) ? " (its own)" : ""), TextFormat.Plain));
+            files.getElementAt(row, 1).addWidget(new WText(rule.isImported() ? "imported (its own)" : named(rule.policy) + (rule.policy.equals(ownName) ? " (its own)" : ""), TextFormat.Plain));
             String keptURI = rule.isImported() ? rule.imported : service().libraryURI(rule.file);
             files.getElementAt(row, 2).addWidget(navLink(rule.isImported() ? "the imported copy" : rule.file, "In the tree: " + keptURI.replaceFirst("^repo:", ""),
                     () -> ((com.delcyon.capo.webapp.servlets.CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance()).openInTree(keptURI)));
             files.getElementAt(row, 3).addWidget(new WText(rule.ownership(), TextFormat.Plain));
             files.getElementAt(row, 4).addWidget(new WText(service().updateFor(rule).label, TextFormat.Plain));
-            files.getElementAt(row, 5).addWidget(beats(applied.overridden.stream().map(other -> other.policy + " (" + other.file + ")").toList(), applied.tied.stream().map(other -> other.policy + " (" + other.file + ")").toList()));
+            files.getElementAt(row, 5).addWidget(beats(applied.overridden.stream().map(other -> named(other.policy) + " (" + other.file + ")").toList(), applied.tied.stream().map(other -> named(other.policy) + " (" + other.file + ")").toList()));
             row++;
         }
         if (effective.files.isEmpty())
@@ -376,9 +409,9 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
             boolean ownOne = wanted.policy.equals(ownName);
             packages.getElementAt(row, 0).addWidget(new WText(wanted.name, TextFormat.Plain));
             packages.getElementAt(row, 1).addWidget(new WText(wanted.describe(), TextFormat.Plain));
-            packages.getElementAt(row, 2).addWidget(new WText(wanted.policy + (ownOne ? " (its own)" : ""), TextFormat.Plain));
+            packages.getElementAt(row, 2).addWidget(new WText(named(wanted.policy) + (ownOne ? " (its own)" : ""), TextFormat.Plain));
             packages.getElementAt(row, 3).addWidget(new WText(service().updateFor(wanted).label, TextFormat.Plain));
-            packages.getElementAt(row, 4).addWidget(beats(applied.overridden.stream().map(other -> other.policy + " (" + other.describe() + ")").toList(), applied.tied.stream().map(other -> other.policy + " (" + other.describe() + ")").toList()));
+            packages.getElementAt(row, 4).addWidget(beats(applied.overridden.stream().map(other -> named(other.policy) + " (" + other.describe() + ")").toList(), applied.tied.stream().map(other -> named(other.policy) + " (" + other.describe() + ")").toList()));
             if (ownOne)
             {
                 WPushButton remove = new WPushButton("Take out");
@@ -404,7 +437,7 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
             packages.getElementAt(1, 0).addWidget(new WText("None.", TextFormat.Plain));
         }
         detail.addWidget(packages);
-        detail.addWidget(addPackageRow(ownName, "for " + clientID + " alone: beats what a shared policy says about it"));
+        detail.addWidget(addPackageRow(ownName, "for " + nameOf(clientID) + " alone: beats what a shared policy says about it"));
         WText packagesHint = hint("Whether each is in place: the Packages view.");
         packagesHint.setInline(false);
         detail.addWidget(packagesHint);
@@ -449,7 +482,7 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
         version.setWidth(new eu.webtoolkit.jwt.WLength(130));
         WComboBox mode = updateChooser("", "the policy's");
         WPushButton addPackage = new WPushButton("Add the package");
-        addPackage.setToolTip("Into " + policyName + ": " + tip);
+        addPackage.setToolTip("Into " + named(policyName) + ": " + tip);
         addPackage.clicked().addListener(this, () -> {
             try
             {
@@ -509,6 +542,7 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
     public void select(String name)
     {
         selected = name;
+        located("item", name);
         message.setText("");
         load();
     }
@@ -538,7 +572,7 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
             return;
         }
         Policy policy = found;
-        WText heading = new WText("Policy " + policy.name, TextFormat.Plain);
+        WText heading = new WText("Policy " + named(policy.name), TextFormat.Plain);
         heading.setInline(false);
         heading.setAttributeValue("style", "font-size: 15px; font-weight: bold; margin-bottom: 6px;");
         detail.addWidget(heading);
@@ -606,7 +640,7 @@ public class WConfigurationPolicies extends WContainerWidget implements HeadedTa
                 changed.update = modeValue(update);
                 changed.description = description.getText().trim();
                 service().savePolicy(changed);
-                say("Saved " + policy.name + " - for " + changed.appliesTo(), true);
+                say("Saved " + policy.name + " - for " + named(changed.appliesTo()), true);
             }
             catch (NumberFormatException notNumber)
             {

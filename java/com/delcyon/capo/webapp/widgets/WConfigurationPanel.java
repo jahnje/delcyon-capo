@@ -29,7 +29,7 @@ import eu.webtoolkit.jwt.WText;
  * applies to (the configuration node). Each row is a rule on a client - its status checked by reading the client's
  * copy now - and selecting one shows the difference, the values filled in, and Push / Take into the library.
  */
-public class WConfigurationPanel extends WContainerWidget implements QuietRefresh, HeadedTables, NavLinks
+public class WConfigurationPanel extends WContainerWidget implements ClientNames, QuietRefresh, HeadedTables, NavLinks, Located
 {
     /**
      * Rules, library files or tags changed: the rules read again, keeping what's been found and ticked - except for the
@@ -179,6 +179,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         kindTabs.addTab(packagesView, "Packages", eu.webtoolkit.jwt.ContentLoading.Eager);
         kindTabs.addTab(policiesView, "Policies", eu.webtoolkit.jwt.ContentLoading.Eager);
         kindTabs.currentChanged().addListener(this, (Integer index) -> {
+            reportLocation();
             if (index == 1)
             {
                 packagesView.load();
@@ -219,9 +220,49 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         return ((CapoServer) CapoApplication.getApplication()).getConfigurationService();
     }
 
+    /** the address's item for a file: its path (on every client's view, and which client) */
+    private String item(Pair pair)
+    {
+        return clientID == null ? pair.rule.path + " on " + pair.clientID : pair.rule.path;
+    }
+
+    private static final String[] VIEWS = { "Files", "Packages", "Policies" };
+
+    @Override
+    public void reportLocation()
+    {
+        located("view", VIEWS[Math.max(0, kindTabs.getCurrentIndex())]);
+        if (kindTabs.getCurrentIndex() == 0 && selected != null)
+        {
+            pairs.stream().filter(pair -> pair.key().equals(selected)).findFirst().ifPresent(pair -> located("item", item(pair)));
+        }
+        else if (kindTabs.getCurrentIndex() == 2)
+        {
+            policiesView.reportLocation();
+        }
+    }
+
     public void load()
     {
+        //the address can ask for a view and a file or policy (?tab=Configuration&view=Policies&item=tag-el6)
+        String view = requested("Configuration", "view");
+        if (view != null && java.util.Arrays.asList(VIEWS).contains(view))
+        {
+            kindTabs.setCurrentIndex(java.util.Arrays.asList(VIEWS).indexOf(view));
+        }
         loadRules();
+        if (kindTabs.getCurrentIndex() == 0)
+        {
+            String item = requested("Configuration", "item");
+            if (item != null)
+            {
+                pairs.stream().filter(pair -> item(pair).equals(item)).findFirst().ifPresent(pair -> {
+                    selected = pair.key();
+                    showTable();
+                    showDetail();
+                });
+            }
+        }
         if (kindTabs.getCurrentIndex() == 1)
         {
             packagesView.load();
@@ -241,10 +282,10 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
     /** the rules (and, for every client, the clients they apply to) as they are now, keeping what's been found */
     private void loadRules()
     {
-        title.setText(clientID == null ? "Configuration" : "Configuration of " + clientID);
+        title.setText(clientID == null ? "Configuration" : "Configuration of " + nameOf(clientID));
         introduction.setText(clientID == null
                 ? "What configuration policies put on every client: files (copy rules: a library file for every client, a tag or some clients, and files imported from a client, for it alone) and packages. A client gets everything from every policy it's in; where two disagree, the one aimed more closely at it wins, then the higher priority. Policies and values are in configuration.xml (its Edit tab); the files are under library. From a client's Files tab: Import (this client only) or Add to library (a tag, everyone)."
-                : "What " + clientID + "'s configuration policies put on it: files (copy rules from the library, and the files imported from it - its own policy, ahead of any other) and packages. From the Files tab: Import (this client only) or Add to library (a tag, everyone). Each has an update mode; Hold leaves a file alone here, as a local override.");
+                : "What " + nameOf(clientID) + "'s configuration policies put on it: files (copy rules from the library, and the files imported from it - its own policy, ahead of any other) and packages. From the Files tab: Import (this client only) or Add to library (a tag, everyone). Each has an update mode; Hold leaves a file alone here, as a local override.");
         showDefaultMode();
         Map<String, Status> known = new java.util.HashMap<String, Status>();
         for (Pair pair : pairs)
@@ -398,7 +439,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
                 selected = changed.isEmpty() ? selected : changed.get(0).key();
                 showTable();
                 showDetail();
-                check(changed, "Saved copy rule " + rule.name + ": " + rule.file + " to " + rule.path + " for " + rule.appliesTo() + ". ");
+                check(changed, "Saved copy rule " + rule.name + ": " + rule.file + " to " + rule.path + " for " + named(rule.appliesTo()) + ". ");
             }
             catch (Exception exception)
             {
@@ -515,7 +556,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
             }
             catch (Exception exception)
             {
-                results.add(pair.rule.name + " on " + pair.clientID + ": " + (exception instanceof SecurityException ? "refused - " : "not written - ") + exception.getMessage());
+                results.add(pair.rule.name + " on " + nameOf(pair.clientID) + ": " + (exception instanceof SecurityException ? "refused - " : "not written - ") + exception.getMessage());
             }
             pair.status = service().status(pair.clientID, pair.rule);
         }
@@ -535,7 +576,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         }
         if (pairs.isEmpty())
         {
-            table.getElementAt(1, 1).addWidget(new WText(clientID == null ? "No copy rules yet." : "No copy rules apply to " + clientID + " yet.", TextFormat.Plain));
+            table.getElementAt(1, 1).addWidget(new WText(clientID == null ? "No copy rules yet." : "No copy rules apply to " + nameOf(clientID) + " yet.", TextFormat.Plain));
             table.getElementAt(1, 1).setAttributeValue("style", "padding: 6px 8px; color: #6c757d;");
         }
         int row = 1;
@@ -564,11 +605,11 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
             texts.add(pair.rule.path);
             if (clientID == null)
             {
-                texts.add(pair.clientID);
+                texts.add(nameOf(pair.clientID));
             }
-            texts.add(pair.rule.isImported() ? "imported" : pair.rule.name);
-            texts.add(pair.rule.policy + " (" + pair.rule.appliesTo() + ")" + (pair.applied.tied.isEmpty() ? "" : " \u26a0 ties with " + pair.applied.tied.get(0).name + " in " + pair.applied.tied.get(0).policy + " - same priority"));
-            texts.add(pair.rule.isImported() ? "its own copy" : pair.rule.file);
+            texts.add(pair.rule.isImported() ? "imported" : named(pair.rule.name));
+            texts.add(named(pair.rule.policy) + " (" + named(pair.rule.appliesTo()) + ")" + (pair.applied.tied.isEmpty() ? "" : " \u26a0 ties with " + pair.applied.tied.get(0).name + " in " + pair.applied.tied.get(0).policy + " - same priority"));
+            texts.add(pair.rule.isImported() ? "its own copy" : named(pair.rule.file));
             texts.add(pair.rule.ownership().isEmpty() ? "as it is" : pair.rule.ownership());
             texts.add(updateText(pair.rule));
             texts.add(pair.status == null ? "not checked" : pair.status.describe() + (pair.status.state == Status.State.details ? " (" + String.join(", ", pair.status.differences) + ")" : ""));
@@ -586,6 +627,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
                     selected = pair.key();
                     showTable();
                     showDetail();
+                    located("item", item(pair));
                 });
             }
             row++;
@@ -746,29 +788,29 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         }
         Rule rule = pair.rule;
         Status status = pair.status;
-        WText heading = new WText(rule.isImported() ? pair.clientID + ":" + rule.path + " (imported, managed for it alone)" : rule.name + ": " + rule.file + " \u2192 " + pair.clientID + ":" + rule.path, TextFormat.Plain);
+        WText heading = new WText(rule.isImported() ? nameOf(pair.clientID) + ":" + rule.path + " (imported, managed for it alone)" : rule.name + ": " + rule.file + " \u2192 " + nameOf(pair.clientID) + ":" + rule.path, TextFormat.Plain);
         heading.setInline(false);
         heading.setAttributeValue("style", "font-weight: bold; font-size: 15px; font-family: monospace;");
         detail.addWidget(heading);
-        detail.addWidget(line("Policy " + rule.policy + (rule.priority == 0 ? "" : " (priority " + rule.priority + ")") + ", for " + rule.appliesTo() + (rule.ownership().isEmpty() ? "" : "; " + rule.ownership()), "color: #6c757d;"));
+        detail.addWidget(line("Policy " + named(rule.policy) + (rule.priority == 0 ? "" : " (priority " + rule.priority + ")") + ", for " + named(rule.appliesTo()) + (rule.ownership().isEmpty() ? "" : "; " + rule.ownership()), "color: #6c757d;"));
         showUpdateAndHold(pair);
         if (pair.applied.tied.isEmpty() == false)
         {
             List<String> tied = new ArrayList<String>();
             for (Rule other : pair.applied.tied)
             {
-                tied.add(other.name + " (policy " + other.policy + ", " + other.appliesTo() + ")");
+                tied.add(other.name + " (policy " + named(other.policy) + ", " + named(other.appliesTo()) + ")");
             }
-            detail.addWidget(line("\u26a0 " + String.join(", ", tied) + " also puts " + rule.path + " on " + pair.clientID + ", aimed at it as closely - the two fight. Aim one more closely (at the client itself), or change one.", "font-weight: bold; color: #a94442;"));
+            detail.addWidget(line("\u26a0 " + String.join(", ", tied) + " also puts " + rule.path + " on " + nameOf(pair.clientID) + ", aimed at it as closely - the two fight. Aim one more closely (at the client itself), or change one.", "font-weight: bold; color: #a94442;"));
         }
         if (pair.applied.overridden.isEmpty() == false)
         {
             List<String> overridden = new ArrayList<String>();
             for (Rule other : pair.applied.overridden)
             {
-                overridden.add(other.name + " (" + other.file + ", policy " + other.policy + ", for " + other.appliesTo() + ")");
+                overridden.add(other.name + " (" + other.file + ", policy " + named(other.policy) + ", for " + named(other.appliesTo()) + ")");
             }
-            detail.addWidget(line("On " + pair.clientID + " this overrides " + String.join(", ", overridden) + ".", "color: #31708f;"));
+            detail.addWidget(line("On " + nameOf(pair.clientID) + " this overrides " + String.join(", ", overridden) + ".", "color: #31708f;"));
         }
         try
         {
@@ -778,7 +820,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
                 List<String> others = new ArrayList<String>();
                 for (Rule variant : variants)
                 {
-                    others.add(variant.name + ": " + variant.file + " for " + variant.appliesTo());
+                    others.add(variant.name + ": " + variant.file + " for " + named(variant.appliesTo()));
                 }
                 detail.addWidget(line("Variants of " + rule.path + " (the one aimed most closely at a client wins): " + String.join("; ", others), "color: #6c757d; font-size: 12px;"));
             }
@@ -797,19 +839,19 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         }
         if (status != null && status.followed.isEmpty() == false)
         {
-            detail.addWidget(line(rule.path + " is a symlink on " + pair.clientID + ": the rule follows it to " + status.followed + ", which is what's checked and written (the link stays).", "color: #31708f;"));
+            detail.addWidget(line(rule.path + " is a symlink on " + nameOf(pair.clientID) + ": the rule follows it to " + status.followed + ", which is what's checked and written (the link stays).", "color: #31708f;"));
         }
         WText feedback = new WText("", TextFormat.Plain);
         feedback.setInline(false);
         WContainerWidget buttons = new WContainerWidget();
         buttons.setMargin(6, Side.Top);
-        WPushButton push = new WPushButton("Push to " + pair.clientID);
+        WPushButton push = new WPushButton("Push to " + nameOf(pair.clientID));
         push.addStyleClass("btn-primary");
-        push.setToolTip(rule.isImported() ? "Write the imported copy back to " + rule.path + " on " + pair.clientID + " with its owner, group and mode; the old copy is kept in the client's backups" : "Write the library's version, filled in for " + pair.clientID + ", to " + rule.path + " with the rule's owner, group and mode; the old copy is kept in the client's backups");
+        push.setToolTip(rule.isImported() ? "Write the imported copy back to " + rule.path + " on " + nameOf(pair.clientID) + " with its owner, group and mode; the old copy is kept in the client's backups" : "Write the library's version, filled in for " + nameOf(pair.clientID) + ", to " + rule.path + " with the rule's owner, group and mode; the old copy is kept in the client's backups");
         push.clicked().addListener(this, () -> {
             if (push.getText().toString().startsWith("Push"))
             {
-                push.setText("Really write " + rule.path + " on " + pair.clientID + "?");
+                push.setText("Really write " + rule.path + " on " + nameOf(pair.clientID) + "?");
                 push.addStyleClass("btn-danger");
                 return;
             }
@@ -823,13 +865,13 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         buttons.addWidget(push);
         if (status != null && status.onClient != null && status.state != Status.State.same && rule.isImported())
         {
-            WPushButton takeIn = new WPushButton("Take " + pair.clientID + "'s copy");
+            WPushButton takeIn = new WPushButton("Take " + nameOf(pair.clientID) + "'s copy");
             takeIn.setMargin(6, Side.Left);
             takeIn.setToolTip("Import the client's file again, as the kept copy's new version: what's there now becomes what's managed");
             takeIn.clicked().addListener(this, () -> busy.run(takeIn, "Taking it", () -> {
                 service().takeIntoLibrary(pair.clientID, rule);
                 pair.status = service().status(pair.clientID, rule);
-                return "Took " + pair.clientID + "'s " + rule.path + " as its kept copy's new version.";
+                return "Took " + nameOf(pair.clientID) + "'s " + rule.path + " as its kept copy's new version.";
             }, (String result) -> {
                 message.setText(result);
                 message.setAttributeValue("style", "margin-top: 6px; font-weight: bold; color: #3c763d;");
@@ -840,7 +882,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         }
         else if (status != null && status.onClient != null && status.state != Status.State.same)
         {
-            WPushButton takeIn = new WPushButton("Take " + pair.clientID + "'s copy into the library");
+            WPushButton takeIn = new WPushButton("Take " + nameOf(pair.clientID) + "'s copy into the library");
             takeIn.setMargin(6, Side.Left);
             takeIn.setToolTip("Make the client's file the library's new version of " + rule.file + " - every client the rule applies to gets it on its next push");
             takeIn.clicked().addListener(this, () -> busy.run(takeIn, "Taking it in", () -> {
@@ -853,7 +895,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
                         other.status = other == pair ? service().status(pair.clientID, rule) : null;
                     }
                 }
-                return "Took " + pair.clientID + "'s " + rule.path + " into the library as " + rule.file + ".";
+                return "Took " + nameOf(pair.clientID) + "'s " + rule.path + " into the library as " + rule.file + ".";
             }, (String result) -> {
                 message.setText(result);
                 message.setAttributeValue("style", "margin-top: 6px; font-weight: bold; color: #3c763d;");
@@ -880,7 +922,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
             buttons.addWidget(toLibrary);
             WPushButton stop = new WPushButton("Stop managing");
             stop.setMargin(6, Side.Left);
-            stop.setToolTip("Forget the kept copy (and its versions), its settings and any hold; the file on " + pair.clientID + " stays as it is");
+            stop.setToolTip("Forget the kept copy (and its versions), its settings and any hold; the file on " + nameOf(pair.clientID) + " stays as it is");
             stop.clicked().addListener(this, () -> {
                 if (stop.getText().toString().startsWith("Stop"))
                 {
@@ -892,7 +934,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
                 {
                     service().stopManaging(pair.clientID, rule.path);
                     selected = null;
-                    message.setText("No longer managing " + rule.path + " on " + pair.clientID + "; the file there is as it was.");
+                    message.setText("No longer managing " + rule.path + " on " + nameOf(pair.clientID) + "; the file there is as it was.");
                     message.setAttributeValue("style", "margin-top: 6px; font-weight: bold; color: #3c763d;");
                     loadRules();
                     showDetail();
@@ -942,7 +984,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
             modeRow.addWidget(new WText("Updates: ", TextFormat.Plain));
             modeRow.addWidget(updateChooser(ConfigurationService.Update.of(rule.update), true, chosen -> {
                 service().setUpdate(pair.clientID, rule, chosen);
-                return (rule.isImported() ? rule.path + " on " + pair.clientID : "Rule " + rule.name) + ": " + service().updateFor(rule).label + (chosen == null ? " (the default)" : "") + ".";
+                return (rule.isImported() ? rule.path + " on " + nameOf(pair.clientID) : "Rule " + rule.name) + ": " + service().updateFor(rule).label + (chosen == null ? " (the default)" : "") + ".";
             }));
             if (rule.isImported() == false)
             {
@@ -966,14 +1008,14 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
             ConfigurationService.Hold hold = status != null ? status.hold : service().holdOn(pair.clientID, rule.path);
             if (hold != null)
             {
-                holdRow.addWidget(new WText("\u23f8 " + hold.describe().substring(0, 1).toUpperCase() + hold.describe().substring(1) + " on " + pair.clientID + " - a local override auto-update leaves alone. ", TextFormat.Plain));
+                holdRow.addWidget(new WText("\u23f8 " + hold.describe().substring(0, 1).toUpperCase() + hold.describe().substring(1) + " on " + nameOf(pair.clientID) + " - a local override auto-update leaves alone. ", TextFormat.Plain));
                 WPushButton lift = new WPushButton("Lift the hold");
-                lift.clicked().addListener(this, () -> holdChanged(pair, () -> service().release(pair.clientID, rule.path), "Lifted the hold on " + rule.path + " on " + pair.clientID + "."));
+                lift.clicked().addListener(this, () -> holdChanged(pair, () -> service().release(pair.clientID, rule.path), "Lifted the hold on " + rule.path + " on " + nameOf(pair.clientID) + "."));
                 holdRow.addWidget(lift);
             }
             else
             {
-                WCheckBox holdIt = new WCheckBox("Hold on " + pair.clientID + " (a local override: auto-update leaves it alone)");
+                WCheckBox holdIt = new WCheckBox("Hold on " + nameOf(pair.clientID) + " (a local override: auto-update leaves it alone)");
                 WContainerWidget form = new WContainerWidget();
                 form.setHidden(true);
                 form.setMargin(20, Side.Left);
@@ -1003,7 +1045,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
                         fail("Not a day", new IllegalArgumentException(until.getText() + " - write it as yyyy-mm-dd"));
                         return;
                     }
-                    holdChanged(pair, () -> service().hold(pair.clientID, rule.path, day, note.getText()), "Holding " + rule.path + " on " + pair.clientID + (day == null ? " until it's lifted." : " until " + day + "."));
+                    holdChanged(pair, () -> service().hold(pair.clientID, rule.path, day, note.getText()), "Holding " + rule.path + " on " + nameOf(pair.clientID) + (day == null ? " until it's lifted." : " until " + day + "."));
                 });
                 holdRow.addWidget(holdIt);
                 holdRow.addWidget(form);
@@ -1051,7 +1093,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         try
         {
             WDiffWidget diff = new WDiffWidget();
-            diff.setHeaders("On " + pair.clientID, pair.rule.isImported() ? "The imported copy" : "The library's, filled in");
+            diff.setHeaders("On " + nameOf(pair.clientID), pair.rule.isImported() ? "The imported copy" : "The library's, filled in");
             diff.setDiff(new Diff(new ByteArrayInputStream(status.clientContent), new ByteArrayInputStream(status.filled.content), TokenList.NEW_LINE).getDifferences(), WDiffWidget.DiffFormat.CAPO);
             diff.setMargin(6, Side.Top);
             detail.addWidget(diff);
@@ -1089,7 +1131,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         try
         {
             Map<String, String> clientValues = service().valuesFor(clientID);
-            WText heading = new WText("Values for " + clientID + " (@@NAME@@ in a library file)", TextFormat.Plain);
+            WText heading = new WText("Values for " + nameOf(clientID) + " (@@NAME@@ in a library file)", TextFormat.Plain);
             heading.setInline(false);
             heading.setAttributeValue("style", "font-weight: bold;");
             values.addWidget(heading);
@@ -1097,7 +1139,7 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
             list.setInline(false);
             list.setAttributeValue("style", "white-space: pre; font-family: monospace; font-size: 12px; color: #444;");
             values.addWidget(list);
-            values.addWidget(line("Set more in configuration/configuration.xml under <values>: everyone's, a tag's, or <client name=\"" + clientID + "\">.", "color: #6c757d; font-size: 12px;"));
+            values.addWidget(line("Set more in configuration/configuration.xml under <values>: everyone's, a tag's, or <client name=\"" + nameOf(clientID) + "\">.", "color: #6c757d; font-size: 12px;"));
         }
         catch (Exception exception)
         {

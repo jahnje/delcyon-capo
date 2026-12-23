@@ -27,7 +27,7 @@ import eu.webtoolkit.jwt.WTimer;
  * One client's file integrity, on its node: bring it in (scan it and make that its baseline, then scan it every day),
  * scan it now, stop tracking it; how a scan is going, and the changes waiting since its baseline.
  */
-public class WClientIntegrityPanel extends WContainerWidget implements QuietRefresh, com.delcyon.capo.util.PathGlobs, HeadedTables
+public class WClientIntegrityPanel extends WContainerWidget implements ClientNames, QuietRefresh, com.delcyon.capo.util.PathGlobs, HeadedTables, Located
 {
     /** its scans, baseline or changes moved on: status and changes read again, ticks and the selected change kept */
     @Override
@@ -81,6 +81,8 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
     private String selectedPath;
     /** Waiting: the changes since the baseline; Approved: the approvals, to look back on and undo */
     private boolean viewWaiting = true;
+    /** the files' changes, and the tasks' baselines */
+    private final eu.webtoolkit.jwt.WTabWidget kindTabs = new eu.webtoolkit.jwt.WTabWidget();
     private final WPushButton waitingTab = new WPushButton("Waiting");
     private final WPushButton approvedTab = new WPushButton("Approved");
     private final WContainerWidget waitingBar = new WContainerWidget();
@@ -155,7 +157,6 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         //what's tracked, in two tabs: the files' changes, and the tasks' baselines
         WContainerWidget filesTab = new WContainerWidget();
         filesTab.addWidget(views);
-        eu.webtoolkit.jwt.WTabWidget kindTabs = new eu.webtoolkit.jwt.WTabWidget();
         kindTabs.addStyleClass("capo-subtabs");
         kindTabs.setMargin(12, Side.Top);
         kindTabs.addTab(filesTab, "Changes to files", eu.webtoolkit.jwt.ContentLoading.Eager);
@@ -261,6 +262,8 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         changeTabs.setTabHidden(CONTENT_TAB, true);
         changeTabs.setMargin(8, Side.Top);
         changeTabs.addStyleClass("capo-subtabs");
+        changeTabs.currentChanged().addListener(this, (Integer index) -> reportLocation());
+        kindTabs.currentChanged().addListener(this, (Integer index) -> reportLocation());
         filesTab.addWidget(changeTabs);
         timer.setInterval(Duration.ofSeconds(3));
         timer.timeout().addListener(this, this::refreshStatus);
@@ -284,9 +287,38 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
 
     public void load()
     {
+        //the address can ask for a view, a path and its details or content (?tab=Integrity&view=...&item=/etc/x&with=Content)
+        String view = requested("Integrity", "view");
+        String item = requested("Integrity", "item");
+        String with = requested("Integrity", "with");
+        if (view != null)
+        {
+            kindTabs.setCurrentIndex(view.equals(TASK_VIEW) ? 1 : 0);
+            viewWaiting = view.endsWith(": Approved") == false;
+            styleViewTabs();
+        }
         refreshStatus();
         loadChanges();
         taskBaselines.load();
+        if (item != null && item.startsWith("/"))
+        {
+            selectChange(item);
+            changeTabs.setCurrentIndex("Content".equals(with) ? CONTENT_TAB : DETAILS_TAB);
+        }
+        reportLocation();
+    }
+
+    private static final String TASK_VIEW = "Changes to task output";
+
+    @Override
+    public void reportLocation()
+    {
+        located("view", kindTabs.getCurrentIndex() == 1 ? TASK_VIEW : "Changes to files: " + (viewWaiting ? "Waiting" : "Approved"));
+        if (kindTabs.getCurrentIndex() == 0 && selectedPath != null)
+        {
+            located("item", selectedPath);
+            located("with", changeTabs.getCurrentIndex() == CONTENT_TAB ? "Content" : changeTabs.getCurrentIndex() == DETAILS_TAB ? "Details" : null);
+        }
     }
 
     private void act(String action)
@@ -297,18 +329,18 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
             {
                 case "start":
                     service().startTracking(clientID);
-                    message.setText("Bringing " + clientID + " in: scanning it now; that scan becomes its baseline, and it's scanned every day after.");
+                    message.setText("Bringing " + nameOf(clientID) + " in: scanning it now; that scan becomes its baseline, and it's scanned every day after.");
                     break;
                 case "scan":
                     service().scanNow(clientID);
-                    message.setText("Scanning " + clientID + ".");
+                    message.setText("Scanning " + nameOf(clientID) + ".");
                     break;
                 case "cancel":
-                    message.setText(service().cancelScan(clientID) ? "Cancelling the scan of " + clientID + "; nothing of it is kept." : "No scan of " + clientID + " is running.");
+                    message.setText(service().cancelScan(clientID) ? "Cancelling the scan of " + nameOf(clientID) + "; nothing of it is kept." : "No scan of " + nameOf(clientID) + " is running.");
                     break;
                 case "stop":
                     service().stopTracking(clientID);
-                    message.setText(clientID + " isn't scanned on a schedule any more; its baseline and changes stay.");
+                    message.setText(nameOf(clientID) + " isn't scanned on a schedule any more; its baseline and changes stay.");
                     break;
             }
         }
@@ -413,6 +445,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         loadChanges();
         //a different list: start at it
         changeTabs.setCurrentIndex(LIST_TAB);
+        reportLocation();
     }
 
     private void styleViewTabs()
@@ -572,6 +605,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         styleRows();
         //its tabs are filled in; the list stays where it is
         showPathDetail();
+        reportLocation();
     }
 
     /** the change waiting for the selected path, or null */
@@ -723,15 +757,15 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         box.setAttributeValue("style", "margin-top: 8px; padding: 6px 10px; border-left: 4px solid #f0ad4e; background: #fcf8e3;");
         box.addWidget(line("Managed by copy rule " + rule.name + " (library file " + rule.file + ")" + (change != null ? " - this change is drift from the library." : "."), "font-weight: bold;"));
         WPushButton pushBack = new WPushButton("Put the library's version back");
-        pushBack.setToolTip("Write the library file (filled in for " + clientID + ") to " + path + " again, and approve it");
-        pushBack.clicked().addListener(this, () -> onClient(pushBack, "Writing it on " + clientID, feedback, path, () -> configuration.push(clientID, rule)));
+        pushBack.setToolTip("Write the library file (filled in for " + nameOf(clientID) + ") to " + path + " again, and approve it");
+        pushBack.clicked().addListener(this, () -> onClient(pushBack, "Writing it on " + nameOf(clientID), feedback, path, () -> configuration.push(clientID, rule)));
         WPushButton takeIn = new WPushButton("Take this into the library");
         takeIn.setMargin(6, Side.Left);
-        takeIn.setToolTip("Make " + clientID + "'s copy the library's new version of " + rule.file + " (every client the rule applies to gets it on its next push), and approve it here");
-        takeIn.clicked().addListener(this, () -> onClient(takeIn, "Reading it from " + clientID, feedback, path, () -> {
+        takeIn.setToolTip("Make " + nameOf(clientID) + "'s copy the library's new version of " + rule.file + " (every client the rule applies to gets it on its next push), and approve it here");
+        takeIn.clicked().addListener(this, () -> onClient(takeIn, "Reading it from " + nameOf(clientID), feedback, path, () -> {
             configuration.takeIntoLibrary(clientID, rule);
             String approved = change != null ? "; " + service().approve(clientID, List.of(path), java.util.Set.of(), "taken into the library (copy rule " + rule.name + ")") : "";
-            return "Took " + clientID + "'s " + path + " into the library as " + rule.file + approved;
+            return "Took " + nameOf(clientID) + "'s " + path + " into the library as " + rule.file + approved;
         }));
         WContainerWidget buttons = new WContainerWidget();
         buttons.setMargin(4, Side.Top);
@@ -1012,7 +1046,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
         WContainerWidget forBar = new WContainerWidget();
         forBar.addWidget(new WText("Policy for this path, for ", TextFormat.Plain));
         eu.webtoolkit.jwt.WComboBox target = new eu.webtoolkit.jwt.WComboBox();
-        target.addItem("this client (" + clientID + ")");
+        target.addItem("this client (" + nameOf(clientID) + ")");
         try
         {
             for (String tag : ((CapoServer) CapoApplication.getApplication()).getReleaseService().getTags(clientID))
@@ -1417,7 +1451,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements QuietRefr
                 {
                     com.delcyon.capo.server.OnDemandService onDemand = ((CapoServer) CapoApplication.getApplication()).getOnDemandService();
                     byte[] content = onDemand.read(clientID, path, 1024 * 1024, 20000);
-                    live.addWidget(line("On " + clientID + " now (" + content.length + " bytes):", "color: #6c757d;"));
+                    live.addWidget(line("On " + nameOf(clientID) + " now (" + content.length + " bytes):", "color: #6c757d;"));
                     live.addWidget(onDemand.isText(content) ? text(new String(content, java.nio.charset.StandardCharsets.UTF_8)) : line("It isn't text.", "color: #6c757d;"));
                 }
                 catch (Exception exception)

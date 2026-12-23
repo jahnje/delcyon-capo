@@ -55,6 +55,7 @@ public class CapoWebApplication extends WApplication {
     
 	public CapoWebApplication(WEnvironment env, boolean embedded) {
         super(env);
+        showingClientIds = "1".equals(env.getCookie(CLIENT_IDS_COOKIE));
         WBootstrapTheme bootstrapTheme = new WBootstrapTheme();
         setTheme(bootstrapTheme);
         useStyleSheet(new WLink("/wr/css/local.css"));
@@ -350,11 +351,75 @@ public class CapoWebApplication extends WApplication {
         //a page's address (Documentation > Installing a client, Admin > Console...) isn't a place in the repository
         if (mayViewPath(startingPath) && CapoApplication.getDataManager().getResourceDescriptor(null, "repo:" + startingPath).getResourceMetaData(null).exists())
         {
-            String tab = getEnvironment().getCookie(com.delcyon.capo.webapp.widgets.WCapoResourceEditor.TAB_COOKIE);
-            getCapoResourceExplorer().restore(startingPath, tab == null ? null : java.net.URLDecoder.decode(tab, java.nio.charset.StandardCharsets.UTF_8));
+            //the address's view of it (?tab=&view=&item=&with=), else the tab last looked at
+            for (String key : LOCATION_KEYS)
+            {
+                String value = getEnvironment().getParameter(key);
+                if (value != null && value.isEmpty() == false)
+                {
+                    requested.put(key, value);
+                }
+            }
+            String tab = requested.containsKey("tab") ? requested.get("tab") : getEnvironment().getCookie(com.delcyon.capo.webapp.widgets.WCapoResourceEditor.TAB_COOKIE);
+            getCapoResourceExplorer().restore(startingPath, tab == null ? null : requested.containsKey("tab") ? tab : java.net.URLDecoder.decode(tab, java.nio.charset.StandardCharsets.UTF_8));
         }
     }
    
+
+    /** User > Show client ids: names read "gateway.gal (capo.client.10)", not just the hostname */
+    private boolean showingClientIds = false;
+    public static final String CLIENT_IDS_COOKIE = "capoClientIds";
+
+    public boolean isShowingClientIds()
+    {
+        return showingClientIds;
+    }
+
+    /** the levels of where a page is, after its path, in order: saying one clears those after it */
+    public static final java.util.List<String> LOCATION_KEYS = java.util.List.of("tab", "view", "item", "with");
+    /** where the page is now, below its path */
+    private final java.util.LinkedHashMap<String, String> location = new java.util.LinkedHashMap<String, String>();
+    /** what the address opened with asked for, below its path: taken once by the page it's for */
+    private final java.util.Map<String, String> requested = new java.util.HashMap<String, String>();
+
+    /** says one level of where the page is (clearing those below it), and puts it in the address */
+    public void setLocation(String key, String value)
+    {
+        int level = LOCATION_KEYS.indexOf(key);
+        if (level < 0)
+        {
+            throw new IllegalArgumentException("Not a location level: " + key);
+        }
+        for (String below : LOCATION_KEYS.subList(level, LOCATION_KEYS.size()))
+        {
+            location.remove(below);
+        }
+        if (value != null && value.isEmpty() == false)
+        {
+            location.put(key, value);
+        }
+        StringBuilder query = new StringBuilder();
+        for (String one : LOCATION_KEYS)
+        {
+            if (location.containsKey(one))
+            {
+                query.append(query.length() == 0 ? "" : "&").append(one).append("=").append(java.net.URLEncoder.encode(location.get(one), java.nio.charset.StandardCharsets.UTF_8).replace("%2F", "/"));
+            }
+        }
+        //after this response's own address change (a new node's path), so the path is the new one
+        String quoted = eu.webtoolkit.jwt.WWebWidget.jsStringLiteral(query.toString());
+        doJavaScript("setTimeout(function () { var q = " + quoted + "; history.replaceState(history.state, document.title, location.pathname + (q ? '?' + q : '')); }, 0);");
+    }
+
+    /** what the address opened with asked for at this level, if the tab it asked for is this one - once */
+    public String takeRequested(String tab, String key)
+    {
+        if (requested.containsKey(key) && (tab == null || tab.equals(requested.get("tab"))))
+        {
+            return requested.remove(key);
+        }
+        return null;
+    }
 
 	private WCapoResourceExplorer getCapoResourceExplorer() {
     	if (capoResourceExplorer == null)
@@ -478,6 +543,16 @@ public class CapoWebApplication extends WApplication {
 	        userButton.setMargin(new WLength(6), eu.webtoolkit.jwt.Side.Left);
 	        eu.webtoolkit.jwt.WPopupMenu userMenu = new eu.webtoolkit.jwt.WPopupMenu();
 	        userMenu.addItem("Change my password").triggered().addListener(this, item -> new com.delcyon.capo.webapp.widgets.WChangePassword(userName).show());
+	        //client ids beside hostnames, for whoever needs them (support, the API)
+	        eu.webtoolkit.jwt.WMenuItem ids = userMenu.addItem("Show client ids");
+	        ids.setCheckable(true);
+	        ids.setChecked(showingClientIds);
+	        ids.triggered().addListener(this, item -> {
+	            showingClientIds = item.isChecked();
+	            setCookie(CLIENT_IDS_COOKIE, showingClientIds ? "1" : "0", 365 * 24 * 3600);
+	            //every name shown again
+	            getCapoResourceExplorer().reshow();
+	        });
 	        userMenu.addItem("Log out").triggered().addListener(this, item -> logout());
 	        userButton.setMenu(userMenu);
 	        navigation.addWidget(userButton, AlignmentFlag.Right);

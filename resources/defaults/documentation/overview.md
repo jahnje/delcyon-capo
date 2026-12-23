@@ -38,6 +38,12 @@ The point of Capo is to **capture configuration states**: when something is fixe
 - **Tasks** - a library of named steps (restart a service, reload a database) run on a client from its page or on a schedule; the only way commands run on a client, allowed or denied by name in its policy.
 - **Releases** - the client software itself published, pinned per client or tag, and updated on demand.
 
+## The page's address
+
+The address in the browser says where you are and what you're looking at, so it can be bookmarked, reopened, or sent with a problem report: the node's path, then `tab` (the tab showing), `view` (a view inside it - Compare's "Files with its packages", Integrity's "Changes to task output", Compliance's shown results as `fail,error`, Configuration's Policies), `item` (the file, task, policy or change picked) and `with` (what it's compared with, or Details/Content). For example `/clients/capo.client.10?tab=Compare&view=Files+with+its+packages&item=/etc/sysconfig/iptables`. Opening such an address shows the same thing again.
+
+Clients are named by hostname everywhere on the page. Their ids (capo.client.10) are shown only when asked for - User menu > Show client ids, remembered in this browser - or when two clients share a hostname, to tell them apart. The address still uses the id.
+
 ## Is Capo extensible?
 
 Capo's extensibility exists on three levels. The simplest is a library of custom command line output parsers and templates using XSLT and regular expressions: almost any output or file can be parsed so automated decisions can be made, whether or not Capo knows it. Since Capo runs commands from the system shell, scripts already in use can be used and kept wherever the administrator chooses. Any of Capo's elements or content can be kept in separate files and included anywhere, so a system can be as modular as you like.

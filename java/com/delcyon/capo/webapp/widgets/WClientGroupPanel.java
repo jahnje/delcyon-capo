@@ -43,7 +43,7 @@ import eu.webtoolkit.jwt.WText;
  * default), files under one or more directories or packages; their configuration and integrity; and their updates and
  * control.
  */
-public class WClientGroupPanel extends WContainerWidget implements QuietRefresh, HeadedTables
+public class WClientGroupPanel extends WContainerWidget implements ClientNames, QuietRefresh, HeadedTables
 {
     /** says the tag's clients changed, rather than redoing a comparison someone may be reading */
     private WChangedNotice changedNotice;
@@ -281,26 +281,7 @@ public class WClientGroupPanel extends WContainerWidget implements QuietRefresh,
     /** a client as the page shows it: its hostname (its id when it has none, or shares it) */
     public String label(String clientID)
     {
-        String hostname = server().getReleaseService().getHostname(clientID);
-        if (hostname.isEmpty())
-        {
-            return clientID;
-        }
-        try
-        {
-            for (String other : server().getReleaseService().listVisibleClients())
-            {
-                if (other.equals(clientID) == false && hostname.equals(server().getReleaseService().getHostname(other)))
-                {
-                    return hostname + " (" + clientID + ")";
-                }
-            }
-        }
-        catch (Exception exception)
-        {
-            //its hostname, then
-        }
-        return hostname;
+        return nameOf(clientID);
     }
 
     /** the clients with a tag */
@@ -347,7 +328,9 @@ public class WClientGroupPanel extends WContainerWidget implements QuietRefresh,
         ReleaseService releases = server().getReleaseService();
         members.clear();
         ticks.clear();
-        String[] headers = { "", "Host", "Client", "Tags", "Running", "Last update" };
+        //the client's id is a column only when asked for (User > Show client ids)
+        boolean ids = showsClientIds();
+        String[] headers = ids ? new String[] { "", "Host", "Client", "Tags", "Running", "Last update" } : new String[] { "", "Host", "Tags", "Running", "Last update" };
         for (int column = 0; column < headers.length; column++)
         {
             members.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
@@ -381,7 +364,8 @@ public class WClientGroupPanel extends WContainerWidget implements QuietRefresh,
             ticks.put(clientID, tick);
             String background = row % 2 == 0 ? "#f4f6f8" : "#ffffff";
             String hostname = releases.getHostname(clientID);
-            String[] cells = { "", hostname.isEmpty() ? "-" : hostname, clientID, tags, runs, updated };
+            String[] cells = ids ? new String[] { "", hostname.isEmpty() ? clientID : hostname, clientID, tags, runs, updated } : new String[] { "", hostname.isEmpty() ? clientID : hostname, tags, runs, updated };
+            int tagColumn = ids ? 3 : 2;
             for (int column = 0; column < cells.length; column++)
             {
                 WTableCell cell = members.getElementAt(row, column);
@@ -392,7 +376,7 @@ public class WClientGroupPanel extends WContainerWidget implements QuietRefresh,
                 else
                 {
                     WText text = new WText(cells[column], TextFormat.Plain);
-                    if (column == 3 && (", " + cells[column] + ",").contains(", " + CLEAN + ","))
+                    if (column == tagColumn && (", " + cells[column] + ",").contains(", " + CLEAN + ","))
                     {
                         text.setToolTip("A clean copy: the reference the others are compared with, by default");
                     }
@@ -444,7 +428,7 @@ public class WClientGroupPanel extends WContainerWidget implements QuietRefresh,
                 List<String> tags = releases.getTags(clientID);
                 referenceClients.add(clientID);
                 String label = label(clientID);
-                reference.addItem(label + (label.contains(clientID) ? "" : " (" + clientID + ")") + (tags.contains(CLEAN) ? " - clean " + String.join(",", releases.getOSTags(clientID)) : ""));
+                reference.addItem(label + (label.contains(clientID) ? "" : " (" + nameOf(clientID) + ")") + (tags.contains(CLEAN) ? " - clean " + String.join(",", releases.getOSTags(clientID)) : ""));
                 if (tags.contains(CLEAN))
                 {
                     anyClean = anyClean == null ? clientID : anyClean;

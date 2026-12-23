@@ -29,12 +29,12 @@ import eu.webtoolkit.jwt.WText;
  * different versions, from each one's last list read (read now when there's none, or asked) - and, for the packages
  * ticked, making either one match the other (a plan, previewed and applied on the one that changes).
  */
-public class WPackageCompare extends WContainerWidget
+public class WPackageCompare extends WContainerWidget implements ClientNames
 {
     private static final String MUTED = "#6c757d";
 
     private String clientID;
-    private final WComboBox other = new WComboBox();
+    private final WClientCombo other = new WClientCombo();
     private final WCheckBox readNow = new WCheckBox("read both lists now");
     private final WPushButton compare = new WPushButton("Compare packages");
     private final WText message = new WText("", TextFormat.UnsafeXHTML);
@@ -136,22 +136,18 @@ public class WPackageCompare extends WContainerWidget
         this.clientID = clientID;
         try
         {
-            String current = other.getCount() == 0 ? null : other.getCurrentText().toString();
-            other.clear();
+            String current = other.getClientID();
             List<String> others = new ArrayList<String>();
             for (String client : ((CapoServer) CapoApplication.getApplication()).getReleaseService().listVisibleClients())
             {
                 if (client.equals(clientID) == false)
                 {
                     others.add(client);
-                    other.addItem(client);
                 }
             }
+            other.setClients(others);
             String chosen = current != null && others.contains(current) ? current : ((CapoServer) CapoApplication.getApplication()).getLikelyOtherClient(clientID);
-            if (others.contains(chosen))
-            {
-                other.setCurrentIndex(others.indexOf(chosen));
-            }
+            other.setClientID(chosen);
         }
         catch (Exception exception)
         {
@@ -166,7 +162,7 @@ public class WPackageCompare extends WContainerWidget
             return;
         }
         String mine = clientID;
-        String theirs = other.getCurrentText().toString();
+        String theirs = other.getClientID();
         boolean fresh = readNow.isChecked();
         busy.run(compare, (fresh ? "Reading " : "Comparing with ") + theirs, () -> {
             PackageList left = fresh ? service().refresh(mine) : service().latestOrRead(mine);
@@ -229,10 +225,10 @@ public class WPackageCompare extends WContainerWidget
 
     private void updateMatchButtons()
     {
-        matchThere.setText("Make " + comparedWith + " match " + clientID + " (" + checked.size() + ")");
-        matchThere.setToolTip("On " + comparedWith + ": install what only " + clientID + " has, at its exact version; remove what only " + comparedWith + " has; move different versions to " + clientID + "'s");
-        matchHere.setText("Make " + clientID + " match " + comparedWith + " (" + checked.size() + ")");
-        matchHere.setToolTip("The other way round: change " + clientID + " to match " + comparedWith);
+        matchThere.setText("Make " + comparedWith + " match " + nameOf(clientID) + " (" + checked.size() + ")");
+        matchThere.setToolTip("On " + comparedWith + ": install what only " + nameOf(clientID) + " has, at its exact version; remove what only " + comparedWith + " has; move different versions to " + nameOf(clientID) + "'s");
+        matchHere.setText("Make " + nameOf(clientID) + " match " + comparedWith + " (" + checked.size() + ")");
+        matchHere.setToolTip("The other way round: change " + nameOf(clientID) + " to match " + comparedWith);
         matchThere.setDisabled(checked.isEmpty());
         matchHere.setDisabled(checked.isEmpty());
     }
@@ -253,7 +249,7 @@ public class WPackageCompare extends WContainerWidget
     {
         return switch (kind)
         {
-            case onlyLeft -> "Only on " + clientID;
+            case onlyLeft -> "Only on " + nameOf(clientID);
             case onlyRight -> "Only on " + comparedWith;
             default -> "Different versions";
         };

@@ -56,7 +56,7 @@ import eu.webtoolkit.jwt.WVBoxLayout;
 import eu.webtoolkit.jwt.WWidget;
 import eu.webtoolkit.jwt.servlet.UploadedFile;
 
-public class WCapoResourceEditor extends WTabWidget
+public class WCapoResourceEditor extends WTabWidget implements ClientNames, Located
 {
     private static final String XML_CONTENT_TYPE = "xml";
     private static final String HEX_CONTENT_TYPE = "hex";
@@ -778,10 +778,10 @@ public class WCapoResourceEditor extends WTabWidget
                     String clientID = clientPolicy.group(1);
                     //save() refreshed the view: the editor showing now is a new one
                     WSchemaEditor editor = schemaEditor;
-                    editor.afterSave("Saved here; sending it to " + clientID, () -> ((com.delcyon.capo.server.CapoServer) CapoApplication.getApplication()).getTaskService().sendPolicy(clientID, text, false),
+                    editor.afterSave("Saved here; sending it to " + nameOf(clientID), () -> ((com.delcyon.capo.server.CapoServer) CapoApplication.getApplication()).getTaskService().sendPolicy(clientID, text, false),
                             (com.delcyon.capo.tasks.TaskService.Allowed sent) -> editor.setStatus(sent.written ? "Saved, and sent: " + sent.message
-                                    : "Saved here, but not sent - the server can't write " + clientID + "'s policy (" + sent.message + "). On " + clientID + ", as root, take it with " + sent.path.replaceFirst("/config/policy\\.xml$", "") + "/bin/capo-client.sh policy update", sent.written == false),
-                            exception -> editor.setStatus("Saved here, but couldn't send it to " + clientID + ": " + exception.getMessage(), true));
+                                    : "Saved here, but not sent - the server can't write " + nameOf(clientID) + "'s policy (" + sent.message + "). On " + nameOf(clientID) + ", as root, take it with " + sent.path.replaceFirst("/config/policy\\.xml$", "") + "/bin/capo-client.sh policy update", sent.written == false),
+                            exception -> editor.setStatus("Saved here, but couldn't send it to " + nameOf(clientID) + ": " + exception.getMessage(), true));
                 }
                 else
                 {
@@ -826,6 +826,7 @@ public class WCapoResourceEditor extends WTabWidget
         {
             chosenTab = getTabText(index).toString();
         }
+        locateTab(index);
         try
         {
             eu.webtoolkit.jwt.WApplication.getInstance().setCookie(TAB_COOKIE, java.net.URLEncoder.encode(getTabText(index).toString(), java.nio.charset.StandardCharsets.UTF_8), 365 * 24 * 3600);
@@ -1181,7 +1182,32 @@ public class WCapoResourceEditor extends WTabWidget
         }
         //the tab showing gets its content even when it was already the current one
         showPendingWidget(getCurrentIndex());
+        //a new node: the address says its tab, and what that tab shows of it
+        locateTab(getCurrentIndex());
         modelChanged.trigger();
+    }
+
+    /** the node shown again, on the same tab: how clients are named changed */
+    public void reshow()
+    {
+        if (model != null)
+        {
+            setModel(model);
+        }
+    }
+
+    /** puts the tab showing (and its panel's view, item...) in the address */
+    private void locateTab(int index)
+    {
+        if (index < 0 || index >= getCount())
+        {
+            return;
+        }
+        located("tab", getTabText(index).toString());
+        if (getWidget(index) instanceof Located panel)
+        {
+            panel.reportLocation();
+        }
     }
 
 

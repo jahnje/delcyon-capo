@@ -24,7 +24,7 @@ import eu.webtoolkit.jwt.WText;
  * (in /etc/pki/rpm-gpg), each with its fingerprint to check against what the distribution publishes before trusting it.
  * Nothing is trusted on a client's word.
  */
-public class WPackageKeys extends WContainerWidget
+public class WPackageKeys extends WContainerWidget implements ClientNames
 {
     private static final String KEY_DIRECTORY = "/etc/pki/rpm-gpg";
     private static final long TIMEOUT = 60_000;
@@ -100,7 +100,7 @@ public class WPackageKeys extends WContainerWidget
             client.clear();
             for (String clientID : clients)
             {
-                client.addItem(server().getReleaseService().getHostname(clientID) + " (" + clientID + ")");
+                client.addItem(nameOf(clientID));
             }
             for (int index = 0; index < client.getCount(); index++)
             {
@@ -160,7 +160,7 @@ public class WPackageKeys extends WContainerWidget
             Element listing = server().getOnDemandService().list(clientID, KEY_DIRECTORY, TIMEOUT);
             if (listing.hasAttribute(ListElement.Attributes.refused.toString()) || "false".equals(listing.getAttribute(ListElement.Attributes.exists.toString())))
             {
-                found.addWidget(new WText(clientID + " has no " + KEY_DIRECTORY + " it will show", TextFormat.Plain));
+                found.addWidget(new WText(nameOf(clientID) + " has no " + KEY_DIRECTORY + " it will show", TextFormat.Plain));
                 return;
             }
             java.util.Set<String> trustedFingerprints = new java.util.HashSet<String>();
@@ -209,12 +209,12 @@ public class WPackageKeys extends WContainerWidget
             }
             if (shown.isEmpty())
             {
-                found.addWidget(new WText("No keys in " + clientID + "'s " + KEY_DIRECTORY, TextFormat.Plain));
+                found.addWidget(new WText("No keys in " + nameOf(clientID) + "'s " + KEY_DIRECTORY, TextFormat.Plain));
             }
         }
         catch (Exception exception)
         {
-            found.addWidget(new WText("Couldn't read " + clientID + "'s keys: " + exception.getMessage(), TextFormat.Plain));
+            found.addWidget(new WText("Couldn't read " + nameOf(clientID) + "'s keys: " + exception.getMessage(), TextFormat.Plain));
         }
     }
 
