@@ -489,9 +489,6 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
         this.addTab(editContainerWidget, "Edit");
         this.addTab(rawContainerWidget, "Raw");
         this.addTab(structureContainerWidget, "Structure");
-        this.addTab(getDetailsContainerWidget(), "Details");
-        this.addTab(getHistoryContainerWidget(), "History");
-        this.addTab(getDiffWidget(), "Diff");
         //a client's release: tags, pin and what it runs
         this.addTab(clientReleasePanel, "Release");
         //a client's own file system, live; after Details, so picking a client never waits on the client
@@ -513,6 +510,10 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
         this.addTab(clientCopyPanel, "Client copy");
         //a tag's clients together
         this.addTab(groupPanel, "Group");
+        //the node itself, as the repository keeps it: last, after whatever a node of its kind shows (Status, Configuration...)
+        this.addTab(getDetailsContainerWidget(), "Details");
+        this.addTab(getHistoryContainerWidget(), "History");
+        this.addTab(getDiffWidget(), "Diff");
         // this might be able to be removed, but was put there when we we're using a background image
         contentContainerWidget.setAttributeValue("style", "background-color: rgba(255, 255, 255, 0.55);");
         currentChanged().addListener(this, (Integer index) -> showPendingWidget(index));

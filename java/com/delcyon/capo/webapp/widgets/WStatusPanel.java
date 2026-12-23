@@ -324,11 +324,11 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
         system.addWidget(heading);
         try
         {
-            StringBuilder html = new StringBuilder("<table style='border-collapse: collapse; font-size: 13px;'>");
+            StringBuilder html = new StringBuilder("<table class='capo-keyvalue' style='border-collapse: collapse; font-size: 13px;'>");
             for (com.delcyon.capo.server.Schedule schedule : server().getClientStatusService().schedulesFor(clientID))
             {
                 String label = schedule.kind.equals("configuration") ? "Configuration" : schedule.kind.equals("compliance") ? "Policy tests" : "Integrity scan";
-                html.append("<tr><td style='padding: 2px 12px 2px 0; font-weight: 600;'>").append(label).append("</td><td style='padding: 2px 12px 2px 0;'>").append(escape(schedule.describe())).append("</td><td>")
+                html.append("<tr><td>").append(label).append("</td><td>").append(escape(schedule.describe())).append("</td><td>")
                         .append(schedule.notes.isEmpty() ? "" : muted(String.join("; ", schedule.notes), "")).append("</td></tr>");
             }
             html.append("</table>");

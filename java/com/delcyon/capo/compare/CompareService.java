@@ -626,8 +626,8 @@ public class CompareService implements RepositoryDocuments, com.delcyon.capo.sec
                 finished = true;
                 return new ScanArchive(Base64.getDecoder().decode(answer.getElementsByTagName("content").item(0).getTextContent().trim()));
             }
-            //wait for it: soon at first (one file's done at once), then about once a second
-            long wait = 100;
+            //wait for it: soon at first (one file's done at once, so a few files' reads aren't mostly waiting), then about once a second
+            long wait = 25;
             while ("running".equals(answer.getAttribute("status")))
             {
                 sideProgress.stage = "reading";

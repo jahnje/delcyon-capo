@@ -1748,13 +1748,38 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
      */
     public String resolve(String clientID, String path) throws Exception
     {
+        return readThrough(clientID, path).path;
+    }
+
+    /** where a path leads on a client, and that file as it is now - read once, not again after finding where it leads */
+    public static final class Reached
+    {
+        public final String path;
+        public final ScanArchive now;
+
+        Reached(String path, ScanArchive now)
+        {
+            this.path = path;
+            this.now = now;
+        }
+
+        public ScanEntry entry()
+        {
+            return now.entries.get(path);
+        }
+    }
+
+    /** resolve's walk, keeping the last read: the file the path leads to, with its text (each read is a few trips to the client) */
+    public Reached readThrough(String clientID, String path) throws Exception
+    {
         String current = path;
         for (int links = 0; links < MAXIMUM_LINKS; links++)
         {
-            ScanEntry entry = live(clientID, current);
+            ScanArchive now = compareService.live(clientID, current);
+            ScanEntry entry = now.entries.get(current);
             if (entry == null || "symlink".equals(entry.type) == false || entry.target.isEmpty())
             {
-                return current;
+                return new Reached(current, now);
             }
             current = followLink(current, entry.target);
         }
@@ -1802,9 +1827,10 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
                 status.problem = "no value for " + String.join(", ", status.filled.missing) + " on " + clientID;
             }
             //a symlink is followed: the file it leads to is what's kept
-            String path = resolve(clientID, rule.path);
+            Reached reached = readThrough(clientID, rule.path);
+            String path = reached.path;
             status.followed = path.equals(rule.path) ? "" : path;
-            ScanArchive now = compareService.live(clientID, path);
+            ScanArchive now = reached.now;
             status.onClient = now.entries.get(path);
             status.clientContent = now.content.get(path);
             if (status.onClient == null)
@@ -2267,7 +2293,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         ScanEntry entry = null;
         try
         {
-            entry = live(clientID, resolve(clientID, path));
+            entry = readThrough(clientID, path).entry();
         }
         catch (Exception exception)
         {
