@@ -16,7 +16,7 @@ The original site said Capo was Alpha, being proven with partners. It is now in 
 - Packages: read, compare, update, remove, match another client; reboot when needed.
 - Status: a page for every client, a tag's clients or one client - updates, changes, configuration, policy tests, address, uptime, load, memory, disks.
 - Compliance: tests and policies (XCCDF/OVAL style, plus tasks' results and processes' SELinux contexts).
-- Tasks: a library of named steps, the only way commands run on a client - run from a client's Tasks tab or on a schedule, allowed or denied by name in the client's policy (all by default; exact or regular expression); a refused task can be allowed from the page, and `capo-client.sh policy update` (or curl) takes the new policy on a locked down machine.
+- Tasks: a library of named steps, the only way commands run on a client - run from a client's Run tab or on a schedule, allowed or denied by name in the client's policy (all by default; exact or regular expression); a refused task can be allowed from the page, and `capo-client.sh policy update` (or curl) takes the new policy on a locked down machine.
 
 ## Next
 

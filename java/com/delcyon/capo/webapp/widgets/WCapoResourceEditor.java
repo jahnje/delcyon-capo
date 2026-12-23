@@ -317,6 +317,8 @@ public class WCapoResourceEditor extends WTabWidget
         }
         boolean isTasksNode = this.model instanceof ResourceDescriptor && TASKS_NODE.matcher(((ResourceDescriptor) this.model).getResourceURI().getResourceURIString()).matches();
         setTabHidden(getIndexOf(tasksPanel), clientID == null && isTasksNode == false);
+        //on a client it's where tasks are run; on /tasks it's the library
+        setTabText(getIndexOf(tasksPanel), clientID != null ? "Run" : "Tasks");
         if (isTasksNode || clientID != null)
         {
             tasksPanel.setClient(clientID);
@@ -504,8 +506,8 @@ public class WCapoResourceEditor extends WTabWidget
         this.addTab(configurationPanel, "Configuration");
         //its policies' tests, or on /conformance the library
         this.addTab(conformancePanel, "Compliance");
-        //running tasks from the library on it, or on /tasks the library
-        this.addTab(tasksPanel, "Tasks");
+        //running tasks from the library on it ("Run"), or on /tasks the library ("Tasks")
+        this.addTab(tasksPanel, "Run");
         this.addTab(taskWorkbench, "Workbench");
         //a client's file kept here: push it back, compare it
         this.addTab(clientCopyPanel, "Client copy");

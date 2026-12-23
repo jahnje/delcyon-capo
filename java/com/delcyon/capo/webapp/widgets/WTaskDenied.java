@@ -9,7 +9,7 @@ import eu.webtoolkit.jwt.TextFormat;
 import eu.webtoolkit.jwt.WText;
 
 /**
- * A task a client's policy denied, wherever that shows (its Tasks tab, a task baseline, the Workbench): what the
+ * A task a client's policy denied, wherever that shows (its Run tab, a task baseline, the Workbench): what the
  * client said, in red, as a link to that client's policy - fetched from it, opened to edit, and sent back when saved.
  */
 public class WTaskDenied extends WText

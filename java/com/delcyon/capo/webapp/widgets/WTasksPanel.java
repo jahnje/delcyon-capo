@@ -162,7 +162,7 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
     private void loadLibrary() throws Exception
     {
         title.setText("Tasks");
-        introduction.setText("Tasks are the only way the server runs commands on a client: each is a named list of steps (commands, run by /bin/sh on the client in order; one that doesn't end as it should stops the rest), with parameters (@@NAME@@ - given when it's run, else the client's or its tags' value in configuration.xml, else the default). A client's policy allows or denies tasks by name - all of them unless it says otherwise. Run one from a client's Tasks tab; a task with a schedule also runs by itself on the clients it's for. Compliance tests use tasks for their functional checks.");
+        introduction.setText("Tasks are the only way the server runs commands on a client: each is a named list of steps (commands, run by /bin/sh on the client in order; one that doesn't end as it should stops the rest), with parameters (@@NAME@@ - given when it's run, else the client's or its tags' value in configuration.xml, else the default). A client's policy allows or denies tasks by name - all of them unless it says otherwise. Run one from a client's Run tab; a task with a schedule also runs by itself on the clients it's for. Compliance tests use tasks for their functional checks.");
         WTable table = table("Task", "Kind", "Steps", "Parameters", "Schedule");
         int row = 1;
         for (String name : service().listTasks())
@@ -216,7 +216,7 @@ public class WTasksPanel extends WContainerWidget implements QuietRefresh
     private void loadClient() throws Exception
     {
         String hostname = server().getReleaseService().getHostname(clientID);
-        title.setText("Tasks on " + (hostname.isEmpty() || hostname.equals(clientID) ? clientID : hostname + " (" + clientID + ")"));
+        title.setText("Run tasks on " + (hostname.isEmpty() || hostname.equals(clientID) ? clientID : hostname + " (" + clientID + ")"));
         introduction.setText("Run a task from the library here: pick it, check its commands (filled in with " + clientID + "'s values - change any), and Run. " + clientID + "'s policy decides by the task's name whether it may run.");
         chooser = new WComboBox();
         form = new WContainerWidget();

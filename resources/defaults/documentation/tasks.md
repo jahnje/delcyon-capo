@@ -22,7 +22,7 @@ The schema (`tasks.xsd`) is attached when a task is edited.
 
 ## Running one
 
-On a client's **Tasks** tab:
+On a client's **Run** tab:
 
 1. Pick a task. Its values are filled in for that client, and any of them can be changed.
 2. Check the commands as they'll run, then click **Run**.
@@ -48,7 +48,7 @@ A client's `config/policy.xml` says which tasks may run there, by name:
 - A deny always wins.
 - The client reads the file again as soon as it changes, so no restart is needed. A policy from before tasks with `<tasks enabled="false"/>` denies them all.
 
-A task the policy refuses says so on the Tasks tab, with **Allow it on this client**. That takes the task's deny out, or adds an allow, and keeps the new policy under `clients/<id>/policy.xml`. It is also written to the client where the server may write its policy. Where it may not (a locked down machine), run this on the machine as root:
+A task the policy refuses says so on the client's Run tab, with **Allow it on this client**. That takes the task's deny out, or adds an allow, and keeps the new policy under `clients/<id>/policy.xml`. It is also written to the client where the server may write its policy. Where it may not (a locked down machine), run this on the machine as root:
 
 ```sh
 /opt/capo/client/bin/capo-client.sh policy update
