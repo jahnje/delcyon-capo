@@ -29,7 +29,7 @@ import eu.webtoolkit.jwt.WText;
  * applies to (the configuration node). Each row is a rule on a client - its status checked by reading the client's
  * copy now - and selecting one shows the difference, the values filled in, and Push / Take into the library.
  */
-public class WConfigurationPanel extends WContainerWidget implements QuietRefresh, HeadedTables
+public class WConfigurationPanel extends WContainerWidget implements QuietRefresh, HeadedTables, NavLinks
 {
     /**
      * Rules, library files or tags changed: the rules read again, keeping what's been found and ticked - except for the
@@ -823,10 +823,8 @@ public class WConfigurationPanel extends WContainerWidget implements QuietRefres
         }
         //where it's kept, in the tree
         String keptURI = rule.isImported() ? rule.imported : service().libraryURI(rule.file);
-        WPushButton open = new WPushButton(rule.isImported() ? "Open the imported copy" : "Open the library file");
-        open.setMargin(6, Side.Left);
-        open.setToolTip("In the tree: " + keptURI.replaceFirst("^repo:", "") + " - edit it there, then push");
-        open.clicked().addListener(this, () -> ((com.delcyon.capo.webapp.servlets.CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance()).openInTree(keptURI));
+        WText open = navLink(rule.isImported() ? "Open the imported copy" : "Open the library file", "In the tree: " + keptURI.replaceFirst("^repo:", "") + " - edit it there, then push", () -> ((com.delcyon.capo.webapp.servlets.CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance()).openInTree(keptURI));
+        open.setMargin(10, Side.Left);
         buttons.addWidget(open);
         WContainerWidget libraryForm = new WContainerWidget();
         if (rule.isImported())

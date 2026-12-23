@@ -416,3 +416,13 @@ table.capo-keyvalue > tbody > tr > td:first-child {
     white-space: nowrap;
     width: 1%;
 }
+
+/* going somewhere: a link, not a button (NavLinks) */
+.capo-link {
+    color: #0b62a4;
+    cursor: pointer;
+    text-decoration: underline;
+}
+.capo-link:hover {
+    color: #084a7c;
+}

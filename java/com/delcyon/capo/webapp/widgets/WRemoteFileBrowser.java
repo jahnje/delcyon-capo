@@ -30,7 +30,7 @@ import eu.webtoolkit.jwt.WText;
  * (with a copy rule each if asked), together. Everything goes through the client, so its policy decides what can be
  * seen - a never-read file shows as refused.
  */
-public class WRemoteFileBrowser extends WContainerWidget
+public class WRemoteFileBrowser extends WContainerWidget implements NavLinks
 {
     /** how long the page waits for a client to answer (ms) */
     private static final long TIMEOUT = 20000;
@@ -61,6 +61,18 @@ public class WRemoteFileBrowser extends WContainerWidget
     private WAudienceChooser forWhom;
     private final WText bulkResult = new WText("", TextFormat.Plain);
     private final BusyButtons busy = new BusyButtons(text -> bulkResult.setText(text));
+    /** why a ticked file wasn't imported or added, shown on its row until the next try */
+    private final java.util.Map<String, String> notDone = new java.util.HashMap<String, String>();
+    /** the way back to the directory, at the top while a file's open */
+    private final WContainerWidget backBar = new WContainerWidget();
+    /** the list's own scrolling box; hidden while a file's open */
+    private final WContainerWidget tableBox = new WContainerWidget();
+    /**
+     * the browser's back and forward while a file's open: opening one adds a step to the browser's history (with the
+     * page's own state, so the rest of the page doesn't move); going back from it lists its directory again, forward
+     * opens it again. Its argument is the file to open, or "" for its directory.
+     */
+    private final eu.webtoolkit.jwt.JSignal1<String> historyStep = new eu.webtoolkit.jwt.JSignal1<String>(this, "capoFilesHistory") {};
 
     public WRemoteFileBrowser()
     {
@@ -70,12 +82,16 @@ public class WRemoteFileBrowser extends WContainerWidget
         pathEdit.enterPressed().addListener(this, () -> browse(pathEdit.getText().trim()));
         WPushButton goButton = new WPushButton("Go");
         goButton.clicked().addListener(this, () -> browse(pathEdit.getText().trim()));
-        WPushButton upButton = new WPushButton("Up");
-        upButton.clicked().addListener(this, () -> browse(parentOf(currentPath)));
+        //up a directory: somewhere to go, so a link
+        WText up = navLink("\u2191 Up", "List the directory this one is in", () -> browse(parentOf(currentPath)));
+        up.setAttributeValue("style", "margin-left: 10px;");
         pathBar.addWidget(pathEdit);
         pathBar.addWidget(goButton);
-        pathBar.addWidget(upButton);
+        pathBar.addWidget(up);
         addWidget(pathBar);
+        backBar.setAttributeValue("style", "margin: 0 5px 4px 5px; font-size: 13px;");
+        backBar.setHidden(true);
+        addWidget(backBar);
         statusText.setMargin(5);
         addWidget(statusText);
         integrityBar.setAttributeValue("style", "margin: 0 5px 8px 5px; padding: 6px 8px; background: #f8f9fa; border: 1px solid #e3e3e3;");
@@ -99,11 +115,28 @@ public class WRemoteFileBrowser extends WContainerWidget
         bulkBar.setHidden(true);
         addWidget(bulkBar);
         bulkResult.setInline(false);
-        bulkResult.setAttributeValue("style", "margin: 0 5px 6px 5px; font-weight: bold; white-space: pre-wrap;");
+        bulkResult.setAttributeValue("style", "margin: 0 5px 6px 5px; font-weight: bold;");
         addWidget(bulkResult);
         table.addStyleClass("table table-condensed");
         table.setHeaderCount(1);
-        addWidget(table);
+        //the list scrolls in its own box, its header kept in view - not the whole page
+        tableBox.setAttributeValue("style", "max-height: max(320px, calc(100vh - 380px)); overflow: auto; border: 1px solid #dfe5eb; margin: 0 5px;");
+        tableBox.addWidget(table);
+        addWidget(tableBox);
+        historyStep.addListener(this, (String file) -> {
+            if (file.isEmpty())
+            {
+                browse(currentPath);
+            }
+            else
+            {
+                browse(file);
+            }
+        });
+        doJavaScript("if (!window.capoFilesHistory) { window.capoFilesHistory = true; window.addEventListener('popstate', function(event) {"
+                + " var file = event.state && event.state.capoFile;"
+                + " if (file) { window.capoFileShown = file; " + historyStep.createCall("file") + "; }"
+                + " else if (window.capoFileShown) { window.capoFileShown = false; " + historyStep.createCall("''") + "; } }); }");
         previewContainer.setMargin(5);
         addWidget(previewContainer);
     }
@@ -171,10 +204,9 @@ public class WRemoteFileBrowser extends WContainerWidget
         table.clear();
         previewContainer.clear();
         bulkBar.setHidden(true);
-        if (path.equals(currentPath) == false)
-        {
-            ticked.clear();
-        }
+        backBar.clear();
+        backBar.setHidden(true);
+        tableBox.setHidden(true);
         if (onDemandService().isStandingBy(clientID) == false)
         {
             statusText.setText(clientID + " isn't connected right now; asking anyway - it answers when it next checks in.");
@@ -200,7 +232,16 @@ public class WRemoteFileBrowser extends WContainerWidget
                 preview(path);
                 return;
             }
+            if (path.equals(currentPath) == false)
+            {
+                //another directory: what was ticked was in the last one
+                ticked.clear();
+                notDone.clear();
+            }
             currentPath = path;
+            tableBox.setHidden(false);
+            //back from a file (this page's button, or anywhere else): its step in the browser's history goes too
+            doJavaScript("if (window.capoFileShown) { window.capoFileShown = false; history.back(); }");
             showIntegrity(path, true);
             NodeList entries = listing.getElementsByTagName(ListElement.ENTRY);
             statusText.setText(clientID + ": " + path + " - " + entries.getLength() + " entries" + ("true".equals(listing.getAttribute(ListElement.Attributes.truncated.toString())) ? " (only the first " + ListElement.MAXIMUM_ENTRIES + ")" : ""));
@@ -261,6 +302,12 @@ public class WRemoteFileBrowser extends WContainerWidget
                 {
                     table.getElementAt(row, 6).addWidget(managedLink(rule));
                 }
+                if (notDone.containsKey(childPath))
+                {
+                    WText why = new WText((rule != null ? " - " : "") + notDone.get(childPath), TextFormat.Plain);
+                    why.setAttributeValue("style", "color: #a94442;");
+                    table.getElementAt(row, 6).addWidget(why);
+                }
                 WText nameText = new WText(name + ("directory".equals(type) ? "/" : ""), TextFormat.Plain);
                 if ("directory".equals(type) || "file".equals(type))
                 {
@@ -307,6 +354,13 @@ public class WRemoteFileBrowser extends WContainerWidget
         showIntegrity(path, false);
         try
         {
+            //the way back to its directory: this button, or the browser's back
+            String directory = parentOf(path);
+            backBar.clear();
+            backBar.addWidget(navLink("\u2190 Back to " + directory, "List " + directory + " again (the browser's back button does too)", () -> browse(directory)));
+            backBar.setHidden(false);
+            String quoted = "'" + path.replace("\\", "\\\\").replace("'", "\\'") + "'";
+            doJavaScript("if (window.capoFileShown !== " + quoted + ") { var state = Object.assign({}, history.state || {}, { capoFile: " + quoted + " }); history.pushState(state, document.title, location.href); window.capoFileShown = " + quoted + "; }");
             byte[] content = onDemandService().read(clientID, path, PREVIEW_BYTES, TIMEOUT);
             WText heading = new WText(path + " (" + content.length + " bytes)", TextFormat.Plain);
             heading.setAttributeValue("style", "font-weight: bold;");
@@ -433,18 +487,14 @@ public class WRemoteFileBrowser extends WContainerWidget
             });
             if (compareWith != null)
             {
-                WPushButton compare = new WPushButton("Compare with\u2026");
-                compare.setToolTip("This " + (directory ? "directory" : "file") + " now beside the same path on another client - its settings and contents side by side; change either side on the Compare tab");
-                compare.setMargin(8, Side.Right);
-                compare.clicked().addListener(this, () -> compareWith.accept(path));
+                WText compare = navLink("Compare with\u2026", "This " + (directory ? "directory" : "file") + " now beside the same path on another client - its settings and contents side by side; change either side on the Compare tab", () -> compareWith.accept(path));
+                compare.setMargin(10, Side.Right);
                 actions.addWidget(compare);
             }
             if (openInIntegrity != null)
             {
-                WPushButton open = new WPushButton("Open in Integrity");
-                open.setToolTip("Its baseline, its last scan, any change waiting, its approvals - on the Integrity tab");
-                open.setMargin(8, Side.Right);
-                open.clicked().addListener(this, () -> openInIntegrity.accept(path));
+                WText open = navLink("Open in Integrity", "Its baseline, its last scan, any change waiting, its approvals - on the Integrity tab", () -> openInIntegrity.accept(path));
+                open.setMargin(10, Side.Right);
                 actions.addWidget(open);
             }
             actions.addWidget(watch);
@@ -502,7 +552,7 @@ public class WRemoteFileBrowser extends WContainerWidget
         String client = clientID;
         busy.run(importChecked, "Importing " + paths.size(), () -> {
             List<String> done = new java.util.ArrayList<String>();
-            List<String> not = new java.util.ArrayList<String>();
+            java.util.Map<String, String> not = new java.util.LinkedHashMap<String, String>();
             for (String path : paths)
             {
                 try
@@ -512,15 +562,21 @@ public class WRemoteFileBrowser extends WContainerWidget
                 }
                 catch (Exception exception)
                 {
-                    not.add(path + " - " + exception.getMessage());
+                    not.put(path, why(exception, path));
                 }
             }
             CapoApplication.logger.log(Level.INFO, "Files: imported " + done.size() + " of " + client + "'s files" + (not.isEmpty() ? "; " + not.size() + " not" : ""));
-            return new List[] { done, not };
-        }, (List<String>[] result) -> {
-            ticked.removeAll(result[0]);
-            say((result[0].isEmpty() ? "Nothing imported." : "Imported " + result[0].size() + " for " + client + ", managed from its Configuration tab:\n  " + String.join("\n  ", result[0]))
-                    + (result[1].isEmpty() ? "" : "\nNot imported (" + result[1].size() + "):\n  " + String.join("\n  ", result[1])), result[1].isEmpty());
+            return new Object[] { done, not };
+        }, (Object[] result) -> {
+            //what happened shows on each row: Managed says imported, or why not
+            @SuppressWarnings("unchecked")
+            List<String> done = (List<String>) result[0];
+            @SuppressWarnings("unchecked")
+            java.util.Map<String, String> not = (java.util.Map<String, String>) result[1];
+            ticked.removeAll(done);
+            done.forEach(notDone::remove);
+            not.forEach((path, why) -> notDone.put(path, "not imported: " + why));
+            say("Imported " + done.size() + " of " + paths.size() + (not.isEmpty() ? "" : done.isEmpty() ? " - each row says why" : " - the others say why on their rows"), not.isEmpty());
             browse(currentPath);
         }, exception -> say("Couldn't import them: " + exception.getMessage(), false));
     }
@@ -550,7 +606,7 @@ public class WRemoteFileBrowser extends WContainerWidget
             java.util.Set<String> ruleNames = new java.util.HashSet<String>();
             configuration.getRules().forEach(rule -> ruleNames.add(rule.name));
             List<String> done = new java.util.ArrayList<String>();
-            List<String> not = new java.util.ArrayList<String>();
+            java.util.Map<String, String> not = new java.util.LinkedHashMap<String, String>();
             for (String path : paths)
             {
                 String name = configuration.suggestLibraryName(path, plus);
@@ -558,11 +614,10 @@ public class WRemoteFileBrowser extends WContainerWidget
                 {
                     if (configuration.getLibraryFile(name) != null)
                     {
-                        not.add(path + " - the library has " + name + " already");
+                        not.put(path, "the library has " + name + " already");
                         continue;
                     }
                     configuration.importToLibrary(client, path, name);
-                    String made = "";
                     if (rules)
                     {
                         com.delcyon.capo.configuration.ConfigurationService.Rule rule = new com.delcyon.capo.configuration.ConfigurationService.Rule();
@@ -591,29 +646,50 @@ public class WRemoteFileBrowser extends WContainerWidget
                         forWhom.applyTo(rule);
                         configuration.saveRule(rule);
                         ruleNames.add(rule.name);
-                        made = ", rule " + rule.name;
                     }
-                    done.add(path + " as " + name + made);
+                    done.add(path);
                 }
                 catch (Exception exception)
                 {
-                    not.add(path + " - " + exception.getMessage());
+                    not.put(path, why(exception, path));
                 }
             }
             CapoApplication.logger.log(Level.INFO, "Files: took " + done.size() + " of " + client + "'s files into the library" + (rules ? " with copy rules for " + plus : "") + (not.isEmpty() ? "; " + not.size() + " not" : ""));
-            return new List[] { done, not };
-        }, (List<String>[] result) -> {
-            result[0].forEach(line -> ticked.remove(line.substring(0, line.indexOf(" as "))));
-            say((result[0].isEmpty() ? "Nothing added." : "Added " + result[0].size() + " to the library" + (rules ? ", each with a copy rule - see the Configuration tab" : "") + ":\n  " + String.join("\n  ", result[0]))
-                    + (result[1].isEmpty() ? "" : "\nNot added (" + result[1].size() + "):\n  " + String.join("\n  ", result[1])), result[1].isEmpty());
+            return new Object[] { done, not };
+        }, (Object[] result) -> {
+            //what happened shows on each row: Managed names the rule, or why not
+            @SuppressWarnings("unchecked")
+            List<String> done = (List<String>) result[0];
+            @SuppressWarnings("unchecked")
+            java.util.Map<String, String> not = (java.util.Map<String, String>) result[1];
+            ticked.removeAll(done);
+            done.forEach(notDone::remove);
+            not.forEach((path, why) -> notDone.put(path, "not added: " + why));
+            say("Added " + done.size() + " of " + paths.size() + " to the library" + (rules ? " with a copy rule each" : "") + (not.isEmpty() ? "" : done.isEmpty() ? " - each row says why" : " - the others say why on their rows"), not.isEmpty());
             browse(currentPath);
         }, exception -> say("Couldn't add them: " + exception.getMessage(), false));
+    }
+
+    /** why a file wasn't taken, in words: some exceptions' message is only the path */
+    private String why(Exception exception, String path)
+    {
+        String message = exception.getMessage();
+        //the client sends back only the path when it couldn't open the file
+        if (exception instanceof java.nio.file.AccessDeniedException || (message != null && (message.trim().equals(path) || message.toLowerCase().contains("permission denied"))))
+        {
+            return "the client couldn't read it";
+        }
+        if (message == null || message.isBlank())
+        {
+            return exception.getClass().getSimpleName().replaceAll("([a-z])([A-Z])", "$1 $2").replace(" Exception", "").toLowerCase();
+        }
+        return message;
     }
 
     private void say(String text, boolean fine)
     {
         bulkResult.setText(text);
-        bulkResult.setAttributeValue("style", "margin: 0 5px 6px 5px; font-weight: bold; white-space: pre-wrap; color: " + (fine ? "#3c763d" : "#8a5d00") + ";");
+        bulkResult.setAttributeValue("style", "margin: 0 5px 6px 5px; font-weight: bold; color: " + (fine ? "#3c763d" : "#8a5d00") + ";");
     }
 
     private void importFile(String path, WText result)
@@ -653,10 +729,7 @@ public class WRemoteFileBrowser extends WContainerWidget
             managed.setAttributeValue("style", "color: #3c763d; font-weight: normal;");
             kept.addWidget(managed);
             String keptURI = rule.isImported() ? rule.imported : configuration.libraryURI(rule.file);
-            WPushButton open = new WPushButton(rule.isImported() ? "Open the imported copy" : "Open the library file");
-            open.setToolTip("In the tree: " + keptURI.replaceFirst("^repo:", ""));
-            open.clicked().addListener(this, () -> application.openInTree(keptURI));
-            kept.addWidget(open);
+            kept.addWidget(navLink(rule.isImported() ? "Open the imported copy" : "Open the library file", "In the tree: " + keptURI.replaceFirst("^repo:", ""), () -> application.openInTree(keptURI)));
         }
         catch (Exception exception)
         {

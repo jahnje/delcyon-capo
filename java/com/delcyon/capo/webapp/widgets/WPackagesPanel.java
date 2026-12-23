@@ -29,7 +29,7 @@ import eu.webtoolkit.jwt.WText;
  * A client's installed packages: read them now, look through them, update them, remove what's checked, and find and
  * install more. Comparing them with another client's, and making them match, is on the Compare tab.
  */
-public class WPackagesPanel extends WContainerWidget implements QuietRefresh, HeadedTables
+public class WPackagesPanel extends WContainerWidget implements QuietRefresh, HeadedTables, NavLinks
 {
     /**
      * Its package list was read again (by a change finishing, another page, the group pages): the newest list shown,
@@ -92,7 +92,10 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh, He
     private final Set<String> checkedUpdates = new LinkedHashSet<String>();
     private final WPushButton updateChecked = new WPushButton("Update checked");
     private final WPushButton updateAll = new WPushButton("Update all");
-    private final WPushButton backToList = new WPushButton("Back to the installed list");
+    private final WText backToList = navLink("\u2190 Back to the installed list", "Leave the updates and list what's installed", () -> {
+        viewUpdates = false;
+        showPackages();
+    });
     private final WPushButton read = new WPushButton("Read now");
     private final WPushButton checkForUpdates = new WPushButton("Check for updates");
     private final WPushButton searchButton = new WPushButton("Search");
@@ -163,11 +166,7 @@ public class WPackagesPanel extends WContainerWidget implements QuietRefresh, He
         listBar.addWidget(updateChecked);
         listBar.addWidget(updateAll);
         //back from the updates to what's installed
-        backToList.setMargin(6, Side.Left);
-        backToList.clicked().addListener(this, () -> {
-            viewUpdates = false;
-            showPackages();
-        });
+        backToList.setMargin(12, Side.Left);
         listBar.addWidget(backToList);
         //and find what its repositories offer, to install
         searchBox.setAttributeValue("style", "border: 1px solid #ddd; padding: 8px 12px; margin: 8px 0;");
