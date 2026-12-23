@@ -613,7 +613,7 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         showDetail();
     }
 
-    /** one side's line in a status column: short, with the side and the whole of it in its tooltip */
+    /** one side's line in a status column: whole (the row's one line, the table scrolls sideways) up to an unusually long one, with the side and all of it in its tooltip */
     private WText sides(int column, FileStates states, String path, boolean there, String clientID)
     {
         WText full;
@@ -639,7 +639,7 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
                 break;
         }
         String text = there ? full.getText().toString() : "";
-        WText line = new WText(text.length() > 18 ? text.substring(0, 17) + "\u2026" : text, TextFormat.Plain);
+        WText line = new WText(text.length() > 60 ? text.substring(0, 59) + "\u2026" : text, TextFormat.Plain);
         line.setAttributeValue("style", full.getAttributeValue("style") == null ? "" : full.getAttributeValue("style"));
         String tip = full.getToolTip() == null ? "" : full.getToolTip().toString();
         line.setToolTip(text.isEmpty() ? "" : nameOf(clientID) + ": " + text + (tip.isEmpty() ? "" : "\n" + tip));
