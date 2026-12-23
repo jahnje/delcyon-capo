@@ -243,6 +243,10 @@
                 <xsd:annotation><xsd:documentation>What it's for, shown in the policy list.</xsd:documentation>
                     <xsd:appinfo><ui:attribute widget="textarea"/></xsd:appinfo></xsd:annotation>
             </xsd:attribute>
+            <xsd:attribute name="every" type="xsd:nonNegativeInteger">
+                <xsd:annotation><xsd:documentation>Minutes between scheduled scans of the clients it's the base for, unless a tag's or the client's modification says otherwise; 0: not scheduled. None: each client's own interval (a day).</xsd:documentation>
+                    <xsd:appinfo><ui:attribute group="Schedule" placeholder="1440"/></xsd:appinfo></xsd:annotation>
+            </xsd:attribute>
             <xsd:assert test="every $criteria in (.//rule/@criteria, .//override/@criteria) satisfies $criteria = criteria/@name">
                 <xsd:annotation><xsd:documentation>Every criteria set a rule or override names has to be defined in this policy.</xsd:documentation></xsd:annotation>
             </xsd:assert>
@@ -362,6 +366,14 @@
             </xsd:choice>
             <xsd:attribute name="base" type="name">
                 <xsd:annotation><xsd:documentation>The base policy to start from instead of the default. A client's own choice beats its tags'; tags naming different bases are a conflict.</xsd:documentation></xsd:annotation>
+            </xsd:attribute>
+            <xsd:attribute name="every" type="xsd:nonNegativeInteger">
+                <xsd:annotation><xsd:documentation>Minutes between scheduled scans of the clients it's for; 0: not scheduled. A client's own modification beats its tags', which beat the base policy's; between tags, the higher priority.</xsd:documentation>
+                    <xsd:appinfo><ui:attribute group="Schedule" placeholder="1440"/></xsd:appinfo></xsd:annotation>
+            </xsd:attribute>
+            <xsd:attribute name="priority" type="xsd:integer">
+                <xsd:annotation><xsd:documentation>Between two tags' modifications that say different things (every), the higher priority wins.</xsd:documentation>
+                    <xsd:appinfo><ui:attribute group="Schedule" placeholder="0"/></xsd:appinfo></xsd:annotation>
             </xsd:attribute>
         </xsd:complexType>
     </xsd:element>

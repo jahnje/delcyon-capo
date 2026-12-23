@@ -517,6 +517,13 @@ public class WCapoResourceEditor extends WTabWidget
         contentContainerWidget.setAttributeValue("style", "background-color: rgba(255, 255, 255, 0.55);");
         currentChanged().addListener(this, (Integer index) -> showPendingWidget(index));
         currentChanged().addListener(this, (Integer index) -> rememberTab(index));
+        //what changed while another tab showed - a policy's schedule, say - is shown on coming back
+        currentChanged().addListener(this, (Integer index) -> {
+            if (index == getIndexOf(statusPanel))
+            {
+                statusPanel.load();
+            }
+        });
     }
 
     /**

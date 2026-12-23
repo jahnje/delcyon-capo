@@ -659,6 +659,22 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
     }
 
     /** the policies a client is in, most closely aimed (then highest priority) first; its own is always there */
+    /** how often its configuration is checked: its policies' every, the closest (then highest priority) winning; else the server's */
+    public com.delcyon.capo.server.Schedule scheduleFor(String clientID, int defaultMinutes) throws Exception
+    {
+        List<String> tags = releaseService.getTags(clientID);
+        List<com.delcyon.capo.server.Schedule.Candidate> candidates = new ArrayList<com.delcyon.capo.server.Schedule.Candidate>();
+        for (Policy policy : policiesFor(clientID))
+        {
+            if (policy.every != null)
+            {
+                int level = policy.isClientOwn() ? com.delcyon.capo.server.Schedule.OWN : policy.level(clientID, tags);
+                candidates.add(new com.delcyon.capo.server.Schedule.Candidate(level, policy.priority, policy.every, "configuration policy " + policy.name));
+            }
+        }
+        return new com.delcyon.capo.server.Schedule("configuration").choose(candidates, defaultMinutes, "the server's default");
+    }
+
     public List<Policy> policiesFor(String clientID) throws Exception
     {
         List<String> tags = releaseService.getTags(clientID);

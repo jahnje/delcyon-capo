@@ -70,6 +70,16 @@ On an imported file's row:
 
 Importing needs **Servers > Configuration > Copy rules** on the client; pushing and holding need **Push files**.
 
+## Schedules
+
+Three kinds of check run on each connected client on their own schedules, each set in minutes by the policies that apply to it (`0`: not scheduled; **Check now** still works):
+
+- **Configuration** (files and packages, written where their mode says): a configuration policy's **Check every**; none saying, the server's `STATUS_CHECK_HOURS`.
+- **Policy tests** ([Compliance](page:compliance)): a compliance policy's `every` (and `priority`); none saying, the server's `STATUS_CHECK_HOURS`.
+- **Integrity scan** (tracked clients): `every` on its base integrity policy, a tag's modification (with `priority`) or its own modification; none saying, its tracking's interval, a day.
+
+The same rule picks one: the client's own (its `client-<id>` policy, or its own integrity modification) beats a policy naming it, which beats a tag's, which beats every client's (or the base integrity policy); as closely aimed, the higher priority; still tied, the more often. A client's **Status** tab shows each schedule and where it came from (also `GET /api/clients/<client>/schedules`). Updates waiting are still checked every `STATUS_CHECK_HOURS`.
+
 ## Packages
 
 A package in a policy is wanted **installed** (at a version - `0.14` or `0.14-7.el6` - or any) or **absent**. It's compared with the client's last package list (its Packages tab; read again after every package change). With the **Manual** mode it's shown, and installed or removed by hand; with either other mode it's installed or removed at the client's next configuration check. (A package can't tell which side changed it, so both automatic modes put it as the policy says.)

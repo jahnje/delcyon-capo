@@ -195,6 +195,9 @@ public class IntegrityPolicy
     public boolean approveSignedPackageFiles = true;
     public String approveSignedPackageFilesSource = "";
 
+    /** minutes between scheduled scans of the clients it's the base for; null: it doesn't say */
+    private Integer every;
+
     /** what happened while modifications were applied: what changed and any conflicts */
     private final List<String> notes = new ArrayList<String>();
 
@@ -211,6 +214,7 @@ public class IntegrityPolicy
             throw new IllegalArgumentException("A policy's name is letters, digits, '.', '-' and '_': '" + name + "'");
         }
         description = policyElement.getAttribute("description");
+        every = policyElement.getAttribute("every").isBlank() ? null : Integer.valueOf(policyElement.getAttribute("every").trim());
         String source = "policy " + name;
         for (Element element : children(policyElement))
         {
@@ -643,6 +647,12 @@ public class IntegrityPolicy
     public String getDescription()
     {
         return description;
+    }
+
+    /** minutes between scheduled scans, as the base policy says; null: it doesn't */
+    public Integer getEvery()
+    {
+        return every;
     }
 
     /** the rules, by start */

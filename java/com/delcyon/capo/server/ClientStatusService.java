@@ -160,6 +160,8 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
     private final Map<String, Summary> summaries = new ConcurrentHashMap<String, Summary>();
     /** when a client's configuration files were last checked, kept here so a check that finds nothing new writes nothing */
     private final Map<String, Long> configurationChecked = new ConcurrentHashMap<String, Long>();
+    /** kind|client -> when this server last ran that check on it */
+    private final Map<String, Long> lastRun = new ConcurrentHashMap<String, Long>();
     /** clients' facts, as last reported; read from health/system.xml the first time */
     private final Map<String, java.util.Optional<SystemFacts>> facts = new ConcurrentHashMap<String, java.util.Optional<SystemFacts>>();
     /** when asking a client for its facts last failed */
@@ -676,66 +678,118 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
     public Summary checkNow(String clientID)
     {
         require(com.delcyon.capo.security.Permission.VIEW, clientID);
-        try
+        return check(clientID, true, true, true);
+    }
+
+    /** its updates, its configuration (files and packages, written where their mode says), its policy tests: those asked */
+    private Summary check(String clientID, boolean updates, boolean configuration, boolean compliance)
+    {
+        if (updates)
         {
-            refreshFacts(clientID);
-        }
-        catch (Exception exception)
-        {
-            CapoApplication.logger.log(Level.FINE, "Couldn't get " + clientID + "'s facts: " + exception.getMessage());
-        }
-        try
-        {
-            packageService.updates(clientID);
-        }
-        catch (Exception exception)
-        {
-            recordUpdates(clientID, null, exception.getMessage() == null ? exception.toString() : exception.getMessage());
-        }
-        try
-        {
-            for (ConfigurationService.Rule rule : configurationService.rulesFor(clientID))
+            try
             {
-                //and written, as the server, where its update mode says
-                configurationService.autoUpdate(clientID, configurationService.status(clientID, rule));
+                refreshFacts(clientID);
             }
-            //its policies' packages, where their mode says (as the server: whoever asked for the check needn't change packages)
-            configurationService.asServer(() -> configurationService.autoUpdatePackages(clientID));
+            catch (Exception exception)
+            {
+                CapoApplication.logger.log(Level.FINE, "Couldn't get " + clientID + "'s facts: " + exception.getMessage());
+            }
+            try
+            {
+                packageService.updates(clientID);
+            }
+            catch (Exception exception)
+            {
+                recordUpdates(clientID, null, exception.getMessage() == null ? exception.toString() : exception.getMessage());
+            }
+            lastRun.put("updates|" + clientID, System.currentTimeMillis());
         }
-        catch (Exception exception)
+        if (configuration)
         {
-            CapoApplication.logger.log(Level.WARNING, "Couldn't check " + clientID + "'s configuration", exception);
+            try
+            {
+                for (ConfigurationService.Rule rule : configurationService.rulesFor(clientID))
+                {
+                    //and written, as the server, where its update mode says
+                    configurationService.autoUpdate(clientID, configurationService.status(clientID, rule));
+                }
+                //its policies' packages, where their mode says (as the server: whoever asked for the check needn't change packages)
+                configurationService.asServer(() -> configurationService.autoUpdatePackages(clientID));
+            }
+            catch (Exception exception)
+            {
+                CapoApplication.logger.log(Level.WARNING, "Couldn't check " + clientID + "'s configuration", exception);
+            }
+            lastRun.put("configuration|" + clientID, System.currentTimeMillis());
         }
-        try
+        if (compliance)
         {
-            conformanceService.check(clientID);
-        }
-        catch (Exception exception)
-        {
-            CapoApplication.logger.log(Level.WARNING, "Couldn't check " + clientID + "'s policy tests", exception);
+            try
+            {
+                conformanceService.check(clientID);
+            }
+            catch (Exception exception)
+            {
+                CapoApplication.logger.log(Level.WARNING, "Couldn't check " + clientID + "'s policy tests", exception);
+            }
+            lastRun.put("compliance|" + clientID, System.currentTimeMillis());
         }
         summaries.remove(clientID);
         return summary(clientID);
     }
 
+    /** how often each kind of check runs on a client - configuration, compliance, integrity - and where that comes from */
+    public List<Schedule> schedulesFor(String clientID) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        int defaultMinutes = Math.max(0, getCheckHours()) * 60;
+        List<Schedule> schedules = new ArrayList<Schedule>();
+        schedules.add(configurationService.scheduleFor(clientID, defaultMinutes));
+        schedules.add(conformanceService.scheduleFor(clientID, defaultMinutes));
+        if (integrityService != null && integrityService.isTracked(clientID))
+        {
+            schedules.add(integrityService.scheduleFor(clientID));
+        }
+        else
+        {
+            Schedule integrity = new Schedule("integrity");
+            integrity.from = "not tracked";
+            schedules.add(integrity);
+        }
+        return schedules;
+    }
+
     private void checkDueClients()
     {
-        int hours = getCheckHours();
-        if (hours <= 0)
-        {
-            return;
-        }
+        int hours = Math.max(0, getCheckHours());
         long now = System.currentTimeMillis();
         for (String clientID : onDemandService.getConnectedClientIDs())
         {
             try
             {
-                long last = summary(clientID).updatesChecked;
-                boolean due = last == 0 ? now - started > FIRST_CHECK_DELAY_MILLIS : now - last > hours * 3600 * 1000L;
-                if (due)
+                Summary summary = summary(clientID);
+                boolean updates = hours > 0 && due(now, last("updates", clientID, summary.updatesChecked), hours * 60 * 60000L);
+                Schedule configurationSchedule = configurationService.scheduleFor(clientID, hours * 60);
+                boolean configuration = configurationSchedule.isScheduled() && due(now, last("configuration", clientID, summary.configurationChecked), configurationSchedule.millis());
+                Schedule complianceSchedule = conformanceService.scheduleFor(clientID, hours * 60);
+                boolean compliance = complianceSchedule.isScheduled() && due(now, last("compliance", clientID, summary.testsChecked), complianceSchedule.millis());
+                if (updates || configuration || compliance)
                 {
-                    CapoApplication.logger.log(Level.INFO, "Checking " + clientID + "'s updates, configuration and policy tests (every " + hours + " hours)");
-                    checkNow(clientID);
+                    List<String> doing = new ArrayList<String>();
+                    if (updates)
+                    {
+                        doing.add("updates (every " + hours + " hours)");
+                    }
+                    if (configuration)
+                    {
+                        doing.add("configuration (" + configurationSchedule.describe() + ")");
+                    }
+                    if (compliance)
+                    {
+                        doing.add("policy tests (" + complianceSchedule.describe() + ")");
+                    }
+                    CapoApplication.logger.log(Level.INFO, "Checking " + clientID + "'s " + String.join(", ", doing));
+                    check(clientID, updates, configuration, compliance);
                 }
             }
             catch (Exception exception)
@@ -743,6 +797,18 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
                 CapoApplication.logger.log(Level.WARNING, "Couldn't check " + clientID, exception);
             }
         }
+    }
+
+    /** when this kind of check last ran on the client: this run's record, else what's stored */
+    private long last(String kind, String clientID, long stored)
+    {
+        return Math.max(lastRun.getOrDefault(kind + "|" + clientID, 0L), stored);
+    }
+
+    /** never checked: once the server has been up a while; else when the interval has passed */
+    private boolean due(long now, long last, long interval)
+    {
+        return last == 0 ? now - started > FIRST_CHECK_DELAY_MILLIS : now - last > interval;
     }
 
     /** checks several clients at once (each waits on its own client), returning their summaries in the order given */

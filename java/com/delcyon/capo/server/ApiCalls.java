@@ -153,6 +153,19 @@ public class ApiCalls implements Secured
         //---- servers/view
         add("GET", "/api/clients", ANY_USER, "Clients (status)", "The servers you may view, each with its status", request -> server.getClientStatusService().summaries(server.getReleaseService().listVisibleClients()));
         add("GET", "/api/clients/{client}", Permission.VIEW.getPath(), "a client's Status tab", "Its status: updates, integrity changes, configuration in place, policy tests, facts", request -> server.getClientStatusService().summary(request.client()));
+        add("GET", "/api/clients/{client}/schedules", Permission.VIEW.getPath(), "Status > Schedules", "How often its configuration, policy tests and integrity scans run (minutes; 0 not scheduled), which policy says so, and what it beat or ties with", request -> {
+            List<Map<String, Object>> shown = new java.util.ArrayList<Map<String, Object>>();
+            for (Schedule schedule : server.getClientStatusService().schedulesFor(request.client()))
+            {
+                Map<String, Object> one = new java.util.LinkedHashMap<String, Object>();
+                one.put("kind", schedule.kind);
+                one.put("minutes", schedule.minutes);
+                one.put("from", schedule.from);
+                one.put("notes", schedule.notes);
+                shown.add(one);
+            }
+            return shown;
+        });
         add("POST", "/api/clients/{client}/check", Permission.VIEW.getPath(), "Status > Check now", "Checks it now (updates, configuration, policy tests) and returns its status", request -> server.getClientStatusService().checkNow(request.client()));
         add("GET", "/api/clients/{client}/runs", Permission.VIEW.getPath(), "a client's Run tab", "Its task runs, newest first (limit, default 20)", request -> server.getTaskService().listRuns(request.client(), Integer.parseInt(request.text("limit", "20"))));
         add("GET", "/api/clients/{client}/runs/{run}", Permission.VIEW.getPath(), "Tasks > a run", "One run: how it's going, and what it's written", request -> server.getTaskService().latest(request.client(), request.path.get("run")));

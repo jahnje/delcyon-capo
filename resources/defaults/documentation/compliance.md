@@ -5,7 +5,7 @@ Compliance checks that machines are what they should be, by looking. The [librar
 - **Tests**, under `compliance/tests`. Each holds checks: a file's contents, a package, a service, a process's user and SELinux context, or a read-only task's output and records (see [Tasks](page:tasks)).
 - **Policies**, under `compliance/policies`. Each chooses tests and gives their parameters values. A policy applies to the clients it names (`clients`), to clients with its `tags`, or to every client (`all="true"`).
 
-Tests run with each client's daily status check, or when you click **Check now**. A check only looks.
+Tests run on a schedule, or when you click **Check now**. A check only looks. How often: a policy's `every` (minutes; `0` not scheduled). Where several of a client's policies say, its own (`client-<id>`) wins, then one naming it, then a tag's, then every client's; as closely aimed, the higher `priority`. None saying: the server's `STATUS_CHECK_HOURS`. A client's **Status** tab shows its schedules and which policy set each (see [Configuration](page:configuration), *Schedules*).
 
 ## And, or, xor
 

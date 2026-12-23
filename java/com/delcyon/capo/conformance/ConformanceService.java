@@ -215,6 +215,10 @@ public class ConformanceService implements RepositoryDocuments, com.delcyon.capo
         public final Map<String, Map<String, String>> tests = new LinkedHashMap<String, Map<String, String>>();
         /** tests other policies have that aren't run on the clients this one is for (&lt;skip name=""/&gt;) */
         public final Set<String> skips = new LinkedHashSet<String>();
+        /** minutes between its clients' policy-test checks; null: it doesn't say */
+        public Integer every;
+        /** between two as closely aimed at a client, whose every wins */
+        public int priority;
 
         public boolean appliesTo(String clientID, List<String> clientTags)
         {
@@ -260,6 +264,14 @@ public class ConformanceService implements RepositoryDocuments, com.delcyon.capo
         policy.all = "true".equals(root.getAttribute("all"));
         policy.tags.addAll(list(root.getAttribute("tags")));
         policy.clients.addAll(list(root.getAttribute("clients")));
+        if (root.getAttribute("every").isBlank() == false)
+        {
+            policy.every = Integer.valueOf(root.getAttribute("every").trim());
+        }
+        if (root.getAttribute("priority").isBlank() == false)
+        {
+            policy.priority = Integer.parseInt(root.getAttribute("priority").trim());
+        }
         for (Element child : children(root))
         {
             if (child.getNodeName().equals("description"))
@@ -284,6 +296,25 @@ public class ConformanceService implements RepositoryDocuments, com.delcyon.capo
             }
         }
         return policy;
+    }
+
+    /**
+     * how often its policy tests run: its policies' every - one naming it beats a tag's, which beats every client's;
+     * then the higher priority - else the server's
+     */
+    public com.delcyon.capo.server.Schedule scheduleFor(String clientID, int defaultMinutes) throws Exception
+    {
+        List<String> tags = releaseService.getTags(clientID);
+        List<com.delcyon.capo.server.Schedule.Candidate> candidates = new ArrayList<com.delcyon.capo.server.Schedule.Candidate>();
+        for (Policy policy : policiesFor(clientID))
+        {
+            if (policy.every != null)
+            {
+                int level = policy.clients.contains(clientID) ? (policy.clients.size() == 1 && policy.all == false && policy.tags.isEmpty() ? com.delcyon.capo.server.Schedule.OWN : com.delcyon.capo.server.Schedule.CLIENT) : tags.stream().anyMatch(policy.tags::contains) ? com.delcyon.capo.server.Schedule.TAG : com.delcyon.capo.server.Schedule.EVERY_CLIENT;
+                candidates.add(new com.delcyon.capo.server.Schedule.Candidate(level, policy.priority, policy.every, "compliance policy " + policy.name));
+            }
+        }
+        return new com.delcyon.capo.server.Schedule("compliance").choose(candidates, defaultMinutes, "the server's default");
     }
 
     /** the policies a client has, by its id and tags */

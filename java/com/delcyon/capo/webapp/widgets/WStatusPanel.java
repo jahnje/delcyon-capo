@@ -315,6 +315,32 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
     // ===================================== one machine =====================================
 
     /** a client's machine, when one's shown: what it is, its disks and its network */
+    /** how often its configuration, policy tests and integrity scans run, and which policy says so */
+    private void showSchedules(String clientID)
+    {
+        WText heading = new WText("Schedules", TextFormat.Plain);
+        heading.setInline(false);
+        heading.setAttributeValue("style", "font-size: 1.1em; font-weight: 600; margin: 16px 0 6px 0;");
+        system.addWidget(heading);
+        try
+        {
+            StringBuilder html = new StringBuilder("<table style='border-collapse: collapse; font-size: 13px;'>");
+            for (com.delcyon.capo.server.Schedule schedule : server().getClientStatusService().schedulesFor(clientID))
+            {
+                String label = schedule.kind.equals("configuration") ? "Configuration" : schedule.kind.equals("compliance") ? "Policy tests" : "Integrity scan";
+                html.append("<tr><td style='padding: 2px 12px 2px 0; font-weight: 600;'>").append(label).append("</td><td style='padding: 2px 12px 2px 0;'>").append(escape(schedule.describe())).append("</td><td>")
+                        .append(schedule.notes.isEmpty() ? "" : muted(String.join("; ", schedule.notes), "")).append("</td></tr>");
+            }
+            html.append("</table>");
+            system.addWidget(html(html.toString()));
+            system.addWidget(html(muted("Set by a policy's Check every (configuration: its Configuration tab > Policies; policy tests: a compliance policy's every; integrity: a base policy's, a tag's or its own modification's every) - its own beats one naming it, which beats a tag's, which beats every client's, then the higher priority.", "")));
+        }
+        catch (Exception exception)
+        {
+            system.addWidget(html(muted("Couldn't work out its schedules: " + exception.getMessage(), "")));
+        }
+    }
+
     private void showSystem(Summary summary)
     {
         system.clear();
@@ -322,6 +348,7 @@ public class WStatusPanel extends WContainerWidget implements QuietRefresh
         {
             return;
         }
+        showSchedules(summary.clientID);
         SystemFacts facts = summary.facts;
         WText heading = new WText("System", TextFormat.Plain);
         heading.setInline(false);

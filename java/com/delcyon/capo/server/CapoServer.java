@@ -110,7 +110,7 @@ public class CapoServer extends CapoApplication
 	public enum Preferences implements Preference
 	{
 		
-		@PreferenceInfo(arguments={"hours"}, defaultValue="24", description="Hours between checks of each client's updates and configuration files (only reading them); 0 turns the check off", longOption="STATUS_CHECK_HOURS", option="STATUS_CHECK_HOURS")
+		@PreferenceInfo(arguments={"hours"}, defaultValue="24", description="Hours between checks of each client's updates, and of its configuration and policy tests where no policy says (every, minutes); 0 turns those checks off", longOption="STATUS_CHECK_HOURS", option="STATUS_CHECK_HOURS")
 		STATUS_CHECK_HOURS,
 		@PreferenceInfo(arguments={"sec"}, defaultValue="15", description="The number of seconds to tell a client to wait before attempting to connect again", longOption="INITIAL_CLIENT_RETRY_TIME", option="INITIAL_CLIENT_RETRY_TIME")
 		INITIAL_CLIENT_RETRY_TIME,

@@ -1775,7 +1775,19 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
         }
     }
 
-    /** scans every tracked client whose last scan is older than its interval */
+    /** how often a tracked client is scanned: as its policies say, else its tracking's interval (a day) */
+    public com.delcyon.capo.server.Schedule scheduleFor(String clientID) throws Exception
+    {
+        return scheduleFor(clientID, getTracking(clientID));
+    }
+
+    private com.delcyon.capo.server.Schedule scheduleFor(String clientID, Element tracking) throws Exception
+    {
+        int hours = tracking.getAttribute("intervalHours").isEmpty() ? DEFAULT_INTERVAL_HOURS : Integer.parseInt(tracking.getAttribute("intervalHours"));
+        return policyService.scheduleFor(clientID, hours * 60, "its tracking's interval");
+    }
+
+    /** scans every tracked client whose last scan is older than its schedule */
     private void scanDueClients()
     {
         try
@@ -1792,7 +1804,12 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
                 {
                     continue;
                 }
-                long interval = Long.parseLong(tracking.getAttribute("intervalHours").isEmpty() ? DEFAULT_INTERVAL_HOURS + "" : tracking.getAttribute("intervalHours")) * 3600000L;
+                com.delcyon.capo.server.Schedule schedule = scheduleFor(clientID, tracking);
+                if (schedule.isScheduled() == false && tracking.getAttribute("baseline").isEmpty() == false)
+                {
+                    continue;
+                }
+                long interval = schedule.isScheduled() ? schedule.millis() : Long.MAX_VALUE;
                 long last = tracking.getAttribute("lastScanTime").isEmpty() ? 0 : Long.parseLong(tracking.getAttribute("lastScanTime"));
                 //no baseline yet (its first scan failed - not connected, say): try again before long
                 if (tracking.getAttribute("baseline").isEmpty())

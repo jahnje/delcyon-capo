@@ -434,6 +434,55 @@ public class IntegrityPolicyService implements RepositoryDocuments, com.delcyon.
         return policy;
     }
 
+    /**
+     * how often a client is scanned: its own modification's every, else its tags' (the higher priority winning), else
+     * its base policy's, else defaultMinutes (its tracking's interval)
+     */
+    public com.delcyon.capo.server.Schedule scheduleFor(String clientID, int defaultMinutes, String defaultSource) throws Exception
+    {
+        List<String> tags = releaseService.getTags(clientID);
+        List<com.delcyon.capo.server.Schedule.Candidate> candidates = new ArrayList<com.delcyon.capo.server.Schedule.Candidate>();
+        for (String tag : tags)
+        {
+            String text = getModificationText(Target.tag, tag);
+            if (text.isBlank() == false)
+            {
+                Element modification = parse(text);
+                if (modification.getAttribute("every").isBlank() == false)
+                {
+                    candidates.add(new com.delcyon.capo.server.Schedule.Candidate(com.delcyon.capo.server.Schedule.TAG, number(modification.getAttribute("priority")), number(modification.getAttribute("every")), "tag " + tag + "'s integrity modification"));
+                }
+            }
+        }
+        String clientText = getModificationText(Target.client, clientID);
+        if (clientText.isBlank() == false)
+        {
+            Element modification = parse(clientText);
+            if (modification.getAttribute("every").isBlank() == false)
+            {
+                candidates.add(new com.delcyon.capo.server.Schedule.Candidate(com.delcyon.capo.server.Schedule.OWN, number(modification.getAttribute("priority")), number(modification.getAttribute("every")), "its own integrity modification"));
+            }
+        }
+        try
+        {
+            IntegrityPolicy base = getEffectivePolicy(clientID, tags);
+            if (base.getEvery() != null)
+            {
+                candidates.add(new com.delcyon.capo.server.Schedule.Candidate(com.delcyon.capo.server.Schedule.EVERY_CLIENT, 0, base.getEvery(), "base integrity policy " + base.getName()));
+            }
+        }
+        catch (Exception noBase)
+        {
+            //no default policy yet: the modifications and the default still say
+        }
+        return new com.delcyon.capo.server.Schedule("integrity").choose(candidates, defaultMinutes, defaultSource);
+    }
+
+    private int number(String text)
+    {
+        return text.isBlank() ? 0 : Integer.parseInt(text.trim());
+    }
+
     /** a client's effective policy as XML, with where each piece came from */
     public Document getEffectivePolicyDocument(String clientID) throws Exception
     {
