@@ -64,7 +64,7 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
         actions.addWidget(message);
         addWidget(actions);
         checkAll.setToolTip("Asks each connected client for its updates and checks its configuration files and runs its policy tests now - only reading, nothing's changed");
-        checkAll.clicked().addListener(this, () -> check(standingBy(), checkAll));
+        checkAll.clicked().addListener(this, () -> check(standingBy(), checkAll, notConnected()));
         table.addStyleClass("table table-condensed table-striped");
         table.setHeaderCount(1);
         addWidget(table);
@@ -305,7 +305,7 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
             {
                 WPushButton check = new WPushButton("Check now");
                 check.setToolTip("Asks " + nameOf(summary.clientID) + " for its updates, checks its configuration files and runs its policies' tests now - only reading");
-                check.clicked().addListener(this, () -> check(List.of(summary.clientID), check));
+                check.clicked().addListener(this, () -> check(List.of(summary.clientID), check, List.of()));
                 table.getElementAt(row, 10).addWidget(check);
             }
             row++;
@@ -505,6 +505,27 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
 
     // ===================================== checking =====================================
 
+    /** the clients here that aren't connected: a check can't ask them, so the page says they weren't checked */
+    private List<String> notConnected()
+    {
+        try
+        {
+            List<String> those = new java.util.ArrayList<String>();
+            for (Summary summary : service().summaries(clients.call()))
+            {
+                if (summary.standingBy == false)
+                {
+                    those.add(nameOf(summary.clientID));
+                }
+            }
+            return those;
+        }
+        catch (Exception exception)
+        {
+            return List.of();
+        }
+    }
+
     private List<String> standingBy()
     {
         try
@@ -530,17 +551,19 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
         return ids;
     }
 
-    private void check(List<String> ids, WPushButton button)
+    /** checks ids now; skipped: the clients that couldn't be asked (not connected), named in what it says */
+    private void check(List<String> ids, WPushButton button, List<String> skipped)
     {
+        String notChecked = skipped.isEmpty() ? "" : " Not checked - not connected, so what's shown for them is as last checked: " + String.join(", ", skipped) + ".";
         if (ids.isEmpty())
         {
-            message.setText("No client here is connected to check.");
+            message.setText("No client here is connected to check." + notChecked);
             return;
         }
         busy.run(button, "Checking " + (ids.size() == 1 ? nameOf(ids.get(0)) : plural(ids.size(), "client")), () -> {
             return service().checkNow(ids);
         }, (List<Summary> checked) -> {
-            message.setText("Checked " + (checked.size() == 1 ? nameOf(checked.get(0).clientID) : plural(checked.size(), "client")) + ".");
+            message.setText("Checked " + (checked.size() == 1 ? nameOf(checked.get(0).clientID) : plural(checked.size(), "client")) + "." + notChecked);
             load();
         }, exception -> message.setText("Couldn't check: " + exception.getMessage()));
     }

@@ -373,7 +373,7 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
             heading.setText("");
             return;
         }
-        status.setText(nameOf(clientID) + ": " + String.format("%,d", packages.packages.size()) + " packages (" + packages.manager + "), read " + when(packages.id) + ".");
+        status.setText(nameOf(clientID) + ": " + String.format("%,d", packages.packages.size()) + " packages (" + packages.manager + "), read " + when(packages.id) + "." + (((com.delcyon.capo.server.CapoServer) com.delcyon.capo.CapoApplication.getApplication()).getOnDemandService().isStandingBy(clientID) ? "" : " Not connected now: this and its updates are as last read."));
         noteUpdates();
         if (viewUpdates)
         {

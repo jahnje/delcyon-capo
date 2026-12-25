@@ -738,6 +738,15 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
             {
                 CapoApplication.logger.log(Level.FINE, "Couldn't get " + clientID + "'s facts: " + exception.getMessage());
             }
+            //what's installed read again first: the Packages tab's list (and the updates since installed) as of now
+            try
+            {
+                packageService.refresh(clientID);
+            }
+            catch (Exception exception)
+            {
+                CapoApplication.logger.log(Level.FINE, "Couldn't read " + clientID + "'s packages: " + exception.getMessage());
+            }
             try
             {
                 packageService.updates(clientID);
