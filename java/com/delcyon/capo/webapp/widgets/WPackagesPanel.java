@@ -45,17 +45,9 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         //its updates were checked somewhere else (Check them all now, its Status tab, the daily check): what's shown is what was found
         if (changes.touches("/clients/" + clientID + "/" + com.delcyon.capo.server.ClientStatusService.HEALTH))
         {
-            com.delcyon.capo.server.ClientStatusService.RecordedUpdates found = recorded();
-            if (viewUpdates && found != null && found.time > updatesTime)
+            if (takeRecorded())
             {
-                updates = found.updates;
-                updatesTime = found.time;
-                checkedUpdates.clear();
                 showPackages();
-            }
-            else
-            {
-                noteUpdates();
             }
         }
         if (changes.touches("/clients/" + clientID + "/" + com.delcyon.capo.resources.PackageService.PACKAGES) == false)
@@ -94,33 +86,23 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
     private final WContainerWidget kernelBox = new WContainerWidget();
     /** a change to make here, and how it's going */
     private final WPackagePlan planner = new WPackagePlan(this::failed, this::finished);
-    //this client on its own: remove what's installed, find what to install
-    private final Set<String> checkedInstalled = new LinkedHashSet<String>();
+    //one table: what's installed, what it updates to, and what a search found to install - checked rows acted on
+    private final Set<String> checked = new LinkedHashSet<String>();
     private final WContainerWidget listBar = new WContainerWidget();
-    private final WPushButton removeChecked = new WPushButton("Remove checked");
-    private final WContainerWidget searchBox = new WContainerWidget();
-    private final WLineEdit searchTerm = new WLineEdit();
-    private final WComboBox searchBy = new WComboBox();
-    private final WText searchStatus = new WText("", TextFormat.Plain);
-    private final WTable searchTable = headed();
-    private final WPushButton installChecked = new WPushButton("Install checked");
-    private final Set<String> checkedAvailable = new LinkedHashSet<String>();
-    private List<InstalledPackage> found = new ArrayList<InstalledPackage>();
-    //updates: the newer versions its repositories have
-    private boolean viewUpdates = false;
-    private List<InstalledPackage> updates = new ArrayList<InstalledPackage>();
-    /** when the updates shown were found */
-    private long updatesTime;
-    /** the updates it's waiting for, as last checked (wherever that was), with a link to them */
-    private final WText updatesNote = new WText("", TextFormat.Plain);
-    private final WText showFound = navLink("show them", "List the updates found by the last check (Check for updates asks again)", this::showFoundUpdates);
-    private final Set<String> checkedUpdates = new LinkedHashSet<String>();
     private final WPushButton updateChecked = new WPushButton("Update checked");
     private final WPushButton updateAll = new WPushButton("Update all");
-    private final WText backToList = navLink("\u2190 Back to the installed list", "Leave the updates and list what's installed", () -> {
-        viewUpdates = false;
-        showPackages();
-    });
+    private final WPushButton removeChecked = new WPushButton("Remove checked");
+    private final WPushButton installChecked = new WPushButton("Install checked");
+    private final WComboBox show = new WComboBox();
+    private final WComboBox searchBy = new WComboBox();
+    private final WText searchStatus = new WText("", TextFormat.Plain);
+    /** what the last search of its repositories found */
+    private List<InstalledPackage> found = new ArrayList<InstalledPackage>();
+    //updates: the newer versions its repositories have, as last checked (here or anywhere)
+    private List<InstalledPackage> updates = new ArrayList<InstalledPackage>();
+    /** when the updates shown were found; 0: none known */
+    private long updatesTime;
+    private final WText updatesNote = new WText("", TextFormat.Plain);
     private final WPushButton read = new WPushButton("Read now");
     private final WPushButton checkForUpdates = new WPushButton("Check for updates");
     private final WPushButton searchButton = new WPushButton("Search");
@@ -142,10 +124,6 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         statusBar.setMargin(8, Side.Top);
         status.setMargin(8, Side.Right);
         statusBar.addWidget(status);
-        updatesNote.setMargin(4, Side.Right);
-        statusBar.addWidget(updatesNote);
-        showFound.setMargin(8, Side.Right);
-        statusBar.addWidget(showFound);
         read.clicked().addListener(this, this::readNow);
         statusBar.addWidget(read);
         checkForUpdates.setMargin(6, Side.Left);
@@ -162,95 +140,72 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         kernelBox.setMargin(4, Side.Top);
         addWidget(kernelBox);
 
-        WContainerWidget filterBar = new WContainerWidget();
-        filterBar.setMargin(8, Side.Top);
-        filterBar.addWidget(new WText("Search installed packages ", TextFormat.Plain));
-        filter.setPlaceholderText("name, version, vendor or summary");
-        filter.setAttributeValue("style", "width: 260px; display: inline-block;");
-        filter.keyWentUp().addListener(this, this::showPackages);
-        filterBar.addWidget(filter);
         message.setInline(false);
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;");
         addWidget(message);
+        addWidget(planner);
+        //how many: installed, with updates (and when they were checked), found
         heading.setInline(false);
         heading.setAttributeValue("style", "font-weight: bold; margin-top: 12px; font-size: 15px;");
-        //this client on its own: remove what's checked in its list
-        removeChecked.setDisabled(true);
-        removeChecked.clicked().addListener(this, () -> planner.show(service().planFor(clientID, List.of(), new ArrayList<String>(checkedInstalled)), "Remove from " + nameOf(clientID) + ":"));
+        addWidget(heading);
+        updatesNote.setInline(false);
+        updatesNote.setAttributeValue("style", "color: #6c757d; margin-bottom: 4px;");
+        addWidget(updatesNote);
+        //what acts on the checked rows: each says how many it applies to
         listBar.setMargin(4, Side.Bottom);
-        listBar.addWidget(removeChecked);
-        //updates, checked or all
         updateChecked.addStyleClass("btn-primary");
-        updateChecked.setDisabled(true);
-        updateChecked.clicked().addListener(this, () -> planner.show(service().planUpdates(clientID, updatesFor(checkedUpdates)), "Update on " + nameOf(clientID) + ":"));
+        updateChecked.setToolTip("Update the checked packages that have an update");
+        updateChecked.clicked().addListener(this, () -> planner.show(service().planUpdates(clientID, updatesFor(checked)), "Update on " + nameOf(clientID) + ":"));
+        listBar.addWidget(updateChecked);
         updateAll.setMargin(6, Side.Left);
+        updateAll.setToolTip("Update everything that has an update");
         updateAll.clicked().addListener(this, () -> {
-            java.util.Set<String> all = new LinkedHashSet<String>();
-            for (InstalledPackage update : updates)
-            {
-                all.add(update.key());
-            }
+            Set<String> all = new LinkedHashSet<String>();
+            updates.forEach(update -> all.add(update.key()));
             planner.show(service().planUpdates(clientID, updatesFor(all)), "Update everything on " + nameOf(clientID) + ":");
         });
-        listBar.addWidget(updateChecked);
         listBar.addWidget(updateAll);
-        //back from the updates to what's installed
-        backToList.setMargin(12, Side.Left);
-        listBar.addWidget(backToList);
-        //and find what its repositories offer, to install
-        searchBox.setAttributeValue("style", "border: 1px solid #ddd; padding: 8px 12px; margin: 8px 0;");
-        WText searchTitle = new WText("Find packages to install", TextFormat.Plain);
-        searchTitle.setInline(false);
-        searchTitle.setAttributeValue("style", "font-weight: bold;");
-        searchBox.addWidget(searchTitle);
-        WContainerWidget searchBar = new WContainerWidget();
-        searchBar.setMargin(4, Side.Top);
-        searchTerm.setPlaceholderText("htop, nginx*, /usr/bin/zip, libssl.so.3");
-        searchTerm.setAttributeValue("style", "width: 300px; display: inline-block;");
-        searchTerm.enterPressed().addListener(this, this::search);
-        searchBar.addWidget(searchTerm);
+        removeChecked.setMargin(6, Side.Left);
+        removeChecked.setToolTip("Remove the checked packages that are installed");
+        removeChecked.clicked().addListener(this, () -> planner.show(service().planFor(clientID, List.of(), installedChecked()), "Remove from " + nameOf(clientID) + ":"));
+        listBar.addWidget(removeChecked);
+        installChecked.setMargin(6, Side.Left);
+        installChecked.setToolTip("Install the checked packages found in its repositories");
+        installChecked.clicked().addListener(this, () -> planner.show(service().planFor(clientID, availableChecked(), List.of()), "Install on " + nameOf(clientID) + ":"));
+        listBar.addWidget(installChecked);
+        addWidget(listBar);
+        //the filter sits on the table it filters; the same words find packages to install
+        WContainerWidget filterBar = new WContainerWidget();
+        filterBar.setMargin(4, Side.Bottom);
+        show.addItem("Everything");
+        show.addItem("With updates");
+        show.addItem("Installed, up to date");
+        show.addItem("Found, not installed");
+        show.setAttributeValue("style", "width: auto; display: inline-block; margin-right: 6px;");
+        show.changed().addListener(this, this::showPackages);
+        filterBar.addWidget(show);
+        filter.setPlaceholderText("filter: name, version, vendor or summary - or find to install");
+        filter.setAttributeValue("style", "width: 340px; display: inline-block;");
+        filter.keyWentUp().addListener(this, this::showPackages);
+        filter.enterPressed().addListener(this, this::search);
+        filterBar.addWidget(filter);
+        searchButton.setText("Find to install");
+        searchButton.setMargin(6, Side.Left);
+        searchButton.setToolTip("Search its repositories for these words: what's found joins the table, to check and install");
+        searchButton.clicked().addListener(this, this::search);
+        filterBar.addWidget(searchButton);
         searchBy.addItem("by name");
         searchBy.addItem("by a file or capability it provides");
-        searchBy.setMargin(6, Side.Left);
-        searchBar.addWidget(searchBy);
-        searchButton.setMargin(6, Side.Left);
-        searchButton.clicked().addListener(this, this::search);
-        searchBar.addWidget(searchButton);
-        searchBox.addWidget(searchBar);
+        searchBy.setAttributeValue("style", "width: auto; display: inline-block; margin-left: 6px;");
+        filterBar.addWidget(searchBy);
         searchStatus.setInline(false);
-        searchStatus.setAttributeValue("style", "margin: 4px 0;");
-        searchBox.addWidget(searchStatus);
-        WContainerWidget searchResults = new WContainerWidget();
-        searchResults.setAttributeValue("style", "max-height: 320px; overflow: auto;");
-        searchTable.setAttributeValue("style", "width: 100%; border-collapse: collapse; font-size: 13px;");
-        searchResults.addWidget(searchTable);
-        searchBox.addWidget(searchResults);
-        installChecked.addStyleClass("btn-primary");
-        installChecked.setDisabled(true);
-        installChecked.setMargin(4, Side.Top);
-        installChecked.clicked().addListener(this, () -> {
-            List<String> install = new ArrayList<String>();
-            for (InstalledPackage available : found)
-            {
-                if (checkedAvailable.contains(available.key()))
-                {
-                    //the version found; apt finds names only
-                    install.add(available.version.isEmpty() ? available.name : available.nevra());
-                }
-            }
-            planner.show(service().planFor(clientID, install, List.of()), "Install on " + nameOf(clientID) + ":");
-        });
-        searchBox.addWidget(installChecked);
-        addWidget(searchBox);
-        addWidget(planner);
-        //the list, with what acts on it right above it
-        addWidget(heading);
-        addWidget(listBar);
-        //the filter sits on the table it filters
+        searchStatus.setMargin(2, Side.Top);
+        filterBar.addWidget(searchStatus);
         addWidget(filterBar);
         WContainerWidget tableBox = new WContainerWidget();
         tableBox.setAttributeValue("style", "max-height: 640px; overflow: auto; border: 1px solid #ddd;");
-        table.setAttributeValue("style", "width: 100%; border-collapse: collapse; font-size: 13px;");
+        //fixed columns, long text cut short with its whole in a tooltip: it never scrolls sideways
+        table.setAttributeValue("style", "width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed;");
         tableBox.addWidget(table);
         addWidget(tableBox);
     }
@@ -265,6 +220,11 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         if (clientID.equals(this.clientID) == false)
         {
             packages = null;
+            updates = new ArrayList<InstalledPackage>();
+            updatesTime = 0;
+            found = new ArrayList<InstalledPackage>();
+            checked.clear();
+            searchStatus.setText("");
             planner.clear();
             message.setText("");
             rebootState.setText("");
@@ -284,6 +244,14 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
             {
                 packages = service().latest(clientID);
             }
+            //the view the address asks for (Installed: from before there was one table)
+            String view = requested("Packages", "view");
+            if (view != null)
+            {
+                show.setCurrentIndex(Math.max(0, java.util.Arrays.asList(SHOWS).indexOf(view)));
+            }
+            //the updates as last checked, wherever that was
+            takeRecorded();
             showPackages();
             planner.follow(clientID);
         }
@@ -324,14 +292,10 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         try
         {
             packages = service().latest(clientID);
-            checkedInstalled.clear();
-            checkedAvailable.clear();
-            if (viewUpdates)
-            {
-                //what's left to update
-                checkUpdates();
-                return;
-            }
+            checked.clear();
+            //what's left to update: reading what's installed took those done off the record
+            updatesTime = 0;
+            takeRecorded();
             showPackages();
         }
         catch (Exception exception)
@@ -352,37 +316,149 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
 
     // ===================================== showing them =====================================
 
+    private static final String[] SHOWS = { "Everything", "Updates", "Current", "Found" };
+
     @Override
     public void reportLocation()
     {
-        located("view", viewUpdates ? "Updates" : "Installed");
+        located("view", show.getCurrentIndex() <= 0 ? null : SHOWS[show.getCurrentIndex()]);
+    }
+
+    /** one package in the table: what's installed of it, what it updates to, what a search found */
+    private static final class Row
+    {
+        final List<InstalledPackage> installed = new ArrayList<InstalledPackage>();
+        InstalledPackage update;
+        InstalledPackage available;
+
+        InstalledPackage any()
+        {
+            return installed.isEmpty() == false ? installed.get(0) : update != null ? update : available;
+        }
+    }
+
+    /** every package, by key: installed, its update, and what the last search found that isn't installed */
+    private Map<String, Row> rows()
+    {
+        Map<String, Row> rows = new java.util.TreeMap<String, Row>(String.CASE_INSENSITIVE_ORDER);
+        for (InstalledPackage installed : packages.packages)
+        {
+            rows.computeIfAbsent(installed.key(), key -> new Row()).installed.add(installed);
+        }
+        for (InstalledPackage update : updates)
+        {
+            rows.computeIfAbsent(update.key(), key -> new Row()).update = update;
+        }
+        for (InstalledPackage available : found)
+        {
+            Row row = rows.computeIfAbsent(available.key(), key -> new Row());
+            if (row.installed.isEmpty() && row.update == null)
+            {
+                row.available = available;
+            }
+        }
+        return rows;
     }
 
     private void showPackages()
     {
         reportLocation();
         table.clear();
-        searchBox.setHidden(viewUpdates);
-        removeChecked.setHidden(viewUpdates);
-        updateChecked.setHidden(viewUpdates == false);
-        updateAll.setHidden(viewUpdates == false);
-        backToList.setHidden(viewUpdates == false);
         if (packages == null)
         {
             status.setText(nameOf(clientID) + ": not read yet.");
             heading.setText("");
+            updatesNote.setText("");
+            listBar.setHidden(true);
             return;
         }
-        status.setText(nameOf(clientID) + ": " + String.format("%,d", packages.packages.size()) + " packages (" + packages.manager + "), read " + when(packages.id) + "." + (((com.delcyon.capo.server.CapoServer) com.delcyon.capo.CapoApplication.getApplication()).getOnDemandService().isStandingBy(clientID) ? "" : " Not connected now: this and its updates are as last read."));
-        noteUpdates();
-        if (viewUpdates)
+        listBar.setHidden(false);
+        status.setText(nameOf(clientID) + ": " + packages.manager + ", read " + when(packages.id) + "." + (((CapoServer) CapoApplication.getApplication()).getOnDemandService().isStandingBy(clientID) ? "" : " Not connected now: what's here is as last read."));
+        Map<String, Row> rows = rows();
+        long availableCount = rows.values().stream().filter(row -> row.available != null).count();
+        heading.setText(String.format("%,d", packages.packages.size()) + " installed  \u00b7  " + (updatesTime == 0 ? "updates not checked" : String.format("%,d", updates.size()) + (updates.size() == 1 ? " update" : " updates")) + (availableCount > 0 ? "  \u00b7  " + String.format("%,d", availableCount) + " found to install" : ""));
+        updatesNote.setText(updatesTime == 0 ? "Check for updates asks its repositories what's newer." : "Updates as checked " + new SimpleDateFormat("yyyy-MM-dd HH:mm").format(new Date(updatesTime)) + " (here, on its Status tab or by Check them all now).");
+        List<Map.Entry<String, Row>> shown = new ArrayList<Map.Entry<String, Row>>();
+        int kind = Math.max(0, show.getCurrentIndex());
+        for (Map.Entry<String, Row> entry : rows.entrySet())
         {
-            showUpdates();
+            Row row = entry.getValue();
+            boolean fits = switch (kind)
+            {
+                case 1 -> row.update != null;
+                case 2 -> row.update == null && row.available == null;
+                case 3 -> row.available != null;
+                default -> true;
+            };
+            InstalledPackage any = row.any();
+            //what a search found shows whatever its words: they were the search
+            if (fits && (row.available != null || matches(any.name + " " + versions(row.installed) + " " + (row.update == null ? "" : row.update.evr()) + " " + any.vendor + " " + any.summary)))
+            {
+                shown.add(entry);
+            }
         }
-        else
+        //what was just searched for first, then what has an update, then the rest - each by name
+        shown.sort(java.util.Comparator.comparing((Map.Entry<String, Row> entry) -> entry.getValue().available != null ? 0 : entry.getValue().update != null ? 1 : 2));
+        header("", "Package", "Installed", "Update to", "Arch", "Vendor / repository", "Installed on", "Summary");
+        WCheckBox all = new WCheckBox();
+        all.setToolTip("Check every row shown");
+        List<String> shownKeys = new ArrayList<String>();
+        shown.forEach(entry -> shownKeys.add(entry.getKey()));
+        all.setChecked(shownKeys.isEmpty() == false && checked.containsAll(shownKeys));
+        eu.webtoolkit.jwt.Signal.Listener allToggled = () -> {
+            if (all.isChecked())
+            {
+                checked.addAll(shownKeys);
+            }
+            else
+            {
+                checked.removeAll(shownKeys);
+            }
+            showPackages();
+        };
+        all.checked().addListener(this, allToggled);
+        all.unChecked().addListener(this, allToggled);
+        table.getElementAt(0, 0).clear();
+        table.getElementAt(0, 0).addWidget(all);
+        int number = 1;
+        for (Map.Entry<String, Row> entry : shown.subList(0, Math.min(shown.size(), MAXIMUM_ROWS)))
         {
-            showList();
+            String key = entry.getKey();
+            Row row = entry.getValue();
+            InstalledPackage any = row.any();
+            WCheckBox check = new WCheckBox();
+            check.setChecked(checked.contains(key));
+            eu.webtoolkit.jwt.Signal.Listener toggled = () -> {
+                if (check.isChecked())
+                {
+                    checked.add(key);
+                }
+                else
+                {
+                    checked.remove(key);
+                }
+                updateButtons();
+            };
+            check.checked().addListener(this, toggled);
+            check.unChecked().addListener(this, toggled);
+            long installTime = row.installed.isEmpty() ? 0 : row.installed.get(0).installTime;
+            String vendor = row.update != null ? row.update.vendor : any.vendor;
+            cells(number, check, any.name, row.installed.isEmpty() ? (row.available != null ? "not installed" : "-") : versions(row.installed), row.update != null ? row.update.evr() : row.available != null ? row.available.evr() + " (available)" : "", any.arch, vendor, installTime == 0 ? "" : new SimpleDateFormat("yyyy-MM-dd").format(new Date(installTime * 1000)), any.summary);
+            if (row.update != null)
+            {
+                table.getElementAt(number, 3).setAttributeValue("style", table.getElementAt(number, 3).getAttributeValue("style") + " color: #0b62a4; font-weight: bold;");
+            }
+            else if (row.available != null)
+            {
+                table.getElementAt(number, 3).setAttributeValue("style", table.getElementAt(number, 3).getAttributeValue("style") + " color: #3c763d;");
+            }
+            number++;
         }
+        if (shown.size() > MAXIMUM_ROWS)
+        {
+            searchStatus.setText(String.format("The first %,d of %,d shown - filter to narrow it.", MAXIMUM_ROWS, shown.size()));
+        }
+        updateButtons();
     }
 
     private boolean matches(String text)
@@ -391,72 +467,62 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         return find.isEmpty() || text.toLowerCase().contains(find);
     }
 
-    private void showList()
+    /** the checked rows' actions, each with how many it applies to */
+    private void updateButtons()
     {
-        List<InstalledPackage> shown = new ArrayList<InstalledPackage>();
-        for (InstalledPackage installed : packages.packages)
-        {
-            if (matches(installed.name + " " + installed.evr() + " " + installed.vendor + " " + installed.summary))
-            {
-                shown.add(installed);
-            }
-        }
-        heading.setText(String.format("%,d", shown.size()) + (shown.size() == packages.packages.size() ? " packages" : " of " + String.format("%,d", packages.packages.size()) + " packages"));
-        header("", "Package", "Version", "Arch", "Vendor", "Installed", "Summary");
-        updateRemoveChecked();
-        int row = 1;
-        for (InstalledPackage installed : shown.subList(0, Math.min(shown.size(), MAXIMUM_ROWS)))
-        {
-            WCheckBox check = new WCheckBox();
-            String key = installed.key();
-            check.setChecked(checkedInstalled.contains(key));
-            eu.webtoolkit.jwt.Signal.Listener toggled = () -> {
-                if (check.isChecked())
-                {
-                    checkedInstalled.add(key);
-                }
-                else
-                {
-                    checkedInstalled.remove(key);
-                }
-                updateRemoveChecked();
-            };
-            check.checked().addListener(this, toggled);
-            check.unChecked().addListener(this, toggled);
-            cells(row, check, installed.name, installed.evr(), installed.arch, installed.vendor, installed.installTime == 0 ? "" : new SimpleDateFormat("yyyy-MM-dd").format(new Date(installed.installTime * 1000)), installed.summary);
-            row++;
-        }
+        int toUpdate = updatesFor(checked).size();
+        int toRemove = installedChecked().size();
+        int toInstall = availableChecked().size();
+        updateChecked.setText("Update checked (" + toUpdate + ")");
+        updateChecked.setDisabled(toUpdate == 0);
+        updateAll.setText("Update all " + String.format("%,d", updates.size()));
+        updateAll.setDisabled(updates.isEmpty());
+        removeChecked.setText("Remove checked (" + toRemove + ")");
+        removeChecked.setDisabled(toRemove == 0);
+        installChecked.setText("Install checked (" + toInstall + ")");
+        installChecked.setDisabled(toInstall == 0);
+        installChecked.setHidden(found.isEmpty());
     }
 
-    private void updateRemoveChecked()
+    /** the checked packages that are installed: what Remove checked removes */
+    private List<String> installedChecked()
     {
-        removeChecked.setText("Remove checked (" + checkedInstalled.size() + ")");
-        removeChecked.setDisabled(checkedInstalled.isEmpty());
+        List<String> keys = new ArrayList<String>();
+        if (packages != null)
+        {
+            Map<String, List<InstalledPackage>> installed = packages.byKey();
+            checked.stream().filter(installed::containsKey).forEach(keys::add);
+        }
+        return keys;
+    }
+
+    /** the checked packages the search found that aren't installed: what Install checked installs (the version found; apt finds names only) */
+    private List<String> availableChecked()
+    {
+        List<String> install = new ArrayList<String>();
+        if (packages == null)
+        {
+            return install;
+        }
+        Map<String, List<InstalledPackage>> installed = packages.byKey();
+        for (InstalledPackage available : found)
+        {
+            if (checked.contains(available.key()) && installed.containsKey(available.key()) == false)
+            {
+                install.add(available.version.isEmpty() ? available.name : available.nevra());
+            }
+        }
+        return install;
     }
 
     // ===================================== updates =====================================
-
-    /** what the last check of its updates found - here, on its Status tab or Check them all now - and when */
-    private void noteUpdates()
-    {
-        com.delcyon.capo.server.ClientStatusService.Summary summary = clientID == null ? null : ((com.delcyon.capo.server.CapoServer) com.delcyon.capo.CapoApplication.getApplication()).getClientStatusService().summary(clientID);
-        if (summary == null || summary.updates < 0)
-        {
-            updatesNote.setText("");
-            showFound.setHidden(true);
-            return;
-        }
-        String checked = summary.updatesChecked > 0 ? " (checked " + new SimpleDateFormat("yyyy-MM-dd HH:mm").format(new Date(summary.updatesChecked)) + ")" : "";
-        updatesNote.setText(summary.updates == 0 ? "Up to date" + checked + "." : String.format("%,d", summary.updates) + (summary.updates == 1 ? " update" : " updates") + " waiting" + checked + ":");
-        showFound.setHidden(viewUpdates || summary.updates == 0);
-    }
 
     /** the updates as last checked, those since installed gone; null when there's no such list (checked before it was kept) */
     private com.delcyon.capo.server.ClientStatusService.RecordedUpdates recorded()
     {
         try
         {
-            return ((com.delcyon.capo.server.CapoServer) com.delcyon.capo.CapoApplication.getApplication()).getClientStatusService().recordedUpdates(clientID);
+            return ((CapoServer) CapoApplication.getApplication()).getClientStatusService().recordedUpdates(clientID);
         }
         catch (Exception exception)
         {
@@ -464,20 +530,18 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         }
     }
 
-    /** the updates the last check found, wherever it was asked - or, when there's no list of them kept, checked now */
-    private void showFoundUpdates()
+    /** the updates as last checked anywhere, when newer than those here */
+    private boolean takeRecorded()
     {
-        com.delcyon.capo.server.ClientStatusService.RecordedUpdates found = recorded();
-        if (found == null)
+        com.delcyon.capo.server.ClientStatusService.RecordedUpdates recorded = recorded();
+        //older, or the same (a list read since takes off what's been installed, keeping its time)
+        if (recorded == null || recorded.time < updatesTime || (recorded.time == updatesTime && recorded.updates.size() == updates.size()))
         {
-            checkUpdates();
-            return;
+            return false;
         }
-        updates = found.updates;
-        updatesTime = found.time;
-        viewUpdates = true;
-        checkedUpdates.clear();
-        showPackages();
+        updates = recorded.updates;
+        updatesTime = recorded.time;
+        return true;
     }
 
     private void checkUpdates()
@@ -493,8 +557,6 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
             updates = (List<InstalledPackage>) answer[0];
             updatesTime = System.currentTimeMillis();
             packages = (PackageList) answer[1];
-            viewUpdates = true;
-            checkedUpdates.clear();
             showPackages();
         }, exception -> fail("Couldn't check for updates", exception));
     }
@@ -624,86 +686,12 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         return nevras;
     }
 
-    private void showUpdates()
-    {
-        Map<String, List<InstalledPackage>> installed = packages.byKey();
-        List<InstalledPackage> shown = new ArrayList<InstalledPackage>();
-        for (InstalledPackage update : updates)
-        {
-            if (matches(update.name + " " + update.evr() + " " + update.vendor + " " + update.summary))
-            {
-                shown.add(update);
-            }
-        }
-        heading.setText(updates.isEmpty() ? clientID + " is up to date - its repositories have nothing newer." : String.format("%,d", updates.size()) + " updates for " + nameOf(clientID) + (shown.size() == updates.size() ? "" : String.format(" - %,d shown", shown.size())) + ":");
-        updateUpdateButtons();
-        WCheckBox all = new WCheckBox();
-        all.setToolTip("Check every update shown");
-        all.setChecked(shown.isEmpty() == false && shown.stream().allMatch(update -> checkedUpdates.contains(update.key())));
-        eu.webtoolkit.jwt.Signal.Listener allToggled = () -> {
-            for (InstalledPackage update : shown)
-            {
-                if (all.isChecked())
-                {
-                    checkedUpdates.add(update.key());
-                }
-                else
-                {
-                    checkedUpdates.remove(update.key());
-                }
-            }
-            showPackages();
-        };
-        all.checked().addListener(this, allToggled);
-        all.unChecked().addListener(this, allToggled);
-        header("", "Package", "Installed", "Update to", "Arch", "Repository", "Summary");
-        table.getElementAt(0, 0).clear();
-        table.getElementAt(0, 0).addWidget(all);
-        int row = 1;
-        for (InstalledPackage update : shown.subList(0, Math.min(shown.size(), MAXIMUM_ROWS)))
-        {
-            WCheckBox check = new WCheckBox();
-            String key = update.key();
-            check.setChecked(checkedUpdates.contains(key));
-            eu.webtoolkit.jwt.Signal.Listener toggled = () -> {
-                if (check.isChecked())
-                {
-                    checkedUpdates.add(key);
-                }
-                else
-                {
-                    checkedUpdates.remove(key);
-                }
-                updateUpdateButtons();
-            };
-            check.checked().addListener(this, toggled);
-            check.unChecked().addListener(this, toggled);
-            List<String> now = new ArrayList<String>();
-            for (InstalledPackage installedPackage : installed.getOrDefault(key, List.of()))
-            {
-                now.add(installedPackage.evr());
-            }
-            cells(row, check, update.name, now.isEmpty() ? "-" : String.join(", ", now), update.evr(), update.arch, update.vendor, update.summary);
-            row++;
-        }
-    }
-
-    private void updateUpdateButtons()
-    {
-        updateChecked.setText("Update checked (" + checkedUpdates.size() + ")");
-        updateChecked.setDisabled(checkedUpdates.isEmpty());
-        updateAll.setText("Update all " + updates.size());
-        updateAll.setDisabled(updates.isEmpty());
-    }
-
     // ===================================== finding what to install =====================================
 
+    /** its repositories searched for the filter's words: what's found and not installed joins the table */
     private void search()
     {
-        searchTable.clear();
-        checkedAvailable.clear();
-        installChecked.setDisabled(true);
-        String term = searchTerm.getText().trim();
+        String term = filter.getText().trim();
         if (term.isEmpty())
         {
             searchStatus.setText("Give a name, part of one, a glob (nginx*), a path or a capability.");
@@ -712,61 +700,15 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         String client = clientID;
         boolean provides = searchBy.getCurrentIndex() == 1;
         searchStatus.setText("");
-        busy.run(searchButton, "Searching", () -> service().search(client, term, provides, planner.getQuestions()), (List<InstalledPackage> answer) -> {
+        busy.run(searchButton, "Searching " + nameOf(client) + "'s repositories", () -> service().search(client, term, provides, planner.getQuestions()), (List<InstalledPackage> answer) -> {
             found = answer;
-            searchStatus.setText(found.isEmpty() ? "Nothing in " + nameOf(client) + "'s repositories matches." : found.size() + " in " + nameOf(client) + "'s repositories" + (found.size() >= 500 ? " (the first 500 - narrow it)" : "") + ":");
-            searchStatus.setAttributeValue("style", "margin: 4px 0;");
-            showFound();
-        }, exception -> {
-            searchStatus.setText("Couldn't search: " + exception.getMessage());
-            searchStatus.setAttributeValue("style", "margin: 4px 0; color: #a94442; font-weight: bold;");
-        });
-    }
-
-    /** what the search found, to check and install */
-    private void showFound()
-    {
-        Set<String> installedKeys = packages == null ? Set.of() : packages.byKey().keySet();
-        String[] headers = { "", "Package", "Version", "Arch", "Repository", "Summary" };
-        for (int column = 0; column < headers.length; column++)
-        {
-            searchTable.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
-            searchTable.getElementAt(0, column).setAttributeValue("style", "font-weight: bold; padding: 4px 8px; border-bottom: 2px solid #bbb; background: #f5f5f5; text-align: left;");
-        }
-        int row = 1;
-        for (InstalledPackage available : found)
-        {
-            String key = available.key();
-            boolean installed = installedKeys.contains(key);
-            WCheckBox check = new WCheckBox();
-            check.setDisabled(installed);
-            check.setToolTip(installed ? "Already installed" : "Install it");
-            eu.webtoolkit.jwt.Signal.Listener toggled = () -> {
-                if (check.isChecked())
-                {
-                    checkedAvailable.add(key);
-                }
-                else
-                {
-                    checkedAvailable.remove(key);
-                }
-                installChecked.setText("Install checked (" + checkedAvailable.size() + ")");
-                installChecked.setDisabled(checkedAvailable.isEmpty());
-            };
-            check.checked().addListener(this, toggled);
-            check.unChecked().addListener(this, toggled);
-            String background = row % 2 == 0 ? "#f4f6f8" : "#ffffff";
-            String[] texts = { available.name + (installed ? "  (installed)" : ""), available.evr(), available.arch, available.vendor, available.summary };
-            searchTable.getElementAt(row, 0).addWidget(check);
-            searchTable.getElementAt(row, 0).setAttributeValue("style", "padding: 3px 8px; border-bottom: 1px solid #eee; background: " + background + ";");
-            for (int column = 0; column < texts.length; column++)
-            {
-                searchTable.getElementAt(row, column + 1).addWidget(new WText(texts[column], TextFormat.Plain));
-                searchTable.getElementAt(row, column + 1).setAttributeValue("style", "padding: 3px 8px; border-bottom: 1px solid #eee; background: " + background + ";" + (column == texts.length - 1 ? "" : " white-space: nowrap;") + (installed ? " color: #999;" : ""));
-            }
-            row++;
-        }
-        installChecked.setText("Install checked (0)");
+            Set<String> installed = packages == null ? Set.of() : packages.byKey().keySet();
+            long fresh = found.stream().filter(available -> installed.contains(available.key()) == false).count();
+            searchStatus.setText(found.isEmpty() ? "Nothing in its repositories matches '" + term + "'." : "'" + term + "': " + found.size() + " in its repositories" + (found.size() >= 500 ? " (the first 500 - narrow it)" : "") + ", " + fresh + " not installed - listed first.");
+            //the words were a search, not a filter on what's installed
+            filter.setText("");
+            showPackages();
+        }, exception -> searchStatus.setText("Couldn't search: " + exception.getMessage()));
     }
 
     private WText line(String text)
@@ -787,12 +729,15 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         return versions.isEmpty() ? "-" : String.join(", ", versions);
     }
 
+    /** the columns' widths: the checkbox, then Package, Installed, Update to, Arch, Vendor / repository, Installed on, Summary */
+    private static final String[] WIDTHS = { "30px", "19%", "14%", "14%", "7%", "11%", "9%", "26%" };
+
     private void header(String... headers)
     {
         for (int column = 0; column < headers.length; column++)
         {
             table.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
-            table.getElementAt(0, column).setAttributeValue("style", "font-weight: bold; padding: 5px 8px; border-bottom: 2px solid #bbb; background: #f5f5f5; position: sticky; top: 0; text-align: left; z-index: 1;");
+            table.getElementAt(0, column).setAttributeValue("style", "font-weight: bold; padding: 5px 8px; border-bottom: 2px solid #bbb; background: #f5f5f5; position: sticky; top: 0; text-align: left; z-index: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" + (column < WIDTHS.length ? " width: " + WIDTHS[column] + ";" : ""));
         }
     }
 
@@ -809,8 +754,10 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         }
         for (String text : texts)
         {
-            table.getElementAt(row, column).addWidget(new WText(text, TextFormat.Plain));
-            table.getElementAt(row, column).setAttributeValue("style", "padding: 3px 8px; border-bottom: 1px solid #eee; background: " + background + ";" + (column == texts.length - 1 + (check == null ? 0 : 1) ? "" : " white-space: nowrap;"));
+            WText cell = new WText(text, TextFormat.Plain);
+            cell.setToolTip(text);
+            table.getElementAt(row, column).addWidget(cell);
+            table.getElementAt(row, column).setAttributeValue("style", "padding: 3px 8px; border-bottom: 1px solid #eee; background: " + background + "; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;");
             column++;
         }
     }

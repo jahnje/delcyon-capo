@@ -10,7 +10,7 @@ On the Compare tab, choose **Packages with another client's**, pick the other cl
 
 To make them match, tick the packages to change (the box in the header ticks every one shown), then **Make *other* match *this***, or **Make *this* match *other***. It plans what the machine that changes needs: installs at the other's exact version, upgrades or downgrades to it, and removals of what the other hasn't got. **Preview** asks its package manager what it would do, changing nothing; **Apply** (pressed twice) does it, as root, with its output as it runs, any question the package manager asks put to you, and **Save output**. When it's done, both lists are compared again.
 
-The Packages tab is for one machine on its own: its list, Check for updates, removing what's ticked, and finding packages to install.
+The Packages tab is for one machine on its own, in one table: each package with the version installed and, when there's one, the version it updates to. Above it, how many are installed and how many have updates, as last checked - by **Check for updates** here, its Status tab, or **Check them all now** - and when. **Show** narrows it to those with updates, those up to date, or those found to install; the filter box narrows it by name, version, vendor or summary. **Find to install** searches its repositories for the same words (by name, or by a file or capability provided): what's found and not installed joins the table, first. Tick rows, then **Update checked**, **Remove checked** or **Install checked** - each says how many ticked rows it applies to - or **Update all**.
 
 ## Files vs packages
 

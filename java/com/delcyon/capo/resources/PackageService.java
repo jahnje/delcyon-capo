@@ -319,7 +319,19 @@ public class PackageService implements RepositoryDocuments, com.delcyon.capo.sec
     /** a search whose package manager's questions are put to questions (null: answered no) */
     public List<InstalledPackage> search(String clientID, String term, boolean provides, Questions questions) throws Exception
     {
-        return query(clientID, session -> session.availablePackages(term, provides), REPOSITORY_TIMEOUT, questions);
+        try
+        {
+            return query(clientID, session -> session.availablePackages(term, provides), REPOSITORY_TIMEOUT, questions);
+        }
+        catch (Exception exception)
+        {
+            //yum (EL6/7) fails a search that finds nothing: that's an answer, not a failure
+            if (String.valueOf(exception.getMessage()).contains("No matching Packages"))
+            {
+                return new ArrayList<InstalledPackage>();
+            }
+            throw exception;
+        }
     }
 
     /** the newer versions a client's repositories have of its installed packages: one per package (the newest) */
