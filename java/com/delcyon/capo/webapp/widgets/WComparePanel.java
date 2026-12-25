@@ -36,7 +36,7 @@ import eu.webtoolkit.jwt.WText;
  * one opening the same way. From there either side can be imported (kept and managed in the repository), baselined
  * (integrity) or pushed to the other side (control).
  */
-public class WComparePanel extends WContainerWidget implements UserActions, ClientNames, HeadedTables, NavLinks, Located
+public class WComparePanel extends WContainerWidget implements UserActions, ClientNames, HeadedTables, NavLinks, Located, QuietRefresh
 {
     private static final int MAXIMUM_ROWS = 500;
     private static final long TIMEOUT = 30000;
@@ -67,6 +67,21 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
     private boolean detailMaximized;
     /** the Properties / Content tab last chosen, kept from path to path; null for whichever differs */
     private String detailTab;
+    /** the source machine was checked (Check them all now, a scan, its policy tests...): its states are read again - at once when no path's open, else the next time the list's drawn */
+    @Override
+    public void changed(com.delcyon.capo.server.RepositoryChanges.Changes changes)
+    {
+        if (result == null || busy.isBusy() || (changes.touchesClient(result.left.clientID) == false && changes.touches("/configuration", "/compliance") == false))
+        {
+            return;
+        }
+        statesFor = null;
+        if (selected == null || detailClosed)
+        {
+            showResult();
+        }
+    }
+
     /** the source (left) machine's files as last checked (managed, package, configuration, integrity, compliance), for this result */
     private FileStates leftStates;
     private Result statesFor;

@@ -31,7 +31,7 @@ import eu.webtoolkit.jwt.WText;
  * (with a copy rule each if asked), together. Everything goes through the client, so its policy decides what can be
  * seen - a never-read file shows as refused.
  */
-public class WRemoteFileBrowser extends WContainerWidget implements ClientNames, NavLinks, Located
+public class WRemoteFileBrowser extends WContainerWidget implements ClientNames, NavLinks, Located, QuietRefresh
 {
     /** how long the page waits for a client to answer (ms) */
     private static final long TIMEOUT = 20000;
@@ -158,6 +158,7 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
             currentPath = "/";
             loaded = false;
             table.clear();
+            stateRows.clear();
             previewContainer.clear();
             ticked.clear();
             bulkResult.setText("");
@@ -222,6 +223,7 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
         }
         pathEdit.setText(path);
         table.clear();
+        stateRows.clear();
         previewContainer.clear();
         packageNote.clear();
         bulkBar.setHidden(true);
@@ -276,6 +278,7 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
             //what the server manages here, each file beside its package (the last look at its files with their packages), and its configuration, integrity and compliance, as last checked
             FileStates statuses = new FileStates(clientID);
             noteLook(statuses, path);
+            stateRows.clear();
             //tick every file listed
             List<String> files = new java.util.ArrayList<String>();
             List<eu.webtoolkit.jwt.WCheckBox> boxes = new java.util.ArrayList<eu.webtoolkit.jwt.WCheckBox>();
@@ -321,16 +324,8 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
                     why.setAttributeValue("style", "color: #a94442;");
                     table.getElementAt(row, 6).addWidget(why);
                 }
-                if ("file".equals(type) || "link".equals(type))
-                {
-                    table.getElementAt(row, 7).addWidget(statuses.packageCell(childPath));
-                }
-                if ("directory".equals(type) == false)
-                {
-                    table.getElementAt(row, 8).addWidget(statuses.configuration(rule));
-                    table.getElementAt(row, 9).addWidget(statuses.integrity(childPath));
-                    table.getElementAt(row, 10).addWidget(statuses.compliance(childPath));
-                }
+                stateRows.add(new String[] { row + "", childPath, type });
+                showStates(statuses, row, childPath, type);
                 WText nameText = new WText(name + ("directory".equals(type) ? "/" : ""), TextFormat.Plain);
                 if ("directory".equals(type) || "file".equals(type))
                 {
@@ -366,6 +361,43 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
         {
             CapoApplication.logger.log(Level.WARNING, "Couldn't list " + path + " on " + clientID, exception);
             statusText.setText("Couldn't list " + path + " on " + nameOf(clientID) + ": " + exception.getMessage());
+        }
+    }
+
+    /** the rows listed: {row, path, type} - their states drawn again when they're checked anywhere else */
+    private final List<String[]> stateRows = new java.util.ArrayList<String[]>();
+
+    /** a row's package, configuration, integrity and compliance, as last checked */
+    private void showStates(FileStates statuses, int row, String childPath, String type)
+    {
+        for (int column = 7; column <= 10; column++)
+        {
+            table.getElementAt(row, column).clear();
+        }
+        if ("file".equals(type) || "link".equals(type))
+        {
+            table.getElementAt(row, 7).addWidget(statuses.packageCell(childPath));
+        }
+        if ("directory".equals(type) == false)
+        {
+            table.getElementAt(row, 8).addWidget(statuses.configuration(statuses.managed(childPath)));
+            table.getElementAt(row, 9).addWidget(statuses.integrity(childPath));
+            table.getElementAt(row, 10).addWidget(statuses.compliance(childPath));
+        }
+    }
+
+    /** its client was checked (Check them all now, a scan, its policy tests...): the states shown are the new ones, without listing it again */
+    @Override
+    public void changed(com.delcyon.capo.server.RepositoryChanges.Changes changes)
+    {
+        if (clientID == null || stateRows.isEmpty() || tableBox.isHidden() || (changes.touchesClient(clientID) == false && changes.touches("/configuration", "/compliance") == false))
+        {
+            return;
+        }
+        FileStates statuses = new FileStates(clientID);
+        for (String[] shown : stateRows)
+        {
+            showStates(statuses, Integer.parseInt(shown[0]), shown[1], shown[2]);
         }
     }
 

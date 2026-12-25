@@ -113,4 +113,20 @@ public class PackageServiceTest
         Assert.assertEquals(java.util.List.of("htop-3.3.0-1.el9.x86_64"), some.install);
         Assert.assertTrue(some.upgrade.isEmpty() && some.remove.isEmpty());
     }
+
+    /** an update kept with a check (its line) is the same package made again from it: the Packages tab lists them from there */
+    @Test
+    public void anUpdateKeptByItsLineComesBackWhole()
+    {
+        String line = "openssl\t1\t3.0.7\t27.el9\tx86_64\tAlmaLinux\t1734567890\tUtilities from the general purpose cryptography library";
+        InstalledPackage update = new InstalledPackage(line);
+        Assert.assertEquals(line, update.line());
+        InstalledPackage again = new InstalledPackage(update.line());
+        Assert.assertEquals("openssl.x86_64", again.key());
+        Assert.assertEquals("1:3.0.7-27.el9", again.evr());
+        Assert.assertEquals("AlmaLinux", again.vendor);
+        Assert.assertEquals("Utilities from the general purpose cryptography library", again.summary);
+        //never installed: no install time, and none made up
+        Assert.assertEquals("", new InstalledPackage(new InstalledPackage("htop\t\t3.3.0\t1.el9\tx86_64\t\t\tAn interactive process viewer").line()).line().split("\t", -1)[6]);
+    }
 }

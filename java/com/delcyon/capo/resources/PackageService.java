@@ -49,7 +49,8 @@ public class PackageService implements RepositoryDocuments, com.delcyon.capo.sec
         public final long installTime;
         public final String summary;
 
-        InstalledPackage(String line)
+        /** from its line: name, epoch, version, release, arch, vendor, install time and summary, tab separated */
+        public InstalledPackage(String line)
         {
             String[] fields = line.split("\t", -1);
             if (fields.length < 8)
@@ -64,6 +65,12 @@ public class PackageService implements RepositoryDocuments, com.delcyon.capo.sec
             vendor = fields[5];
             installTime = fields[6].isEmpty() ? 0 : Long.parseLong(fields[6].trim());
             summary = fields[7];
+        }
+
+        /** its line, as it was read: what makes it again */
+        public String line()
+        {
+            return String.join("\t", name, epoch, version, release, arch, vendor, installTime == 0 ? "" : installTime + "", summary);
         }
 
         /** name and architecture: what two machines' packages are matched by */

@@ -537,10 +537,10 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
             message.setText("No client here is connected to check.");
             return;
         }
-        busy.run(button, "Checking " + (ids.size() == 1 ? ids.get(0) : plural(ids.size(), "client")), () -> {
+        busy.run(button, "Checking " + (ids.size() == 1 ? nameOf(ids.get(0)) : plural(ids.size(), "client")), () -> {
             return service().checkNow(ids);
         }, (List<Summary> checked) -> {
-            message.setText("Checked " + (checked.size() == 1 ? checked.get(0).clientID : plural(checked.size(), "client")) + ".");
+            message.setText("Checked " + (checked.size() == 1 ? nameOf(checked.get(0).clientID) : plural(checked.size(), "client")) + ".");
             load();
         }, exception -> message.setText("Couldn't check: " + exception.getMessage()));
     }

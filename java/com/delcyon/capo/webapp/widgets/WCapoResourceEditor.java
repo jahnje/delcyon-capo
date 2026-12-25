@@ -524,6 +524,15 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
             {
                 statusPanel.load();
             }
+            //what changed while it wasn't showing (Check them all now, say, while on Status): it catches up
+            if (index >= 0 && getWidget(index) instanceof QuietRefresh panel)
+            {
+                java.util.List<com.delcyon.capo.server.RepositoryChanges.Changes> kept = missed.remove(panel);
+                if (kept != null)
+                {
+                    kept.forEach(panel::changed);
+                }
+            }
         });
     }
 
@@ -979,6 +988,12 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
     /** tells you a repository node being edited changed on the server, rather than reloading over the edit */
     private WChangedNotice changedNotice;
 
+    /** what changed while a panel's tab wasn't showing, told it when it's shown */
+    private final java.util.Map<QuietRefresh, java.util.List<com.delcyon.capo.server.RepositoryChanges.Changes>> missed = new java.util.IdentityHashMap<QuietRefresh, java.util.List<com.delcyon.capo.server.RepositoryChanges.Changes>>();
+
+    /** the most kept for one panel: the latest */
+    private static final int MISSED_KEPT = 40;
+
     /**
      * Brings the showing tab up to date with the repository: a panel keeps up by itself (QuietRefresh); a repository
      * node's own tabs reload it when someone else changed it - Content, Details and History quietly, Raw, Edit and
@@ -987,6 +1002,19 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
     public void changed(com.delcyon.capo.server.RepositoryChanges.Changes changes)
     {
         eu.webtoolkit.jwt.WWidget showing = getCurrentIndex() < 0 ? null : getWidget(getCurrentIndex());
+        //the panels on the other tabs are told when they're shown: none shows what's since been replaced
+        for (int index = 0; index < getCount(); index++)
+        {
+            if (getWidget(index) != showing && getWidget(index) instanceof QuietRefresh panel)
+            {
+                java.util.List<com.delcyon.capo.server.RepositoryChanges.Changes> kept = missed.computeIfAbsent(panel, key -> new java.util.ArrayList<com.delcyon.capo.server.RepositoryChanges.Changes>());
+                kept.add(changes);
+                if (kept.size() > MISSED_KEPT)
+                {
+                    kept.remove(0);
+                }
+            }
+        }
         if (showingGroup)
         {
             if (groupPanel instanceof QuietRefresh)

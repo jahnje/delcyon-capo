@@ -38,7 +38,27 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
     @Override
     public void changed(com.delcyon.capo.server.RepositoryChanges.Changes changes)
     {
-        if (clientID == null || busy.isBusy() || changes.touches("/clients/" + clientID + "/" + com.delcyon.capo.resources.PackageService.PACKAGES) == false)
+        if (clientID == null || busy.isBusy())
+        {
+            return;
+        }
+        //its updates were checked somewhere else (Check them all now, its Status tab, the daily check): what's shown is what was found
+        if (changes.touches("/clients/" + clientID + "/" + com.delcyon.capo.server.ClientStatusService.HEALTH))
+        {
+            com.delcyon.capo.server.ClientStatusService.RecordedUpdates found = recorded();
+            if (viewUpdates && found != null && found.time > updatesTime)
+            {
+                updates = found.updates;
+                updatesTime = found.time;
+                checkedUpdates.clear();
+                showPackages();
+            }
+            else
+            {
+                noteUpdates();
+            }
+        }
+        if (changes.touches("/clients/" + clientID + "/" + com.delcyon.capo.resources.PackageService.PACKAGES) == false)
         {
             return;
         }
@@ -89,6 +109,11 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
     //updates: the newer versions its repositories have
     private boolean viewUpdates = false;
     private List<InstalledPackage> updates = new ArrayList<InstalledPackage>();
+    /** when the updates shown were found */
+    private long updatesTime;
+    /** the updates it's waiting for, as last checked (wherever that was), with a link to them */
+    private final WText updatesNote = new WText("", TextFormat.Plain);
+    private final WText showFound = navLink("show them", "List the updates found by the last check (Check for updates asks again)", this::showFoundUpdates);
     private final Set<String> checkedUpdates = new LinkedHashSet<String>();
     private final WPushButton updateChecked = new WPushButton("Update checked");
     private final WPushButton updateAll = new WPushButton("Update all");
@@ -117,6 +142,10 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         statusBar.setMargin(8, Side.Top);
         status.setMargin(8, Side.Right);
         statusBar.addWidget(status);
+        updatesNote.setMargin(4, Side.Right);
+        statusBar.addWidget(updatesNote);
+        showFound.setMargin(8, Side.Right);
+        statusBar.addWidget(showFound);
         read.clicked().addListener(this, this::readNow);
         statusBar.addWidget(read);
         checkForUpdates.setMargin(6, Side.Left);
@@ -345,6 +374,7 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
             return;
         }
         status.setText(nameOf(clientID) + ": " + String.format("%,d", packages.packages.size()) + " packages (" + packages.manager + "), read " + when(packages.id) + ".");
+        noteUpdates();
         if (viewUpdates)
         {
             showUpdates();
@@ -406,6 +436,50 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
 
     // ===================================== updates =====================================
 
+    /** what the last check of its updates found - here, on its Status tab or Check them all now - and when */
+    private void noteUpdates()
+    {
+        com.delcyon.capo.server.ClientStatusService.Summary summary = clientID == null ? null : ((com.delcyon.capo.server.CapoServer) com.delcyon.capo.CapoApplication.getApplication()).getClientStatusService().summary(clientID);
+        if (summary == null || summary.updates < 0)
+        {
+            updatesNote.setText("");
+            showFound.setHidden(true);
+            return;
+        }
+        String checked = summary.updatesChecked > 0 ? " (checked " + new SimpleDateFormat("yyyy-MM-dd HH:mm").format(new Date(summary.updatesChecked)) + ")" : "";
+        updatesNote.setText(summary.updates == 0 ? "Up to date" + checked + "." : String.format("%,d", summary.updates) + (summary.updates == 1 ? " update" : " updates") + " waiting" + checked + ":");
+        showFound.setHidden(viewUpdates || summary.updates == 0);
+    }
+
+    /** the updates as last checked, those since installed gone; null when there's no such list (checked before it was kept) */
+    private com.delcyon.capo.server.ClientStatusService.RecordedUpdates recorded()
+    {
+        try
+        {
+            return ((com.delcyon.capo.server.CapoServer) com.delcyon.capo.CapoApplication.getApplication()).getClientStatusService().recordedUpdates(clientID);
+        }
+        catch (Exception exception)
+        {
+            return null;
+        }
+    }
+
+    /** the updates the last check found, wherever it was asked - or, when there's no list of them kept, checked now */
+    private void showFoundUpdates()
+    {
+        com.delcyon.capo.server.ClientStatusService.RecordedUpdates found = recorded();
+        if (found == null)
+        {
+            checkUpdates();
+            return;
+        }
+        updates = found.updates;
+        updatesTime = found.time;
+        viewUpdates = true;
+        checkedUpdates.clear();
+        showPackages();
+    }
+
     private void checkUpdates()
     {
         String client = clientID;
@@ -417,6 +491,7 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
             showRebootNeeded((String[]) answer[2]);
             showOldKernels((PackageService.OldKernels) answer[3]);
             updates = (List<InstalledPackage>) answer[0];
+            updatesTime = System.currentTimeMillis();
             packages = (PackageList) answer[1];
             viewUpdates = true;
             checkedUpdates.clear();

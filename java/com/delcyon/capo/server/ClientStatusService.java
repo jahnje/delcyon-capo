@@ -394,6 +394,41 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
 
     // ===================================== recording =====================================
 
+    /** a client's updates as last checked (wherever that was), and when */
+    public static final class RecordedUpdates
+    {
+        public final List<InstalledPackage> updates;
+        public final long time;
+
+        RecordedUpdates(List<InstalledPackage> updates, long time)
+        {
+            this.updates = updates;
+            this.time = time;
+        }
+    }
+
+    /** the updates a client's waiting for as last checked, those since installed gone; null when they weren't checked, or were before the whole of each was kept */
+    public RecordedUpdates recordedUpdates(String clientID) throws Exception
+    {
+        Document document = readDocument(healthURI(clientID) + "/" + UPDATES);
+        if (document == null || document.getDocumentElement().getAttribute("count").equals("-1"))
+        {
+            return null;
+        }
+        List<InstalledPackage> updates = new ArrayList<InstalledPackage>();
+        NodeList elements = document.getDocumentElement().getElementsByTagName("package");
+        for (int index = 0; index < elements.getLength(); index++)
+        {
+            String line = ((Element) elements.item(index)).getAttribute("line");
+            if (line.isEmpty())
+            {
+                return null;
+            }
+            updates.add(new InstalledPackage(line));
+        }
+        return new RecordedUpdates(updates, number(document.getDocumentElement().getAttribute("time")));
+    }
+
     /** the updates a client's waiting for, as just found (problem: why they couldn't be, when they couldn't) */
     public synchronized void recordUpdates(String clientID, List<InstalledPackage> updates, String problem)
     {
@@ -415,6 +450,8 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
                 element.setAttribute("name", update.name);
                 element.setAttribute("arch", update.arch);
                 element.setAttribute("evr", update.evr());
+                //all of it: the Packages tab lists them from here
+                element.setAttribute("line", update.line());
                 root.appendChild(element);
             }
             writeDocument(healthURI(clientID) + "/" + UPDATES, document);
