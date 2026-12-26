@@ -147,6 +147,7 @@ The shipped tests [sshd-confined](capo:/compliance/tests/sshd-confined.xml) and 
 - `webapp-probe`: an application's URL answers with an HTTP status.
 - `reload-postgresql`
 - `newaliases`: rebuilds the mail aliases database after /etc/aliases is written. A copy rule or imported file can name a task to run after each push of it (see Configuration).
+- `systemd-reload`: runs systemctl daemon-reload, so systemd takes in a unit file just written (it starts, stops and restarts nothing). Set it to run after a pushed .service or .timer.
 
 These four only look, and have records ready for baselines and rules:
 

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="systemd-reload" kind="functional" title="Have systemd read its unit files again">
+    <description>Runs systemctl daemon-reload, so systemd takes in a unit file (or drop-in) just written - without it, it goes on using the one it read before. Set it as the task to run after a pushed /etc/systemd/system/*.service or *.timer. Nothing is started, stopped or restarted.</description>
+    <step title="Reload systemd's units" exec="systemctl daemon-reload"/>
+</task>
