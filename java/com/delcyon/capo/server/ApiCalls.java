@@ -189,6 +189,8 @@ public class ApiCalls implements Secured
         add("POST", "/api/clients/{client}/compliance/check", Permission.VIEW.getPath(), "Compliance > Check now", "Runs its policy tests now and returns the results", request -> server.getConformanceService().check(request.client()));
         add("GET", "/api/clients/{client}/packages", Permission.VIEW.getPath(), "a client's Packages tab", "Its installed packages (the last list read)", request -> server.getPackageService().latestOrRead(request.client()));
         add("GET", "/api/clients/{client}/packages/updates", Permission.VIEW.getPath(), "Packages > Check for updates", "The updates available to it", request -> server.getPackageService().updates(request.client()));
+        add("GET", "/api/clients/{client}/services", Permission.VIEW.getPath(), "a client's Services tab", "Its services: each one's name, enabled (enabled, disabled, static...), active, sub, since (ms) and description - listed now when it's connected, else as last listed", request -> server.getServicesService().latestOrList(request.client()));
+        add("GET", "/api/clients/{client}/services/{service}", Permission.VIEW.getPath(), "Services > a service's status", "What systemctl status (or its init script's status) says about it", request -> server.getServicesService().status(request.client(), request.path.get("service")));
         add("GET", "/api/clients/{client}/packages/job", Permission.VIEW.getPath(), "Packages > a change's output", "The package change running or last run on it", request -> server.getPackageService().getJob(request.client()));
         add("GET", "/api/clients/{client}/configuration", Permission.VIEW.getPath(), "a client's Configuration tab", "Each file managed on it (a copy rule, or imported for it alone), whether it's in place, which side changed it, its update mode and any hold", request -> {
             List<Object> rules = new ArrayList<Object>();
@@ -238,6 +240,15 @@ public class ApiCalls implements Secured
         //---- servers/packages
         add("POST", "/api/clients/{client}/packages/update", Permission.PACKAGES_CHANGE.getPath(), "Packages > Run updates", "Updates the packages named (packages), or all of them; follow it with GET .../packages/job", request -> server.getPackageService().apply(server.getPackageService().planUpdates(request.client(), request.list("packages")), request.flag("preview", false)));
         add("POST", "/api/clients/{client}/packages/change", Permission.PACKAGES_CHANGE.getPath(), "Packages > Install / Remove", "Installs (install) and removes (remove) packages; follow it with GET .../packages/job", request -> server.getPackageService().apply(server.getPackageService().planFor(request.client(), request.list("install"), request.list("remove")), request.flag("preview", false)));
+        //---- servers/services
+        add("POST", "/api/clients/{client}/services/{service}/{action}", Permission.SERVICES_CONTROL.getPath(), "Services > Start / Stop / Restart / Reload", "start, stop, restart or reload a service: its exit, output, and its enabled and active states after (whether it's enabled is changed only by configuration policies)", request -> {
+            String action = request.path.get("action");
+            if (java.util.List.of("start", "stop", "restart", "reload").contains(action) == false)
+            {
+                throw new IllegalArgumentException("A service is started, stopped, restarted or reloaded here; whether it's enabled is said by its configuration policies");
+            }
+            return server.getServicesService().change(request.client(), request.path.get("service"), action);
+        });
         add("POST", "/api/clients/{client}/reboot", Permission.PACKAGES_REBOOT.getPath(), "Packages > Reboot", "Reboots it, and waits for it to come back: what still needs a reboot after", request -> server.getPackageService().rebootAndWait(request.client()));
 
         //---- servers/configuration
@@ -336,6 +347,18 @@ public class ApiCalls implements Secured
             configuration.savePackage(request.path.get("policy"), wanted);
             return policyMap(configuration.getPolicy(request.path.get("policy")));
         });
+        add("POST", "/api/configuration/policies/{policy}/services/{service}", ANY_USER, "Configuration > Policies > a service", "Says in the policy whether a service is enabled (needs Copy rules on each client it applies to): enabled (true or false, default true), update (its own mode; empty for the policy's). A client's own policy, client-<id>, is made if need be. remove=true takes it out", request -> {
+            com.delcyon.capo.configuration.ConfigurationService configuration = server.getConfigurationService();
+            if (request.flag("remove", false))
+            {
+                configuration.removeService(request.path.get("policy"), request.path.get("service"));
+                return "took " + request.path.get("service") + " out of " + request.path.get("policy");
+            }
+            com.delcyon.capo.configuration.ConfigurationService.ServiceWanted wanted = new com.delcyon.capo.configuration.ConfigurationService.ServiceWanted(request.path.get("service"), request.flag("enabled", true));
+            wanted.update = request.text("update", "").trim();
+            configuration.saveServices(request.path.get("policy"), java.util.List.of(wanted));
+            return policyMap(configuration.getPolicy(request.path.get("policy")));
+        });
         add("GET", "/api/clients/{client}/configuration/policies", Permission.VIEW.getPath(), "a client's Configuration tab > Policies", "The configuration policies it's in, most closely aimed (then highest priority) first; its own, client-<id>, always", request -> {
             List<Map<String, Object>> shown = new java.util.ArrayList<Map<String, Object>>();
             for (com.delcyon.capo.configuration.ConfigurationService.Policy policy : server.getConfigurationService().policiesFor(request.client()))
@@ -370,6 +393,33 @@ public class ApiCalls implements Secured
             com.delcyon.capo.resources.PackageService.PackageJob job = server.getConfigurationService().applyPackages(request.client(), names.isEmpty() ? null : names);
             return job == null ? "nothing to change on " + request.client() : "changing " + request.client() + "'s packages: " + String.join(", ", job.plan.changes().keySet());
         });
+
+        add("GET", "/api/clients/{client}/configuration/services", Permission.VIEW.getPath(), "a client's Configuration tab > Services", "The services its policies say should be enabled or disabled, each beside how it is now: so or not, from which policy, its mode, and what it beat or fights with", request -> {
+            List<Map<String, Object>> shown = new java.util.ArrayList<Map<String, Object>>();
+            for (com.delcyon.capo.configuration.ConfigurationService.ServiceStatus status : server.getConfigurationService().serviceStatus(request.client()))
+            {
+                Map<String, Object> one = new java.util.LinkedHashMap<String, Object>();
+                one.put("service", status.applied.wanted.name);
+                one.put("wanted", status.applied.wanted.describe());
+                one.put("policy", status.applied.wanted.policy);
+                one.put("now", status.now);
+                one.put("inPlace", status.inPlace);
+                one.put("update", status.update.value);
+                one.put("overrides", status.applied.overridden.stream().map(other -> other.describe() + " (policy " + other.policy + ")").toList());
+                one.put("conflicts", status.applied.tied.stream().map(other -> other.describe() + " (policy " + other.policy + ")").toList());
+                if (status.problem.isEmpty() == false)
+                {
+                    one.put("problem", status.problem);
+                }
+                shown.add(one);
+            }
+            return shown;
+        });
+        add("POST", "/api/clients/{client}/configuration/services/apply", Permission.SERVICES_CONTROL.getPath(), "Configuration > Services > Apply", "Enables or disables its services that aren't as its policies say (services: these names; all of them if left out): what was done to each", request -> {
+            List<String> names = request.list("services");
+            return server.getConfigurationService().applyServices(request.client(), names.isEmpty() ? null : names);
+        });
+        add("POST", "/api/clients/{client}/configuration/services/import", Permission.CONFIGURATION_RULES.getPath(), "Services > Import services", "Into its own policy: whether each of its services is enabled now - those a policy already says, or a shared policy says otherwise, left as they are", request -> server.getConfigurationService().importServices(request.client()));
 
         //---- servers/compliance
         add("POST", "/api/clients/{client}/compliance/policies/{policy}", Permission.COMPLIANCE_ASSIGN.getPath(), "Compliance > Assign a policy", "Gives it the policy (assign=false takes it away)", request -> server.getConformanceService().assign(request.path.get("policy"), request.client(), request.flag("assign", true)));
@@ -439,6 +489,16 @@ public class ApiCalls implements Secured
             packages.add(one);
         }
         shown.put("packages", packages);
+        List<Map<String, String>> services = new java.util.ArrayList<Map<String, String>>();
+        for (com.delcyon.capo.configuration.ConfigurationService.ServiceWanted wanted : policy.services)
+        {
+            Map<String, String> one = new java.util.LinkedHashMap<String, String>();
+            one.put("service", wanted.name);
+            one.put("enabled", wanted.enabled + "");
+            one.put("update", wanted.update);
+            services.add(one);
+        }
+        shown.put("services", services);
         return shown;
     }
 

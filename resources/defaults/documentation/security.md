@@ -27,7 +27,7 @@ Tick a branch for all of it: **Packages** is installing, removing, updating and 
 
 ```
 Servers                         on the role's servers
-  View                          see it: Status, Files, Integrity, Compliance, Packages, task runs
+  View                          see it: Status, Files, Integrity, Compliance, Packages, Services, task runs
   Tasks
     Read-only tasks             each read-only task (and the Workbench): aide-check, processes...
     Functional tasks            each task that changes things: aide-init, restart-service...
@@ -37,6 +37,8 @@ Servers                         on the role's servers
   Packages
     Install, remove and update  and answer their questions (keys to trust)
     Reboot
+  Services
+    Start, stop and restart     start, stop, restart and reload its services, and enable or disable them as its policies say
   Configuration
     Copy rules                  the copy rules that apply to it
     Push files                  write files to it, and its managed files
@@ -76,6 +78,7 @@ The server checks every action, not just the page's buttons:
   - reading (files, scans, compliance checks, facts, package lists, updates available) needs View;
   - writing a file needs Configuration > Push files; writing the capo client's own `config/policy.xml` needs Capo client > Its policy;
   - installing, removing or updating packages and answering their questions need Packages > Install, remove and update; rebooting needs Packages > Reboot;
+  - starting, stopping, restarting or reloading a service, and enabling or disabling one as its configuration policies say, need Services > Start, stop and restart (listing services and a service's status need View);
   - restarting the capo client needs Capo client > Release, update and restart;
   - starting or stopping a task needs that task: its leaf, or its kind's branch.
 - **On the server:**
@@ -111,10 +114,11 @@ curl -H "Authorization: Bearer capo_..." -X POST -d '{"values": {"SERVICE": "htt
 Each call is something a page does: the same action, under the same leaf of the permission tree, on the servers the user's roles name. So a role means the same for a person and for an agent. Hovering over a leaf under Admin > Roles shows the API calls it allows. **`GET /api`** lists every call, grouped by the permission it takes, with the page that does the same thing.
 
 - **Any user:** `GET /api/me`, `/api/tasks` (the library's tasks, their kinds and parameters), `/api/releases`, `/api/clients` (the servers you may view, with their status).
-- **Servers > View:** a server's status (`GET /api/clients/<id>`, `POST .../check`), task runs (`GET .../runs`, `.../runs/<run>`), integrity (`GET .../integrity`, `POST .../integrity/scan`), compliance (`GET .../compliance`, `POST .../compliance/check`), packages (`GET .../packages`, `.../packages/updates`, `.../packages/job`), configuration (`GET .../configuration`).
+- **Servers > View:** a server's status (`GET /api/clients/<id>`, `POST .../check`), task runs (`GET .../runs`, `.../runs/<run>`), integrity (`GET .../integrity`, `POST .../integrity/scan`), compliance (`GET .../compliance`, `POST .../compliance/check`), packages (`GET .../packages`, `.../packages/updates`, `.../packages/job`), services (`GET .../services`, `.../services/<service>`), configuration (`GET .../configuration`).
 - **Tasks:** `POST .../tasks/<task>` runs it, with its values in the body; `POST .../runs/<run>/cancel` stops it.
 - **Integrity:** `POST .../integrity/approve` (`paths`, `directories`), `.../integrity/unapprove` (`batch`, `paths`), `.../integrity/track`, `.../integrity/untrack`.
 - **Packages:** `POST .../packages/update` (`packages`, or all of them), `.../packages/change` (`install`, `remove`), `.../reboot`.
+- **Services:** `POST .../services/<service>/start` (or `stop`, `restart`, `reload`), `.../configuration/services/apply` (`services`, or all of them).
 - **Configuration:** `POST .../configuration/<rule>/push`.
 - **Compliance:** `POST .../compliance/policies/<policy>` and `.../compliance/tests/<test>` (`assign` / `add` false takes it away), `.../compliance/tests/<test>/ignore`.
 - **Capo client:** `POST .../policy/allow/<task>`, `.../update`.

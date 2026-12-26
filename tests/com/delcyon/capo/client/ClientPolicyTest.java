@@ -125,12 +125,12 @@ public class ClientPolicyTest
     }
 
     @Test
-    public void switchesDefaultOffExceptOnDemandPackagesRebootAndTasks() throws Exception
+    public void switchesDefaultOffExceptOnDemandPackagesRebootServicesAndTasks() throws Exception
     {
         ClientPolicy empty = policy("", "/opt/capo");
         for (ClientPolicy.Permission permission : ClientPolicy.Permission.values())
         {
-            Assert.assertEquals(permission.toString(), permission == ClientPolicy.Permission.onDemand || permission == ClientPolicy.Permission.packages || permission == ClientPolicy.Permission.reboot || permission == ClientPolicy.Permission.tasks, empty.isAllowed(permission));
+            Assert.assertEquals(permission.toString(), permission == ClientPolicy.Permission.onDemand || permission == ClientPolicy.Permission.packages || permission == ClientPolicy.Permission.reboot || permission == ClientPolicy.Permission.services || permission == ClientPolicy.Permission.tasks, empty.isAllowed(permission));
         }
         ClientPolicy set = policy("<commands enabled=\"true\"/><onDemand enabled=\"false\"/>", "/opt/capo");
         Assert.assertTrue(set.isAllowed(ClientPolicy.Permission.commands));

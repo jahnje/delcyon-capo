@@ -93,6 +93,7 @@ public class OnDemandElement extends AbstractControl
                 case "restart" -> security.require(Permission.CLIENT_RELEASE, clientID);
                 case "reboot" -> security.require("check".equals(action) ? Permission.VIEW : Permission.PACKAGES_REBOOT, clientID);
                 case "packages" -> security.require("change".equals(action) || "answer".equals(action) ? Permission.PACKAGES_CHANGE : Permission.VIEW, clientID);
+                case "services" -> security.require(ServicesElement.CHANGES.contains(action) ? Permission.SERVICES_CONTROL : Permission.VIEW, clientID);
                 case "runTask" -> {
                     if ("start".equals(action))
                     {
@@ -470,6 +471,35 @@ public class OnDemandElement extends AbstractControl
         if (answer == null)
         {
             throw new Exception("The client didn't answer the reboot " + action);
+        }
+        if (answer.hasAttribute("refused"))
+        {
+            throw new SecurityException(answer.getAttribute("refused"));
+        }
+        if (answer.hasAttribute("error"))
+        {
+            throw new IllegalArgumentException(answer.getAttribute("error"));
+        }
+        return answer;
+    }
+
+    /** the machine's services (client:services): "list" them, or a service's "status", or start, stop, restart, reload, enable or disable it */
+    public Element services(String action, String name) throws Exception
+    {
+        Element servicesElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:services");
+        servicesElement.setAttribute("action", action);
+        if (name != null)
+        {
+            servicesElement.setAttribute("name", name);
+        }
+        Element answer = send(servicesElement);
+        if (answer != null && "services".equals(answer.getLocalName()) == false)
+        {
+            answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "services").item(0);
+        }
+        if (answer == null)
+        {
+            throw new IllegalStateException("its release doesn't list services yet - update it");
         }
         if (answer.hasAttribute("refused"))
         {

@@ -81,4 +81,8 @@ This file is read again as soon as it changes: no restart needed.
     <!-- the server rebooting this machine (after updates, say); on when this element is left out. Asking whether it
          needs a reboot is always allowed. -->
     <reboot enabled="true"/>
+    <!-- the server starting, stopping, restarting and reloading services here, and enabling or disabling them as its
+         configuration policies say; on when this element is left out. Listing them and their status is always
+         allowed. -->
+    <services enabled="true"/>
 </policy>

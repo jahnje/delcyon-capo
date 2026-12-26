@@ -50,6 +50,7 @@ public class PermissionTree
             { Permission.TASKS + "/functional", "Functional tasks", "Every task that changes things, those added later too" },
             { "servers/integrity", "Integrity", "Its integrity changes" },
             { "servers/packages", "Packages", "Its packages" },
+            { "servers/services", "Services", "Its services" },
             { "servers/configuration", "Configuration", "Its configuration files" },
             { "servers/compliance", "Compliance", "Its compliance policies and tests" },
             { "servers/capo-client", "Capo client", "The capo client on it" },

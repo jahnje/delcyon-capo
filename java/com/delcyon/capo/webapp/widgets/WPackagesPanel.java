@@ -373,7 +373,7 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
             return;
         }
         listBar.setHidden(false);
-        status.setText(nameOf(clientID) + ": " + packages.manager + ", read " + when(packages.id) + "." + (((CapoServer) CapoApplication.getApplication()).getOnDemandService().isStandingBy(clientID) ? "" : " Not connected now: what's here is as last read."));
+        status.setText(nameOf(clientID) + ": " + packages.manager + ", read " + when(packages.id) + "." + (((CapoServer) CapoApplication.getApplication()).getOnDemandService().isConnected(clientID) ? "" : " Not connected now: what's here is as last read."));
         Map<String, Row> rows = rows();
         long availableCount = rows.values().stream().filter(row -> row.available != null).count();
         heading.setText(String.format("%,d", packages.packages.size()) + " installed  \u00b7  " + (updatesTime == 0 ? "updates not checked" : String.format("%,d", updates.size()) + (updates.size() == 1 ? " update" : " updates")) + (availableCount > 0 ? "  \u00b7  " + String.format("%,d", availableCount) + " found to install" : ""));

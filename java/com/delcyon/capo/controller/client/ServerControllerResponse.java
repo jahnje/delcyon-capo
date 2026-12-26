@@ -173,6 +173,8 @@ public class ServerControllerResponse implements XMLServerResponseProcessor
 				return null; //listing is inventory (a fixed, read-only query); changing them checks the packages permission itself
 			case "reboot":
 				return null; //asking whether it's needed only reads; rebooting checks the reboot permission itself
+			case "services":
+				return null; //listing and status only read; changing one checks the services permission itself
 			case "facts":
 				return null; //it only reads what the machine is and how it's doing
 			case "check":

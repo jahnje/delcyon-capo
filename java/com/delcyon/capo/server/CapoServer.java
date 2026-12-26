@@ -207,6 +207,8 @@ public class CapoServer extends CapoApplication
 	private final com.delcyon.capo.integrity.IntegrityService integrityService = new com.delcyon.capo.integrity.IntegrityService(integrityPolicyService, onDemandService);
 	private final com.delcyon.capo.compare.CompareService compareService = new com.delcyon.capo.compare.CompareService(onDemandService, integrityService);
 	private final com.delcyon.capo.resources.PackageService packageService = new com.delcyon.capo.resources.PackageService(onDemandService);
+	/** clients' services: listed, kept, started and stopped (enabled only by configuration policies) */
+	private final com.delcyon.capo.resources.ServicesService servicesService = new com.delcyon.capo.resources.ServicesService(onDemandService);
 	private final com.delcyon.capo.configuration.ConfigurationService configurationService = new com.delcyon.capo.configuration.ConfigurationService(onDemandService, releaseService, integrityService, compareService);
 	private CapoJcrServer capoJcrServer;
 
@@ -318,6 +320,11 @@ public class CapoServer extends CapoApplication
 	public com.delcyon.capo.resources.PackageService getPackageService()
 	{
 		return packageService;
+	}
+
+	public com.delcyon.capo.resources.ServicesService getServicesService()
+	{
+		return servicesService;
 	}
 
 	/** the file library and the copy rules that put its files on clients */

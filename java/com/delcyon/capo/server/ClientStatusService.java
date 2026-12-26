@@ -768,6 +768,9 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
                 }
                 //its policies' packages, where their mode says (as the server: whoever asked for the check needn't change packages)
                 configurationService.asServer(() -> configurationService.autoUpdatePackages(clientID));
+                //its services: imported into its own policy the first time (a new client), then enabled or disabled as its policies say
+                configurationService.asServer(() -> configurationService.importServicesIfNew(clientID));
+                configurationService.asServer(() -> configurationService.autoUpdateServices(clientID));
             }
             catch (Exception exception)
             {

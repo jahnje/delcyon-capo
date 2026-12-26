@@ -114,6 +114,7 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
     private final eu.webtoolkit.jwt.WTabWidget kindTabs = new eu.webtoolkit.jwt.WTabWidget();
     private final WContainerWidget filesTab = new WContainerWidget();
     private final WConfigurationPackages packagesView = new WConfigurationPackages();
+    private final WConfigurationServices servicesView = new WConfigurationServices();
     private final WConfigurationPolicies policiesView = new WConfigurationPolicies();
 
     public WConfigurationPanel()
@@ -177,6 +178,7 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
         kindTabs.addStyleClass("capo-subtabs");
         kindTabs.addTab(filesTab, "Files", eu.webtoolkit.jwt.ContentLoading.Eager);
         kindTabs.addTab(packagesView, "Packages", eu.webtoolkit.jwt.ContentLoading.Eager);
+        kindTabs.addTab(servicesView, "Services", eu.webtoolkit.jwt.ContentLoading.Eager);
         kindTabs.addTab(policiesView, "Policies", eu.webtoolkit.jwt.ContentLoading.Eager);
         kindTabs.currentChanged().addListener(this, (Integer index) -> {
             reportLocation();
@@ -185,6 +187,10 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
                 packagesView.load();
             }
             else if (index == 2)
+            {
+                servicesView.load();
+            }
+            else if (index == 3)
             {
                 policiesView.load();
             }
@@ -205,13 +211,14 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
         }
         this.clientID = clientID;
         packagesView.setClient(clientID);
+        servicesView.setClient(clientID);
         policiesView.setClient(clientID);
     }
 
     /** the Policies view, with this policy open (on the configuration node: the policy editor) */
     public void showPolicy(String name)
     {
-        kindTabs.setCurrentIndex(2);
+        kindTabs.setCurrentIndex(3);
         policiesView.select(name);
     }
 
@@ -226,7 +233,7 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
         return clientID == null ? pair.rule.path + " on " + pair.clientID : pair.rule.path;
     }
 
-    private static final String[] VIEWS = { "Files", "Packages", "Policies" };
+    private static final String[] VIEWS = { "Files", "Packages", "Services", "Policies" };
 
     @Override
     public void reportLocation()
@@ -236,7 +243,7 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
         {
             pairs.stream().filter(pair -> pair.key().equals(selected)).findFirst().ifPresent(pair -> located("item", item(pair)));
         }
-        else if (kindTabs.getCurrentIndex() == 2)
+        else if (kindTabs.getCurrentIndex() == 3)
         {
             policiesView.reportLocation();
         }
@@ -269,6 +276,10 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
         }
         else if (kindTabs.getCurrentIndex() == 2)
         {
+            servicesView.load();
+        }
+        else if (kindTabs.getCurrentIndex() == 3)
+        {
             policiesView.load();
         }
         //one client's few files: check the ones not checked yet straight away (all of them the first time)
@@ -285,7 +296,7 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
         title.setText(clientID == null ? "Configuration" : "Configuration of " + nameOf(clientID));
         introduction.setText(clientID == null
                 ? "What configuration policies put on every client: files (copy rules: a library file for every client, a tag or some clients, and files imported from a client, for it alone) and packages. A client gets everything from every policy it's in; where two disagree, the one aimed more closely at it wins, then the higher priority. Policies and values are in configuration.xml (its Edit tab); the files are under library. From a client's Files tab: Import (this client only) or Add to library (a tag, everyone)."
-                : "What " + nameOf(clientID) + "'s configuration policies put on it: files (copy rules from the library, and the files imported from it - its own policy, ahead of any other) and packages. From the Files tab: Import (this client only) or Add to library (a tag, everyone). Each has an update mode; Hold leaves a file alone here, as a local override.");
+                : "What " + nameOf(clientID) + "'s configuration policies put on it: files (copy rules from the library, and the files imported from it - its own policy, ahead of any other), packages and services (whether each is enabled). From the Files tab: Import (this client only) or Add to library (a tag, everyone). Each has an update mode; Hold leaves a file alone here, as a local override.");
         showDefaultMode();
         Map<String, Status> known = new java.util.HashMap<String, Status>();
         for (Pair pair : pairs)

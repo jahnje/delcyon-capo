@@ -1,10 +1,10 @@
 # Configuration
 
-Capo keeps configuration on the server and puts it on clients: files, and the packages they should (or shouldn't) have, gathered in **configuration policies**.
+Capo keeps configuration on the server and puts it on clients: files, the packages they should (or shouldn't) have, and whether each service is enabled, gathered in **configuration policies**.
 
 ## Policies
 
-A policy holds files (copy rules) and packages for the clients it applies to: every client, the clients with its tags, or the clients it names. A client gets everything from every policy it's in - they add up. Where two say different things about one path or one package, the one aimed more closely at the client wins:
+A policy holds files (copy rules), packages and services for the clients it applies to: every client, the clients with its tags, or the clients it names. A client gets everything from every policy it's in - they add up. Where two say different things about one path, one package or one service, the one aimed more closely at the client wins:
 
 1. the client's **own policy**, `client-<id>`: what's for it alone, with the files imported from it (an imported file beats everything);
 2. a policy naming the client;
@@ -15,10 +15,11 @@ Between two as closely aimed - two of its tags, say - the policy with the higher
 
 A policy can also say how often its clients' configuration is checked (**Check every**, minutes) and an **update mode** for its files and packages that don't set their own.
 
-The **Configuration** tab (on the configuration node, every client; on a client, that client) has three views:
+The **Configuration** tab (on the configuration node, every client; on a client, that client) has four views:
 
 - **Files**: each managed file, its policy, whether it's in place (below);
 - **Packages**: each package a client's policies mention, what it should be (installed, at a version or any, or absent) and what its last package list says it is. Tick those that aren't so and **Install / remove checked** - one package change per client, its output on the Packages tab;
+- **Services**: each service a client's policies mention, whether it should be enabled, and what its last list of services (its Services tab) says - those not so by default (**Show: Everything** for all). Tick those that aren't so and **Apply checked**; **Import services** takes in how each client's services are now (below);
 - **Policies**, on the configuration node: the policy editor - every policy; click one to change whom it's for, its priority, schedule, update mode and description, and to add or take out packages. **New policy** makes one for nobody yet.
 - **Policies**, on a client: every shared policy and whether it applies there (names it, by a tag it has, every client, or no). **Assign…** names the client in one and **Take it off…** stops naming it; each first shows what it would change there - files and packages it adds, takes over, stops managing, or fights over (a conflict) - and does it only when you confirm. A shared policy's name (↗) opens it in the policy editor; Back returns. Below is its **effective policy**: when it's checked, its own schedule and update mode (in its own policy, `client-<id>`), and each file and package it gets with the policy it comes from and what that beat. Packages added there go in its own policy.
 
@@ -100,6 +101,14 @@ The same rule picks one: the client's own (its `client-<id>` policy, or its own 
 
 A package in a policy is wanted **installed** (at a version - `0.14` or `0.14-7.el6` - or any) or **absent**. It's compared with the client's last package list (its Packages tab; read again after every package change). With the **Manual** mode it's shown, and installed or removed by hand; with either other mode it's installed or removed at the client's next configuration check. (A package can't tell which side changed it, so both automatic modes put it as the policy says.)
 
+## Services
+
+Whether a service is **enabled** - started at boot - is said only by configuration policies: `<service name="sshd" enabled="true"/>` in a policy, after its packages. A client's **Services** tab starts, stops, restarts and reloads them (Stop and Restart are pressed twice), and shows its status (click its name); it can't enable or disable one. There, each row's **Policy says** shows what its policies say and whether it's so (✓ or ≠); its **enable** / **disable** button changes what the client's own policy says, and **Apply policy** puts the ticked ones as their policies say now. Otherwise the update mode decides, as for packages: **Manual** shows it, either other mode enables or disables it at the client's next configuration check.
+
+**Import services** (its Services tab, or the Configuration > Services view for one client or every client) takes in how a client's services are now: each that's enabled or disabled (not static, masked or a template) goes into its own policy as it is - unless a policy already says the same, or a shared policy says otherwise (that one's left to win, and shows it isn't so). A new client's services are imported at its first configuration check, so its own policy says how they were when it came; from then on what changes them is a policy. A service a policy wants enabled that isn't there says so (install its package); one wanted disabled that isn't there is so.
+
+The client lists its services with `systemctl` (systemd), or from its init scripts with `chkconfig` and each script's `status` (SysV, such as EL6). Changing one needs its `services` switch (`config/policy.xml`, on when left out); listing them and a status are always allowed.
+
 ## The API
 
 - `GET /api/clients/<client>/configuration`: each managed file, its state, which side changed it, its mode and any hold.
@@ -109,6 +118,9 @@ A package in a policy is wanted **installed** (at a version - `0.14` or `0.14-7.
 - `GET /api/configuration/policies` and `GET /api/configuration/policies/<policy>`: the policies, their clients, priority, schedule (`every`), mode, files and packages.
 - `POST /api/configuration/policies/<policy>` (`all`, `tags`, `clients`, `priority`, `every`, `update`, `description`; what isn't given is kept): makes or changes a policy. `POST .../<policy>/delete` deletes one.
 - `POST /api/configuration/policies/<policy>/packages/<package>` (`state` installed or absent, `version`, `update`; `remove=true` takes it out). A client's own policy, `client-<id>`, is made when it's first given something.
+- `POST /api/configuration/policies/<policy>/services/<service>` (`enabled` true or false, `update`; `remove=true` takes it out).
+- `GET /api/clients/<client>/configuration/services`: its services' policies, each so or not. `POST /api/clients/<client>/configuration/services/apply` (`services`, or all): enables or disables those that aren't so. `POST /api/clients/<client>/configuration/services/import`: Import services.
+- `GET /api/clients/<client>/services` and `.../services/<service>` (its status); `POST /api/clients/<client>/services/<service>/start` (or `stop`, `restart`, `reload`).
 - `GET /api/clients/<client>/configuration/policies`: the policies it's in. `GET /api/clients/<client>/configuration/packages`: its packages, each in place or not. `POST /api/clients/<client>/configuration/packages/apply` (`packages`, or all): installs or removes those that aren't so.
 
 Changing a policy needs **Copy rules** on each client it applies to (before and after the change); one for nobody yet, **Library > Configuration**.

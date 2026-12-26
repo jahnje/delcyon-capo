@@ -363,6 +363,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         public String update = "";
         public final List<Rule> rules = new ArrayList<Rule>();
         public final List<PackageWanted> packages = new ArrayList<PackageWanted>();
+        public final List<ServiceWanted> services = new ArrayList<ServiceWanted>();
 
         /** a client's own policy: client-&lt;id&gt;, for that client alone */
         public boolean isClientOwn()
@@ -442,6 +443,37 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         public String describe()
         {
             return state + (version.isEmpty() || wantsInstalled() == false ? "" : " at " + version);
+        }
+    }
+
+    /** a service a policy wants enabled (started at boot), or disabled */
+    public static class ServiceWanted
+    {
+        public String name = "";
+        public boolean enabled = true;
+        /** its own update mode; "" for its policy's, else the configuration's */
+        public String update = "";
+        public String policy = "";
+        public int priority;
+        public String policyUpdate = "";
+        public boolean all;
+        public final Set<String> tags = new LinkedHashSet<String>();
+        public final Set<String> clients = new LinkedHashSet<String>();
+
+        public ServiceWanted()
+        {
+        }
+
+        public ServiceWanted(String name, boolean enabled)
+        {
+            this.name = name;
+            this.enabled = enabled;
+        }
+
+        /** "enabled" or "disabled" */
+        public String describe()
+        {
+            return enabled ? "enabled" : "disabled";
         }
     }
 
@@ -593,6 +625,20 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
                 wanted.clients.addAll(policy.clients);
                 policy.packages.add(wanted);
             }
+            for (Element child : children(element, "service"))
+            {
+                ServiceWanted wanted = new ServiceWanted();
+                wanted.name = child.getAttribute("name");
+                wanted.enabled = child.getAttribute("enabled").isEmpty() || Boolean.parseBoolean(child.getAttribute("enabled").trim()) || child.getAttribute("enabled").trim().equals("1");
+                wanted.update = child.getAttribute("update").trim();
+                wanted.policy = policy.name;
+                wanted.priority = policy.priority;
+                wanted.policyUpdate = policy.update;
+                wanted.all = policy.all;
+                wanted.tags.addAll(policy.tags);
+                wanted.clients.addAll(policy.clients);
+                policy.services.add(wanted);
+            }
         }
         return policy;
     }
@@ -737,6 +783,13 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             {
                 element = existing;
             }
+        }
+        if (element == null && firstOf(policy, "service") != null)
+        {
+            //packages before services, as the schema has them
+            element = document.createElementNS(null, "package");
+            policy.insertBefore(element, firstOf(policy, "service"));
+            policy.insertBefore(document.createTextNode("\n        "), firstOf(policy, "service"));
         }
         if (element == null)
         {
@@ -960,6 +1013,434 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         catch (Exception exception)
         {
             CapoApplication.logger.log(java.util.logging.Level.WARNING, "Auto-update: couldn't put " + clientID + "'s packages as its policies say", exception);
+            return "";
+        }
+    }
+
+    // ===================================== services =====================================
+
+    /**
+     * Puts services in a policy (or changes what it says about them): enabled or disabled, with their own update mode or
+     * the policy's. A client's own policy is made when it's first given something. One save for them all.
+     */
+    public synchronized void saveServices(String policyName, List<ServiceWanted> services) throws Exception
+    {
+        for (ServiceWanted wanted : services)
+        {
+            if (wanted.name == null || wanted.name.matches("[A-Za-z0-9@][A-Za-z0-9@._:\\\\-]*") == false)
+            {
+                throw new IllegalArgumentException("A service's name is letters, digits, '@', '.', '_', ':' and '-': " + wanted.name);
+            }
+        }
+        Document document = getDocument();
+        Element policy = policyElement(document, policyName);
+        if (policy == null && policyName.startsWith(CLIENT_POLICY_PREFIX))
+        {
+            String clientID = policyName.substring(CLIENT_POLICY_PREFIX.length());
+            policy = policyElementFor(document, false, new LinkedHashSet<String>(), new LinkedHashSet<String>(List.of(clientID)));
+        }
+        if (policy == null)
+        {
+            throw new IllegalArgumentException("There's no configuration policy " + policyName);
+        }
+        Policy read = readPolicy(policy, false);
+        requireAudience(read.all, read.tags, read.clients);
+        for (ServiceWanted wanted : services)
+        {
+            Element element = null;
+            for (Element existing : children(policy, "service"))
+            {
+                if (existing.getAttribute("name").equals(wanted.name))
+                {
+                    element = existing;
+                }
+            }
+            if (element == null)
+            {
+                element = document.createElementNS(null, "service");
+                Node last = policy.getLastChild();
+                Node before = last != null && last.getNodeType() == Node.TEXT_NODE && last.getTextContent().isBlank() ? last : null;
+                policy.insertBefore(document.createTextNode("\n        "), before);
+                policy.insertBefore(element, before);
+                if (before == null)
+                {
+                    policy.appendChild(document.createTextNode("\n    "));
+                }
+            }
+            element.removeAttribute("update");
+            element.setAttributeNS(null, "name", wanted.name);
+            element.setAttributeNS(null, "enabled", wanted.enabled + "");
+            setIfThere(element, "update", wanted.update);
+        }
+        saveDocument(document);
+        sayTies();
+    }
+
+    /** takes a service out of a policy (nothing on any client changes) */
+    public synchronized void removeService(String policyName, String name) throws Exception
+    {
+        Document document = getDocument();
+        Element policy = policyElement(document, policyName);
+        if (policy == null)
+        {
+            throw new IllegalArgumentException("There's no configuration policy " + policyName);
+        }
+        Policy read = readPolicy(policy, false);
+        requireAudience(read.all, read.tags, read.clients);
+        boolean found = false;
+        for (Element existing : children(policy, "service"))
+        {
+            if (existing.getAttribute("name").equals(name))
+            {
+                Node before = existing.getPreviousSibling();
+                if (before != null && before.getNodeType() == Node.TEXT_NODE && before.getTextContent().isBlank())
+                {
+                    policy.removeChild(before);
+                }
+                policy.removeChild(existing);
+                found = true;
+            }
+        }
+        if (found == false)
+        {
+            throw new IllegalArgumentException("Policy " + policyName + " doesn't have " + name);
+        }
+        saveDocument(document);
+    }
+
+    /** a service's mode: its own, else its policy's, else the default */
+    public Update updateFor(ServiceWanted wanted) throws Exception
+    {
+        Update update = Update.of(wanted.update);
+        if (update == null)
+        {
+            update = Update.of(wanted.policyUpdate);
+        }
+        return update == null ? getDefaultUpdate() : update;
+    }
+
+    /** the service a client gets from its policies for one name, and the others that said something about it */
+    public static class AppliedService
+    {
+        public final ServiceWanted wanted;
+        public final List<ServiceWanted> overridden = new ArrayList<ServiceWanted>();
+        public final List<ServiceWanted> tied = new ArrayList<ServiceWanted>();
+
+        AppliedService(ServiceWanted wanted)
+        {
+            this.wanted = wanted;
+        }
+    }
+
+    /** a client's services from its policies, one a name: as with files and packages, the most closely aimed, then the highest priority */
+    public List<AppliedService> servicesAppliedFor(String clientID) throws Exception
+    {
+        List<ServiceWanted> all = new ArrayList<ServiceWanted>();
+        for (Policy policy : getPolicies())
+        {
+            all.addAll(policy.services);
+        }
+        return servicesAppliedFor(clientID, releaseService.getTags(clientID), all);
+    }
+
+    List<AppliedService> servicesAppliedFor(String clientID, List<String> tags, List<ServiceWanted> wanted)
+    {
+        Map<String, List<ServiceWanted>> byName = new java.util.LinkedHashMap<String, List<ServiceWanted>>();
+        for (ServiceWanted one : wanted)
+        {
+            if (level(one, clientID, tags) > 0)
+            {
+                byName.computeIfAbsent(one.name, name -> new ArrayList<ServiceWanted>()).add(one);
+            }
+        }
+        List<AppliedService> applied = new ArrayList<AppliedService>();
+        for (List<ServiceWanted> variants : byName.values())
+        {
+            ServiceWanted winner = variants.get(0);
+            for (ServiceWanted variant : variants)
+            {
+                int level = level(variant, clientID, tags);
+                int winning = level(winner, clientID, tags);
+                if (level > winning || (level == winning && variant.priority > winner.priority))
+                {
+                    winner = variant;
+                }
+            }
+            AppliedService one = new AppliedService(winner);
+            for (ServiceWanted variant : variants)
+            {
+                if (variant == winner)
+                {
+                    continue;
+                }
+                boolean tie = level(variant, clientID, tags) == level(winner, clientID, tags) && variant.priority == winner.priority;
+                //two saying the same thing don't fight
+                (tie && variant.enabled != winner.enabled ? one.tied : one.overridden).add(variant);
+            }
+            applied.add(one);
+        }
+        return applied;
+    }
+
+    /** how closely a policy's service is aimed at a client (as Rule.level) */
+    private int level(ServiceWanted wanted, String clientID, List<String> tags)
+    {
+        Rule audience = new Rule();
+        audience.all = wanted.all;
+        audience.tags.addAll(wanted.tags);
+        audience.clients.addAll(wanted.clients);
+        return audience.level(clientID, tags);
+    }
+
+    /** a service a client's policies say something about, beside how it is (from its last list of services) */
+    public static class ServiceStatus
+    {
+        public final AppliedService applied;
+        /** its enabled state as listed (enabled, disabled, static, masked...); "" when there's no such service */
+        public String now = "";
+        public boolean inPlace;
+        /** when its services were listed, ms */
+        public long listed;
+        public Update update = Update.manual;
+        public String problem = "";
+
+        ServiceStatus(AppliedService applied)
+        {
+            this.applied = applied;
+        }
+
+        /** "enabled", "disabled - wants enabled", "no such service" */
+        public String describe()
+        {
+            if (problem.isEmpty() == false)
+            {
+                return problem;
+            }
+            String state = now.isEmpty() ? "no such service" : now;
+            return inPlace ? state : state + " - wants " + applied.wanted.describe();
+        }
+    }
+
+    private com.delcyon.capo.resources.ServicesService servicesService()
+    {
+        return ((com.delcyon.capo.server.CapoServer) CapoApplication.getApplication()).getServicesService();
+    }
+
+    /** the services a client's policies say something about, each beside how it is (listed now when it's connected) */
+    public List<ServiceStatus> serviceStatus(String clientID) throws Exception
+    {
+        List<AppliedService> applied = servicesAppliedFor(clientID);
+        List<ServiceStatus> statuses = new ArrayList<ServiceStatus>();
+        if (applied.isEmpty())
+        {
+            return statuses;
+        }
+        com.delcyon.capo.resources.ServicesService.ServiceList list = null;
+        String problem = "";
+        try
+        {
+            list = servicesService().latestOrList(clientID);
+        }
+        catch (Exception exception)
+        {
+            problem = "couldn't list its services: " + (exception.getMessage() == null ? exception.toString() : exception.getMessage());
+        }
+        return serviceStatus(applied, list, problem);
+    }
+
+    /** the services a client's policies say something about, beside its last list kept (not listed now: quick, for many clients) */
+    public List<ServiceStatus> serviceStatusKept(String clientID) throws Exception
+    {
+        List<AppliedService> applied = servicesAppliedFor(clientID);
+        if (applied.isEmpty())
+        {
+            return new ArrayList<ServiceStatus>();
+        }
+        com.delcyon.capo.resources.ServicesService.ServiceList list = servicesService().latest(clientID);
+        return serviceStatus(applied, list, "not listed yet - open its Services tab");
+    }
+
+    /** the services wanted, beside a list of how they are (null: problem says why there's none) */
+    public List<ServiceStatus> serviceStatus(List<AppliedService> applied, com.delcyon.capo.resources.ServicesService.ServiceList list, String problem) throws Exception
+    {
+        List<ServiceStatus> statuses = new ArrayList<ServiceStatus>();
+        Map<String, com.delcyon.capo.resources.ServicesService.ServiceState> byName = list == null ? Map.of() : list.byName();
+        for (AppliedService one : applied)
+        {
+            ServiceStatus status = new ServiceStatus(one);
+            status.update = updateFor(one.wanted);
+            if (list == null)
+            {
+                status.problem = problem;
+                statuses.add(status);
+                continue;
+            }
+            status.listed = list.time();
+            com.delcyon.capo.resources.ServicesService.ServiceState state = byName.get(one.wanted.name);
+            status.now = state == null ? "" : state.enabled;
+            status.inPlace = inPlace(one.wanted, state);
+            if (state == null && one.wanted.enabled)
+            {
+                status.problem = "no such service - install its package";
+            }
+            statuses.add(status);
+        }
+        return statuses;
+    }
+
+    /** whether a service is as a policy says: wanted disabled and not there is so; static (and the like) starts when needed, so counts as enabled */
+    boolean inPlace(ServiceWanted wanted, com.delcyon.capo.resources.ServicesService.ServiceState state)
+    {
+        if (state == null)
+        {
+            return wanted.enabled == false;
+        }
+        return state.isEnabled() == wanted.enabled || (wanted.enabled && List.of("static", "alias", "indirect", "generated").contains(state.enabled));
+    }
+
+    /**
+     * Enables or disables, as its policies say, the client's services that aren't so (these, by name; all of them for
+     * null), one at a time. Says what it did, a line a service.
+     */
+    public List<String> applyServices(String clientID, java.util.Collection<String> names) throws Exception
+    {
+        List<String> done = new ArrayList<String>();
+        for (ServiceStatus status : serviceStatus(clientID))
+        {
+            ServiceWanted wanted = status.applied.wanted;
+            if (status.inPlace || status.problem.isEmpty() == false || status.applied.tied.isEmpty() == false || (names != null && names.contains(wanted.name) == false))
+            {
+                continue;
+            }
+            try
+            {
+                com.delcyon.capo.resources.ServicesService.Result result = servicesService().change(clientID, wanted.name, wanted.enabled ? "enable" : "disable");
+                done.add(wanted.name + ": " + (result.exit == 0 ? wanted.describe() : "couldn't be " + wanted.describe() + " (exit " + result.exit + "): " + result.output.trim()));
+            }
+            catch (Exception exception)
+            {
+                done.add(wanted.name + ": couldn't be " + wanted.describe() + " - " + exception.getMessage());
+            }
+        }
+        return done;
+    }
+
+    /** Auto-update's services: those whose mode isn't manual and aren't so, enabled or disabled. Says what it did. */
+    public String autoUpdateServices(String clientID)
+    {
+        try
+        {
+            List<String> names = new ArrayList<String>();
+            for (ServiceStatus status : serviceStatus(clientID))
+            {
+                if (status.inPlace == false && status.update != Update.manual && status.problem.isEmpty() && status.applied.tied.isEmpty())
+                {
+                    names.add(status.applied.wanted.name);
+                }
+            }
+            if (names.isEmpty())
+            {
+                return "";
+            }
+            List<String> done = applyServices(clientID, names);
+            CapoApplication.logger.log(java.util.logging.Level.INFO, "Auto-update: " + clientID + "'s services, as its configuration policies say: " + String.join("; ", done));
+            return "services " + String.join(", ", names);
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(java.util.logging.Level.WARNING, "Auto-update: couldn't put " + clientID + "'s services as its policies say", exception);
+            return "";
+        }
+    }
+
+    /** what importing a client's services did */
+    public static class ServicesImport
+    {
+        /** written into its own policy, as they are now */
+        public final List<String> added = new ArrayList<String>();
+        /** already said by a policy, the way they are */
+        public final List<String> alreadySo = new ArrayList<String>();
+        /** a policy that isn't its own says otherwise: left to that policy (they show as not so) */
+        public final List<String> otherwise = new ArrayList<String>();
+
+        public String describe()
+        {
+            return added.size() + " added to its own policy, " + alreadySo.size() + " already in a policy" + (otherwise.isEmpty() ? "" : ", " + otherwise.size() + " left to a policy that says otherwise (" + String.join(", ", otherwise) + ")");
+        }
+    }
+
+    /**
+     * Import services: each service on the client that can be enabled or disabled goes into its own policy as it is
+     * now - unless a policy already says the same, or a policy that isn't its own says otherwise (that policy's left to
+     * win, and shows it isn't so). What it says from then on is changed only in policies.
+     */
+    public ServicesImport importServices(String clientID) throws Exception
+    {
+        return importServices(clientID, servicesService().list(clientID));
+    }
+
+    public ServicesImport importServices(String clientID, com.delcyon.capo.resources.ServicesService.ServiceList list) throws Exception
+    {
+        String own = clientPolicyName(clientID);
+        List<ServiceWanted> adding = new ArrayList<ServiceWanted>();
+        ServicesImport result = importPlan(own, servicesAppliedFor(clientID), list.services, adding);
+        if (adding.isEmpty() == false)
+        {
+            saveServices(own, adding);
+        }
+        servicesService().imported(clientID);
+        CapoApplication.logger.log(java.util.logging.Level.INFO, "Imported " + clientID + "'s services: " + result.describe());
+        return result;
+    }
+
+    /** what importing these services into its own policy (own) does, given what its policies say: what to add goes in adding */
+    ServicesImport importPlan(String own, List<AppliedService> policies, List<com.delcyon.capo.resources.ServicesService.ServiceState> states, List<ServiceWanted> adding)
+    {
+        Map<String, AppliedService> applied = new java.util.LinkedHashMap<String, AppliedService>();
+        for (AppliedService one : policies)
+        {
+            applied.put(one.wanted.name, one);
+        }
+        ServicesImport result = new ServicesImport();
+        for (com.delcyon.capo.resources.ServicesService.ServiceState state : states)
+        {
+            if (state.isSwitchable() == false)
+            {
+                continue;
+            }
+            AppliedService said = applied.get(state.name);
+            if (said != null && said.wanted.enabled == state.isEnabled())
+            {
+                result.alreadySo.add(state.name);
+            }
+            else if (said != null && said.wanted.policy.equals(own) == false)
+            {
+                result.otherwise.add(state.name);
+            }
+            else
+            {
+                adding.add(new ServiceWanted(state.name, state.isEnabled()));
+                result.added.add(state.name);
+            }
+        }
+        return result;
+    }
+
+    /** a client's services imported the first time it's listed (a new client, or one from before services): its own policy says how they are */
+    public String importServicesIfNew(String clientID)
+    {
+        try
+        {
+            if (servicesService().importedAt(clientID) > 0)
+            {
+                return "";
+            }
+            return "services imported: " + importServices(clientID).describe();
+        }
+        catch (Exception exception)
+        {
+            //not connected, or a release from before services: next time
+            CapoApplication.logger.log(java.util.logging.Level.FINE, "Couldn't import " + clientID + "'s services yet: " + exception.getMessage());
             return "";
         }
     }
@@ -1507,7 +1988,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         if (element == null)
         {
             element = document.createElementNS(null, "rule");
-            Node after = firstOf(policy, "package");
+            Node after = firstOf(policy, "package", "service");
             policy.insertBefore(document.createTextNode("\n        "), after);
             policy.insertBefore(element, after);
             if (after == null)
@@ -2691,6 +3172,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         {
             withModes.add(policy);
             withModes.addAll(children(policy, "package"));
+            withModes.addAll(children(policy, "service"));
         }
         for (List<Element> group : List.of(withModes))
         {

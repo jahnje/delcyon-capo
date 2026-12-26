@@ -67,6 +67,13 @@
         </xsd:attribute>
     </xsd:complexType>
 
+    <xsd:simpleType name="serviceName">
+        <xsd:annotation><xsd:documentation>A service: its systemd unit's name without .service (sshd, getty@tty1), or its init script's (SysV).</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:pattern value="[A-Za-z0-9@][A-Za-z0-9@._:\\-]*"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
     <xsd:simpleType name="packageName">
         <xsd:annotation><xsd:documentation>A package's name, as its package manager knows it: aide, yum-utils, python3-dnf.</xsd:documentation></xsd:annotation>
         <xsd:restriction base="xsd:string">
@@ -75,11 +82,11 @@
     </xsd:simpleType>
 
     <xsd:element name="configuration">
-        <xsd:annotation><xsd:documentation>Configuration policies (files and packages, for the clients each applies to), the imported files' settings, holds, and the values files are filled in with.</xsd:documentation></xsd:annotation>
+        <xsd:annotation><xsd:documentation>Configuration policies (files, packages and services, for the clients each applies to), the imported files' settings, holds, and the values files are filled in with.</xsd:documentation></xsd:annotation>
         <xsd:complexType>
             <xsd:sequence>
                 <xsd:element name="policy" minOccurs="0" maxOccurs="unbounded">
-                    <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A configuration policy: files (copy rules) and packages for the clients it applies to. A client gets everything from every policy it's in; where two say different things about one path or package, the one aimed more closely at it wins (a policy naming it, then a tag it has, then every client), then the higher priority. Each client has its own, client-&lt;id&gt;.</xsd:documentation></xsd:annotation>
+                    <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A configuration policy: files (copy rules), packages and services for the clients it applies to. A client gets everything from every policy it's in; where two say different things about one path, package or service, the one aimed more closely at it wins (a policy naming it, then a tag it has, then every client), then the higher priority. Each client has its own, client-&lt;id&gt;.</xsd:documentation></xsd:annotation>
                     <xsd:complexType>
                         <xsd:sequence>
                             <xsd:element name="rule" minOccurs="0" maxOccurs="unbounded">
@@ -139,6 +146,20 @@
                                     </xsd:attribute>
                                 </xsd:complexType>
                             </xsd:element>
+                            <xsd:element name="service" minOccurs="0" maxOccurs="unbounded">
+                                <xsd:annotation><xsd:appinfo><ui:element label="{@name} {@enabled}"/></xsd:appinfo><xsd:documentation>A service the policy's clients should have enabled (started at boot) or disabled. Starting and stopping one is done from its client's Services tab; whether it's enabled only from here.</xsd:documentation></xsd:annotation>
+                                <xsd:complexType>
+                                    <xsd:attribute name="name" type="serviceName" use="required">
+                                        <xsd:annotation><xsd:documentation>The service: sshd, httpd (a systemd unit without .service, or an init script).</xsd:documentation><xsd:appinfo><ui:attribute order="1"/></xsd:appinfo></xsd:annotation>
+                                    </xsd:attribute>
+                                    <xsd:attribute name="enabled" type="xsd:boolean" default="true">
+                                        <xsd:annotation><xsd:documentation>Enabled (true), or disabled (false).</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation>
+                                    </xsd:attribute>
+                                    <xsd:attribute name="update" type="update">
+                                        <xsd:annotation><xsd:documentation>What's done when it isn't so: manual, shown (enabled or disabled by hand, Apply); otherwise done at the next configuration check. Left out: its policy's, else the configuration's.</xsd:documentation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation>
+                                    </xsd:attribute>
+                                </xsd:complexType>
+                            </xsd:element>
                         </xsd:sequence>
                         <xsd:attribute name="name" type="name" use="required">
                             <xsd:annotation><xsd:documentation>The policy's name: web-servers, el6, client-capo.client.3 (a client's own).</xsd:documentation><xsd:appinfo><ui:attribute order="1"/></xsd:appinfo></xsd:annotation>
@@ -162,7 +183,7 @@
                             <xsd:annotation><xsd:documentation>Minutes between its clients' configuration checks (0: not on a schedule). Left out: a less closely aimed policy's, else the server's.</xsd:documentation><xsd:appinfo><ui:attribute order="7"/></xsd:appinfo></xsd:annotation>
                         </xsd:attribute>
                         <xsd:attribute name="update" type="update">
-                            <xsd:annotation><xsd:documentation>The update mode of its files and packages that don't set their own. Left out: the configuration's.</xsd:documentation><xsd:appinfo><ui:attribute order="8"/></xsd:appinfo></xsd:annotation>
+                            <xsd:annotation><xsd:documentation>The update mode of its files, packages and services that don't set their own. Left out: the configuration's.</xsd:documentation><xsd:appinfo><ui:attribute order="8"/></xsd:appinfo></xsd:annotation>
                         </xsd:attribute>
                     </xsd:complexType>
                 </xsd:element>

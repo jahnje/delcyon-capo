@@ -335,4 +335,82 @@ public class ConfigurationServiceTest
         Rule rule = rule("aliases", "/etc/aliases", "etc/aliases", false, List.of(), List.of("capo.client.2"));
         Assert.assertEquals("", rule.after);
     }
+
+    private ConfigurationService.ServiceWanted wantedService(String name, boolean enabled, String policy, int priority, boolean all, List<String> tags, List<String> clients)
+    {
+        ConfigurationService.ServiceWanted wanted = new ConfigurationService.ServiceWanted(name, enabled);
+        wanted.policy = policy;
+        wanted.priority = priority;
+        wanted.all = all;
+        wanted.tags.addAll(tags);
+        wanted.clients.addAll(clients);
+        return wanted;
+    }
+
+    private com.delcyon.capo.resources.ServicesService.ServiceState state(String name, String enabled, String active)
+    {
+        return new com.delcyon.capo.resources.ServicesService.ServiceState(String.join("\t", name, enabled, active, "", "0", ""));
+    }
+
+    /** services in policies: the most closely aimed wins, then the higher priority; two at one level and priority that disagree tie */
+    @Test
+    public void servicesFromPoliciesAsPackagesAre()
+    {
+        ConfigurationService.ServiceWanted everyoneSshd = wantedService("sshd", true, "base", 0, true, List.of(), List.of());
+        ConfigurationService.ServiceWanted el6NoCups = wantedService("cups", false, "tag-el6", 0, false, List.of("el6"), List.of());
+        ConfigurationService.ServiceWanted ownCups = wantedService("cups", true, "client-capo.client.10", 0, false, List.of(), List.of("capo.client.10"));
+        ConfigurationService.ServiceWanted webCups = wantedService("cups", true, "tag-web", 0, false, List.of("web"), List.of());
+        List<ConfigurationService.AppliedService> applied = service.servicesAppliedFor("capo.client.10", List.of("el6"), List.of(everyoneSshd, el6NoCups, ownCups));
+        Assert.assertEquals(2, applied.size());
+        ConfigurationService.AppliedService cups = applied.stream().filter(one -> one.wanted.name.equals("cups")).findFirst().get();
+        Assert.assertSame("its own policy beats a tag's", ownCups, cups.wanted);
+        Assert.assertEquals(List.of(el6NoCups), cups.overridden);
+        //two tags, same priority, saying different things: a tie
+        cups = service.servicesAppliedFor("capo.client.3", List.of("el6", "web"), List.of(el6NoCups, webCups)).get(0);
+        Assert.assertEquals(1, cups.tied.size());
+        //the higher priority wins at the same level
+        webCups.priority = 5;
+        cups = service.servicesAppliedFor("capo.client.3", List.of("el6", "web"), List.of(el6NoCups, webCups)).get(0);
+        Assert.assertSame(webCups, cups.wanted);
+        Assert.assertTrue(cups.tied.isEmpty());
+        Assert.assertTrue(service.servicesAppliedFor("capo.client.3", List.of("el9"), List.of(el6NoCups, ownCups)).isEmpty());
+    }
+
+    /** whether a service is as its policy says */
+    @Test
+    public void aServiceIsAsItsPolicySaysOrNot()
+    {
+        ConfigurationService.ServiceWanted on = new ConfigurationService.ServiceWanted("sshd", true);
+        ConfigurationService.ServiceWanted off = new ConfigurationService.ServiceWanted("cups", false);
+        Assert.assertTrue(service.inPlace(on, state("sshd", "enabled", "active")));
+        Assert.assertFalse(service.inPlace(on, state("sshd", "disabled", "inactive")));
+        Assert.assertTrue("static starts when it's needed", service.inPlace(on, state("dbus", "static", "active")));
+        Assert.assertTrue(service.inPlace(off, state("cups", "disabled", "active")));
+        Assert.assertFalse(service.inPlace(off, state("cups", "enabled", "active")));
+        Assert.assertTrue("wanted disabled, and not there", service.inPlace(off, null));
+        Assert.assertFalse("wanted enabled, and not there", service.inPlace(on, null));
+    }
+
+    /**
+     * Import services: each that can be enabled or disabled goes into its own policy as it is - unless a policy already
+     * says the same, or a shared policy says otherwise (left to win); static, masked and templates aren't for a policy
+     */
+    @Test
+    public void importingServicesTakesInHowTheyAre()
+    {
+        String own = "client-capo.client.10";
+        ConfigurationService.ServiceWanted everyoneSshd = wantedService("sshd", true, "base", 0, true, List.of(), List.of());
+        ConfigurationService.ServiceWanted el6NoCups = wantedService("cups", false, "tag-el6", 0, false, List.of("el6"), List.of());
+        ConfigurationService.ServiceWanted ownPostfix = wantedService("postfix", true, own, 0, false, List.of(), List.of("capo.client.10"));
+        List<ConfigurationService.AppliedService> said = service.servicesAppliedFor("capo.client.10", List.of("el6"), List.of(everyoneSshd, el6NoCups, ownPostfix));
+        List<com.delcyon.capo.resources.ServicesService.ServiceState> states = List.of(state("sshd", "enabled", "active"), state("cups", "enabled", "active"), state("postfix", "disabled", "inactive"),
+                state("crond", "enabled", "active"), state("kdump", "disabled", "inactive"), state("dbus", "static", "active"), state("ctrl-alt-del", "masked", "inactive"), state("getty@", "enabled", ""));
+        List<ConfigurationService.ServiceWanted> adding = new java.util.ArrayList<ConfigurationService.ServiceWanted>();
+        ConfigurationService.ServicesImport result = service.importPlan(own, said, states, adding);
+        Assert.assertEquals(List.of("sshd"), result.alreadySo);
+        Assert.assertEquals("a shared policy says otherwise: left to it", List.of("cups"), result.otherwise);
+        //its own policy said otherwise: it's taken in as it is now
+        Assert.assertEquals(List.of("postfix", "crond", "kdump"), result.added);
+        Assert.assertEquals(List.of(false, true, false), adding.stream().map(one -> one.enabled).toList());
+    }
 }

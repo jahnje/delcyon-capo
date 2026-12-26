@@ -10,6 +10,7 @@ import com.delcyon.capo.configuration.ConfigurationService;
 import com.delcyon.capo.configuration.ConfigurationService.PackageWanted;
 import com.delcyon.capo.configuration.ConfigurationService.Policy;
 import com.delcyon.capo.configuration.ConfigurationService.Rule;
+import com.delcyon.capo.configuration.ConfigurationService.ServiceWanted;
 import com.delcyon.capo.server.CapoServer;
 
 import eu.webtoolkit.jwt.Side;
@@ -127,11 +128,11 @@ public class WConfigurationPolicies extends WContainerWidget implements ClientNa
             return;
         }
         introduction.setText(clientID == null
-                ? "Each policy has files (copy rules) and packages for every client, some tags or some clients. A client gets everything from every policy it's in; where two say different things about one path or package, the one aimed more closely at it wins - a client's own (client-<id>, with its imported files), then a policy naming it, then a tag it has, then every client - and, as closely aimed, the higher priority. A policy can set how often its clients' configuration is checked (every, minutes) and its update mode."
+                ? "Each policy has files (copy rules), packages and services for every client, some tags or some clients. A client gets everything from every policy it's in; where two say different things about one path, package or service, the one aimed more closely at it wins - a client's own (client-<id>, with its imported files), then a policy naming it, then a tag it has, then every client - and, as closely aimed, the higher priority. A policy can set how often its clients' configuration is checked (every, minutes) and its update mode."
                 : "The policies " + nameOf(clientID) + " is in, most closely aimed first: what each says about a path or package beats those below it. Its own, " + service().clientPolicyName(clientID) + ", is for it alone - with the files imported from it - and is edited here; a shared one (\u2197) opens in the policy editor.");
         newBar.setHidden(clientID != null);
         table.clear();
-        String[] headers = { "Policy", "For", "Priority", "Check every", "Update mode", "Files", "Packages" };
+        String[] headers = { "Policy", "For", "Priority", "Check every", "Update mode", "Files", "Packages", "Services" };
         for (int column = 0; column < headers.length; column++)
         {
             table.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
@@ -164,6 +165,7 @@ public class WConfigurationPolicies extends WContainerWidget implements ClientNa
                 int files = policy.rules.size() + (policy.isClientOwn() ? imported : 0);
                 table.getElementAt(row, 5).addWidget(new WText(files + (policy.isClientOwn() && imported > 0 ? " (" + imported + " imported)" : ""), TextFormat.Plain));
                 table.getElementAt(row, 6).addWidget(new WText(policy.packages.size() + "", TextFormat.Plain));
+                table.getElementAt(row, 7).addWidget(new WText(policy.services.size() + "", TextFormat.Plain));
                 row++;
             }
             if (selected != null)
@@ -194,7 +196,7 @@ public class WConfigurationPolicies extends WContainerWidget implements ClientNa
         newBar.setHidden(true);
         table.clear();
         detail.clear();
-        String[] headers = { "Policy", "For", "Applies here", "Priority", "Files", "Packages", "" };
+        String[] headers = { "Policy", "For", "Applies here", "Priority", "Files", "Packages", "Services", "" };
         for (int column = 0; column < headers.length; column++)
         {
             table.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
@@ -220,25 +222,26 @@ public class WConfigurationPolicies extends WContainerWidget implements ClientNa
                 table.getElementAt(row, 3).addWidget(new WText(policy.priority + "", TextFormat.Plain));
                 table.getElementAt(row, 4).addWidget(new WText(policy.rules.size() + "", TextFormat.Plain));
                 table.getElementAt(row, 5).addWidget(new WText(policy.packages.size() + "", TextFormat.Plain));
+                table.getElementAt(row, 6).addWidget(new WText(policy.services.size() + "", TextFormat.Plain));
                 if (policy.clients.contains(clientID))
                 {
                     WPushButton off = new WPushButton("Take it off\u2026");
                     off.setToolTip("Stop naming " + nameOf(clientID) + " in " + policy.name + " - see what that changes first" + (policy.all || policy.tags.stream().anyMatch(tags::contains) ? " (it would still apply by tag or every client)" : ""));
                     off.clicked().addListener(this, () -> propose(policy.name, false));
-                    table.getElementAt(row, 6).addWidget(off);
+                    table.getElementAt(row, 7).addWidget(off);
                 }
                 else if (level > 0)
                 {
                     WText anyway = hint("applies anyway");
                     anyway.setToolTip("It's for " + named(policy.appliesTo()) + ", so it applies to " + nameOf(clientID) + " without naming it; change whom it's for in the policy editor (\u2197)");
-                    table.getElementAt(row, 6).addWidget(anyway);
+                    table.getElementAt(row, 7).addWidget(anyway);
                 }
                 else
                 {
                     WPushButton assign = new WPushButton("Assign\u2026");
                     assign.setToolTip("Name " + nameOf(clientID) + " in " + policy.name + " - see what that changes first");
                     assign.clicked().addListener(this, () -> propose(policy.name, true));
-                    table.getElementAt(row, 6).addWidget(assign);
+                    table.getElementAt(row, 7).addWidget(assign);
                 }
                 if (policy.name.equals(proposed))
                 {
@@ -441,6 +444,120 @@ public class WConfigurationPolicies extends WContainerWidget implements ClientNa
         WText packagesHint = hint("Whether each is in place: the Packages view.");
         packagesHint.setInline(false);
         detail.addWidget(packagesHint);
+
+        List<ConfigurationService.AppliedService> services = service().servicesAppliedFor(clientID);
+        detail.addWidget(subheading("Services (" + services.size() + ")"));
+        WTable serviceTable = headed();
+        serviceTable.setAttributeValue("style", "border-collapse: collapse; font-size: 13px; width: 100%;");
+        String[] serviceHeaders = { "Service", "Should be", "From", "Update mode", "Beats / ties", "" };
+        for (int column = 0; column < serviceHeaders.length; column++)
+        {
+            serviceTable.getElementAt(0, column).addWidget(new WText(serviceHeaders[column], TextFormat.Plain));
+        }
+        row = 1;
+        for (ConfigurationService.AppliedService applied : services)
+        {
+            ServiceWanted wanted = applied.wanted;
+            boolean ownOne = wanted.policy.equals(ownName);
+            serviceTable.getElementAt(row, 0).addWidget(new WText(wanted.name, TextFormat.Plain));
+            serviceTable.getElementAt(row, 1).addWidget(new WText(wanted.describe(), TextFormat.Plain));
+            serviceTable.getElementAt(row, 2).addWidget(new WText(named(wanted.policy) + (ownOne ? " (its own)" : ""), TextFormat.Plain));
+            serviceTable.getElementAt(row, 3).addWidget(new WText(service().updateFor(wanted).label, TextFormat.Plain));
+            serviceTable.getElementAt(row, 4).addWidget(beats(applied.overridden.stream().map(other -> named(other.policy) + " (" + other.describe() + ")").toList(), applied.tied.stream().map(other -> named(other.policy) + " (" + other.describe() + ")").toList()));
+            if (ownOne)
+            {
+                serviceTable.getElementAt(row, 5).addWidget(toggleService(ownName, wanted));
+            }
+            row++;
+        }
+        if (services.isEmpty())
+        {
+            serviceTable.getElementAt(1, 0).addWidget(new WText("None - Import services on its Services tab takes in how they are now.", TextFormat.Plain));
+        }
+        WContainerWidget serviceBox = new WContainerWidget();
+        serviceBox.setAttributeValue("style", "max-height: 360px; overflow: auto; border: 1px solid #ddd;");
+        serviceBox.addWidget(serviceTable);
+        detail.addWidget(serviceBox);
+        detail.addWidget(addServiceRow(ownName, "for " + nameOf(clientID) + " alone: beats what a shared policy says about it"));
+        WText servicesHint = hint("Whether each is so, and starting or stopping them: its Services tab.");
+        servicesHint.setInline(false);
+        detail.addWidget(servicesHint);
+    }
+
+    /** enable or disable a service in a policy (the other of what it says), or take it out: nothing on a client changes until its check or Apply */
+    private WContainerWidget toggleService(String policyName, ServiceWanted wanted)
+    {
+        WContainerWidget box = new WContainerWidget();
+        WPushButton flip = new WPushButton(wanted.enabled ? "Disable" : "Enable");
+        flip.addStyleClass("btn-mini");
+        flip.setToolTip("Say " + wanted.name + " is " + (wanted.enabled ? "disabled" : "enabled") + " in " + named(policyName) + " - done on the client at its configuration check (Manual: Apply on its Services tab)");
+        flip.clicked().addListener(this, () -> {
+            try
+            {
+                ServiceWanted changed = new ServiceWanted(wanted.name, wanted.enabled == false);
+                changed.update = wanted.update;
+                service().saveServices(policyName, List.of(changed));
+                say(wanted.name + " is " + changed.describe() + " in " + policyName, true);
+            }
+            catch (Exception exception)
+            {
+                fail("Couldn't change " + wanted.name, exception);
+            }
+            load();
+        });
+        box.addWidget(flip);
+        WPushButton remove = new WPushButton("Take out");
+        remove.addStyleClass("btn-mini");
+        remove.setMargin(4, Side.Left);
+        remove.setToolTip("Take " + wanted.name + " out of " + named(policyName) + "; nothing on any client changes");
+        remove.clicked().addListener(this, () -> {
+            try
+            {
+                service().removeService(policyName, wanted.name);
+                say("Took " + wanted.name + " out of " + policyName, true);
+            }
+            catch (Exception exception)
+            {
+                fail("Couldn't take " + wanted.name + " out", exception);
+            }
+            load();
+        });
+        box.addWidget(remove);
+        return box;
+    }
+
+    private WContainerWidget addServiceRow(String policyName, String tip)
+    {
+        WContainerWidget add = new WContainerWidget();
+        add.setMargin(6, Side.Top);
+        WLineEdit name = new WLineEdit();
+        name.setPlaceholderText("service: sshd, httpd");
+        WComboBox state = new WComboBox();
+        state.addItem("enabled");
+        state.addItem("disabled");
+        WComboBox mode = updateChooser("", "the policy's");
+        WPushButton addService = new WPushButton("Add the service");
+        addService.setToolTip("Into " + named(policyName) + ": " + tip);
+        addService.clicked().addListener(this, () -> {
+            try
+            {
+                ServiceWanted wanted = new ServiceWanted(name.getText().trim().replaceFirst("\\.service$", ""), state.getCurrentIndex() == 0);
+                wanted.update = modeValue(mode);
+                service().saveServices(policyName, List.of(wanted));
+                say("Added " + wanted.name + " (" + wanted.describe() + ") to " + policyName, true);
+            }
+            catch (Exception exception)
+            {
+                fail("Couldn't add the service", exception);
+            }
+            load();
+        });
+        for (eu.webtoolkit.jwt.WWidget widget : List.of(name, state, mode, addService))
+        {
+            widget.setMargin(6, Side.Right);
+            add.addWidget(widget);
+        }
+        return add;
     }
 
     private WText beats(List<String> overridden, List<String> tied)
@@ -717,6 +834,30 @@ public class WConfigurationPolicies extends WContainerWidget implements ClientNa
         }
         detail.addWidget(packages);
         detail.addWidget(addPackageRow(policy.name, "for the clients it's for"));
+
+        //its services: whether each is enabled
+        detail.addWidget(subheading("Services (" + policy.services.size() + ")"));
+        WTable serviceTable = headed();
+        serviceTable.setAttributeValue("style", "border-collapse: collapse; font-size: 13px;");
+        String[] serviceHeaders = { "Service", "Should be", "Update mode", "" };
+        for (int column = 0; column < serviceHeaders.length; column++)
+        {
+            serviceTable.getElementAt(0, column).addWidget(new WText(serviceHeaders[column], TextFormat.Plain));
+        }
+        row = 1;
+        for (ServiceWanted wanted : policy.services)
+        {
+            serviceTable.getElementAt(row, 0).addWidget(new WText(wanted.name, TextFormat.Plain));
+            serviceTable.getElementAt(row, 1).addWidget(new WText(wanted.describe(), TextFormat.Plain));
+            serviceTable.getElementAt(row, 2).addWidget(new WText(wanted.update.isEmpty() ? "the policy's" : ConfigurationService.Update.of(wanted.update).label, TextFormat.Plain));
+            serviceTable.getElementAt(row, 3).addWidget(toggleService(policy.name, wanted));
+            row++;
+        }
+        WContainerWidget serviceBox = new WContainerWidget();
+        serviceBox.setAttributeValue("style", "max-height: 360px; overflow: auto; border: 1px solid #ddd;");
+        serviceBox.addWidget(serviceTable);
+        detail.addWidget(serviceBox);
+        detail.addWidget(addServiceRow(policy.name, "for the clients it's for"));
 
         //its files
         detail.addWidget(subheading("Files"));
