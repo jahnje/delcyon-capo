@@ -338,6 +338,8 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         WCheckBox all = new WCheckBox();
         all.setToolTip("Check every row shown");
         List<String> names = shown.stream().map(one -> one.name).toList();
+        //what's checked is what's shown: a row the filter or Show hides isn't acted on (nor counted)
+        checked.retainAll(names);
         all.setChecked(names.isEmpty() == false && checked.containsAll(names));
         eu.webtoolkit.jwt.Signal.Listener allToggled = () -> {
             if (all.isChecked())
@@ -485,23 +487,77 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
             return;
         }
         button.removeStyleClass("btn-danger");
+        //back from "Really ...?" first: it's what the button says again when it's done
+        button.setText(label(button) + " (" + names.size() + ")");
         String client = clientID;
-        busy.run(button, (action.equals("stop") ? "Stopping" : label(button) + "ing") + " " + (names.size() == 1 ? names.get(0) : names.size() + " services") + " on " + nameOf(client), () -> {
+        String doing = action.equals("stop") ? "Stopping" : label(button) + "ing";
+        //each one's row says where it's got to, and the box above the table shows what each said, as it goes
+        Map<String, String> progress = java.util.Collections.synchronizedMap(new LinkedHashMap<String, String>());
+        names.forEach(name -> progress.put(name, "waiting"));
+        StringBuffer log = new StringBuffer();
+        java.util.concurrent.atomic.AtomicInteger changes = new java.util.concurrent.atomic.AtomicInteger();
+        int[] seen = { -1 };
+        WText output = showLog(doing + " " + (names.size() == 1 ? names.get(0) : names.size() + " services") + " on " + nameOf(client));
+        Runnable ticking = () -> {
+            if (seen[0] == changes.get())
+            {
+                return;
+            }
+            seen[0] = changes.get();
+            output.setText(log.toString());
+            output.doJavaScript(output.getJsRef() + ".scrollTop = " + output.getJsRef() + ".scrollHeight;");
+            done.clear();
+            synchronized (progress)
+            {
+                done.putAll(progress);
+            }
+            showServices();
+        };
+        busy.run(button, doing + " " + (names.size() == 1 ? names.get(0) : names.size() + " services") + " on " + nameOf(client), () -> {
             Map<String, String> said = new LinkedHashMap<String, String>();
+            SimpleDateFormat clock = new SimpleDateFormat("HH:mm:ss");
+            int count = 0;
             for (String name : names)
             {
+                count++;
+                long started = System.currentTimeMillis();
+                progress.put(name, doing.toLowerCase() + "...");
+                log.append(clock.format(new Date(started)) + "  " + action + " " + name + (names.size() > 1 ? "  (" + count + " of " + names.size() + ")" : "") + "\n");
+                changes.incrementAndGet();
                 try
                 {
-                    ServicesService.Result result = service().change(client, name, action);
+                    ServicesService.Result result = service().change(client, name, action, false);
+                    String took = String.format("%.1f s", (System.currentTimeMillis() - started) / 1000.0);
                     said.put(name, result.exit == 0 ? action + " \u2713" : action + " failed (exit " + result.exit + ")" + firstLine(result.output));
+                    log.append("    " + (result.exit == 0 ? "done" : "failed, exit " + result.exit) + " in " + took + (result.active.isEmpty() ? "" : " - now " + result.active) + "\n");
+                    result.output.lines().filter(line -> line.isBlank() == false).forEach(line -> log.append("    " + line + "\n"));
+                    progress.put(name, said.get(name) + " - its status...");
+                    changes.incrementAndGet();
+                    //what it says now: its Active line and its last log lines
+                    ServicesService.Result status = service().status(client, name);
+                    status.output.lines().filter(line -> line.isBlank() == false).limit(25).forEach(line -> log.append("    | " + line + "\n"));
                 }
                 catch (Exception exception)
                 {
                     said.put(name, action + " failed: " + exception.getMessage());
+                    log.append("    failed: " + exception.getMessage() + "\n");
                 }
+                progress.put(name, said.get(name));
+                changes.incrementAndGet();
+            }
+            log.append(clock.format(new Date()) + "  listing its services again\n");
+            changes.incrementAndGet();
+            try
+            {
+                service().list(client);
+            }
+            catch (Exception exception)
+            {
+                log.append("    couldn't: " + exception.getMessage() + "\n");
             }
             return said;
         }, (Map<String, String> said) -> {
+            output.setText(log.toString());
             done.clear();
             done.putAll(said);
             long failed = said.values().stream().filter(text -> text.contains("failed")).count();
@@ -516,11 +572,7 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
                 //the rows say what was done
             }
             showServices();
-            if (detailOf != null && names.contains(detailOf))
-            {
-                showStatus(detailOf);
-            }
-        }, exception -> fail("Couldn't " + action, exception));
+        }, exception -> fail("Couldn't " + action, exception), ticking);
     }
 
     /** enable or disable the checked services that aren't as their policies say */
@@ -588,6 +640,28 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
                 output.setText(result.output.isBlank() ? "(it said nothing; exit " + result.exit + ")" : result.output);
             }
         }, exception -> output.setText("Couldn't: " + exception.getMessage()));
+    }
+
+    /** the box above the table, showing what's being done as it goes; its output text is returned */
+    private WText showLog(String title)
+    {
+        detailOf = null;
+        detail.clear();
+        detail.setHidden(false);
+        WContainerWidget bar = new WContainerWidget();
+        WText heading = new WText(title, TextFormat.Plain);
+        heading.setAttributeValue("style", "font-weight: bold; margin-right: 8px;");
+        bar.addWidget(heading);
+        bar.addWidget(iconLink("remove", "Close", () -> {
+            detail.clear();
+            detail.setHidden(true);
+        }));
+        detail.addWidget(bar);
+        WText output = new WText("", TextFormat.Plain);
+        output.setInline(false);
+        output.setAttributeValue("style", "white-space: pre-wrap; overflow-wrap: anywhere; font-family: monospace; font-size: 12px; max-height: 300px; overflow: auto; margin-top: 4px;");
+        detail.addWidget(output);
+        return output;
     }
 
     private String firstLine(String output)

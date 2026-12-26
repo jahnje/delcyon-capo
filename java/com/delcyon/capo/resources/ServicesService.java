@@ -220,19 +220,28 @@ public class ServicesService implements RepositoryDocuments, com.delcyon.capo.se
      */
     public Result change(String clientID, String name, String action) throws Exception
     {
+        return change(clientID, name, action, true);
+    }
+
+    /** relist false: several changed one after another are listed once, after the last */
+    public Result change(String clientID, String name, String action, boolean relist) throws Exception
+    {
         if (com.delcyon.capo.controller.elements.ServicesElement.CHANGES.contains(action) == false)
         {
             throw new IllegalArgumentException("Not a change to a service: " + action);
         }
         Element answer = onDemandService.ask(clientID, session -> session.services(action, name), CHANGE_TIMEOUT);
         Result result = new Result(exit(answer), content(answer), answer.getAttribute("enabled"), answer.getAttribute("active"));
-        try
+        if (relist)
         {
-            list(clientID);
-        }
-        catch (Exception exception)
-        {
-            //the change is done; the list is read next time
+            try
+            {
+                list(clientID);
+            }
+            catch (Exception exception)
+            {
+                //the change is done; the list is read next time
+            }
         }
         return result;
     }

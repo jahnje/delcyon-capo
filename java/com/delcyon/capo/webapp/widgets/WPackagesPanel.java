@@ -404,6 +404,8 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         all.setToolTip("Check every row shown");
         List<String> shownKeys = new ArrayList<String>();
         shown.forEach(entry -> shownKeys.add(entry.getKey()));
+        //what's checked is what's shown: a row the filter or Show hides isn't acted on (nor counted)
+        checked.retainAll(shownKeys);
         all.setChecked(shownKeys.isEmpty() == false && checked.containsAll(shownKeys));
         eu.webtoolkit.jwt.Signal.Listener allToggled = () -> {
             if (all.isChecked())
