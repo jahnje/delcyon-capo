@@ -143,23 +143,26 @@ public class ServicesElement extends AbstractClientSideControl implements Client
         return new File(systemctl()).canExecute() && new File("/run/systemd/system").isDirectory();
     }
 
-    /** every service unit: its unit file's state, and (loaded ones) whether it's running, since when, and what it is */
+    /**
+     * every service and timer unit: its unit file's state, and (loaded ones) whether it's running, since when, and
+     * what it is - a timer by its whole name (aidecheck.timer), a service without .service (sshd)
+     */
     private String listSystemd() throws Exception
     {
         Map<String, String[]> services = new LinkedHashMap<String, String[]>();
         //name: enabled, active, sub, since, description
-        for (String line : run(List.of(systemctl(), "list-unit-files", "--type=service", "--no-legend", "--no-pager"), STATUS_SECONDS).output.split("\n"))
+        for (String line : run(List.of(systemctl(), "list-unit-files", "--type=service,timer", "--no-legend", "--no-pager"), STATUS_SECONDS).output.split("\n"))
         {
             String[] fields = line.trim().split("\\s+");
-            if (fields.length >= 2 && fields[0].endsWith(".service"))
+            if (fields.length >= 2 && isUnit(fields[0]))
             {
                 services.put(unit(fields[0]), new String[] { fields[1], "", "", "0", "" });
             }
         }
-        for (String line : run(List.of(systemctl(), "list-units", "--type=service", "--all", "--no-legend", "--no-pager", "--plain"), STATUS_SECONDS).output.split("\n"))
+        for (String line : run(List.of(systemctl(), "list-units", "--type=service,timer", "--all", "--no-legend", "--no-pager", "--plain"), STATUS_SECONDS).output.split("\n"))
         {
             String[] fields = line.trim().split("\\s+", 5);
-            if (fields.length >= 4 && fields[0].endsWith(".service"))
+            if (fields.length >= 4 && isUnit(fields[0]))
             {
                 String[] service = services.computeIfAbsent(unit(fields[0]), name -> new String[] { "", "", "", "0", "" });
                 if ("not-found".equals(fields[1]) && service[0].isEmpty())
@@ -175,9 +178,9 @@ public class ServicesElement extends AbstractClientSideControl implements Client
         List<String> shown = new ArrayList<String>();
         for (String name : services.keySet())
         {
-            if (name.endsWith("@") == false)
+            if (name.endsWith("@") == false && name.endsWith("@.timer") == false)
             {
-                shown.add(name + ".service");
+                shown.add(name.endsWith(".timer") ? name : name + ".service");
             }
         }
         if (shown.isEmpty() == false)
@@ -222,7 +225,13 @@ public class ServicesElement extends AbstractClientSideControl implements Client
         return lines.toString();
     }
 
-    /** sshd.service -> sshd; getty@.service -> getty@ */
+    /** a service or timer unit's name, as systemctl lists it */
+    private boolean isUnit(String name)
+    {
+        return name.endsWith(".service") || name.endsWith(".timer");
+    }
+
+    /** sshd.service -> sshd; getty@.service -> getty@; aidecheck.timer stays aidecheck.timer */
     private String unit(String name)
     {
         return name.endsWith(".service") ? name.substring(0, name.length() - ".service".length()) : name;

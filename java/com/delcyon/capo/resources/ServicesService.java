@@ -83,7 +83,7 @@ public class ServicesService implements RepositoryDocuments, com.delcyon.capo.se
         /** a policy can say whether it's enabled: it's enabled or disabled now (not static, masked, a template...) */
         public boolean isSwitchable()
         {
-            return (enabled.equals("enabled") || enabled.equals("disabled")) && name.endsWith("@") == false;
+            return (enabled.equals("enabled") || enabled.equals("disabled")) && name.endsWith("@") == false && name.endsWith("@.timer") == false;
         }
 
         public boolean isRunning()

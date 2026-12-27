@@ -43,6 +43,8 @@ public class ServicesServiceTest
             Assert.assertFalse(fixed, state("dbus", fixed).isSwitchable());
         }
         Assert.assertFalse("a template", state("getty@", "enabled").isSwitchable());
+        Assert.assertTrue("a timer, by its whole name", state("aidecheck.timer", "enabled").isSwitchable());
+        Assert.assertFalse("a timer template", state("fstrim@.timer", "enabled").isSwitchable());
         Assert.assertTrue(state("x", "enabled-runtime").isEnabled());
     }
 
