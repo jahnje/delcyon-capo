@@ -175,6 +175,11 @@ Their values:
 
 Set different values for a tag or client in `configuration.xml`. `/etc/aide.conf` itself can be kept in the library with a copy rule.
 
-Checking every day is a compliance policy's job: the shipped `aide` policy's `aide-database-stored` test checks that each client's database is the one stored on the server. Apply it to every client or to tags (see [Compliance](page:compliance)).
+Two more only look at how the machine runs AIDE itself - from its own timer or cron, so it goes on checking without capo - and never run it:
+
+- `aide-schedules`: each place the machine schedules AIDE, a record each - a systemd timer whose service runs `aide` (directly, or through a script such as `/var/aide-nightly-check`), or a cron entry that does (`/etc/crontab`, `/etc/cron.d`, root's crontab, `cron.hourly`/`daily`/`weekly`/`monthly`). Its fields: `kind` (timer or cron), `where`, `runs`, `when`, `often` (daily, hourly, weekly, monthly or other) and `on` (yes, or why not).
+- `aide-last-run`: the machine's last run, one record - `source`, `finished`, `hours` ago, `exit` and `outcome` (no differences, differences found, error, unknown or never). With a timer it's the service's last exit (AIDE's 1 to 7 are what it found; 14 and up is AIDE failing), and the output shows what `systemctl status` keeps of the run; without one, AIDE's newest report in `/var/log/aide`, and cron's log lines for it.
+
+Checking every day is a compliance policy's job: the shipped `aide` policy holds `aide-installed`, `aide-scheduled-daily` (exactly one schedule, daily: none and it never runs, a timer and a cron entry and it runs twice), `aide-ran-recently` (the last run in `HOURS`, 26, and it worked) and `aide-database-stored` (the client's database is the one stored on the server). Apply it to every client or to tags, with `every="1440"` to check once a day (see [Compliance](page:compliance)).
 
 A newer capo's new shipped tasks and tests are put in the library at its first start. One you delete stays deleted; `configuration/shipped.xml` lists what's been shipped.

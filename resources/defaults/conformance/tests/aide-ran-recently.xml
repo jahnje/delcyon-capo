@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="aide-ran-recently" title="AIDE ran in the last day, and worked" severity="high">
+    <description>The machine's own run of AIDE finished within HOURS hours, and AIDE didn't fail - finding changes is a working run (exit 1 to 7); 14 and up, or a report saying it couldn't, is a failure. As the aide-last-run task sees it: the timer's service (with what systemctl status keeps of the run) or AIDE's newest report in /var/log/aide. Put it right on the machine: see why its last run failed, or why its schedule didn't run.</description>
+    <parameter name="HOURS" default="26"/>
+    <task name="aide-last-run">
+        <record count="1" expect="@outcome != 'never' and @outcome != 'error' and @hours != '' and number(@hours) lt @@HOURS@@" message="AIDE should have run, and worked, in the last @@HOURS@@ hours"/>
+    </task>
+</test>

@@ -56,6 +56,46 @@ public class ShippedRecordsTest
     }
 
     @Test
+    public void aideSchedulesAndTheRulesOnThem() throws Exception
+    {
+        List<Record> schedules = parsed("aide-schedules");
+        Assert.assertEquals(3, schedules.size());
+        Assert.assertEquals("timer", schedules.get(0).fields.get("kind"));
+        Assert.assertEquals("*-*-* 02:30:00", schedules.get(0).fields.get("when"));
+        Assert.assertEquals("cron | /etc/cron.daily | /etc/cron.daily/aide", schedules.get(1).key);
+        Assert.assertEquals("no (not executable)", schedules.get(2).fields.get("on"));
+        //aide-scheduled-daily's rules: a timer and cron.daily both on is AIDE run twice
+        Records records = records("aide-schedules");
+        Document twice = records.parse(Files.readString(new File("tests/com/delcyon/capo/tasks/samples/aide-schedules.txt").toPath()));
+        String twiceSaid = records.check(twice, "@on = 'yes'", "", "1", new StringBuilder());
+        Assert.assertTrue(twiceSaid, twiceSaid.startsWith("2 records, not 1") && twiceSaid.contains("aidecheck.timer") && twiceSaid.contains("/etc/cron.daily/aide"));
+        Assert.assertNull(records.check(twice, "@on = 'yes' and @often != 'daily'", "", "0", new StringBuilder()));
+        Document once = records.parse("timer\taidecheck.timer (aidecheck.service)\t/var/aide-nightly-check\t*-*-* 02:30:00\tdaily\tyes\n");
+        Assert.assertNull(records.check(once, "@on = 'yes'", "", "1", new StringBuilder()));
+        Document weekly = records.parse("cron\t/etc/cron.weekly\t/etc/cron.weekly/aide\tcron.weekly\tweekly\tyes\n");
+        Assert.assertNotNull(records.check(weekly, "@on = 'yes' and @often != 'daily'", "", "0", new StringBuilder()));
+        Assert.assertEquals("0 records, not 1", records.check(records.parse(""), "@on = 'yes'", "", "1", new StringBuilder()));
+    }
+
+    @Test
+    public void aideLastRunAndTheRuleOnIt() throws Exception
+    {
+        //only its record line: systemctl status's lines after it aren't records
+        List<Record> runs = parsed("aide-last-run");
+        Assert.assertEquals(1, runs.size());
+        Assert.assertEquals("aidecheck.service", runs.get(0).key);
+        Assert.assertEquals("7", runs.get(0).fields.get("exit"));
+        Assert.assertEquals("differences found", runs.get(0).fields.get("outcome"));
+        //aide-ran-recently's rule, HOURS 26: changes found is a working run; an error, a stale run or none isn't
+        String expect = "@outcome != 'never' and @outcome != 'error' and @hours != '' and number(@hours) lt 26";
+        Records records = records("aide-last-run");
+        Assert.assertNull(records.check(records.parse("last-run\taidecheck.service\t1798359076\t7\t7\tdifferences found\n"), "", expect, "1", new StringBuilder()));
+        Assert.assertNotNull(records.check(records.parse("last-run\taidecheck.service\t1798359076\t7\t17\terror\n"), "", expect, "1", new StringBuilder()));
+        Assert.assertNotNull(records.check(records.parse("last-run\t/var/log/aide/aide.log\t1798000000\t100\t-\tno differences\n"), "", expect, "1", new StringBuilder()));
+        Assert.assertNotNull(records.check(records.parse("last-run\t/var/log/aide\t0\t\t-\tnever\n"), "", expect, "1", new StringBuilder()));
+    }
+
+    @Test
     public void listeningPorts() throws Exception
     {
         List<Record> ports = parsed("listening-ports");

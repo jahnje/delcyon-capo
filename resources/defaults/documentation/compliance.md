@@ -51,7 +51,7 @@ Changes apply at the next check. Click **Check now** to see them straight away.
 
 ## Files stored on the server
 
-`<stored path="..."/>` passes when the client's copy of the file is the one a task stored on the server for it (a task's `<store>`). The server checks it: it reads the client's copy and compares sha256s. It fails when they differ, when the client's is gone, or when nothing is stored yet. The shipped `aide-database-stored` test uses it for AIDE's database, and the shipped `aide` policy holds that test, applied to nobody until you choose clients or tags. Its result says when the stored copy was made. Put a failure right with `aide-check`, which puts the stored database back, or with `aide-store` if the client's is the one to keep.
+`<stored path="..."/>` passes when the client's copy of the file is the one a task stored on the server for it (a task's `<store>`). The server checks it: it reads the client's copy and compares sha256s. It fails when they differ, when the client's is gone, or when nothing is stored yet. The shipped `aide-database-stored` test uses it for AIDE's database. The shipped `aide` policy holds it with `aide-installed`, `aide-scheduled-daily` and `aide-ran-recently`: AIDE installed, run by the machine itself once a day (a timer or cron, not both), and its last run worked - capo only looks (see AIDE in [Tasks](page:tasks)). It's applied to nobody until you choose clients or tags. Its result says when the stored copy was made. Put a failure right with `aide-check`, which puts the stored database back, or with `aide-store` if the client's is the one to keep.
 
 ## Tests that use tasks
 

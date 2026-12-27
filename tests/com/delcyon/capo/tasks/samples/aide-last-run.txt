@@ -1,0 +1,9 @@
+last-run	aidecheck.service	1798359076	7	7	differences found
+
+* aidecheck.service - Nightly AIDE Integrity Check
+     Loaded: loaded (/etc/systemd/system/aidecheck.service; static)
+     Active: inactive (dead) since Sun 2026-12-27 02:31:16 CST; 7h ago
+    Process: 77413 ExecStart=/var/aide-nightly-check (code=exited, status=7)
+
+Dec 27 02:31:15 db1.gal AIDE[77502]: f-----------------: /usr/lib/modules/6.12.0-124.55.3.el10_1.x86_64/kernel/net/ipv6/sit.ko.xz
+Dec 27 02:31:16 db1.gal systemd[1]: aidecheck.service: Deactivated successfully.

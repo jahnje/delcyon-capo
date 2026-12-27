@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="aide-installed" title="AIDE is installed" severity="high">
+    <description>AIDE (the file integrity checker) is installed. Put it right with the aide-install task, then aide-init to build its database (and store it on the server).</description>
+    <package name="aide"/>
+</test>

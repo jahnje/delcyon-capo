@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="aide-scheduled-daily" title="The machine runs AIDE once a day" severity="high">
+    <description>The machine schedules AIDE itself - so it goes on checking with capo away - exactly once, daily: a systemd timer (aidecheck.timer, say) or a cron entry (/etc/cron.daily/aide, say), as the aide-schedules task finds them. None and AIDE never runs; two (a timer and a cron entry) and it runs twice. Put it right on the machine: enable one, take the other out.</description>
+    <task name="aide-schedules">
+        <record where="@on = 'yes'" count="1" message="AIDE should be scheduled exactly once: none and it never runs, two and it runs twice"/>
+        <record where="@on = 'yes' and @often != 'daily'" count="0" message="AIDE's schedule should be daily"/>
+    </task>
+</test>

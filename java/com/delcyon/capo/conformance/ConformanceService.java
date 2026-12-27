@@ -41,7 +41,7 @@ public class ConformanceService implements RepositoryDocuments, com.delcyon.capo
     public static final String POLICIES = CONFORMANCE + "/policies";
     public static final String RESULTS = "conformance.xml";
     public static final String SCHEMA = "defaults/conformance/conformance.xsd";
-    private static final String[] SHIPPED_TESTS = { "selinux-enforcing", "sshd-no-root-password", "firewalld-running", "time-synchronized", "postgres-from-pgdg", "jetty-confined", "webapp-responds", "sshd-confined", "no-unconfined-services", "aide-database-stored" };
+    private static final String[] SHIPPED_TESTS = { "selinux-enforcing", "sshd-no-root-password", "firewalld-running", "time-synchronized", "postgres-from-pgdg", "jetty-confined", "webapp-responds", "sshd-confined", "no-unconfined-services", "aide-database-stored", "aide-installed", "aide-scheduled-daily", "aide-ran-recently" };
     private static final String[] SHIPPED_POLICIES = { "linux-baseline", "web-jetty", "postgres-pgdg", "aide" };
     private static final String DECLARATION = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     private static final Pattern PLACEHOLDER = Pattern.compile("@@([A-Z][A-Z0-9_]*)@@");

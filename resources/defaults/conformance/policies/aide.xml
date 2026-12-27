@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<policy name="aide" title="AIDE's database kept on the server">
-    <description>For the clients whose files AIDE checks: their database is checked against the server's copy each time their compliance is. Not applied to anyone yet: tick Every client, or give it tags.</description>
+<policy name="aide" title="AIDE: installed, run daily by the machine, its database kept on the server">
+    <description>For the clients whose files AIDE checks: AIDE is installed, the machine runs it itself once a day (a timer or cron, not both), its last run worked, and its database is the one stored on the server. Capo only looks - the machine goes on checking without it. Not applied to anyone yet: tick Every client, or give it tags; every="1440" checks once a day.</description>
+    <test name="aide-installed"/>
+    <test name="aide-scheduled-daily"/>
+    <test name="aide-ran-recently"/>
     <test name="aide-database-stored"/>
 </policy>
