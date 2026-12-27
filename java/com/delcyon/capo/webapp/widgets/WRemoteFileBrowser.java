@@ -75,11 +75,16 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
     /** the list's own scrolling box; hidden while a file's open */
     private final WContainerWidget tableBox = new WContainerWidget();
     /**
-     * the browser's back and forward while a file's open: opening one adds a step to the browser's history (with the
-     * page's own state, so the rest of the page doesn't move); going back from it lists its directory again, forward
-     * opens it again. Its argument is the file to open, or "" for its directory.
+     * the browser's back and forward: each directory listed and each file opened is a step in the browser's history
+     * (with the page's own state, so the rest of the page doesn't move) - /etc, /etc/cron.d, then back lists /etc.
+     * Its argument is the client and the path, a line each.
      */
     private final eu.webtoolkit.jwt.JSignal1<String> historyStep = new eu.webtoolkit.jwt.JSignal1<String>(this, "capoFilesHistory") {};
+    /** listing what the browser's back or forward went to: it's a step already, not a new one */
+    private boolean fromHistory;
+    /** what was shown before the last step: where a file's Back to link goes back to */
+    private String shownBefore;
+    private String lastStep;
 
     public WRemoteFileBrowser()
     {
@@ -132,20 +137,26 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
         tableBox.setAttributeValue("style", "max-height: max(320px, calc(100vh - 380px)); overflow: auto; border: 1px solid #dfe5eb; margin: 0 5px;");
         tableBox.addWidget(table);
         addWidget(tableBox);
-        historyStep.addListener(this, (String file) -> {
-            if (file.isEmpty())
+        historyStep.addListener(this, (String step) -> {
+            int newline = step.indexOf('\n');
+            //a step another client's browsing left: not this one's
+            if (newline < 0 || clientID == null || step.substring(0, newline).equals(clientID) == false)
             {
-                browse(currentPath);
+                return;
             }
-            else
+            fromHistory = true;
+            try
             {
-                browse(file);
+                browse(step.substring(newline + 1));
+            }
+            finally
+            {
+                fromHistory = false;
             }
         });
         doJavaScript("if (!window.capoFilesHistory) { window.capoFilesHistory = true; window.addEventListener('popstate', function(event) {"
-                + " var file = event.state && event.state.capoFile;"
-                + " if (file) { window.capoFileShown = file; " + historyStep.createCall("file") + "; }"
-                + " else if (window.capoFileShown) { window.capoFileShown = false; " + historyStep.createCall("''") + "; } }); }");
+                + " var step = event.state && event.state.capoBrowse;"
+                + " if (step) { window.capoBrowseShown = step; " + historyStep.createCall("step") + "; } }); }");
         previewContainer.setMargin(5);
         addWidget(previewContainer);
     }
@@ -157,6 +168,8 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
         {
             currentPath = "/";
             loaded = false;
+            lastStep = null;
+            shownBefore = null;
             table.clear();
             stateRows.clear();
             previewContainer.clear();
@@ -264,9 +277,8 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
             currentPath = path;
             shownPath = path;
             located("item", path);
+            step(path);
             tableBox.setHidden(false);
-            //back from a file (this page's button, or anywhere else): its step in the browser's history goes too
-            doJavaScript("if (window.capoFileShown) { window.capoFileShown = false; history.back(); }");
             showIntegrity(path, true);
             NodeList entries = listing.getElementsByTagName(ListElement.ENTRY);
             statusText.setText(nameOf(clientID) + ": " + path + " - " + entries.getLength() + " entries" + ("true".equals(listing.getAttribute(ListElement.Attributes.truncated.toString())) ? " (only the first " + ListElement.MAXIMUM_ENTRIES + ")" : ""));
@@ -468,6 +480,29 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
         lookTimer.start();
     }
 
+    /**
+     * a step in the browser's history for a directory listed or a file opened - unless it's the one shown (listed
+     * again after a change) or the browser's back or forward went to it; the first one shown takes the page's own step
+     */
+    private void step(String path)
+    {
+        if (path.equals(lastStep))
+        {
+            return;
+        }
+        shownBefore = lastStep;
+        lastStep = path;
+        String step = eu.webtoolkit.jwt.WWebWidget.jsStringLiteral(clientID + "\n" + path);
+        if (fromHistory)
+        {
+            doJavaScript("window.capoBrowseShown = " + step + ";");
+            return;
+        }
+        doJavaScript("if (window.capoBrowseShown !== " + step + ") { var state = Object.assign({}, history.state || {}, { capoBrowse: " + step + " });"
+                + " if (history.state && history.state.capoBrowse) { history.pushState(state, document.title, location.href); } else { history.replaceState(state, document.title, location.href); }"
+                + " window.capoBrowseShown = " + step + "; }");
+    }
+
     /** shows a file's content, with Import for a text file */
     private void preview(String path)
     {
@@ -480,11 +515,21 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
         {
             //the way back to its directory: this button, or the browser's back
             String directory = parentOf(path);
+            step(path);
+            //straight from its directory: back is the browser's back, so the history doesn't get the directory twice
+            boolean cameFromIt = directory.equals(shownBefore);
             backBar.clear();
-            backBar.addWidget(navLink("\u2190 Back to " + directory, "List " + directory + " again (the browser's back button does too)", () -> browse(directory)));
+            backBar.addWidget(navLink("\u2190 Back to " + directory, "List " + directory + " again (the browser's back button does too)", () -> {
+                if (cameFromIt && path.equals(lastStep))
+                {
+                    doJavaScript("history.back();");
+                }
+                else
+                {
+                    browse(directory);
+                }
+            }));
             backBar.setHidden(false);
-            String quoted = "'" + path.replace("\\", "\\\\").replace("'", "\\'") + "'";
-            doJavaScript("if (window.capoFileShown !== " + quoted + ") { var state = Object.assign({}, history.state || {}, { capoFile: " + quoted + " }); history.pushState(state, document.title, location.href); window.capoFileShown = " + quoted + "; }");
             byte[] content = onDemandService().read(clientID, path, PREVIEW_BYTES, TIMEOUT);
             WText heading = new WText(path + " (" + content.length + " bytes)", TextFormat.Plain);
             heading.setAttributeValue("style", "font-weight: bold;");
