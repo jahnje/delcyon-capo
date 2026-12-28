@@ -79,6 +79,23 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
         public String testsProblem = "";
         /** the conformance policies that apply to it */
         public int policies;
+        /** its services as last listed: when (0: never), how many, how many running, and those that failed, by name */
+        public long servicesListed;
+        public int services;
+        public int servicesRunning;
+        public final List<String> servicesFailed = new ArrayList<String>();
+        /** the services its configuration policies say something about (once listed), and of them those that are as they say */
+        public int servicesWanted;
+        public int servicesAsPolicy;
+        /** the services that count - those its policies name, and any that failed - and of them those as they should be (as the policy says, and not failed) */
+        public int servicesCounted;
+        public int servicesOk;
+
+        /** services as they should be, as a percentage; -1 when none count (or never listed) */
+        public int servicesConformance()
+        {
+            return servicesCounted == 0 ? -1 : (int) Math.floor(servicesOk * 100.0 / servicesCounted);
+        }
         /** what the machine is and how it's doing, as it last said; null when it never has */
         public SystemFacts facts;
 
@@ -308,6 +325,14 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
             all.testsFailed += one.testsFailed;
             all.testsErrors += one.testsErrors;
             all.testsChecked = Math.max(all.testsChecked, one.testsChecked);
+            all.servicesListed = Math.max(all.servicesListed, one.servicesListed);
+            all.services += one.services;
+            all.servicesRunning += one.servicesRunning;
+            one.servicesFailed.forEach(failed -> all.servicesFailed.add(one.clientID + ": " + failed));
+            all.servicesWanted += one.servicesWanted;
+            all.servicesAsPolicy += one.servicesAsPolicy;
+            all.servicesCounted += one.servicesCounted;
+            all.servicesOk += one.servicesOk;
         }
         return all;
     }
@@ -370,6 +395,7 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
             Document configuration = readDocument(healthURI(clientID) + "/" + CONFIGURATION);
             summary.configurationChecked = checked != null ? checked : configuration == null ? 0 : number(configuration.getDocumentElement().getAttribute("time"));
             summary.policies = conformanceService.policiesFor(clientID).size();
+            readServices(summary);
             com.delcyon.capo.conformance.ConformanceService.Results results = conformanceService.getResults(clientID);
             if (results != null)
             {
@@ -776,6 +802,15 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
             {
                 CapoApplication.logger.log(Level.WARNING, "Couldn't check " + clientID + "'s configuration", exception);
             }
+            //and listed as they are now, after that: which are running, which failed (the Status tab and its Services tab)
+            try
+            {
+                servicesService().list(clientID);
+            }
+            catch (Exception exception)
+            {
+                CapoApplication.logger.log(Level.FINE, "Couldn't list " + clientID + "'s services: " + exception.getMessage());
+            }
             lastRun.put("configuration|" + clientID, System.currentTimeMillis());
         }
         if (compliance)
@@ -865,6 +900,55 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
     private boolean due(long now, long last, long interval)
     {
         return last == 0 ? now - started > FIRST_CHECK_DELAY_MILLIS : now - last > interval;
+    }
+
+    private com.delcyon.capo.resources.ServicesService servicesService()
+    {
+        return ((CapoServer) CapoApplication.getApplication()).getServicesService();
+    }
+
+    /** its services, from their last list: running, failed, and as its configuration policies say or not */
+    private void readServices(Summary summary)
+    {
+        try
+        {
+            com.delcyon.capo.resources.ServicesService.ServiceList list = servicesService().latest(summary.clientID);
+            if (list == null)
+            {
+                return;
+            }
+            summary.servicesListed = list.time();
+            for (com.delcyon.capo.resources.ServicesService.ServiceState state : list.services)
+            {
+                summary.services++;
+                summary.servicesRunning += state.isRunning() ? 1 : 0;
+                if (state.isFailed())
+                {
+                    summary.servicesFailed.add(state.name);
+                }
+            }
+            java.util.Set<String> named = new java.util.HashSet<String>();
+            for (ConfigurationService.ServiceStatus status : configurationService.serviceStatus(configurationService.servicesAppliedFor(summary.clientID), list, ""))
+            {
+                String name = status.applied.wanted.name;
+                if (named.add(name) == false)
+                {
+                    continue;
+                }
+                summary.servicesWanted++;
+                summary.servicesAsPolicy += status.inPlace ? 1 : 0;
+                summary.servicesOk += status.inPlace && summary.servicesFailed.contains(name) == false ? 1 : 0;
+            }
+            for (String failed : summary.servicesFailed)
+            {
+                named.add(failed);
+            }
+            summary.servicesCounted = named.size();
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.FINE, "Couldn't read " + summary.clientID + "'s services: " + exception.getMessage());
+        }
     }
 
     /** checks several clients at once (each waits on its own client), returning their summaries in the order given */

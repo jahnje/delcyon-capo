@@ -31,7 +31,9 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
     private static final String GOOD = "#0aac23";
     private static final String WARNING = "#fbb315";
     private static final String CRITICAL = "#dc3c3d";
-    private static final int BAR_WIDTH = 160;
+    private static final int BAR_WIDTH = 70;
+    /** the table's meters: narrow, so every client's row fits without scrolling */
+    private static final int TABLE_METER = 60;
 
     private final WText title = new WText("", TextFormat.Plain);
     private final WText introduction = new WText("", TextFormat.Plain);
@@ -63,11 +65,15 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
         message.setAttributeValue("style", "margin-left: 10px;");
         actions.addWidget(message);
         addWidget(actions);
-        checkAll.setToolTip("Asks each connected client for its updates and checks its configuration files and runs its policy tests now - only reading, nothing's changed");
+        checkAll.setToolTip("Asks each connected client for its updates and checks its configuration files, runs its policy tests and lists its services now - only reading, nothing's changed");
         checkAll.clicked().addListener(this, () -> check(standingBy(), checkAll, notConnected()));
         table.addStyleClass("table table-condensed table-striped");
         table.setHeaderCount(1);
-        addWidget(table);
+        //only the table scrolls sideways (Check now may go off the edge), the client column staying put
+        WContainerWidget tableBox = new WContainerWidget();
+        tableBox.setAttributeValue("style", "overflow-x: auto;");
+        tableBox.addWidget(table);
+        addWidget(tableBox);
         addWidget(system);
     }
 
@@ -113,20 +119,20 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
     /** every client */
     public void showAll()
     {
-        show("All clients", "Every client: the updates it's waiting for, the changes since its integrity baseline to approve, how many of its configuration files are in place, and how many of its policies' tests pass.", () -> server().getReleaseService().listClients());
+        show("All clients", "Every client: the updates it's waiting for, the changes since its integrity baseline to approve, how many of its configuration files are in place, how many of its policies' tests pass, and how many of its services are as they should be.", () -> server().getReleaseService().listClients());
     }
 
     /** the clients a tag has */
     public void showTag(String tag)
     {
-        show("Clients tagged " + tag, "The clients tagged " + tag + ": the updates each is waiting for, the changes since its integrity baseline to approve, how many of its configuration files are in place, and how many of its policies' tests pass.", () -> server().getReleaseService().clientsTagged(tag));
+        show("Clients tagged " + tag, "The clients tagged " + tag + ": the updates each is waiting for, the changes since its integrity baseline to approve, how many of its configuration files are in place, how many of its policies' tests pass, and how many of its services are as they should be.", () -> server().getReleaseService().clientsTagged(tag));
     }
 
     /** one client */
     public void showClient(String clientID)
     {
         String hostname = server().getReleaseService().getHostname(clientID);
-        show(nameOf(clientID), "The updates " + nameOf(clientID) + " is waiting for, the changes since its integrity baseline to approve, how many of its configuration files are in place, and how many of its policies' tests pass.", () -> List.of(clientID));
+        show(nameOf(clientID), "The updates " + nameOf(clientID) + " is waiting for, the changes since its integrity baseline to approve, how many of its configuration files are in place, how many of its policies' tests pass, and how many of its services are as they should be.", () -> List.of(clientID));
     }
 
     private void show(String titleText, String introductionText, Callable<List<String>> clients)
@@ -204,14 +210,42 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
         tileWidget("Configuration: files in place", percent < 0 ? "\u2014" : percent + "%", rules == 0 ? "no configuration files" : checked == 0 ? plural(rules, "file") + ", not checked yet" : inPlace + " of " + plural(checked, "file") + " checked" + (checked < rules ? " (" + (rules - checked) + " not yet)" : ""), percent < 0 ? null : meter(percent, 200), client, "Configuration");
         int testsPercent = passed + failed == 0 ? -1 : (int) Math.floor(passed * 100.0 / (passed + failed));
         tileWidget("Compliance: policy tests passing", testsPercent < 0 ? "\u2014" : testsPercent + "%", testsChecked == 0 ? "not checked yet" : passed + failed + errors == 0 ? "no policies apply" : passed + " of " + plural(passed + failed, "test") + " passed" + (errors > 0 ? ", " + errors + " couldn't be checked" : ""), testsPercent < 0 ? null : meter(testsPercent, 200), client, "Compliance");
+        servicesTile(summaries, client);
         tileWidget("Connected", standingBy + " of " + count, standingBy == count ? "every one connected" : (count - standingBy) + " not connected now", null, null, null);
+    }
+
+    /** services as they should be (as their policies say, and not failed), with those that failed: as the configuration and compliance tiles */
+    private void servicesTile(List<Summary> summaries, String client)
+    {
+        int listed = 0, failed = 0, counted = 0, ok = 0;
+        List<String> names = new ArrayList<String>();
+        for (Summary summary : summaries)
+        {
+            if (summary.servicesListed == 0)
+            {
+                continue;
+            }
+            listed++;
+            failed += summary.servicesFailed.size();
+            counted += summary.servicesCounted;
+            ok += summary.servicesOk;
+            if (summary.servicesFailed.isEmpty() == false)
+            {
+                names.add(summaries.size() == 1 ? String.join(", ", summary.servicesFailed) : summary.name());
+            }
+        }
+        int percent = counted == 0 ? -1 : (int) Math.floor(ok * 100.0 / counted);
+        //one client: which failed; several: on how many (each row says)
+        String which = names.isEmpty() ? "" : summaries.size() == 1 ? ": " + String.join(", ", names) : " on " + plural(names.size(), "client");
+        String note = listed == 0 ? "not listed yet" : counted == 0 ? "none named by a policy, none failed" : ok + " of " + plural(counted, "service") + " as they should be; " + failed + " failed" + which;
+        tileWidget("Services: as they should be", percent < 0 ? "\u2014" : percent + "%", note, percent < 0 ? null : meter(percent, 200), client, "Services");
     }
 
     /** a figure across the top; given a client and a tab, clicking it opens the client on that tab */
     private void tileWidget(String label, String value, String note, String figure, String clientID, String tab)
     {
         StringBuilder html = new StringBuilder();
-        tile(html, label, value, note, figure);
+        tile(html, label, value, note, figure, "max-width: 320px; ");
         WText tile = new WText(html.toString(), TextFormat.UnsafeXHTML);
         tile.setInline(false);
         if (clientID != null && tab != null && openClientTab != null)
@@ -225,7 +259,13 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
 
     private void tile(StringBuilder html, String label, String value, String note, String figure)
     {
-        html.append("<div style='border: 1px solid rgba(11,11,11,0.10); border-radius: 6px; padding: 10px 14px; min-width: 200px; background: #ffffff;'>");
+        tile(html, label, value, note, figure, "");
+    }
+
+    /** maxWidth: "" or a style (max-width: 320px;) - the headline tiles' notes wrap, so each stays a tile's width */
+    private void tile(StringBuilder html, String label, String value, String note, String figure, String maxWidth)
+    {
+        html.append("<div style='border: 1px solid rgba(11,11,11,0.10); border-radius: 6px; padding: 10px 14px; min-width: 200px; ").append(maxWidth).append("background: #ffffff;'>");
         html.append("<div style='color: ").append(MUTED).append("; font-size: 0.9em;'>").append(escape(label)).append("</div>");
         html.append("<div style='color: ").append(INK).append("; font-size: 1.8em; font-weight: 600; line-height: 1.3;'>").append(escape(value)).append("</div>");
         if (figure != null)
@@ -241,11 +281,18 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
     private void showTable(List<Summary> summaries)
     {
         table.clear();
-        String[] headers = { "Client", "Address", "Up", "Load", "Memory", "Fullest disk", "Packages: updates waiting", "Integrity: changes to approve", "Configuration: files in place", "Compliance: policy tests passing", "" };
+        String[] headers = { "Client", "Address", "Up", "Load", "Memory", "Disk", "Updates", "Integrity", "Config", "Compliance", "Services", "" };
+        String[] tips = { "", "", "", "", "", "Its fullest disk", "Packages: updates waiting", "Integrity: changes to approve", "Configuration: files in place", "Compliance: policy tests passing", "Services: as they should be (as their policies say, and not failed)", "" };
         for (int column = 0; column < headers.length; column++)
         {
-            table.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
+            WText header = new WText(headers[column], TextFormat.Plain);
+            if (tips[column].isEmpty() == false)
+            {
+                header.setToolTip(tips[column]);
+            }
+            table.getElementAt(0, column).addWidget(header);
         }
+        table.getElementAt(0, 0).setAttributeValue("style", FROZEN);
         int maximumUpdates = 1, maximumChanges = 1;
         for (Summary summary : summaries)
         {
@@ -257,6 +304,7 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
         {
             //the hostname first, its id after; a dot for connected or not
             String tip = summary.clientID + (summary.standingBy ? ", connected" : ", not connected") + addressesTip(summary.facts) + "\n" + summary.describe();
+            table.getElementAt(row, 0).setAttributeValue("style", FROZEN);
             table.getElementAt(row, 0).addWidget(html("<span title='" + escape(summary.standingBy ? "connected" : "not connected") + "'>" + (summary.standingBy ? dot(GOOD) : dot("#c2c2c2")) + "</span> "));
             WText name = new WText(summary.name(), TextFormat.Plain);
             name.setToolTip(tip);
@@ -282,34 +330,55 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
             table.getElementAt(row, 2).addWidget(oneLine(facts == null || facts.uptime < 0 ? muted("\u2014", "") : "<span title='" + escape("up " + duration(facts.uptime) + ", " + factsAge) + "'>" + escape(duration(facts.uptime)) + "</span>"));
             table.getElementAt(row, 3).addWidget(oneLine(facts == null || facts.load1 < 0 ? muted("\u2014", "") : load(facts, factsAge)));
             int memory = facts == null ? -1 : facts.memoryPercent();
-            table.getElementAt(row, 4).addWidget(oneLine(memory < 0 ? muted("\u2014", "") : usage(memory, 70, bytes(facts.memoryTotal - facts.memoryAvailable) + " of " + bytes(facts.memoryTotal) + " in use" + (facts.swapTotal > 0 ? ", swap " + bytes(facts.swapTotal - facts.swapFree) + " of " + bytes(facts.swapTotal) : "") + ", " + factsAge)));
+            table.getElementAt(row, 4).addWidget(oneLine(memory < 0 ? muted("\u2014", "") : usage(memory, 50, bytes(facts.memoryTotal - facts.memoryAvailable) + " of " + bytes(facts.memoryTotal) + " in use" + (facts.swapTotal > 0 ? ", swap " + bytes(facts.swapTotal - facts.swapFree) + " of " + bytes(facts.swapTotal) : "") + ", " + factsAge)));
             SystemFacts.Disk fullest = facts == null ? null : facts.fullestDisk();
-            table.getElementAt(row, 5).addWidget(oneLine(fullest == null ? muted("\u2014", "") : usage(fullest.percent(), 70, fullest.mount + " (" + fullest.device + "): " + bytes(fullest.used) + " of " + bytes(fullest.used + fullest.available) + " used, " + bytes(fullest.available) + " free, " + factsAge) + " " + muted(fullest.mount, "")));
-            table.getElementAt(row, 6).addWidget(toTab(oneLineHtml(summary.updates < 0
+            table.getElementAt(row, 5).addWidget(oneLine(fullest == null ? muted("\u2014", "") : usage(fullest.percent(), 50, fullest.mount + " (" + fullest.device + "): " + bytes(fullest.used) + " of " + bytes(fullest.used + fullest.available) + " used, " + bytes(fullest.available) + " free, " + factsAge) + " " + muted(fullest.mount, "")));
+            table.getElementAt(row, 6).addWidget(toTab(summary.updates < 0
                     ? muted(summary.updatesProblem.isEmpty() ? "not checked" : "couldn't check", summary.updatesProblem)
-                    : bar(summary.updates, maximumUpdates, plural(summary.updates, "update") + " waiting, checked " + ago(summary.updatesChecked)) + " " + muted(ago(summary.updatesChecked), "")), summary.clientID, "Packages"));
+                    : bar(summary.updates, maximumUpdates, plural(summary.updates, "update") + " waiting, checked " + ago(summary.updatesChecked)) + " " + muted(ago(summary.updatesChecked), ""), summary.clientID, "Packages"));
             table.getElementAt(row, 7).addWidget(toTab(summary.tracked == false
                     ? muted("not tracked", "")
                     : bar(summary.changes, maximumChanges, plural(summary.changes, "change") + " since the baseline to approve" + (summary.taskChanges > 0 ? " (" + summary.taskChanges + " in task results)" : "") + (summary.lastScan > 0 ? ", last scanned " + ago(summary.lastScan) : "")) + (summary.lastScan > 0 ? " " + muted("scanned " + ago(summary.lastScan), "") : "")
                     + (summary.taskHigh > 0 ? " <span style='color: #dc3c3d; font-weight: 600;' title='" + escape(summary.taskHigh + " high-severity changes in task results") + "'>" + summary.taskHigh + " high</span>" : ""), summary.clientID, "Integrity"));
             int percent = summary.checked == 0 ? -1 : (int) Math.floor(summary.inPlace * 100.0 / summary.checked);
-            table.getElementAt(row, 8).addWidget(toTab(summary.rules == 0 ? muted("no files", "") : percent < 0 ? muted(plural(summary.rules, "file") + ", not checked", "") : meter(percent, 120) + " <span title='" + escape(summary.inPlace + " of " + summary.checked + " checked files in place") + "'>" + mark(percent) + " " + percent + "%</span> " + muted(summary.inPlace + "/" + summary.checked, ""), summary.clientID, "Configuration"));
+            table.getElementAt(row, 8).addWidget(toTab(summary.rules == 0 ? muted("no files", "") : percent < 0 ? muted(plural(summary.rules, "file") + ", not checked", "") : meter(percent, TABLE_METER) + " <span title='" + escape(summary.inPlace + " of " + summary.checked + " checked files in place") + "'>" + mark(percent) + " " + percent + "%</span> " + muted(summary.inPlace + "/" + summary.checked, ""), summary.clientID, "Configuration"));
             int tests = summary.testsPassed + summary.testsFailed + summary.testsErrors;
             int testsPercent = summary.testsConformance();
             String testsNote = summary.testsPassed + " of " + plural(tests, "test") + " passed" + (summary.testsFailed > 0 ? ", " + summary.testsFailed + " failed" : "") + (summary.testsErrors > 0 ? ", " + summary.testsErrors + " couldn't be checked" : "") + ", checked " + ago(summary.testsChecked);
             table.getElementAt(row, 9).addWidget(toTab(summary.policies == 0 && tests == 0 ? muted("no policy", "No compliance policy applies to it") : summary.testsChecked == 0 ? muted("not checked", "")
                     : tests == 0 ? muted(summary.testsProblem.isEmpty() ? "no policy" : "couldn't check", summary.testsProblem)
                     : testsPercent < 0 ? muted("couldn't check", testsNote)
-                    : meter(testsPercent, 120) + " <span title='" + escape(testsNote) + "'>" + mark(testsPercent) + " " + testsPercent + "%</span> " + muted(summary.testsPassed + "/" + (summary.testsPassed + summary.testsFailed) + (summary.testsErrors > 0 ? " +" + summary.testsErrors + "?" : ""), testsNote), summary.clientID, "Compliance"));
+                    : meter(testsPercent, TABLE_METER) + " <span title='" + escape(testsNote) + "'>" + mark(testsPercent) + " " + testsPercent + "%</span> " + muted(summary.testsPassed + "/" + (summary.testsPassed + summary.testsFailed) + (summary.testsErrors > 0 ? " +" + summary.testsErrors + "?" : ""), testsNote), summary.clientID, "Compliance"));
+            table.getElementAt(row, 10).addWidget(toTab(services(summary), summary.clientID, "Services"));
             if (summary.standingBy)
             {
                 WPushButton check = new WPushButton("Check now");
-                check.setToolTip("Asks " + nameOf(summary.clientID) + " for its updates, checks its configuration files and runs its policies' tests now - only reading");
+                check.setToolTip("Asks " + nameOf(summary.clientID) + " for its updates, checks its configuration files, runs its policies' tests and lists its services now - only reading");
                 check.clicked().addListener(this, () -> check(List.of(summary.clientID), check, List.of()));
-                table.getElementAt(row, 10).addWidget(check);
+                table.getElementAt(row, 11).addWidget(check);
             }
             row++;
         }
+    }
+
+    /** the client column stays put as the table scrolls sideways: its cells keep their row's background */
+    private static final String FROZEN = "position: sticky; left: 0; z-index: 1; background: inherit; box-shadow: 1px 0 0 rgba(11,11,11,0.10);";
+
+    /** a client's services as they should be, as the configuration column; those that failed under it, named in its tip */
+    private String services(Summary summary)
+    {
+        if (summary.servicesListed == 0)
+        {
+            return muted("not listed", "Its services haven't been listed yet: Check now, or its Services tab");
+        }
+        int percent = summary.servicesConformance();
+        String note = summary.servicesOk + " of " + plural(summary.servicesCounted, "service") + " as they should be (" + summary.servicesAsPolicy + " of " + summary.servicesWanted + " as its configuration policies say, " + summary.servicesFailed.size() + " failed), listed " + ago(summary.servicesListed);
+        String shown = percent < 0 ? muted("none to check", note) : meter(percent, TABLE_METER) + " <span title='" + escape(note) + "'>" + mark(percent) + " " + percent + "%</span> " + muted(summary.servicesOk + "/" + summary.servicesCounted, note);
+        if (summary.servicesFailed.isEmpty() == false)
+        {
+            shown += "<br/><span style='color: " + CRITICAL + "; font-weight: 600;' title='" + escape("failed: " + String.join(", ", summary.servicesFailed)) + "'>" + summary.servicesFailed.size() + " failed</span>";
+        }
+        return shown;
     }
 
     // ===================================== one machine =====================================

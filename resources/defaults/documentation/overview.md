@@ -30,7 +30,7 @@ The point of Capo is to **capture configuration states**: when something is fixe
 
 ## What Capo does now
 
-- **Status** - each client's updates waiting, changes since its integrity baseline, configuration files in place and policy tests passing, with its address, uptime, load, memory and disks.
+- **Status** - each client's updates waiting, changes since its integrity baseline, configuration files in place, policy tests passing and services that failed (and how many are as its configuration policies say), with its address, uptime, load, memory and disks.
 - **Integrity** - Tripwire/AIDE style baselines of a client's files under a policy; scans on a schedule (a day, unless a policy says); changes approved (or not) by a person; a client compared with another.
 - **Configuration** - library files (with `@@NAME@@` values) pushed to every client, tags or one client, and checked for being in place.
 - **Packages** - installed packages read, compared between clients, updated, removed and made to match.
