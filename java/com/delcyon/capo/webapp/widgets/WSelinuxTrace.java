@@ -14,6 +14,7 @@ import com.delcyon.capo.server.CapoServer;
 
 import eu.webtoolkit.jwt.Side;
 import eu.webtoolkit.jwt.TextFormat;
+import eu.webtoolkit.jwt.WCheckBox;
 import eu.webtoolkit.jwt.WComboBox;
 import eu.webtoolkit.jwt.WContainerWidget;
 import eu.webtoolkit.jwt.WLineEdit;
@@ -48,6 +49,15 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
     private final Consumer<String> showDenials;
     private String clientID;
     private SelinuxTrace.Trace trace;
+    /** the rows opened to their denials: a step's pid, or seen|domain|command */
+    private final java.util.Set<String> open = new java.util.LinkedHashSet<String>();
+    /** what audit2why said of each denial, by its key */
+    private final java.util.Map<String, SelinuxService.Why> whys = new java.util.HashMap<String, SelinuxService.Why>();
+    /** the denials ticked, to allow: by key */
+    private final java.util.Map<String, SelinuxService.Denial> ticked = new java.util.LinkedHashMap<String, SelinuxService.Denial>();
+    /** the change to a module: rules from what's ticked, labels, start domains */
+    private final WSelinuxModuleChange change = new WSelinuxModuleChange(this::trace);
+    private final SelinuxTrace tracer = new SelinuxTrace();
 
     public WSelinuxTrace(Consumer<String> showDenials)
     {
@@ -86,6 +96,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         addWidget(problems);
         fixes.setMargin(6, Side.Top);
         addWidget(fixes);
+        addWidget(change);
         stepsTitle.setInline(false);
         stepsTitle.setAttributeValue("style", "font-weight: 600; margin-top: 12px;");
         addWidget(stepsTitle);
@@ -112,6 +123,11 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         if (clientID != null && clientID.equals(this.clientID) == false)
         {
             trace = null;
+            open.clear();
+            whys.clear();
+            ticked.clear();
+            change.setClient(clientID);
+            change.setRules(List.of());
             domain.setText("");
             message.setText("");
             this.clientID = clientID;
@@ -170,7 +186,19 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             }
             message.setText("");
             trace = read;
+            //what was ticked and asked about stays, where it's still there
+            java.util.Set<String> keys = new java.util.HashSet<String>();
+            read.steps.forEach(step -> step.denials.forEach(denial -> keys.add(denial.key())));
+            read.seen.forEach(one -> one.denials.forEach(denial -> keys.add(denial.key())));
+            ticked.keySet().retainAll(keys);
+            whys.clear();
+            change.loadModules(read.domains.isEmpty() ? null : read.domains.iterator().next());
+            updateRules();
             draw();
+            //what was open is asked about again: an install may have allowed some
+            List<SelinuxService.Denial> reopen = new ArrayList<SelinuxService.Denial>();
+            read.steps.stream().filter(step -> open.contains(stepKey(step))).forEach(step -> reopen.addAll(step.denials));
+            explain(reopen);
         }, exception -> say("Couldn't trace it: " + exception.getMessage(), "#a94442"));
     }
 
@@ -230,12 +258,23 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         {
             fixes.addWidget(grey("The policy's rules for each program aren't shown: sesearch isn't installed here (setools-console). The domain is seen from what runs."));
         }
-        header(steps, "Process", "PID", "Domain", "How it got there", "Denials since boot", "What's wrong");
+        header(steps, "Process, or what it was denied", "PID", "Domain", "How it got there, or the path", "Denials since boot", "What's wrong");
         int row = 1;
         for (SelinuxTrace.Step step : trace.steps)
         {
-            String indent = step.depth == 0 ? "" : "\u2003".repeat(step.depth - 1) + "\u2514 ";
-            steps.getElementAt(row, 0).addWidget(new WText(indent + step.what + (step.main ? " (main)" : ""), TextFormat.Plain));
+            String key = stepKey(step);
+            boolean opened = open.contains(key);
+            WContainerWidget name = treeCell(steps, row, step.depth);
+            name.addWidget(step.denials.isEmpty() ? leaf() : toggle(key, step.denials));
+            name.addWidget(new WText(step.what + (step.main ? " (main)" : ""), TextFormat.Plain));
+            if (step.depth == 1)
+            {
+                SelinuxTrace.Step program = step;
+                WText domainLink = navLink("start it in a domain\u2026", "The domain " + step.what + " starts in: its entry type and the way in", () -> change.openStart(program.what, trace.domains.isEmpty() ? "" : trace.domains.iterator().next(), program.domain.endsWith("_exec_t") ? program.domain : "", "", false, program.domain));
+                domainLink.setMargin(8, Side.Left);
+                domainLink.setAttributeValue("style", "font-size: 12px;");
+                name.addWidget(domainLink);
+            }
             steps.getElementAt(row, 1).addWidget(new WText(step.pid, TextFormat.Plain));
             steps.getElementAt(row, 2).addWidget(new WText(step.depth == 1 ? "labeled " + step.domain : step.domain, TextFormat.Plain));
             steps.getElementAt(row, 3).addWidget(new WText(step.how, TextFormat.Plain));
@@ -243,12 +282,44 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             WText wrong = new WText(step.problem, TextFormat.Plain);
             wrong.setAttributeValue("style", "color: #a94442;");
             steps.getElementAt(row, 5).addWidget(wrong);
-            cells(steps, row, 6);
-            for (int column : new int[] { 1, 2, 4 })
+            if (opened)
             {
-                steps.getElementAt(row, column).setAttributeValue("style", steps.getElementAt(row, column).getAttributeValue("style") + " white-space: nowrap;");
+                List<SelinuxService.Denial> denials = step.denials;
+                WText plain = navLink("tick the plain ones", "Tick those no rule allows now (audit2why) and with nothing to be careful of", () -> {
+                    for (SelinuxService.Denial denial : denials)
+                    {
+                        SelinuxService.Why why = whys.get(denial.key());
+                        if (why != null && why.state.equals("missing") && tracer.caution(denial).isEmpty())
+                        {
+                            ticked.put(denial.key(), denial);
+                        }
+                    }
+                    updateRules();
+                    draw();
+                });
+                WText none = navLink("untick them", "Untick its denials", () -> {
+                    denials.forEach(denial -> ticked.remove(denial.key()));
+                    updateRules();
+                    draw();
+                });
+                for (WText link : List.of(plain, none))
+                {
+                    link.setAttributeValue("style", "font-size: 12px; margin-right: 10px; white-space: nowrap;");
+                    steps.getElementAt(row, 5).addWidget(link);
+                }
             }
+            cells(steps, row, 6);
+            nowrap(steps, row, 1, 2, 4);
+            indent(steps, row, step.depth);
             row++;
+            if (opened)
+            {
+                for (SelinuxService.Denial denial : step.denials)
+                {
+                    denialRow(steps, row, denial, step.depth + 1);
+                    row++;
+                }
+            }
         }
         //the commands each domain's denials show, and a way to them on Denials
         WText title = new WText("Commands seen in its denials since boot", TextFormat.Plain);
@@ -287,6 +358,171 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         {
             title.setText("No denials since boot in " + (trace.domains.isEmpty() ? "its domains" : String.join(", ", trace.domains)));
         }
+    }
+
+    /** a step's key: its pid, or for a command that ran and ended, its domain and command */
+    private String stepKey(SelinuxTrace.Step step)
+    {
+        return step.pid.isEmpty() ? "ran|" + step.domain + "|" + step.what : step.pid;
+    }
+
+    /** the tree's look (the tree on the left): a +/- or a leaf's space, then the name, in by its depth */
+    private WContainerWidget treeCell(WTable table, int row, int depth)
+    {
+        WContainerWidget cell = new WContainerWidget();
+        cell.setAttributeValue("style", "white-space: nowrap;");
+        table.getElementAt(row, 0).addWidget(cell);
+        return cell;
+    }
+
+    private void indent(WTable table, int row, int depth)
+    {
+        table.getElementAt(row, 0).setAttributeValue("style", table.getElementAt(row, 0).getAttributeValue("style") + " padding-left: " + (8 + depth * 18) + "px;");
+    }
+
+    private void nowrap(WTable table, int row, int... columns)
+    {
+        for (int column : columns)
+        {
+            table.getElementAt(row, column).setAttributeValue("style", table.getElementAt(row, column).getAttributeValue("style") + " white-space: nowrap;");
+        }
+    }
+
+    private WText leaf()
+    {
+        WText leaf = new WText("", TextFormat.Plain);
+        leaf.setAttributeValue("style", "display: inline-block; width: 16px;");
+        return leaf;
+    }
+
+    /** +/- opening a row to its denials (asking audit2why about them the first time) */
+    private WText toggle(String key, List<SelinuxService.Denial> denials)
+    {
+        boolean opened = open.contains(key);
+        WText toggle = new WText(opened ? "&minus;" : "+", TextFormat.UnsafeXHTML);
+        toggle.setToolTip(opened ? "Close its denials" : "Its denials, one kind a row: tick the ones to allow, and add them to a module");
+        toggle.clicked().addListener(this, () -> {
+            if (open.remove(key) == false)
+            {
+                open.add(key);
+                explain(denials);
+            }
+            draw();
+        });
+        //as the tree on the left draws it
+        toggle.setAttributeValue("style", "display: inline-block; width: 16px; text-align: center; cursor: pointer; color: #555; font-family: monospace; user-select: none;");
+        return toggle;
+    }
+
+    /** audit2why on the denials not yet asked about: allowed now, a missing rule, a boolean */
+    private void explain(List<SelinuxService.Denial> denials)
+    {
+        List<SelinuxService.Denial> asking = denials.stream().filter(denial -> whys.containsKey(denial.key()) == false).toList();
+        String client = clientID;
+        if (asking.isEmpty() || client == null)
+        {
+            return;
+        }
+        busy.run(traceButton, "Asking audit2why about " + asking.size() + " kind" + (asking.size() == 1 ? "" : "s") + " of denial", () -> selinux().why(client, asking), (java.util.Map<String, SelinuxService.Why> said) -> {
+            if (client.equals(clientID) == false)
+            {
+                return;
+            }
+            whys.putAll(said);
+            //allowed now: nothing to add
+            said.forEach((key, why) -> {
+                if (why.state.equals("allowed"))
+                {
+                    ticked.remove(key);
+                }
+            });
+            updateRules();
+            draw();
+        }, exception -> say("Couldn't ask audit2why: " + exception.getMessage(), "#a94442"));
+    }
+
+    /** one denial, a leaf under its process: ticked to allow; what it was denied (the rule that allows it in its tooltip), the path, how often, whether it's allowed now, what to be careful of */
+    private void denialRow(WTable table, int row, SelinuxService.Denial denial, int depth)
+    {
+        SelinuxService.Why why = whys.get(denial.key());
+        WContainerWidget name = treeCell(table, row, depth);
+        name.addWidget(leaf());
+        WCheckBox tick = new WCheckBox();
+        tick.setChecked(ticked.containsKey(denial.key()));
+        tick.setDisabled(why != null && why.state.equals("allowed"));
+        tick.setMargin(4, Side.Right);
+        eu.webtoolkit.jwt.Signal.Listener toggled = () -> {
+            if (tick.isChecked())
+            {
+                ticked.put(denial.key(), denial);
+            }
+            else
+            {
+                ticked.remove(denial.key());
+            }
+            updateRules();
+        };
+        tick.checked().addListener(this, toggled);
+        tick.unChecked().addListener(this, toggled);
+        name.addWidget(tick);
+        WText what = new WText((denial.target.equals(denial.source) ? "self" : denial.target) + ":" + denial.targetClass + " { " + denial.permissions + " }", TextFormat.Plain);
+        what.setAttributeValue("style", "font-family: monospace; font-size: 12px;");
+        what.setToolTip(new com.delcyon.capo.resources.PolicyModule.Allow(denial.source, denial.target, denial.targetClass, List.of(denial.permissions.split("\\s+"))).text() + " - " + denial.command + (denial.permissive ? ", only logged" : ", blocked"));
+        name.addWidget(what);
+        WText path = new WText(denial.path, TextFormat.Plain);
+        path.setAttributeValue("style", "overflow-wrap: anywhere;");
+        table.getElementAt(row, 3).addWidget(path);
+        table.getElementAt(row, 4).addWidget(new WText(denial.count + (denial.count == 1 ? " time" : " times"), TextFormat.Plain));
+        String now = why == null ? "\u2026" : switch (why.state)
+        {
+            case "allowed" -> "allowed now";
+            case "missing" -> "no rule allows it";
+            case "boolean" -> "the boolean " + why.booleanName + " would allow it";
+            default -> why.said;
+        };
+        WText nowText = new WText(now, TextFormat.Plain);
+        nowText.setAttributeValue("style", (why == null ? "color: #6c757d;" : why.state.equals("allowed") ? "color: #3c763d;" : why.state.equals("boolean") ? "color: #8a6d3b;" : "color: #333;") + " margin-right: 8px;");
+        table.getElementAt(row, 5).addWidget(nowText);
+        String careful = tracer.caution(denial);
+        if (careful.isEmpty() == false)
+        {
+            WText carefulText = new WText("careful: " + careful, TextFormat.Plain);
+            carefulText.setAttributeValue("style", "color: #a94442; margin-right: 8px;");
+            table.getElementAt(row, 5).addWidget(carefulText);
+        }
+        //what else to do with it: a domain of its own for what it runs, a label for what it reaches
+        if (denial.permissions.contains("execute_no_trans") && denial.path.startsWith("/"))
+        {
+            boolean existing = denial.target.endsWith("_exec_t") && denial.target.equals("bin_t") == false;
+            String base = denial.path.substring(denial.path.lastIndexOf('/') + 1).replaceAll("[^A-Za-z0-9]+", "_").toLowerCase();
+            String suggested = existing ? denial.target.substring(0, denial.target.length() - "_exec_t".length()) + "_t" : denial.source.replaceAll("_t$", "") + "_" + base + "_t";
+            table.getElementAt(row, 5).addWidget(action("give it a domain\u2026", "Start " + denial.path + " in a domain of its own when " + denial.source + " runs it", () -> change.openStart(denial.path, suggested, existing ? denial.target : "", denial.source, existing == false, denial.target)));
+        }
+        if (denial.path.startsWith("/") && denial.permissions.contains("execute_no_trans") == false)
+        {
+            table.getElementAt(row, 5).addWidget(action("label it\u2026", "Label " + denial.path + " with a type of its own (an .fc line)", () -> change.openLabel(denial.path, denial.targetClass.equals("dir") ? "-d" : denial.targetClass.equals("file") ? "--" : "", "")));
+        }
+        cells(table, row, 6);
+        nowrap(table, row, 4);
+        indent(table, row, depth);
+    }
+
+    private WText action(String label, String tip, Runnable go)
+    {
+        WText link = navLink(label, tip, go);
+        link.setAttributeValue("style", "font-size: 12px; margin-left: 6px; white-space: nowrap;");
+        return link;
+    }
+
+    /** the rules the ticked denials become, into the module change */
+    private void updateRules()
+    {
+        List<com.delcyon.capo.resources.PolicyModule.Allow> rules = new ArrayList<com.delcyon.capo.resources.PolicyModule.Allow>();
+        for (SelinuxService.Denial denial : ticked.values())
+        {
+            rules.add(new com.delcyon.capo.resources.PolicyModule.Allow(denial.source, denial.target, denial.targetClass, List.of(denial.permissions.split("\\s+"))));
+        }
+        change.setRules(rules);
     }
 
     /** restorecon on a program: pressed twice */

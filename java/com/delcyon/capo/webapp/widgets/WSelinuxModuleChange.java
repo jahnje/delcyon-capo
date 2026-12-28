@@ -1,0 +1,433 @@
+package com.delcyon.capo.webapp.widgets;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import com.delcyon.capo.CapoApplication;
+import com.delcyon.capo.resources.PolicyModule;
+import com.delcyon.capo.resources.SelinuxService;
+import com.delcyon.capo.server.CapoServer;
+
+import eu.webtoolkit.jwt.Side;
+import eu.webtoolkit.jwt.TextFormat;
+import eu.webtoolkit.jwt.WCheckBox;
+import eu.webtoolkit.jwt.WComboBox;
+import eu.webtoolkit.jwt.WContainerWidget;
+import eu.webtoolkit.jwt.WLineEdit;
+import eu.webtoolkit.jwt.WPushButton;
+import eu.webtoolkit.jwt.WText;
+
+/**
+ * A change to a library module, made from what's found tracing: allow rules (the denials ticked), labels for paths (an
+ * .fc line, with a file type of its own when it's new), and the domain a program or service starts in. Shows the lines
+ * it adds; Check it builds on the machine, Save to library (a new version), Save and install here (pressed twice).
+ */
+public class WSelinuxModuleChange extends WContainerWidget implements ClientNames, NavLinks
+{
+    private static final String[] KIND_LABELS = { "files and directories", "files (--)", "directories (-d)" };
+    private static final String[] KINDS = { "", "--", "-d" };
+
+    private final WComboBox module = new WComboBox();
+    private final WText summary = new WText("", TextFormat.Plain);
+    private final WContainerWidget pending = new WContainerWidget();
+    private final WContainerWidget labelForm = new WContainerWidget();
+    private final WLineEdit labelPath = new WLineEdit();
+    private final WComboBox labelKind = new WComboBox();
+    private final WLineEdit labelType = new WLineEdit();
+    private final WCheckBox labelNew = new WCheckBox("a new type (the module declares it)");
+    private final WContainerWidget startForm = new WContainerWidget();
+    private final WLineEdit startProgram = new WLineEdit();
+    private final WLineEdit startDomain = new WLineEdit();
+    private final WLineEdit startExec = new WLineEdit();
+    private final WLineEdit startedBy = new WLineEdit();
+    private final WCheckBox startNew = new WCheckBox("a new domain (the module declares it; it starts permissive)");
+    private final WText preview = new WText("", TextFormat.Plain);
+    private final WText message = new WText("", TextFormat.Plain);
+    private final WPushButton check = new WPushButton("Check it builds");
+    private final WPushButton save = new WPushButton("Save to library");
+    private final WPushButton install = new WPushButton("Save and install here");
+    private final BusyButtons busy = new BusyButtons(text -> say(text, "#8a6d3b"));
+    private final List<PolicyModule.Allow> rules = new ArrayList<PolicyModule.Allow>();
+    private final List<PolicyModule.FileContext> labels = new ArrayList<PolicyModule.FileContext>();
+    private final List<PolicyModule.StartDomain> starts = new ArrayList<PolicyModule.StartDomain>();
+    private final List<String> modules = new ArrayList<String>();
+    /** after it's installed: the trace again */
+    private final Runnable installed;
+    private String clientID;
+    private PolicyModule.Changed changed;
+    /** the label of the program the start form was opened for, where it's known */
+    private String labeledNow = "";
+
+    public WSelinuxModuleChange(Runnable installed)
+    {
+        this.installed = installed;
+        setAttributeValue("style", "border: 1px solid #ddd; padding: 6px 10px; margin-top: 10px; background: #fafbfc;");
+        WContainerWidget bar = new WContainerWidget();
+        WText title = new WText("Change a module:", TextFormat.Plain);
+        title.setAttributeValue("style", "font-weight: bold; margin-right: 6px;");
+        bar.addWidget(title);
+        module.setAttributeValue("style", "width: auto; display: inline-block; margin-right: 12px;");
+        module.setToolTip("The library module the rules, labels and domains go into");
+        module.changed().addListener(this, this::recompute);
+        bar.addWidget(module);
+        WText labelLink = navLink("Label a path\u2026", "An .fc line: the type a path (a pattern) is labeled with - installing runs restorecon on it", () -> openLabel("", "", ""));
+        labelLink.setMargin(12, Side.Right);
+        bar.addWidget(labelLink);
+        bar.addWidget(navLink("Start a program in a domain\u2026", "The domain a program or service runs in: its entry type, the program labeled with it, and the way in (systemd, or a transition from the domain that runs it)", () -> openStart("", "", "", "", false)));
+        addWidget(bar);
+        summary.setInline(false);
+        summary.setAttributeValue("style", "margin-top: 4px;");
+        addWidget(summary);
+        addWidget(pending);
+        //label a path
+        labelForm.setHidden(true);
+        labelForm.setMargin(6, Side.Top);
+        labelPath.setPlaceholderText("/var/ossec/logs(/.*)?");
+        labelPath.setToolTip("The path, as an .fc pattern: (/.*)? for a directory and everything in it");
+        labelPath.setAttributeValue("style", "width: 260px; display: inline-block; margin-right: 6px;");
+        for (String kind : KIND_LABELS)
+        {
+            labelKind.addItem(kind);
+        }
+        labelKind.setAttributeValue("style", "width: auto; display: inline-block; margin-right: 6px;");
+        labelType.setPlaceholderText("wazuh_log_t");
+        labelType.setAttributeValue("style", "width: 180px; display: inline-block; margin-right: 6px;");
+        WPushButton addLabel = new WPushButton("Add the label");
+        addLabel.setMargin(6, Side.Left);
+        addLabel.clicked().addListener(this, this::addLabel);
+        labelForm.addWidget(closeLink("Close", () -> {
+            labelForm.setHidden(true);
+            recompute();
+        }));
+        for (eu.webtoolkit.jwt.WWidget widget : List.of(new WText("Label ", TextFormat.Plain), labelPath, labelKind, new WText(" as ", TextFormat.Plain), labelType, labelNew, addLabel))
+        {
+            labelForm.addWidget(widget);
+        }
+        addWidget(labelForm);
+        //start a program in a domain
+        startForm.setHidden(true);
+        startForm.setMargin(6, Side.Top);
+        startProgram.setPlaceholderText("/var/ossec/bin/wazuh-modulesd");
+        startProgram.setAttributeValue("style", "width: 240px; display: inline-block; margin-right: 6px;");
+        startDomain.setPlaceholderText("wazuh_modulesd_t");
+        startDomain.setAttributeValue("style", "width: 170px; display: inline-block; margin-right: 6px;");
+        startDomain.keyWentUp().addListener(this, () -> {
+            String domain = startDomain.getText().trim();
+            if (domain.endsWith("_t"))
+            {
+                startExec.setPlaceholderText(domain.substring(0, domain.length() - 2) + "_exec_t");
+            }
+        });
+        startExec.setPlaceholderText("wazuh_modulesd_exec_t");
+        startExec.setToolTip("The type the program is labeled with: the domain's way in (left empty: the domain's name with _exec_t)");
+        startExec.setAttributeValue("style", "width: 190px; display: inline-block; margin-right: 6px;");
+        startedBy.setPlaceholderText("started by: systemd");
+        startedBy.setToolTip("The domain that runs it (wazuh_control_t), or empty: systemd starts it, as a service");
+        startedBy.setAttributeValue("style", "width: 170px; display: inline-block; margin-right: 6px;");
+        WPushButton addStart = new WPushButton("Add the domain");
+        addStart.setMargin(6, Side.Left);
+        addStart.clicked().addListener(this, this::addStart);
+        startForm.addWidget(closeLink("Close", () -> {
+            startForm.setHidden(true);
+            recompute();
+        }));
+        for (eu.webtoolkit.jwt.WWidget widget : List.of(new WText("Start ", TextFormat.Plain), startProgram, new WText(" in ", TextFormat.Plain), startDomain, new WText(" by way of ", TextFormat.Plain), startExec, startedBy, startNew, addStart))
+        {
+            startForm.addWidget(widget);
+        }
+        addWidget(startForm);
+        preview.setInline(false);
+        preview.setAttributeValue("style", "white-space: pre-wrap; font-family: monospace; font-size: 12px; max-height: 260px; overflow: auto; margin-top: 6px; border-top: 1px solid #ddd; padding-top: 4px;");
+        addWidget(preview);
+        WContainerWidget actions = new WContainerWidget();
+        actions.setMargin(6, Side.Top);
+        check.setToolTip("Build the module as it would be on the machine - nothing's installed");
+        check.clicked().addListener(this, () -> build(false));
+        save.setToolTip("Keep it in the library: a new version of each file it changes");
+        save.clicked().addListener(this, this::save);
+        install.addStyleClass("btn-primary");
+        install.setToolTip("Save it to the library, then build it on the machine and install it (semodule -i, then restorecon on what its .fc labels) - press it twice");
+        install.clicked().addListener(this, () -> build(true));
+        for (WPushButton button : List.of(check, save, install))
+        {
+            button.setMargin(6, Side.Right);
+            actions.addWidget(button);
+        }
+        addWidget(actions);
+        message.setInline(false);
+        addWidget(message);
+        recompute();
+    }
+
+    private SelinuxService selinux()
+    {
+        return ((CapoServer) CapoApplication.getApplication()).getSelinuxService();
+    }
+
+    public void setClient(String clientID)
+    {
+        if (clientID != null && clientID.equals(this.clientID) == false)
+        {
+            this.clientID = clientID;
+            labels.clear();
+            starts.clear();
+            message.setText("");
+        }
+    }
+
+    /** the library's modules, the one for domain (wazuh_control for wazuh_control_t) chosen when it's there */
+    public void loadModules(String domain)
+    {
+        String was = module.getCurrentIndex() >= 0 && module.getCurrentIndex() < modules.size() ? modules.get(module.getCurrentIndex()) : null;
+        modules.clear();
+        module.clear();
+        try
+        {
+            selinux().library().forEach(one -> modules.add(one.name));
+        }
+        catch (Exception exception)
+        {
+            say("Couldn't read the library: " + exception.getMessage(), "#a94442");
+        }
+        modules.forEach(module::addItem);
+        String wanted = domain != null && domain.endsWith("_t") ? domain.substring(0, domain.length() - 2) : null;
+        int at = modules.indexOf(was != null ? was : wanted);
+        if (at < 0 && wanted != null)
+        {
+            at = modules.indexOf(wanted);
+        }
+        module.setCurrentIndex(Math.max(0, at));
+        recompute();
+    }
+
+    /** the rules from the denials ticked */
+    public void setRules(List<PolicyModule.Allow> rules)
+    {
+        this.rules.clear();
+        this.rules.addAll(rules);
+        recompute();
+    }
+
+    public void openLabel(String path, String kind, String type)
+    {
+        startForm.setHidden(true);
+        labelForm.setHidden(false);
+        setHidden(false);
+        labelPath.setText(path);
+        labelKind.setCurrentIndex(Math.max(0, java.util.Arrays.asList(KINDS).indexOf(kind)));
+        labelType.setText(type);
+        labelNew.setChecked(type.isEmpty());
+    }
+
+    public void openStart(String program, String domain, String execType, String by, boolean newDomain)
+    {
+        openStart(program, domain, execType, by, newDomain, "");
+    }
+
+    /** labeledNow: the program's label now, so it isn't labeled again with what it has */
+    public void openStart(String program, String domain, String execType, String by, boolean newDomain, String labeledNow)
+    {
+        this.labeledNow = labeledNow;
+        labelForm.setHidden(true);
+        startForm.setHidden(false);
+        setHidden(false);
+        startProgram.setText(program);
+        startDomain.setText(domain);
+        startExec.setText(execType);
+        startedBy.setText(by);
+        startNew.setChecked(newDomain);
+    }
+
+    private void addLabel()
+    {
+        labels.add(new PolicyModule.FileContext(labelPath.getText().trim(), KINDS[Math.max(0, labelKind.getCurrentIndex())], labelType.getText().trim(), labelNew.isChecked()));
+        if (recompute() == false)
+        {
+            labels.remove(labels.size() - 1);
+            return;
+        }
+        labelForm.setHidden(true);
+    }
+
+    private void addStart()
+    {
+        PolicyModule.StartDomain start = new PolicyModule.StartDomain();
+        start.program = startProgram.getText().trim();
+        start.domain = startDomain.getText().trim();
+        String exec = startExec.getText().trim();
+        start.execType = exec.isEmpty() && start.domain.endsWith("_t") ? start.domain.substring(0, start.domain.length() - 2) + "_exec_t" : exec;
+        start.startedBy = startedBy.getText().trim();
+        start.newDomain = startNew.isChecked();
+        start.labeledNow = start.program.equals(startProgram.getText().trim()) ? labeledNow : "";
+        starts.add(start);
+        if (recompute() == false)
+        {
+            starts.remove(starts.size() - 1);
+            return;
+        }
+        startForm.setHidden(true);
+    }
+
+    private String moduleName()
+    {
+        return module.getCurrentIndex() >= 0 && module.getCurrentIndex() < modules.size() ? modules.get(module.getCurrentIndex()) : null;
+    }
+
+    private PolicyModule.Change change()
+    {
+        PolicyModule.Change change = new PolicyModule.Change();
+        change.rules.addAll(rules);
+        change.labels.addAll(labels);
+        change.domains.addAll(starts);
+        return change;
+    }
+
+    /** what's pending, and the module as it would be; false (and why, said) when the change can't be made */
+    private boolean recompute()
+    {
+        pending.clear();
+        changed = null;
+        PolicyModule.Change change = change();
+        setHidden(change.isEmpty() && labelForm.isHidden() && startForm.isHidden() && message.getText().toString().isEmpty());
+        summary.setText(rules.isEmpty() ? "No denials ticked." : rules.size() + " denial" + (rules.size() == 1 ? "" : "s") + " ticked: allowed by the rules below.");
+        for (PolicyModule.FileContext label : labels)
+        {
+            pending.addWidget(item("Label " + label.pattern + (label.kind.isEmpty() ? "" : " (" + label.kind + ")") + " as " + label.type + (label.newType ? " (new)" : ""), () -> labels.remove(label)));
+        }
+        for (PolicyModule.StartDomain start : starts)
+        {
+            pending.addWidget(item("Start " + start.program + " in " + start.domain + (start.newDomain ? " (new, permissive)" : "") + " by way of " + start.execType + ", " + (start.startedBy.isEmpty() ? "started by systemd" : "run from " + start.startedBy), () -> starts.remove(start)));
+        }
+        String name = moduleName();
+        boolean ready = name != null && change.isEmpty() == false;
+        for (WPushButton button : List.of(check, save, install))
+        {
+            button.setDisabled(ready == false);
+        }
+        if (name == null)
+        {
+            preview.setText(modules.isEmpty() ? "The library has no modules: Library, Import from the machine (or + New module) first." : "");
+            return change.isEmpty();
+        }
+        if (change.isEmpty())
+        {
+            preview.setText("");
+            return true;
+        }
+        try
+        {
+            changed = selinux().policyModule(name).apply(change);
+            StringBuilder text = new StringBuilder();
+            text.append(name).append(".te gains:\n");
+            changed.addedTe.forEach(line -> text.append("+ ").append(line).append('\n'));
+            if (changed.addedFc.isEmpty() == false)
+            {
+                text.append('\n').append(name).append(".fc gains:\n");
+                changed.addedFc.forEach(line -> text.append("+ ").append(line).append('\n'));
+            }
+            changed.notes.forEach(note -> text.append("\n(left out: ").append(note).append(")"));
+            preview.setText(changed.addedTe.isEmpty() && changed.addedFc.isEmpty() ? "Nothing to add: " + String.join("; ", changed.notes) : text.toString());
+            if (changed.addedTe.isEmpty() && changed.addedFc.isEmpty())
+            {
+                changed = null;
+                for (WPushButton button : List.of(check, save, install))
+                {
+                    button.setDisabled(true);
+                }
+            }
+            return true;
+        }
+        catch (Exception exception)
+        {
+            say(exception.getMessage(), "#a94442");
+            return false;
+        }
+    }
+
+    private WContainerWidget item(String text, Runnable remove)
+    {
+        WContainerWidget line = new WContainerWidget();
+        line.addWidget(new WText("\u2022 " + text + " ", TextFormat.Plain));
+        WText drop = iconLink("remove", "Take it out of the change", () -> {
+            remove.run();
+            recompute();
+        });
+        line.addWidget(drop);
+        return line;
+    }
+
+    private void save()
+    {
+        String name = moduleName();
+        PolicyModule.Changed now = changed;
+        if (now == null)
+        {
+            return;
+        }
+        busy.run(save, "Saving " + name + " to the library", () -> {
+            SelinuxService.LibraryModule was = selinux().libraryModule(name);
+            return selinux().saveToLibrary(name, now.te, was.interfaceSource, now.fc);
+        }, saved -> say("Saved " + name + " " + saved.version + " to the library (Library: history shows its versions).", "#3c763d"), exception -> say("Couldn't save it: " + exception.getMessage(), "#a94442"));
+    }
+
+    /** builds it on the machine; install: saved to the library first, then installed (pressed twice) */
+    private void build(boolean andInstall)
+    {
+        String name = moduleName();
+        PolicyModule.Changed now = changed;
+        String client = clientID;
+        if (now == null || client == null)
+        {
+            return;
+        }
+        if (andInstall && install.getText().toString().startsWith("Really") == false)
+        {
+            install.setText("Really install " + name + " on " + nameOf(client) + "?");
+            install.addStyleClass("btn-danger");
+            eu.webtoolkit.jwt.WTimer timer = new eu.webtoolkit.jwt.WTimer();
+            timer.setSingleShot(true);
+            timer.setInterval(java.time.Duration.ofSeconds(8));
+            timer.timeout().addListener(this, () -> {
+                install.removeStyleClass("btn-danger");
+                install.setText("Save and install here");
+            });
+            timer.start();
+            return;
+        }
+        install.removeStyleClass("btn-danger");
+        install.setText("Save and install here");
+        WPushButton button = andInstall ? install : check;
+        busy.run(button, (andInstall ? "Installing " : "Building ") + name + " on " + nameOf(client), () -> {
+            SelinuxService.LibraryModule was = selinux().libraryModule(name);
+            if (andInstall)
+            {
+                selinux().saveToLibrary(name, now.te, was.interfaceSource, now.fc);
+            }
+            return selinux().buildModule(client, name, now.te, was.interfaceSource, now.fc, andInstall);
+        }, (SelinuxService.Changed built) -> {
+            String last = built.output.trim();
+            last = last.length() > 1500 ? "\u2026" + last.substring(last.length() - 1500) : last;
+            if (built.worked() && andInstall)
+            {
+                rules.clear();
+                labels.clear();
+                starts.clear();
+                say("Installed " + name + " on " + nameOf(client) + " (and saved to the library). Tracing again: what it allows now shows as allowed.\n" + last, "#3c763d");
+                recompute();
+                installed.run();
+                return;
+            }
+            say((built.worked() ? "It builds on " + nameOf(client) + " (nothing installed).\n" : "It doesn't build (exit " + built.exit + "):\n") + last, built.worked() ? "#3c763d" : "#a94442");
+        }, exception -> say("Couldn't " + (andInstall ? "install" : "build") + " it: " + exception.getMessage(), "#a94442"));
+    }
+
+    private void say(String text, String color)
+    {
+        message.setText(text);
+        message.setAttributeValue("style", "font-weight: bold; margin-top: 6px; white-space: pre-wrap; font-size: 12px; max-height: 140px; overflow: auto; color: " + color + ";");
+        if (text.isEmpty() == false)
+        {
+            setHidden(false);
+        }
+    }
+}

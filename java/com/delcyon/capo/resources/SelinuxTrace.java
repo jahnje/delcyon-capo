@@ -142,6 +142,8 @@ public class SelinuxTrace
         public int denialKinds;
         public int denialTimes;
         public boolean main;
+        /** its denials, to dig into (not sent by the API: the step's counts are) */
+        public final transient List<Denial> denials = new ArrayList<Denial>();
     }
 
     /** a command seen in a domain's denials */
@@ -156,6 +158,7 @@ public class SelinuxTrace
         public boolean inherited;
         /** a process with this command is running in the domain now */
         public boolean running;
+        public final transient List<Denial> denials = new ArrayList<Denial>();
     }
 
     /** the whole of it */
@@ -371,6 +374,7 @@ public class SelinuxTrace
                 });
                 seen.kinds++;
                 seen.times += denial.count;
+                seen.denials.add(denial);
                 seen.last = Math.max(seen.last, denial.last);
             }
             //run from this domain without a domain of its own: execute_no_trans on the program
@@ -395,6 +399,23 @@ public class SelinuxTrace
             List<Seen> sorted = new ArrayList<Seen>(commands.values());
             sorted.sort((a, b) -> Integer.compare(b.times, a.times));
             trace.seen.addAll(sorted);
+            //what ran in it and ended (netstat, rpm): in the tree too, under what runs, so every denial is there to dig to
+            for (Seen ended : sorted)
+            {
+                if (ended.running)
+                {
+                    continue;
+                }
+                Step step = new Step();
+                step.depth = unit == null ? 0 : 2;
+                step.what = ended.command.isEmpty() ? "(no command)" : ended.command;
+                step.domain = one;
+                step.how = "ran in " + one + " and ended" + (ended.inherited ? ", without a domain of its own (execute_no_trans)" : "");
+                step.denialKinds = ended.kinds;
+                step.denialTimes = ended.times;
+                step.denials.addAll(ended.denials);
+                trace.steps.add(step);
+            }
             trace.denials.put(one, counts);
             if (one.equals("unconfined_service_t"))
             {
@@ -419,6 +440,41 @@ public class SelinuxTrace
             }
         }
         return trace;
+    }
+
+    /** types whose files hold secrets or the system itself, and the permissions that give a domain the run of the machine */
+    private static final Set<String> SENSITIVE_TYPES = Set.of("shadow_t", "security_t", "kernel_t", "boot_t", "bin_t", "lib_t", "etc_t", "usr_t", "sysfs_t", "proc_kcore_t", "memory_device_t", "fixed_disk_device_t", "selinux_config_t", "default_t", "auditd_log_t", "sshd_key_t", "cert_t");
+    private static final Set<String> SENSITIVE_PERMISSIONS = Set.of("sys_admin", "sys_module", "sys_ptrace", "sys_rawio", "dac_override", "dac_read_search", "setuid", "setgid", "execmem", "execstack", "execheap", "execmod", "setenforce", "load_policy", "relabelfrom", "relabelto", "ptrace", "mac_admin", "mac_override", "transition", "dyntransition", "module_load");
+    private static final Set<String> CHANGING = Set.of("write", "append", "create", "unlink", "rename", "setattr", "link", "add_name", "remove_name", "rmdir", "reparent");
+
+    /** why allowing a denial needs a second look ("" it doesn't): what it reaches, or what it would let the domain do */
+    public String caution(Denial denial)
+    {
+        List<String> said = new ArrayList<String>();
+        Set<String> permissions = new LinkedHashSet<String>(List.of(denial.permissions.split("\\s+")));
+        if (permissions.contains("execute_no_trans"))
+        {
+            said.add("it runs " + (denial.path.isEmpty() ? "a program" : denial.path) + " inside " + denial.source + " - a domain of its own for it is usually better");
+        }
+        for (String permission : permissions)
+        {
+            if (SENSITIVE_PERMISSIONS.contains(permission))
+            {
+                said.add(permission + " is a powerful permission");
+            }
+        }
+        if (denial.target.equals("shadow_t") || denial.target.equals("security_t") || denial.target.equals("selinux_config_t") || denial.target.equals("sshd_key_t"))
+        {
+            said.add("it reaches " + denial.target);
+        }
+        else if (SENSITIVE_TYPES.contains(denial.target) || denial.target.endsWith("_exec_t"))
+        {
+            if (permissions.stream().anyMatch(CHANGING::contains))
+            {
+                said.add("it changes " + denial.target + " files");
+            }
+        }
+        return String.join("; ", said);
     }
 
     private void addTree(Trace trace, Process process, List<Process> involved, Processes processes, Unit unit, int depth, List<Denial> denials, Set<String> done)
@@ -464,6 +520,7 @@ public class SelinuxTrace
             {
                 step.denialKinds++;
                 step.denialTimes += denial.count;
+                step.denials.add(denial);
             }
         }
         trace.steps.add(step);

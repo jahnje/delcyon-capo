@@ -51,8 +51,11 @@ public class SelinuxTraceTest
         Assert.assertEquals("wazuh-agent.service", trace.subject);
         Assert.assertEquals(List.of("wazuh_control_t"), List.copyOf(trace.domains));
         //systemd, the program, then the processes as a tree: execd (main), logcollector, and its sh under it
-        Assert.assertEquals(List.of("systemd", "/var/ossec/bin/wazuh-control", "wazuh-execd", "wazuh-logcollec", "sh"), trace.steps.stream().map(step -> step.what).toList());
-        Assert.assertEquals(List.of(0, 1, 2, 2, 3), trace.steps.stream().map(step -> step.depth).toList());
+        //then what ran and ended (netstat), its denials to dig to
+        Assert.assertEquals(List.of("systemd", "/var/ossec/bin/wazuh-control", "wazuh-execd", "wazuh-logcollec", "sh", "netstat"), trace.steps.stream().map(step -> step.what).toList());
+        Assert.assertEquals(List.of(0, 1, 2, 2, 3, 2), trace.steps.stream().map(step -> step.depth).toList());
+        Assert.assertEquals(1, trace.steps.get(5).denials.size());
+        Assert.assertEquals("", trace.steps.get(5).pid);
         Assert.assertTrue(trace.steps.get(2).main);
         Assert.assertEquals("/var/ossec/bin/wazuh-control", trace.steps.get(1).relabel);
         Assert.assertEquals("kept wazuh-logcollec's domain", trace.steps.get(4).how);

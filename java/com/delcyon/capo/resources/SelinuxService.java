@@ -1238,6 +1238,100 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
         return trace;
     }
 
+    /** what audit2why says of a denial: allowed now (by the active policy), a missing allow rule, a boolean that would allow it */
+    public static class Why
+    {
+        /** allowed, missing, boolean, or other */
+        public String state = "other";
+        /** the boolean that would allow it */
+        public String booleanName = "";
+        /** what it said */
+        public String said = "";
+    }
+
+    /** audit2why on each denial (its last line): by the denial's key */
+    public Map<String, Why> why(String clientID, List<Denial> denials) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        Map<String, String> byEvent = new LinkedHashMap<String, String>();
+        StringBuilder input = new StringBuilder();
+        for (Denial denial : denials)
+        {
+            if (denial.lines.isEmpty())
+            {
+                continue;
+            }
+            //audit2why says each line back as it was: one event can hold several denials
+            String line = denial.lines.get(denial.lines.size() - 1).trim();
+            if (line.startsWith("type=") && byEvent.putIfAbsent(line, denial.key()) == null)
+            {
+                input.append(line).append('\n');
+            }
+        }
+        Map<String, Why> whys = new LinkedHashMap<String, Why>();
+        if (byEvent.isEmpty())
+        {
+            return whys;
+        }
+        Element answer = ask(clientID, "audit2why", Map.of(), input.toString());
+        String said = content(answer);
+        if (said.isBlank() && answer.getAttribute("error").isEmpty() == false)
+        {
+            throw new IllegalStateException("audit2why: " + answer.getAttribute("error"));
+        }
+        //each denial's line, then "Was caused by:" and why
+        String key = null;
+        StringBuilder block = new StringBuilder();
+        for (String line : (said + "\ntype=END msg=audit(0:0)").split("\n"))
+        {
+            if (line.startsWith("type="))
+            {
+                if (key != null)
+                {
+                    whys.put(key, readWhy(block.toString()));
+                }
+                key = byEvent.get(line.trim());
+                block.setLength(0);
+                continue;
+            }
+            block.append(line.trim()).append('\n');
+        }
+        return whys;
+    }
+
+    /** one denial's explanation, from what audit2why says after its line */
+    public Why readWhy(String block)
+    {
+        Why why = new Why();
+        why.said = block.replace("Was caused by:", "").trim().replaceAll("\\n+", " ");
+        Matcher bool = Pattern.compile("The boolean (\\S+) was set incorrectly").matcher(block);
+        if (block.contains("would be allowed by active policy"))
+        {
+            why.state = "allowed";
+        }
+        else if (bool.find())
+        {
+            why.state = "boolean";
+            why.booleanName = bool.group(1);
+        }
+        else if (block.contains("Missing type enforcement (TE) allow rule"))
+        {
+            why.state = "missing";
+        }
+        return why;
+    }
+
+    /** a library module's sources as a model */
+    public PolicyModule policyModule(String name) throws Exception
+    {
+        LibraryModule module = libraryModule(name);
+        if (module == null)
+        {
+            throw new IllegalArgumentException("There's no " + name + " in the library");
+        }
+        return new PolicyModule(module.name, module.source, module.fileContexts);
+    }
+
     /** puts a file's label back as the policy says (restorecon -v) */
     public Changed restorecon(String clientID, String path) throws Exception
     {

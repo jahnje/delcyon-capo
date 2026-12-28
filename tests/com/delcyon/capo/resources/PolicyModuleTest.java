@@ -1,0 +1,138 @@
+package com.delcyon.capo.resources;
+
+import java.util.List;
+
+import org.junit.Assert;
+import org.junit.Test;
+
+/** reading a module's sources, and adding rules from denials, labels and start domains to them */
+public class PolicyModuleTest
+{
+    private static final String WAZUH_TE = String.join("\n", "policy_module(wazuh_control, 1.0.0)", "", "type wazuh_control_t;", "type wazuh_control_exec_t;", "init_daemon_domain(wazuh_control_t, wazuh_control_exec_t)", "", "permissive wazuh_control_t;", "",
+            "allow wazuh_control_t self:fifo_file rw_fifo_file_perms;", "allow wazuh_control_t var_log_t:file { open read };", "", "files_read_etc_files(wazuh_control_t)", "");
+    private static final String WAZUH_FC = "/var/ossec/bin/wazuh-control\t\t--\tgen_context(system_u:object_r:wazuh_control_exec_t,s0)\n";
+
+    @Test
+    public void aModuleSaysWhatItDeclaresAllowsAndLabels()
+    {
+        PolicyModule module = new PolicyModule("wazuh_control", WAZUH_TE, WAZUH_FC);
+        Assert.assertTrue(module.referenceStyle);
+        Assert.assertEquals(List.of("wazuh_control_t", "wazuh_control_exec_t"), List.copyOf(module.declaredTypes));
+        Assert.assertEquals(List.of("wazuh_control_t"), List.copyOf(module.permissive));
+        Assert.assertEquals(List.of("open", "read"), List.copyOf(module.allowed("wazuh_control_t", "var_log_t", "file")));
+        Assert.assertEquals(List.of("rw_fifo_file_perms"), List.copyOf(module.allowed("wazuh_control_t", "wazuh_control_t", "fifo_file")));
+        Assert.assertEquals("wazuh_control_exec_t", module.contexts.get(0).type);
+        Assert.assertEquals("--", module.contexts.get(0).kind);
+    }
+
+    @Test
+    public void rulesFromDenialsAreAddedWithWhatTheyNeed()
+    {
+        PolicyModule module = new PolicyModule("wazuh_control", WAZUH_TE, WAZUH_FC);
+        PolicyModule.Change change = new PolicyModule.Change();
+        change.rules.add(new PolicyModule.Allow("wazuh_control_t", "var_t", "file", List.of("read", "open")));
+        change.rules.add(new PolicyModule.Allow("wazuh_control_t", "var_t", "file", List.of("getattr")));
+        change.rules.add(new PolicyModule.Allow("wazuh_control_t", "var_log_t", "file", List.of("read", "getattr")));
+        change.rules.add(new PolicyModule.Allow("wazuh_control_t", "wazuh_control_t", "capability", List.of("dac_override")));
+        change.rules.add(new PolicyModule.Allow("wazuh_control_t", "var_log_t", "file", List.of("open")));
+        PolicyModule.Changed changed = module.apply(change);
+        Assert.assertEquals(List.of("gen_require(`", "\ttype var_t;", "\ttype var_log_t;", "')", "allow wazuh_control_t var_t:file { getattr open read };", "allow wazuh_control_t var_log_t:file { getattr };", "allow wazuh_control_t self:capability { dac_override };"), changed.addedTe);
+        Assert.assertTrue(changed.te.startsWith("policy_module(wazuh_control, 1.0.1)"));
+        Assert.assertTrue("what was there stays", changed.te.contains("files_read_etc_files(wazuh_control_t)\n"));
+        Assert.assertEquals(WAZUH_FC, changed.fc);
+        //all of it allowed already: nothing changes
+        PolicyModule.Change again = new PolicyModule.Change();
+        again.rules.add(new PolicyModule.Allow("wazuh_control_t", "var_log_t", "file", List.of("read")));
+        PolicyModule.Changed same = module.apply(again);
+        Assert.assertEquals(WAZUH_TE, same.te);
+        Assert.assertEquals(1, same.notes.size());
+    }
+
+    @Test
+    public void labelsAndStartDomainsAreAdded()
+    {
+        PolicyModule module = new PolicyModule("wazuh_control", WAZUH_TE, WAZUH_FC);
+        PolicyModule.Change change = new PolicyModule.Change();
+        change.labels.add(new PolicyModule.FileContext("/var/ossec/logs(/.*)?", "", "wazuh_log_t", true));
+        PolicyModule.StartDomain start = new PolicyModule.StartDomain();
+        start.program = "/usr/bin/rpm";
+        start.domain = "rpm_t";
+        start.execType = "rpm_exec_t";
+        start.startedBy = "wazuh_control_t";
+        start.labeledNow = "rpm_exec_t";
+        change.domains.add(start);
+        PolicyModule.StartDomain own = new PolicyModule.StartDomain();
+        own.program = "/var/ossec/bin/wazuh-modulesd";
+        own.domain = "wazuh_modulesd_t";
+        own.execType = "wazuh_modulesd_exec_t";
+        own.startedBy = "wazuh_control_t";
+        own.newDomain = true;
+        change.domains.add(own);
+        PolicyModule.Changed changed = module.apply(change);
+        Assert.assertEquals(List.of("gen_require(`", "\ttype rpm_t;", "\ttype rpm_exec_t;", "')", "type wazuh_log_t;", "files_type(wazuh_log_t)", "type wazuh_modulesd_t;", "type wazuh_modulesd_exec_t;", "domain_type(wazuh_modulesd_t)", "domain_entry_file(wazuh_modulesd_t, wazuh_modulesd_exec_t)", "role system_r types wazuh_modulesd_t;", "permissive wazuh_modulesd_t;",
+                "domtrans_pattern(wazuh_control_t, rpm_exec_t, rpm_t)", "domtrans_pattern(wazuh_control_t, wazuh_modulesd_exec_t, wazuh_modulesd_t)"), changed.addedTe);
+        Assert.assertEquals(List.of("/var/ossec/logs(/.*)?\t\tgen_context(system_u:object_r:wazuh_log_t,s0)", "/var/ossec/bin/wazuh-modulesd\t\t--\tgen_context(system_u:object_r:wazuh_modulesd_exec_t,s0)"), changed.addedFc);
+        Assert.assertTrue(changed.fc.startsWith(WAZUH_FC.trim() + "\n\n# added from capo\n"));
+    }
+
+    @Test
+    public void aPlainModuleRequiresClassesAndCantStartDomains()
+    {
+        PolicyModule module = new PolicyModule("mine", "module mine 1.0;\n\nrequire {\n\ttype httpd_t;\n}\n", "");
+        Assert.assertFalse(module.referenceStyle);
+        PolicyModule.Change change = new PolicyModule.Change();
+        change.rules.add(new PolicyModule.Allow("httpd_t", "var_t", "file", List.of("read")));
+        change.labels.add(new PolicyModule.FileContext("/srv/web(/.*)?", "", "web_content_t", true));
+        PolicyModule.Changed changed = module.apply(change);
+        Assert.assertTrue(changed.te.startsWith("module mine 1.1;"));
+        Assert.assertEquals(List.of("httpd_t"), List.copyOf(module.requiredTypes));
+        Assert.assertTrue(module.declaredTypes.isEmpty());
+        Assert.assertEquals(List.of("require {", "\ttype var_t;", "\tattribute file_type;", "\tclass file { read };", "}", "type web_content_t;", "typeattribute web_content_t file_type;", "allow httpd_t var_t:file { read };"), changed.addedTe);
+        Assert.assertEquals("/srv/web(/.*)?\t\tsystem_u:object_r:web_content_t:s0\n", changed.fc.substring(changed.fc.indexOf('\n') + 1));
+        PolicyModule.Change domain = new PolicyModule.Change();
+        PolicyModule.StartDomain start = new PolicyModule.StartDomain();
+        start.program = "/usr/bin/x";
+        start.domain = "x_t";
+        start.execType = "x_exec_t";
+        domain.domains.add(start);
+        Assert.assertThrows(IllegalArgumentException.class, () -> module.apply(domain));
+        PolicyModule.Change nonsense = new PolicyModule.Change();
+        nonsense.rules.add(new PolicyModule.Allow("httpd_t; allow x", "var_t", "file", List.of("read")));
+        Assert.assertThrows(IllegalArgumentException.class, () -> module.apply(nonsense));
+    }
+
+    @Test
+    public void audit2whySaysWhetherItsAllowedNow()
+    {
+        SelinuxService service = new SelinuxService(null, null);
+        Assert.assertEquals("missing", service.readWhy("\nWas caused by:\nMissing type enforcement (TE) allow rule.\n\nYou can use audit2allow to generate a loadable module to allow this access.\n").state);
+        Assert.assertEquals("allowed", service.readWhy("Was caused by:\nUnknown - would be allowed by active policy\nPossible mismatch between this policy and the one under which the audit message was generated.\n").state);
+        SelinuxService.Why bool = service.readWhy("Was caused by:\nThe boolean httpd_can_network_connect was set incorrectly.\nDescription:\nAllow httpd to can network connect\n\nAllow access by executing:\n# setsebool -P httpd_can_network_connect 1\n");
+        Assert.assertEquals("boolean", bool.state);
+        Assert.assertEquals("httpd_can_network_connect", bool.booleanName);
+    }
+
+    @Test
+    public void riskyDenialsAreSaidSo()
+    {
+        SelinuxTrace tracer = new SelinuxTrace();
+        SelinuxService.Denial run = new SelinuxService.Denial();
+        run.source = "wazuh_control_t";
+        run.target = "rpm_exec_t";
+        run.permissions = "execute execute_no_trans";
+        run.path = "/usr/bin/rpm";
+        Assert.assertTrue(tracer.caution(run).contains("a domain of its own"));
+        SelinuxService.Denial read = new SelinuxService.Denial();
+        read.source = "wazuh_control_t";
+        read.target = "var_t";
+        read.permissions = "read open";
+        Assert.assertEquals("", tracer.caution(read));
+        read.target = "shadow_t";
+        Assert.assertTrue(tracer.caution(read).contains("shadow_t"));
+        SelinuxService.Denial write = new SelinuxService.Denial();
+        write.source = "x_t";
+        write.target = "etc_t";
+        write.permissions = "write";
+        Assert.assertTrue(tracer.caution(write).contains("changes etc_t"));
+    }
+}
