@@ -3414,8 +3414,8 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         }
         String was = record.sha256 + "|" + record.origin + "|" + record.backup + "|" + record.after + "|" + record.rule + "|" + record.policy;
         record.sha256 = sha256;
-        //what was there before capo is what it first found
-        if (record.origin.isEmpty())
+        //what was there before capo is what it first found: a record from before this was kept stays not known
+        if (first)
         {
             record.origin = origin;
             record.backup = backup;
