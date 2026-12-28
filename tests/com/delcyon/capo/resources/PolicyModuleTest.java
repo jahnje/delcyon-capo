@@ -188,4 +188,55 @@ public class PolicyModuleTest
         Assert.assertEquals(1, te.split("Added from capo", -1).length - 1);
         Assert.assertTrue(te, te.endsWith("allow x_t etc_t:file { read };\ngen_require(`\n\ttype etc_t;\n')\nallow x_t etc_t:file { write };\n"));
     }
+
+    @Test
+    public void macrosAreCalledOnce() throws Exception
+    {
+        PolicyModule module = new PolicyModule("wazuh_control", "policy_module(wazuh_control, 1.0.5)\ntype wazuh_control_t;\ndomain_use_interactive_fds(wazuh_control_t)\n", "");
+        PolicyModule.Change change = new PolicyModule.Change();
+        change.calls.add("domain_read_all_domains_state( wazuh_control_t )");
+        change.calls.add("domain_use_interactive_fds(wazuh_control_t)");
+        PolicyModule.Changed changed = module.apply(change);
+        Assert.assertEquals(List.of("domain_read_all_domains_state(wazuh_control_t)"), changed.addedTe);
+        Assert.assertEquals(List.of("domain_use_interactive_fds(wazuh_control_t) - it's called already"), changed.notes);
+        change.calls.add("rm -rf /");
+        try
+        {
+            module.apply(change);
+            Assert.fail("not a call");
+        }
+        catch (IllegalArgumentException expected)
+        {
+            //refused
+        }
+    }
+
+    @Test
+    public void macrosAreMatchedToTheirDenials()
+    {
+        SelinuxService service = new SelinuxService(null, null);
+        SelinuxService.Denial ps = new SelinuxService.Denial();
+        ps.command = "ps";
+        ps.source = "wazuh_control_t";
+        ps.target = "sshd_t";
+        ps.targetClass = "dir";
+        ps.permissions = "search";
+        SelinuxService.Denial bind = new SelinuxService.Denial();
+        bind.source = "wazuh_control_t";
+        bind.target = "ssh_port_t";
+        bind.targetClass = "tcp_socket";
+        bind.permissions = "name_bind";
+        String said = "AV\twazuh_control_t\tsshd_t\tdir\tgetattr search\nIF\tdomain_read_all_domains_state(wazuh_control_t)\t1\nIF\tssh_read_state(wazuh_control_t)\t0\nALL\tdomain_read_all_domains_state(wazuh_control_t)\t2\nAV\twazuh_control_t\tssh_port_t\ttcp_socket\tname_bind\n";
+        SelinuxService.Macros macros = service.readMacros(said, List.of(ps, bind));
+        Assert.assertEquals(3, macros.byDenial.get(ps.key()).size());
+        Assert.assertTrue("on the domain attribute", macros.byDenial.get(ps.key()).get(2).broad);
+        Assert.assertEquals("domain_read_all_domains_state", macros.byDenial.get(ps.key()).get(0).name());
+        Assert.assertFalse("no macro for it", macros.byDenial.containsKey(bind.key()));
+        Assert.assertEquals("no index", service.readMacros("ERROR\tno index\n", List.of(ps)).problem);
+        Assert.assertEquals("it reaches all of a kind - see what it grants", service.caution(macros.byDenial.get(ps.key()).get(0)));
+        SelinuxService.Interface one = new SelinuxService.Interface("domain_read_all_domains_state\tRead the process state of all domains.\tdomain");
+        Assert.assertEquals(List.of("domain"), one.params);
+        Assert.assertFalse(one.template);
+        Assert.assertTrue(new SelinuxService.Interface("portage_compile_domain\tTemplate for portage sandbox.\tdomain\tinterface").template);
+    }
 }

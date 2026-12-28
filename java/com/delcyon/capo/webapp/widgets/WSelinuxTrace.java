@@ -58,6 +58,16 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
     /** the change to a module: rules from what's ticked, labels, start domains */
     private final WSelinuxModuleChange change = new WSelinuxModuleChange(this::installed);
     private final SelinuxTrace tracer = new SelinuxTrace();
+    /** the macros (reference policy interfaces) that would allow each denial, by its key: the closest first */
+    private final java.util.Map<String, List<SelinuxService.Macro>> macros = new java.util.HashMap<String, List<SelinuxService.Macro>>();
+    /** the rows macros were looked for, and why they couldn't be, where they couldn't */
+    private final java.util.Map<String, String> searched = new java.util.HashMap<String, String>();
+    /** the macro picked for each denial (the one covering most of its row), by its key */
+    private final java.util.Map<String, String> chosen = new java.util.HashMap<String, String>();
+    /** the macros ticked, to call */
+    private final java.util.Set<String> tickedCalls = new java.util.LinkedHashSet<String>();
+    /** each interface's summary, by name */
+    private final java.util.Map<String, SelinuxService.Interface> interfaces = new java.util.HashMap<String, SelinuxService.Interface>();
     /** which denials: since the service started, since its module was installed, today, since boot (SelinuxService.SINCE) */
     private final WComboBox since = new WComboBox();
     private final WText sinceText = new WText("", TextFormat.Plain);
@@ -145,6 +155,10 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             open.clear();
             whys.clear();
             ticked.clear();
+            macros.clear();
+            searched.clear();
+            tickedCalls.clear();
+            interfaces.clear();
             change.setClient(clientID);
             change.setRules(List.of());
             domain.setText("");
@@ -333,7 +347,8 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
                     updateRules();
                     draw();
                 });
-                for (WText link : List.of(plain, none))
+                WText find = navLink("find macros", "The reference policy's interfaces (macros) that would allow these denials, as audit2allow -R matches them: one macro can cover many - tick it in place of the allow rules", () -> findMacros(key, denials));
+                for (WText link : List.of(plain, none, find))
                 {
                     link.setAttributeValue("style", "font-size: 12px; margin-right: 10px; white-space: nowrap;");
                     steps.getElementAt(row, 5).addWidget(link);
@@ -345,6 +360,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             row++;
             if (opened)
             {
+                row = macroRows(steps, row, key, step.denials, step.depth + 1);
                 for (SelinuxService.Denial denial : step.denials)
                 {
                     denialRow(steps, row, denial, step.depth + 1);
@@ -426,6 +442,164 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         return leaf;
     }
 
+    /** looks for the macros that would allow a row's denials (those not allowed now) */
+    private void findMacros(String key, List<SelinuxService.Denial> denials)
+    {
+        String client = clientID;
+        List<SelinuxService.Denial> asking = denials.stream().filter(denial -> whys.containsKey(denial.key()) == false || whys.get(denial.key()).state.equals("allowed") == false).toList();
+        if (client == null || asking.isEmpty())
+        {
+            return;
+        }
+        busy.run(traceButton, "Finding macros for " + asking.size() + " kind" + (asking.size() == 1 ? "" : "s") + " of denial (audit2allow -R's matching)", () -> {
+            if (interfaces.isEmpty())
+            {
+                try
+                {
+                    selinux().interfaces(client).forEach(one -> interfaces.put(one.name, one));
+                }
+                catch (Exception exception)
+                {
+                    //summaries aren't shown
+                }
+            }
+            return selinux().macros(client, asking);
+        }, (SelinuxService.Macros found) -> {
+            if (client.equals(clientID) == false)
+            {
+                return;
+            }
+            macros.putAll(found.byDenial);
+            searched.put(key, found.problem);
+            if (found.note.isEmpty() == false)
+            {
+                say(found.note, "#8a6d3b");
+            }
+            draw();
+        }, exception -> say("Couldn't find macros: " + exception.getMessage(), "#a94442"));
+    }
+
+    /** the macros found for a row's denials: each a row under it - tick it, see what it grants - the ones covering most first */
+    private int macroRows(WTable table, int row, String key, List<SelinuxService.Denial> denials, int depth)
+    {
+        if (searched.containsKey(key) == false)
+        {
+            return row;
+        }
+        String problem = searched.get(key);
+        //the fewest macros covering the most: each time the one covering most of what's left (then the closest), till none covers any
+        List<SelinuxService.Denial> left = new ArrayList<SelinuxService.Denial>();
+        for (SelinuxService.Denial denial : denials)
+        {
+            SelinuxService.Why why = whys.get(denial.key());
+            if (why != null && why.state.equals("allowed"))
+            {
+                continue;
+            }
+            left.add(denial);
+        }
+        java.util.Map<String, List<SelinuxService.Denial>> covers = new java.util.LinkedHashMap<String, List<SelinuxService.Denial>>();
+        java.util.Map<String, SelinuxService.Macro> byCall = new java.util.HashMap<String, SelinuxService.Macro>();
+        while (true)
+        {
+            java.util.Map<String, List<SelinuxService.Denial>> could = new java.util.LinkedHashMap<String, List<SelinuxService.Denial>>();
+            java.util.Map<String, SelinuxService.Macro> closest = new java.util.HashMap<String, SelinuxService.Macro>();
+            for (SelinuxService.Denial denial : left)
+            {
+                for (SelinuxService.Macro macro : macros.getOrDefault(denial.key(), List.of()))
+                {
+                    could.computeIfAbsent(macro.call, call -> new ArrayList<SelinuxService.Denial>()).add(denial);
+                    closest.merge(macro.call, macro, (one, other) -> one.distance <= other.distance ? one : other);
+                }
+            }
+            String best = could.keySet().stream().min((one, other) -> could.get(one).size() != could.get(other).size() ? Integer.compare(could.get(other).size(), could.get(one).size()) : Integer.compare(closest.get(one).distance, closest.get(other).distance)).orElse(null);
+            if (best == null)
+            {
+                break;
+            }
+            covers.put(best, could.get(best));
+            could.get(best).forEach(denial -> chosen.put(denial.key(), best));
+            byCall.put(best, closest.get(best));
+            left.removeAll(could.get(best));
+        }
+        int without = left.size();
+        if (problem.isEmpty() == false || covers.isEmpty())
+        {
+            WContainerWidget name = treeCell(table, row, depth);
+            name.addWidget(leaf());
+            name.addWidget(grey(problem.isEmpty() ? "No macro covers these: allow rules it is" : "Macros can't be found here: " + problem));
+            cells(table, row, 6);
+            indent(table, row, depth);
+            return row + 1;
+        }
+        List<String> calls = new ArrayList<String>(covers.keySet());
+        for (String call : calls)
+        {
+            SelinuxService.Macro macro = byCall.get(call);
+            WContainerWidget name = treeCell(table, row, depth);
+            name.addWidget(leaf());
+            WCheckBox tick = new WCheckBox();
+            tick.setChecked(tickedCalls.contains(call));
+            tick.setMargin(4, Side.Right);
+            eu.webtoolkit.jwt.Signal.Listener toggled = () -> {
+                if (tick.isChecked())
+                {
+                    tickedCalls.add(call);
+                }
+                else
+                {
+                    tickedCalls.remove(call);
+                }
+                updateRules();
+                draw();
+            };
+            tick.checked().addListener(this, toggled);
+            tick.unChecked().addListener(this, toggled);
+            name.addWidget(tick);
+            WText text = new WText("macro " + call, TextFormat.Plain);
+            text.setAttributeValue("style", "font-family: monospace; font-size: 12px; color: #31708f; font-weight: 600;");
+            text.setToolTip((macro.broad ? "On an attribute its targets have (every type with it), " : "") + (macro.distance == 0 ? "grants just what was asked" : "grants more than was asked (" + macro.distance + " more)") + " - covers: " + String.join(", ", covers.get(call).stream().map(denial -> denial.target + ":" + denial.targetClass).distinct().toList()));
+            name.addWidget(text);
+            SelinuxService.Interface known = interfaces.get(macro.name());
+            table.getElementAt(row, 3).addWidget(new WText(known == null ? "" : known.summary, TextFormat.Plain));
+            int count = covers.get(call).size();
+            table.getElementAt(row, 4).addWidget(new WText("covers " + count + " kind" + (count == 1 ? "" : "s"), TextFormat.Plain));
+            String careful = selinux().caution(macro);
+            if (careful.isEmpty() == false)
+            {
+                WText carefulText = new WText("careful: " + careful, TextFormat.Plain);
+                carefulText.setAttributeValue("style", "color: #a94442; margin-right: 8px;");
+                table.getElementAt(row, 5).addWidget(carefulText);
+            }
+            table.getElementAt(row, 5).addWidget(action("what it grants\u2026", "The interface as it's written: its comment and its body", () -> change.showDefinition(macro.name())));
+            cells(table, row, 6);
+            nowrap(table, row, 4);
+            indent(table, row, depth);
+            for (int column = 0; column < 6; column++)
+            {
+                table.getElementAt(row, column).setAttributeValue("style", table.getElementAt(row, column).getAttributeValue("style") + " background: #f4f8fb;");
+            }
+            row++;
+        }
+        if (without > 0)
+        {
+            WContainerWidget name = treeCell(table, row, depth);
+            name.addWidget(leaf());
+            name.addWidget(grey(without + " kind" + (without == 1 ? "" : "s") + " no macro covers: allow rules for those"));
+            cells(table, row, 6);
+            indent(table, row, depth);
+            row++;
+        }
+        return row;
+    }
+
+    /** the macros ticked that cover a denial */
+    private boolean coveredByMacro(SelinuxService.Denial denial)
+    {
+        List<SelinuxService.Macro> found = macros.get(denial.key());
+        return found != null && found.stream().anyMatch(macro -> tickedCalls.contains(macro.call));
+    }
+
     /** restarts the service (pressed twice), then traces it again - since it started */
     private void restart(WPushButton button, String unit)
     {
@@ -462,6 +636,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
     private void installed()
     {
         ticked.clear();
+        tickedCalls.clear();
         updateRules();
         trace();
     }
@@ -551,7 +726,20 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             case "boolean" -> "the boolean " + why.booleanName + " would allow it";
             default -> why.said;
         };
+        List<SelinuxService.Macro> found = macros.get(denial.key());
+        if (coveredByMacro(denial))
+        {
+            now += " \u2013 a ticked macro covers it";
+        }
+        else if (found != null && found.isEmpty() == false && (why == null || why.state.equals("allowed") == false))
+        {
+            now += " \u2013 macro: " + chosen.getOrDefault(denial.key(), found.get(0).call).replaceAll("\\(.*", "");
+        }
         WText nowText = new WText(now, TextFormat.Plain);
+        if (found != null && found.size() > 1)
+        {
+            nowText.setToolTip("Macros that would allow it, closest first: " + String.join(", ", found.stream().map(macro -> macro.call).toList()));
+        }
         nowText.setAttributeValue("style", (why == null ? "color: #6c757d;" : why.state.equals("allowed") ? "color: #3c763d;" : why.state.equals("boolean") ? "color: #8a6d3b;" : "color: #333;") + " margin-right: 8px;");
         table.getElementAt(row, 5).addWidget(nowText);
         String careful = tracer.caution(denial);
@@ -595,9 +783,14 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         List<com.delcyon.capo.resources.PolicyModule.Allow> rules = new ArrayList<com.delcyon.capo.resources.PolicyModule.Allow>();
         for (SelinuxService.Denial denial : ticked.values())
         {
+            if (coveredByMacro(denial))
+            {
+                continue;
+            }
             rules.add(new com.delcyon.capo.resources.PolicyModule.Allow(denial.source, denial.target, denial.targetClass, List.of(denial.permissions.split("\\s+"))));
         }
         change.setRules(rules);
+        change.setCalls(new ArrayList<String>(tickedCalls));
     }
 
     /** restorecon on a program: pressed twice */

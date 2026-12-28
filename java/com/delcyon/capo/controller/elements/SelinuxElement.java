@@ -64,7 +64,7 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
     }
 
     /** what only reads */
-    public static final List<String> READS = List.of("status", "booleans", "denials", "modules", "audit2allow", "audit2why", "processes", "unit");
+    public static final List<String> READS = List.of("status", "booleans", "denials", "modules", "audit2allow", "audit2why", "processes", "unit", "macros", "interfaces");
     /** what changes it: needs the selinux permission */
     public static final List<String> CHANGES = List.of("enforce", "boot", "boolean", "module-build", "module-install", "module-remove", "module-enable", "module-disable", "restorecon");
     /** how long building and installing a module may take */
@@ -127,6 +127,12 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
                     selinuxElement.setAttribute(Attributes.exit.toString(), ran.exit + "");
                     content.setTextContent(encode(ran.output));
                 }
+                case "macros" -> {
+                    Ran ran = macros(given);
+                    selinuxElement.setAttribute(Attributes.exit.toString(), ran.exit + "");
+                    content.setTextContent(encode(ran.output));
+                }
+                case "interfaces" -> content.setTextContent(encode("definition".equals(getAttributeValue(Attributes.mode)) ? definition(getAttributeValue(Attributes.name)) : interfaces()));
                 case "audit2why" -> {
                     Ran ran = run(List.of(tool("audit2why")), SECONDS, given);
                     selinuxElement.setAttribute(Attributes.exit.toString(), ran.exit + "");
@@ -310,6 +316,184 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
             }
         }
         return lines.toString();
+    }
+
+    /**
+     * the reference policy's interfaces (macros) that would allow each denial: audit2allow -R's own matching (sepolgen),
+     * run once for them all, so each denial's matches are known - AV lines (source, target, class, permissions), each
+     * followed by its IF lines (a call, how far it is from what was asked: 0 just that, more grants more); ERROR when
+     * it can't be done
+     */
+    private static final String MACROS = String.join("\n",
+            "from __future__ import print_function",
+            "import sys",
+            "try:",
+            "    import sepolgen.audit as audit, sepolgen.interfaces as interfaces, sepolgen.objectmodel as objectmodel, sepolgen.policygen as policygen, sepolgen.defaults as defaults, sepolgen.matching as matching",
+            "except Exception as e:",
+            "    print('ERROR\\tsepolgen (audit2allow\\'s library) can\\'t be loaded: %s' % e)",
+            "    sys.exit(0)",
+            "try:",
+            "    ifs = interfaces.InterfaceSet()",
+            "    f = open(defaults.interface_info())",
+            "    ifs.from_file(f)",
+            "    f.close()",
+            "    pm = objectmodel.PermMappings()",
+            "    f = open(defaults.perm_map())",
+            "    pm.from_file(f)",
+            "    f.close()",
+            "except Exception as e:",
+            "    print('ERROR\\tno index of the interfaces (%s): sepolgen-ifgen makes it, from selinux-policy-devel\\'s' % e)",
+            "    sys.exit(0)",
+            "gen = policygen.InterfaceGenerator(ifs, pm)",
+            "#  the broad ones: an interface of one argument allowing $1 on an attribute the target has (domain, port_type) - sepolgen matches only the type itself",
+            "index = {}",
+            "policy = None",
+            "try:",
+            "    import setools",
+            "    policy = setools.SELinuxPolicy()",
+            "    for name, iv in ifs.interfaces.items():",
+            "        try:",
+            "            if len(iv.params) > 1 or 'dontaudit' in name:",
+            "                continue",
+            "            for v in iv.access:",
+            "                if v.src_type == '$1' and not v.tgt_type.startswith('$'):",
+            "                    index.setdefault(v.obj_class, []).append((name, v.tgt_type, set(v.perms)))",
+            "        except Exception:",
+            "            pass",
+            "except Exception as e:",
+            "    print('NOTE\\tthe broad macros can\\'t be looked for (setools: %s)' % e)",
+            "if policy is not None and not index:",
+            "    print('NOTE\\tno interface of one argument allows on an attribute: the broad macros can\\'t be looked for')",
+            "attrs = {}",
+            "def attributes(t):",
+            "    if t not in attrs:",
+            "        try:",
+            "            attrs[t] = set(str(a) for a in policy.lookup_type(t).attributes())",
+            "        except Exception:",
+            "            attrs[t] = set()",
+            "    return attrs[t]",
+            "parser = audit.AuditParser()",
+            "parser.parse_string(sys.stdin.read())",
+            "for av in parser.to_access():",
+            "    print('AV\\t%s\\t%s\\t%s\\t%s' % (av.src_type, av.tgt_type, av.obj_class, ' '.join(sorted(av.perms))))",
+            "    try:",
+            "        ans = matching.MatchList()",
+            "        gen.matcher.search_ifs(ifs, av, ans)",
+            "        found = list(ans.children) if hasattr(ans, 'children') else list(ans)",
+            "        found.sort(key=lambda m: m.dist)",
+            "        said = []",
+            "        for m in found:",
+            "            try:",
+            "                call = policygen.call_interface(m.interface, av).to_string()",
+            "            except Exception:",
+            "                call = '%s(%s)' % (m.interface.name, av.src_type)",
+            "            if call not in said:",
+            "                said.append(call)",
+            "                print('IF\\t%s\\t%s' % (call, m.dist))",
+            "            if len(said) >= 4:",
+            "                break",
+            "    except Exception as e:",
+            "        print('ERROR\\t%s' % e)",
+            "    if index and av.tgt_type != av.src_type:",
+            "        wanted = set(av.perms)",
+            "        have = attributes(av.tgt_type)",
+            "        broad = {}",
+            "        for name, tgt, perms in index.get(av.obj_class, []):",
+            "            if tgt in have and wanted <= perms:",
+            "                extra = len(perms - wanted)",
+            "                if name not in broad or extra < broad[name]:",
+            "                    broad[name] = extra",
+            "        for name in sorted(broad, key=lambda n: broad[n])[:25]:",
+            "            print('ALL\\t%s(%s)\\t%s' % (name, av.src_type, broad[name]))");
+
+    private Ran macros(String given) throws Exception
+    {
+        //the python audit2allow runs with, from its first line
+        String audit2allow = tool("audit2allow");
+        String first = readOr(new File(audit2allow), "").split("\n", 2)[0];
+        java.util.regex.Matcher interpreter = Pattern.compile("^#!\\s*(\\S*python\\S*)").matcher(first);
+        String python = interpreter.find() ? interpreter.group(1) : find("python3") != null ? find("python3") : "python";
+        return run(List.of(python, "-Es", "-c", MACROS), SECONDS * 3, given == null ? "" : given);
+    }
+
+    /** where the reference policy's interfaces are (selinux-policy-devel) */
+    private static final File INTERFACES = new File("/usr/share/selinux/devel/include");
+    private static final Pattern INTERFACE = Pattern.compile("^\\s*(interface|template)\\(`([A-Za-z0-9_]+)'");
+
+    /** every interface: name, its summary, its parameters (comma-separated), interface or template - one a line, tab-separated */
+    private String interfaces() throws Exception
+    {
+        if (INTERFACES.isDirectory() == false)
+        {
+            throw new IllegalStateException("The reference policy's interfaces aren't here: " + INTERFACES + " (selinux-policy-devel)");
+        }
+        StringBuilder lines = new StringBuilder();
+        List<File> files = new ArrayList<File>();
+        java.nio.file.Files.walk(INTERFACES.toPath()).filter(path -> path.toString().endsWith(".if")).sorted().forEach(path -> files.add(path.toFile()));
+        for (File file : files)
+        {
+            StringBuilder doc = new StringBuilder();
+            for (String line : java.nio.file.Files.readAllLines(file.toPath(), java.nio.charset.StandardCharsets.UTF_8))
+            {
+                java.util.regex.Matcher named = INTERFACE.matcher(line);
+                if (line.startsWith("##"))
+                {
+                    doc.append(line.substring(2)).append('\n');
+                }
+                else if (named.find())
+                {
+                    String text = doc.toString();
+                    java.util.regex.Matcher summary = Pattern.compile("(?s)<summary>(.*?)</summary>").matcher(text.replaceAll("(?s)<param.*", ""));
+                    List<String> params = new ArrayList<String>();
+                    java.util.regex.Matcher param = Pattern.compile("<param name=\"([^\"]+)\"").matcher(text);
+                    while (param.find())
+                    {
+                        params.add(param.group(1));
+                    }
+                    lines.append(named.group(2)).append('\t').append(summary.find() ? summary.group(1).replaceAll("<[^>]+>", "").replaceAll("\\s+", " ").trim() : "").append('\t').append(String.join(",", params)).append('\t').append(named.group(1)).append('\n');
+                    doc.setLength(0);
+                }
+                else if (line.startsWith("#") == false)
+                {
+                    doc.setLength(0);
+                }
+            }
+        }
+        return lines.toString();
+    }
+
+    /** one interface as it's written: its comment and its body */
+    private String definition(String name) throws Exception
+    {
+        if (name == null || name.matches("[A-Za-z0-9_]+") == false)
+        {
+            throw new IllegalArgumentException("Not an interface's name: " + name);
+        }
+        List<File> files = new ArrayList<File>();
+        java.nio.file.Files.walk(INTERFACES.toPath()).filter(path -> path.toString().endsWith(".if")).sorted().forEach(path -> files.add(path.toFile()));
+        for (File file : files)
+        {
+            List<String> lines = java.nio.file.Files.readAllLines(file.toPath(), java.nio.charset.StandardCharsets.UTF_8);
+            for (int at = 0; at < lines.size(); at++)
+            {
+                java.util.regex.Matcher named = INTERFACE.matcher(lines.get(at));
+                if (named.find() && named.group(2).equals(name))
+                {
+                    int start = at;
+                    while (start > 0 && lines.get(start - 1).startsWith("#"))
+                    {
+                        start--;
+                    }
+                    int end = at;
+                    while (end < lines.size() - 1 && lines.get(end).equals("')") == false)
+                    {
+                        end++;
+                    }
+                    return "# " + file.getPath() + "\n" + String.join("\n", lines.subList(start, end + 1)) + "\n";
+                }
+            }
+        }
+        throw new IllegalArgumentException("No interface " + name + " in " + INTERFACES);
     }
 
     /** when a module was installed (ms): the newest file in its directory in the policy store, 0 when it can't be seen */

@@ -1412,7 +1412,199 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
     }
 
     /** a library module's sources as a model */
-    public PolicyModule policyModule(String name) throws Exception
+// ===================================== macros (the reference policy's interfaces) =====================================
+
+    /** an interface call that would allow a denial, and how far it is from it (0: just what was asked; more grants more) */
+    public static class Macro
+    {
+        public final String call;
+        public final int distance;
+        /** it allows on an attribute the target has (domain, port_type): it reaches every type with it */
+        public final boolean broad;
+
+        public Macro(String call, int distance)
+        {
+            this(call, distance, false);
+        }
+
+        public Macro(String call, int distance, boolean broad)
+        {
+            this.call = call;
+            this.distance = distance;
+            this.broad = broad;
+        }
+
+        /** domain_read_all_domains_state(wazuh_control_t) -> domain_read_all_domains_state */
+        public String name()
+        {
+            int at = call.indexOf('(');
+            return at < 0 ? call : call.substring(0, at);
+        }
+    }
+
+    /** the macros for some denials: by denial key, the closest first; why it couldn't be done, when it couldn't */
+    public static class Macros
+    {
+        public final Map<String, List<Macro>> byDenial = new LinkedHashMap<String, List<Macro>>();
+        public String problem = "";
+        /** what couldn't be looked for, though the rest was */
+        public String note = "";
+    }
+
+    /** an interface the reference policy has: its name, summary and parameters */
+    public static class Interface
+    {
+        public final String name;
+        public final String summary;
+        public final List<String> params;
+        /** a template: it declares types of its own (a domain's), not an access to call for one */
+        public final boolean template;
+
+        public Interface(String line)
+        {
+            String[] fields = line.split("\t", -1);
+            name = fields[0];
+            summary = fields.length > 1 ? fields[1] : "";
+            params = fields.length > 2 && fields[2].isBlank() == false ? List.of(fields[2].split(",")) : List.of();
+            //some are written as interfaces but say they're templates (portage_compile_domain: "Template for portage sandbox")
+            template = fields.length > 3 && fields[3].trim().equals("template") || summary.toLowerCase().startsWith("template") || name.endsWith("_template");
+        }
+    }
+
+    /** a client's interfaces, read once (they change with selinux-policy-devel) */
+    private final Map<String, List<Interface>> interfaces = new java.util.concurrent.ConcurrentHashMap<String, List<Interface>>();
+
+    /** the macros (audit2allow -R's matching) that would allow each of these denials */
+    public Macros macros(String clientID, List<Denial> denials) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        StringBuilder input = new StringBuilder();
+        for (Denial denial : denials)
+        {
+            if (denial.lines.isEmpty() == false)
+            {
+                input.append(denial.lines.get(denial.lines.size() - 1).trim()).append('\n');
+            }
+        }
+        Macros macros = readMacros(content(ask(clientID, "macros", Map.of(), input.toString())), denials);
+        //templates declare types of their own (a sandbox, a domain): not an access to call for one
+        try
+        {
+            java.util.Set<String> templates = new java.util.HashSet<String>();
+            interfaces(clientID).stream().filter(one -> one.template).forEach(one -> templates.add(one.name));
+            macros.byDenial.values().forEach(found -> found.removeIf(macro -> templates.contains(macro.name())));
+            macros.byDenial.values().removeIf(List::isEmpty);
+        }
+        catch (Exception exception)
+        {
+            //templates aren't known here: they stay
+        }
+        return macros;
+    }
+
+    /** the macros read's lines (AV, then its IF lines; ERROR) matched to the denials: the same source, target and class, its permissions among the AV's */
+    public Macros readMacros(String text, List<Denial> denials)
+    {
+        Macros macros = new Macros();
+        List<String[]> vectors = new ArrayList<String[]>();
+        Map<String[], List<Macro>> found = new LinkedHashMap<String[], List<Macro>>();
+        String[] vector = null;
+        for (String line : text.split("\n"))
+        {
+            String[] fields = line.split("\t", -1);
+            if (fields[0].equals("AV") && fields.length >= 5)
+            {
+                vector = fields;
+                vectors.add(vector);
+                found.put(vector, new ArrayList<Macro>());
+            }
+            else if ((fields[0].equals("IF") || fields[0].equals("ALL")) && fields.length >= 2 && vector != null)
+            {
+                int distance = 0;
+                try
+                {
+                    distance = fields.length > 2 ? Integer.parseInt(fields[2].trim()) : 0;
+                }
+                catch (NumberFormatException exception)
+                {
+                    //not said
+                }
+                found.get(vector).add(new Macro(fields[1].trim(), distance, fields[0].equals("ALL")));
+            }
+            else if (fields[0].equals("ERROR") && fields.length >= 2 && macros.problem.isEmpty())
+            {
+                macros.problem = fields[1].trim();
+            }
+            else if (fields[0].equals("NOTE") && fields.length >= 2)
+            {
+                macros.note = fields[1].trim();
+            }
+        }
+        for (Denial denial : denials)
+        {
+            java.util.Set<String> asked = new java.util.HashSet<String>(List.of(denial.permissions.split("\\s+")));
+            for (String[] one : vectors)
+            {
+                if (one[1].equals(denial.source) && one[2].equals(denial.target) && one[3].equals(denial.targetClass) && List.of(one[4].split("\\s+")).containsAll(asked) && found.get(one).isEmpty() == false)
+                {
+                    macros.byDenial.put(denial.key(), found.get(one));
+                    break;
+                }
+            }
+        }
+        return macros;
+    }
+
+    /** the interfaces the client's reference policy has (selinux-policy-devel): read once */
+    public List<Interface> interfaces(String clientID) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        List<Interface> known = interfaces.get(clientID);
+        if (known == null)
+        {
+            known = new ArrayList<Interface>();
+            for (String line : content(ask(clientID, "interfaces", Map.of("mode", "list"), null)).split("\n"))
+            {
+                if (line.isBlank() == false)
+                {
+                    known.add(new Interface(line));
+                }
+            }
+            interfaces.put(clientID, known);
+        }
+        return known;
+    }
+
+    /** the interfaces whose name or summary has every word asked (domain state, bind ports) */
+    public List<Interface> searchInterfaces(String clientID, String words) throws Exception
+    {
+        List<String> wanted = List.of(words.toLowerCase().trim().split("\\s+"));
+        return interfaces(clientID).stream().filter(one -> wanted.stream().allMatch(word -> (one.name + " " + one.summary).toLowerCase().contains(word))).toList();
+    }
+
+    /** one interface as it's written, from the client's reference policy */
+    public String interfaceDefinition(String clientID, String name) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        return content(ask(clientID, "interfaces", Map.of("mode", "definition", "name", name), null));
+    }
+
+    /** a macro that reaches all of a kind (every domain, every port): narrower is better if there is one ("" it doesn't) */
+    public String caution(Macro macro)
+    {
+        String name = macro.name();
+        if (macro.broad || name.matches(".*_all(_.*)?") || name.contains("_all_"))
+        {
+            return "it reaches all of a kind - see what it grants";
+        }
+        if (name.matches(".*(signal|ptrace|kill|sigkill|manage|write|relabel|setattr).*") && name.matches(".*_(domains|files|dirs|types)$"))
+        {
+            return "it can change or signal many things";
+        }
+        return "";
+    }
+
+        public PolicyModule policyModule(String name) throws Exception
     {
         LibraryModule module = libraryModule(name);
         if (module == null)

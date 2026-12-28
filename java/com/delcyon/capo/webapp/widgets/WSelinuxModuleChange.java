@@ -15,6 +15,7 @@ import eu.webtoolkit.jwt.WComboBox;
 import eu.webtoolkit.jwt.WContainerWidget;
 import eu.webtoolkit.jwt.WLineEdit;
 import eu.webtoolkit.jwt.WPushButton;
+import eu.webtoolkit.jwt.WTable;
 import eu.webtoolkit.jwt.WText;
 
 /**
@@ -22,7 +23,7 @@ import eu.webtoolkit.jwt.WText;
  * .fc line, with a file type of its own when it's new), and the domain a program or service starts in. Shows the lines
  * it adds; Check it builds on the machine, Save to library (a new version), Save and install here (pressed twice).
  */
-public class WSelinuxModuleChange extends WContainerWidget implements ClientNames, NavLinks
+public class WSelinuxModuleChange extends WContainerWidget implements ClientNames, NavLinks, HeadedTables
 {
     private static final String[] KIND_LABELS = { "files and directories", "files (--)", "directories (-d)" };
     private static final String[] KINDS = { "", "--", "-d" };
@@ -59,6 +60,18 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
     private String labeledNow = "";
     /** the catch-all type the label form was opened from */
     private String replaces = "";
+    /** macros ticked in the tree, and those added here (found by searching) */
+    private final List<String> tickedCalls = new ArrayList<String>();
+    private final List<String> addedCalls = new ArrayList<String>();
+    /** the domain being worked on: a macro's first argument */
+    private String domain = "";
+    private final WContainerWidget macroForm = new WContainerWidget();
+    private final WLineEdit macroWords = new WLineEdit();
+    private final WPushButton macroSearch = new WPushButton("Search");
+    private final WContainerWidget macroResults = new WContainerWidget();
+    private final WLineEdit macroCall = new WLineEdit();
+    private final WText definition = new WText("", TextFormat.Plain);
+    private final WContainerWidget definitionBox = new WContainerWidget();
 
     public WSelinuxModuleChange(Runnable installed)
     {
@@ -75,7 +88,10 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
         WText labelLink = navLink("Label a path\u2026", "An .fc line: the type a path (a pattern) is labeled with - installing runs restorecon on it", () -> openLabel("", "", ""));
         labelLink.setMargin(12, Side.Right);
         bar.addWidget(labelLink);
-        bar.addWidget(navLink("Start a program in a domain\u2026", "The domain a program or service runs in: its entry type, the program labeled with it, and the way in (systemd, or a transition from the domain that runs it)", () -> openStart("", "", "", "", false)));
+        WText startLink = navLink("Start a program in a domain\u2026", "The domain a program or service runs in: its entry type, the program labeled with it, and the way in (systemd, or a transition from the domain that runs it)", () -> openStart("", "", "", "", false));
+        startLink.setMargin(12, Side.Right);
+        bar.addWidget(startLink);
+        bar.addWidget(navLink("Find a macro\u2026", "Search the reference policy's interfaces (macros) by name or what they're for - ports, proc, signal - and call one", this::openMacro));
         addWidget(bar);
         summary.setInline(false);
         summary.setAttributeValue("style", "margin-top: 4px;");
@@ -138,6 +154,38 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
             startForm.addWidget(widget);
         }
         addWidget(startForm);
+        //find a macro: search the interfaces, call one
+        macroForm.setHidden(true);
+        macroForm.setMargin(6, Side.Top);
+        macroForm.addWidget(closeLink("Close", () -> {
+            macroForm.setHidden(true);
+            recompute();
+        }));
+        macroWords.setPlaceholderText("words: read domains state, bind ports");
+        macroWords.setToolTip("Interfaces whose name or summary has every word");
+        macroWords.setAttributeValue("style", "width: 260px; display: inline-block; margin-right: 6px;");
+        macroWords.enterPressed().addListener(this, this::searchMacros);
+        macroSearch.clicked().addListener(this, this::searchMacros);
+        macroCall.setPlaceholderText("domain_read_all_domains_state(wazuh_control_t)");
+        macroCall.setToolTip("The call to add: its name, and its arguments (the domain first, usually)");
+        macroCall.setAttributeValue("style", "width: 340px; display: inline-block; margin: 0 6px 0 18px;");
+        WPushButton addMacro = new WPushButton("Add the macro");
+        addMacro.clicked().addListener(this, this::addMacro);
+        for (eu.webtoolkit.jwt.WWidget widget : List.of(new WText("Find ", TextFormat.Plain), macroWords, macroSearch, macroCall, addMacro))
+        {
+            macroForm.addWidget(widget);
+        }
+        macroResults.setAttributeValue("style", "max-height: 220px; overflow: auto; font-size: 12px; margin-top: 4px;");
+        macroForm.addWidget(macroResults);
+        addWidget(macroForm);
+        //what a macro grants, as it's written
+        definitionBox.setHidden(true);
+        definitionBox.setAttributeValue("style", "margin-top: 6px; border: 1px solid #ddd; background: #fff; padding: 4px 6px;");
+        definitionBox.addWidget(closeLink("Close", () -> definitionBox.setHidden(true)));
+        definition.setInline(false);
+        definition.setAttributeValue("style", "white-space: pre; font-family: monospace; font-size: 11px; max-height: 260px; overflow: auto;");
+        definitionBox.addWidget(definition);
+        addWidget(definitionBox);
         preview.setInline(false);
         preview.setAttributeValue("style", "white-space: pre-wrap; font-family: monospace; font-size: 12px; max-height: 260px; overflow: auto; margin-top: 6px; border-top: 1px solid #ddd; padding-top: 4px;");
         addWidget(preview);
@@ -173,7 +221,11 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
             this.clientID = clientID;
             labels.clear();
             starts.clear();
+            addedCalls.clear();
+            tickedCalls.clear();
             message.setText("");
+            macroResults.clear();
+            definitionBox.setHidden(true);
         }
     }
 
@@ -192,6 +244,7 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
             say("Couldn't read the library: " + exception.getMessage(), "#a94442");
         }
         modules.forEach(module::addItem);
+        this.domain = domain == null ? "" : domain;
         String wanted = domain != null && domain.endsWith("_t") ? domain.substring(0, domain.length() - 2) : null;
         int at = modules.indexOf(was != null ? was : wanted);
         if (at < 0 && wanted != null)
@@ -200,6 +253,100 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
         }
         module.setCurrentIndex(Math.max(0, at));
         recompute();
+    }
+
+    /** the macros ticked in the tree */
+    public void setCalls(List<String> calls)
+    {
+        tickedCalls.clear();
+        tickedCalls.addAll(calls);
+        recompute();
+    }
+
+    private void openMacro()
+    {
+        labelForm.setHidden(true);
+        startForm.setHidden(true);
+        macroForm.setHidden(false);
+        setHidden(false);
+        if (macroCall.getText().isEmpty() && domain.isEmpty() == false)
+        {
+            macroCall.setPlaceholderText("domain_read_all_domains_state(" + domain + ")");
+        }
+    }
+
+    private void searchMacros()
+    {
+        String client = clientID;
+        String words = macroWords.getText().trim();
+        if (client == null || words.isEmpty())
+        {
+            return;
+        }
+        busy.run(macroSearch, "Searching " + nameOf(client) + "'s interfaces", () -> selinux().searchInterfaces(client, words), (List<SelinuxService.Interface> found) -> {
+            macroResults.clear();
+            if (found.isEmpty())
+            {
+                macroResults.addWidget(new WText("No interface has all of: " + words, TextFormat.Plain));
+                return;
+            }
+            WTable table = headed();
+            table.setAttributeValue("style", "width: 100%; border-collapse: collapse;");
+            header(table, "Interface", "What it's for", "Its arguments", "");
+            //inside a box that scrolls: its own header stays put
+            int row = 1;
+            for (SelinuxService.Interface one : found.subList(0, Math.min(60, found.size())))
+            {
+                WText name = new WText(one.name, TextFormat.Plain);
+                name.setAttributeValue("style", "font-family: monospace;");
+                table.getElementAt(row, 0).addWidget(name);
+                table.getElementAt(row, 1).addWidget(new WText((one.template ? "(a template: it declares types of its own) " : "") + one.summary, TextFormat.Plain));
+                table.getElementAt(row, 2).addWidget(new WText(String.join(", ", one.params), TextFormat.Plain));
+                WText use = navLink("use it", "Put it in the call to add, " + (domain.isEmpty() ? "" : domain + " ") + "as its first argument", () -> macroCall.setText(one.name + "(" + (domain.isEmpty() ? "" : domain) + (one.params.size() > 1 ? ", \u2026" : "") + ")"));
+                use.setMargin(8, Side.Right);
+                table.getElementAt(row, 3).addWidget(use);
+                table.getElementAt(row, 3).addWidget(navLink("what it grants\u2026", "The interface as it's written: its comment and its body", () -> showDefinition(one.name)));
+                cells(table, row, 4);
+                table.getElementAt(row, 3).setAttributeValue("style", table.getElementAt(row, 3).getAttributeValue("style") + " white-space: nowrap;");
+                row++;
+            }
+            macroResults.addWidget(table);
+            if (found.size() > 60)
+            {
+                macroResults.addWidget(new WText(found.size() - 60 + " more: more words narrow it", TextFormat.Plain));
+            }
+        }, exception -> say("Couldn't search the interfaces: " + exception.getMessage(), "#a94442"));
+    }
+
+    private void addMacro()
+    {
+        String call = macroCall.getText().trim();
+        if (call.isEmpty())
+        {
+            return;
+        }
+        addedCalls.add(call);
+        if (recompute() == false)
+        {
+            addedCalls.remove(addedCalls.size() - 1);
+            return;
+        }
+        macroCall.setText("");
+    }
+
+    /** an interface as it's written, under the box */
+    public void showDefinition(String name)
+    {
+        String client = clientID;
+        if (client == null)
+        {
+            return;
+        }
+        setHidden(false);
+        busy.run(macroSearch, "Reading " + name, () -> selinux().interfaceDefinition(client, name), (String text) -> {
+            definition.setText(text);
+            definitionBox.setHidden(false);
+        }, exception -> say("Couldn't read " + name + ": " + exception.getMessage(), "#a94442"));
     }
 
     /** the rules from the denials ticked */
@@ -291,6 +438,18 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
         change.rules.addAll(rules);
         change.labels.addAll(labels);
         change.domains.addAll(starts);
+        tickedCalls.forEach(call -> {
+            if (change.calls.contains(call) == false)
+            {
+                change.calls.add(call);
+            }
+        });
+        addedCalls.forEach(call -> {
+            if (change.calls.contains(call) == false)
+            {
+                change.calls.add(call);
+            }
+        });
         return change;
     }
 
@@ -300,8 +459,12 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
         pending.clear();
         changed = null;
         PolicyModule.Change change = change();
-        setHidden(change.isEmpty() && labelForm.isHidden() && startForm.isHidden() && message.getText().toString().isEmpty());
-        summary.setText(rules.isEmpty() ? "No denials ticked." : rules.size() + " denial" + (rules.size() == 1 ? "" : "s") + " ticked: allowed by the rules below.");
+        setHidden(change.isEmpty() && labelForm.isHidden() && startForm.isHidden() && macroForm.isHidden() && definitionBox.isHidden() && message.getText().toString().isEmpty());
+        summary.setText((rules.isEmpty() ? "No denials ticked" : rules.size() + " denial" + (rules.size() == 1 ? "" : "s") + " ticked: allowed by the rules below") + (tickedCalls.isEmpty() ? "" : "; " + tickedCalls.size() + " macro" + (tickedCalls.size() == 1 ? "" : "s") + " ticked") + ".");
+        for (String call : addedCalls)
+        {
+            pending.addWidget(item("Call " + call, () -> addedCalls.remove(call)));
+        }
         for (PolicyModule.FileContext label : labels)
         {
             pending.addWidget(item("Label " + label.pattern + (label.kind.isEmpty() ? "" : " (" + label.kind + ")") + " as " + label.type + (label.newType ? " (new)" : "") + (label.replaces.isEmpty() ? "" : ", in place of " + label.replaces + ": rules on " + label.replaces + " move to it"), () -> labels.remove(label)));
@@ -446,6 +609,8 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
                 rules.clear();
                 labels.clear();
                 starts.clear();
+                addedCalls.clear();
+                tickedCalls.clear();
                 say("Installed " + name + " on " + nameOf(client) + " (and saved to the library). Tracing again: what it allows now shows as allowed.\n" + last, "#3c763d");
                 recompute();
                 installed.run();

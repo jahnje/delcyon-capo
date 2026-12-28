@@ -94,10 +94,12 @@ public class PolicyModule
         public final List<Allow> rules = new ArrayList<Allow>();
         public final List<FileContext> labels = new ArrayList<FileContext>();
         public final List<StartDomain> domains = new ArrayList<StartDomain>();
+        /** the reference policy's interfaces called: domain_read_all_domains_state(wazuh_control_t) */
+        public final List<String> calls = new ArrayList<String>();
 
         public boolean isEmpty()
         {
-            return rules.isEmpty() && labels.isEmpty() && domains.isEmpty();
+            return rules.isEmpty() && labels.isEmpty() && domains.isEmpty() && calls.isEmpty();
         }
     }
 
@@ -123,6 +125,7 @@ public class PolicyModule
     private static final Pattern OBJECT_TYPE = Pattern.compile(":object_r:([A-Za-z0-9_]+)");
     private static final Pattern VERSION = Pattern.compile("(policy_module\\(\\s*[A-Za-z0-9_]+\\s*,\\s*|module\\s+[A-Za-z0-9_]+\\s+)([0-9][0-9.]*)");
     private static final Pattern NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_]*");
+    private static final Pattern CALL = Pattern.compile("([A-Za-z][A-Za-z0-9_]*)\\(\\s*([A-Za-z0-9_]+(\\s*,\\s*[A-Za-z0-9_]+)*)?\\s*\\)");
     private static final Set<String> KINDS = Set.of("", "--", "-d", "-l", "-s", "-p", "-b", "-c");
 
     public final String name;
@@ -295,6 +298,36 @@ public class PolicyModule
             if (start.execType.equals(start.labeledNow) == false)
             {
                 changed.addedFc.add(fcLine(start.program, "--", start.execType));
+            }
+        }
+        //the reference policy's interfaces: each call once; the types given it required
+        for (String call : change.calls)
+        {
+            Matcher called = CALL.matcher(call.trim());
+            if (called.matches() == false)
+            {
+                throw new IllegalArgumentException("Not an interface call (name(type, ...)): " + call);
+            }
+            if (referenceStyle == false)
+            {
+                throw new IllegalArgumentException("An interface (" + called.group(1) + ") is the reference policy's: " + name + " is a plain module (module " + name + " ...;) - put it in one in the reference policy's style (policy_module)");
+            }
+            String text = called.group(1) + "(" + (called.group(2) == null ? "" : String.join(", ", called.group(2).split("\\s*,\\s*"))) + ")";
+            if (te.contains(text) || rules.contains(text))
+            {
+                changed.notes.add(text + " - it's called already");
+                continue;
+            }
+            rules.add(text);
+            if (called.group(2) != null)
+            {
+                for (String argument : called.group(2).split("\\s*,\\s*"))
+                {
+                    if (argument.endsWith("_t"))
+                    {
+                        used.add(argument);
+                    }
+                }
             }
         }
         //a path given its own type in place of a catch-all one (var_t): rules on the catch-all move to it - the module's own taken out
