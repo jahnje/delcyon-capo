@@ -833,6 +833,28 @@ public class WConformancePanel extends WContainerWidget implements ClientNames, 
                     load();
                     message.setText(said);
                 }, exception -> message.setText("Couldn't remove it: " + exception.getMessage())));
+                //its parameters: what they are here, changed with Save values
+                try
+                {
+                    Test chosen = service().getTest(test);
+                    if (chosen.parameters.isEmpty() == false)
+                    {
+                        Map<String, WLineEdit> fields = valueFields(chosen, mine.tests.get(test), line);
+                        WPushButton save = new WPushButton("Save values");
+                        save.addStyleClass("btn-xs");
+                        save.setAttributeValue("style", "margin-left: 2px;");
+                        save.setToolTip("Run " + test + " here with these values (blank: configuration.xml's, else the test's default)");
+                        save.clicked().addListener(this, () -> busy.run(save, "Saving", () -> service().chooseTest(clientID, test, typed(fields)), (String said) -> {
+                            load();
+                            message.setText(said);
+                        }, exception -> message.setText("Couldn't save them: " + exception.getMessage())));
+                        line.addWidget(save);
+                    }
+                }
+                catch (Exception exception)
+                {
+                    line.addWidget(html(muted(" - " + exception.getMessage())));
+                }
                 line.addWidget(remove);
                 tests.addWidget(line);
             }
@@ -876,11 +898,30 @@ public class WConformancePanel extends WContainerWidget implements ClientNames, 
         else
         {
             add.addWidget(choice);
+            //the chosen test's parameters
+            WContainerWidget values = new WContainerWidget();
+            values.setInline(true);
+            Map<String, WLineEdit> fields = new LinkedHashMap<String, WLineEdit>();
+            Runnable chosen = () -> {
+                values.clear();
+                fields.clear();
+                try
+                {
+                    fields.putAll(valueFields(service().getTest(choices.get(Math.max(0, choice.getCurrentIndex()))), Map.of(), values));
+                }
+                catch (Exception exception)
+                {
+                    values.addWidget(html(muted(exception.getMessage())));
+                }
+            };
+            chosen.run();
+            choice.changed().addListener(this, chosen::run);
+            add.addWidget(values);
             WPushButton addButton = new WPushButton("Add the test");
             addButton.setToolTip("Checks this test on " + nameOf(clientID) + " as well as its policies' tests");
             addButton.clicked().addListener(this, () -> {
                 String test = choices.get(Math.max(0, choice.getCurrentIndex()));
-                busy.run(addButton, "Adding", () -> service().chooseTest(clientID, test, true), (String said) -> {
+                busy.run(addButton, "Adding", () -> service().chooseTest(clientID, test, typed(fields)), (String said) -> {
                     load();
                     message.setText(said);
                 }, exception -> message.setText("Couldn't add it: " + exception.getMessage()));
@@ -889,6 +930,36 @@ public class WConformancePanel extends WContainerWidget implements ClientNames, 
         }
         tests.addWidget(add);
         body.addWidget(tests);
+    }
+
+    /**
+     * a field for each of a test's parameters, filled with its value here: a blank one is configuration.xml's value, or
+     * the default (its placeholder)
+     */
+    private Map<String, WLineEdit> valueFields(Test test, Map<String, String> given, WContainerWidget into)
+    {
+        Map<String, WLineEdit> fields = new LinkedHashMap<String, WLineEdit>();
+        for (Map.Entry<String, String> parameter : test.parameters.entrySet())
+        {
+            WText label = new WText(parameter.getKey(), TextFormat.Plain);
+            label.setAttributeValue("style", "margin: 0 4px 0 10px; font-size: 12px; color: " + MUTED + ";");
+            into.addWidget(label);
+            WLineEdit field = new WLineEdit(given.getOrDefault(parameter.getKey(), ""));
+            field.setPlaceholderText(parameter.getValue() == null ? "needed" : parameter.getValue().isEmpty() ? "(empty)" : parameter.getValue());
+            String description = test.parameterDescriptions.getOrDefault(parameter.getKey(), "");
+            field.setToolTip((description.isEmpty() ? parameter.getKey() : description) + (parameter.getValue() == null ? " - no default: give it here, or in configuration.xml's values" : " - blank: configuration.xml's value, else " + (parameter.getValue().isEmpty() ? "empty" : parameter.getValue())));
+            field.setAttributeValue("style", "display: inline-block; width: 14em; margin-right: 6px;");
+            into.addWidget(field);
+            fields.put(parameter.getKey(), field);
+        }
+        return fields;
+    }
+
+    private Map<String, String> typed(Map<String, WLineEdit> fields)
+    {
+        Map<String, String> values = new LinkedHashMap<String, String>();
+        fields.forEach((name, field) -> values.put(name, field.getText()));
+        return values;
     }
 
     // ===================================== checking =====================================

@@ -423,7 +423,7 @@ public class ApiCalls implements Secured
 
         //---- servers/compliance
         add("POST", "/api/clients/{client}/compliance/policies/{policy}", Permission.COMPLIANCE_ASSIGN.getPath(), "Compliance > Assign a policy", "Gives it the policy (assign=false takes it away)", request -> server.getConformanceService().assign(request.path.get("policy"), request.client(), request.flag("assign", true)));
-        add("POST", "/api/clients/{client}/compliance/tests/{test}", Permission.COMPLIANCE_ASSIGN.getPath(), "Compliance > Add a test", "Gives it the test (add=false takes it away)", request -> server.getConformanceService().chooseTest(request.client(), request.path.get("test"), request.flag("add", true)));
+        add("POST", "/api/clients/{client}/compliance/tests/{test}", Permission.COMPLIANCE_ASSIGN.getPath(), "Compliance > Add a test", "Gives it the test (add=false takes it away); a JSON object values, {\"MODULE\": \"wazuh_control\"}, gives its parameters values here", request -> request.flag("add", true) && request.body.has("values") && request.body.get("values").isJsonObject() ? server.getConformanceService().chooseTest(request.client(), request.path.get("test"), values(request)) : server.getConformanceService().chooseTest(request.client(), request.path.get("test"), request.flag("add", true)));
         add("POST", "/api/clients/{client}/compliance/tests/{test}/ignore", Permission.COMPLIANCE_IGNORE.getPath(), "Compliance > Ignore", "Ignores the test on it (ignore=false stops ignoring it)", request -> server.getConformanceService().skip(request.client(), request.path.get("test"), request.flag("ignore", true)));
 
         //---- servers/capo-client
@@ -623,5 +623,13 @@ public class ApiCalls implements Secured
             shown.put("children", children);
         }
         return shown;
+    }
+
+    /** a call's values object: parameter name -> value */
+    private Map<String, String> values(Request request)
+    {
+        Map<String, String> values = new LinkedHashMap<String, String>();
+        request.body.getAsJsonObject("values").entrySet().forEach(entry -> values.put(entry.getKey(), entry.getValue().isJsonNull() ? "" : entry.getValue().getAsString()));
+        return values;
     }
 }

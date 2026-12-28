@@ -50,7 +50,7 @@ The shipped `selinux-boolean-on`, `selinux-boolean-off` (parameter `BOOLEAN`) an
 - **Policies and tests for it.**
   - Each policy shows whether it applies here, and how: named, by a tag, or every client.
   - **Assign** names the client in the policy, and **Take it off** removes that name. A policy that also applies by a tag or to every client still applies.
-  - **Tests for it alone** are library tests checked on this client only, beside its policies' tests. They're kept in a policy of its own, `client-<id>`. Use **Add the test** and **Remove**.
+  - **Tests for it alone** are library tests checked on this client only, beside its policies' tests. They're kept in a policy of its own, `client-<id>`. Use **Add the test** and **Remove**. A test with parameters shows a field for each, beside the list when adding it and on its row after: one left blank takes configuration.xml's value for the client, else the test's default (shown greyed in the field; *needed* when there's none). **Save values** changes them for a test already there. The API takes them as `values` in the body: `POST /api/clients/<id>/compliance/tests/<test>` with `{"values": {"MODULE": "wazuh_control"}}`.
   - Its policies' tests ignored on this client are listed here too, with **Stop ignoring**.
 - **Its tests, one by one.** A tree table, like the tree on the left: each policy, its tests, and each test's checks with what was seen. Click a row's box to open or close it; tests that didn't pass start open. The buttons above it filter the tree: **All**, **Passed**, **Failed**, **Couldn't be checked** or **Ignored**, each with how many. Each test has one button:
   - **Remove**, for a test added for this client alone: it's taken out of its own policy.

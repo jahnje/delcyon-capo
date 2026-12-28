@@ -477,6 +477,64 @@ public class ConformanceService implements RepositoryDocuments, com.delcyon.capo
      * Adds (or takes out) a &lt;test name=""/&gt; or &lt;skip name=""/&gt; line in a client's own policy, the rest kept as
      * it is. Null when done; "there" or "not there" when there was nothing to do.
      */
+    /**
+     * Adds a test for this client alone with values for its parameters (those left blank: from configuration.xml's
+     * values, or the test's default); a test it already has gets these values
+     */
+    public String chooseTest(String clientID, String testName, Map<String, String> values) throws Exception
+    {
+        String said = chooseTest(clientID, testName, true);
+        boolean had = said.endsWith("already one of " + clientID + "'s tests");
+        setValues(clientID, testName, values);
+        List<String> given = new ArrayList<String>();
+        values.forEach((name, value) -> {
+            if (value != null && value.isBlank() == false)
+            {
+                given.add(name + "=" + value.trim());
+            }
+        });
+        return had ? testName + "'s values for " + clientID + ": " + (given.isEmpty() ? "none - the defaults" : String.join(", ", given)) + ". Check now to see how it does." : said.replace(" now.", " now" + (given.isEmpty() ? "" : ", with " + String.join(", ", given)) + ".");
+    }
+
+    /** the values one of its own tests is run with here: blank ones are left out (configuration.xml's, or the default) */
+    public void setValues(String clientID, String testName, Map<String, String> values) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.COMPLIANCE_ASSIGN, clientID);
+        Test test = getTest(testName);
+        StringBuilder element = new StringBuilder();
+        for (Map.Entry<String, String> value : values.entrySet())
+        {
+            if (test.parameters.containsKey(value.getKey()) == false)
+            {
+                throw new IllegalArgumentException(testName + " has no parameter " + value.getKey());
+            }
+            if (value.getValue() != null && value.getValue().isBlank() == false)
+            {
+                element.append("\n        <value name=\"").append(value.getKey()).append("\" value=\"").append(attribute(value.getValue().trim())).append("\"/>");
+            }
+        }
+        String uri = POLICIES + "/" + clientPolicyName(clientID) + ".xml";
+        if (exists(uri) == false)
+        {
+            throw new IllegalArgumentException(clientID + " has no tests of its own");
+        }
+        String text = new String(readBytes(uri), StandardCharsets.UTF_8);
+        Matcher matcher = Pattern.compile("<test\\s+name=\"" + Pattern.quote(testName) + "\"(?:\\s*/>|.*?</test>)", Pattern.DOTALL).matcher(text);
+        if (matcher.find() == false)
+        {
+            throw new IllegalArgumentException(testName + " isn't one of " + clientID + "'s own tests");
+        }
+        String replacement = element.length() == 0 ? "<test name=\"" + testName + "\"/>" : "<test name=\"" + testName + "\">" + element + "\n    </test>";
+        text = text.substring(0, matcher.start()) + replacement + text.substring(matcher.end());
+        writeBytes(uri, text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** text for an XML attribute's value */
+    private String attribute(String text)
+    {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;").replace(">", "&gt;");
+    }
+
     private String editOwnPolicy(String uri, String element, String testName, boolean add) throws Exception
     {
         String text = new String(readBytes(uri), StandardCharsets.UTF_8);
