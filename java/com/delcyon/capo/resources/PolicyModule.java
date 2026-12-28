@@ -27,6 +27,8 @@ public class PolicyModule
         public String target = "";
         public String targetClass = "";
         public final Set<String> permissions = new TreeSet<String>();
+        /** the target is an attribute (domain, port_type): every type with it */
+        public boolean onAttribute;
 
         public Allow()
         {
@@ -366,7 +368,7 @@ public class PolicyModule
         for (Allow rule : change.rules)
         {
             String to = moving.get(rule.target);
-            wanted.add(to == null ? rule : new Allow(rule.source, to, rule.targetClass, rule.permissions));
+            wanted.add(to == null || rule.onAttribute ? rule : new Allow(rule.source, to, rule.targetClass, rule.permissions));
             if (to != null)
             {
                 movedCount.merge(rule.target, 1, Integer::sum);
@@ -383,6 +385,7 @@ public class PolicyModule
             rule.permissions.forEach(permission -> name(permission, "a permission"));
             Allow into = merged.computeIfAbsent(rule.source + " " + rule.target + ":" + rule.targetClass, key -> new Allow(rule.source, rule.target, rule.targetClass, List.of()));
             into.permissions.addAll(rule.permissions);
+            into.onAttribute |= rule.onAttribute;
         }
         for (Allow rule : merged.values())
         {
@@ -397,7 +400,14 @@ public class PolicyModule
             }
             rules.add(new Allow(rule.source, rule.target, rule.targetClass, adding).text());
             used.add(rule.source);
-            used.add(rule.target);
+            if (rule.onAttribute)
+            {
+                attributes.add(rule.target);
+            }
+            else
+            {
+                used.add(rule.target);
+            }
             classes.computeIfAbsent(rule.targetClass, key -> new TreeSet<String>()).addAll(adding);
         }
         used.removeAll(declared);
@@ -410,6 +420,7 @@ public class PolicyModule
             {
                 requires.add("gen_require(`");
                 used.forEach(type -> requires.add("\ttype " + type + ";"));
+                attributes.forEach(attribute -> requires.add("\tattribute " + attribute + ";"));
                 requires.add("')");
             }
             else

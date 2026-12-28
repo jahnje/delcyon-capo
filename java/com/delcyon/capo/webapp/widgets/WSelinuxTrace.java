@@ -64,6 +64,25 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
     private final java.util.Map<String, String> searched = new java.util.HashMap<String, String>();
     /** the macro picked for each denial (the one covering most of its row), by its key */
     private final java.util.Map<String, String> chosen = new java.util.HashMap<String, String>();
+    /** denials of one class and permissions on several targets, under a process: one tick, written as a rule for each, a macro, or a rule on an attribute they share */
+    private static class Group
+    {
+        String source = "";
+        String targetClass = "";
+        String permissions = "";
+        final List<SelinuxService.Denial> denials = new ArrayList<SelinuxService.Denial>();
+    }
+
+    /** the groups as last drawn, by key (the row's key, class and permissions) */
+    private final java.util.Map<String, Group> groups = new java.util.HashMap<String, Group>();
+    /** the groups ticked, and how each is written: each, macro:call, attribute:name */
+    private final java.util.Map<String, String> tickedGroups = new java.util.LinkedHashMap<String, String>();
+    /** how a group is to be written, when chosen */
+    private final java.util.Map<String, String> groupChoice = new java.util.HashMap<String, String>();
+    private final java.util.Set<String> openGroups = new java.util.HashSet<String>();
+    /** each target's attributes, and each attribute's size (from finding macros) */
+    private final java.util.Map<String, java.util.Set<String>> attributes = new java.util.HashMap<String, java.util.Set<String>>();
+    private final java.util.Map<String, Integer> attributeSizes = new java.util.HashMap<String, Integer>();
     /** the macros ticked, to call */
     private final java.util.Set<String> tickedCalls = new java.util.LinkedHashSet<String>();
     /** each interface's summary, by name */
@@ -158,6 +177,12 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             macros.clear();
             searched.clear();
             tickedCalls.clear();
+            groups.clear();
+            tickedGroups.clear();
+            groupChoice.clear();
+            openGroups.clear();
+            attributes.clear();
+            attributeSizes.clear();
             interfaces.clear();
             change.setClient(clientID);
             change.setRules(List.of());
@@ -361,11 +386,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             if (opened)
             {
                 row = macroRows(steps, row, key, step.denials, step.depth + 1);
-                for (SelinuxService.Denial denial : step.denials)
-                {
-                    denialRow(steps, row, denial, step.depth + 1);
-                    row++;
-                }
+                row = groupRows(steps, row, key, step.denials, step.depth + 1);
             }
         }
         //the commands each domain's denials show, and a way to them on Denials
@@ -471,6 +492,8 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             }
             macros.putAll(found.byDenial);
             searched.put(key, found.problem);
+            attributes.putAll(found.attributes);
+            attributeSizes.putAll(found.sizes);
             if (found.note.isEmpty() == false)
             {
                 say(found.note, "#8a6d3b");
@@ -593,6 +616,151 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         return row;
     }
 
+    /** a row's denials grouped by class and permissions: a group of several targets is one row (tick it, choose how it's written, +/- for its targets); one alone is its denial's row */
+    private int groupRows(WTable table, int row, String key, List<SelinuxService.Denial> denials, int depth)
+    {
+        java.util.Map<String, Group> mine = new java.util.LinkedHashMap<String, Group>();
+        for (SelinuxService.Denial denial : denials)
+        {
+            Group group = mine.computeIfAbsent(key + "|" + denial.targetClass + "|" + denial.permissions, ignored -> new Group());
+            group.source = denial.source;
+            group.targetClass = denial.targetClass;
+            group.permissions = denial.permissions;
+            group.denials.add(denial);
+        }
+        //the biggest groups first
+        List<String> keys = new ArrayList<String>(mine.keySet());
+        keys.sort((one, other) -> Integer.compare(mine.get(other).denials.size(), mine.get(one).denials.size()));
+        for (String groupKey : keys)
+        {
+            Group group = mine.get(groupKey);
+            groups.put(groupKey, group);
+            if (group.denials.size() == 1)
+            {
+                denialRow(table, row, group.denials.get(0), depth);
+                row++;
+                continue;
+            }
+            List<SelinuxService.Denial> open = group.denials.stream().filter(denial -> whys.containsKey(denial.key()) == false || whys.get(denial.key()).state.equals("allowed") == false).toList();
+            //how it can be written: each, a macro covering them all, an attribute they all have (the fewest types first)
+            java.util.LinkedHashMap<String, String> choices = new java.util.LinkedHashMap<String, String>();
+            java.util.Set<String> commonCalls = null;
+            java.util.Set<String> commonAttributes = null;
+            for (SelinuxService.Denial denial : open)
+            {
+                java.util.Set<String> its = new java.util.LinkedHashSet<String>();
+                macros.getOrDefault(denial.key(), List.of()).forEach(macro -> its.add(macro.call));
+                commonCalls = commonCalls == null ? its : commonCalls;
+                commonCalls.retainAll(its);
+                java.util.Set<String> has = new java.util.HashSet<String>(attributes.getOrDefault(denial.target, java.util.Set.of()));
+                commonAttributes = commonAttributes == null ? has : commonAttributes;
+                commonAttributes.retainAll(has);
+            }
+            for (String call : commonCalls == null ? java.util.Set.<String>of() : commonCalls)
+            {
+                choices.put("macro:" + call, "macro " + call.replaceAll("\\(.*", ""));
+            }
+            List<String> shared = new ArrayList<String>(commonAttributes == null ? java.util.Set.<String>of() : commonAttributes);
+            shared.sort((one, other) -> Integer.compare(attributeSizes.getOrDefault(one, Integer.MAX_VALUE), attributeSizes.getOrDefault(other, Integer.MAX_VALUE)));
+            for (String attribute : shared.subList(0, Math.min(5, shared.size())))
+            {
+                Integer size = attributeSizes.get(attribute);
+                choices.put("attribute:" + attribute, "allow on " + attribute + (size == null || size < 0 ? "" : " (" + size + " types)"));
+            }
+            choices.put("each", "a rule each (" + open.size() + ")");
+            String choice = groupChoice.getOrDefault(groupKey, choices.keySet().iterator().next());
+            if (choices.containsKey(choice) == false)
+            {
+                choice = choices.keySet().iterator().next();
+            }
+            String chosen = choice;
+            boolean opened = openGroups.contains(groupKey);
+            WContainerWidget name = treeCell(table, row, depth);
+            WText toggle = new WText(opened ? "&minus;" : "+", TextFormat.UnsafeXHTML);
+            toggle.setToolTip(opened ? "Close its targets" : "Its targets, one a row");
+            toggle.setAttributeValue("style", "display: inline-block; width: 16px; text-align: center; cursor: pointer; color: #555; font-family: monospace; user-select: none;");
+            toggle.clicked().addListener(this, () -> {
+                if (openGroups.remove(groupKey) == false)
+                {
+                    openGroups.add(groupKey);
+                }
+                draw();
+            });
+            name.addWidget(toggle);
+            WCheckBox tick = new WCheckBox();
+            tick.setChecked(tickedGroups.containsKey(groupKey));
+            tick.setDisabled(open.isEmpty());
+            tick.setMargin(4, Side.Right);
+            eu.webtoolkit.jwt.Signal.Listener toggled = () -> {
+                if (tick.isChecked())
+                {
+                    tickedGroups.put(groupKey, groupChoice.getOrDefault(groupKey, chosen));
+                }
+                else
+                {
+                    tickedGroups.remove(groupKey);
+                }
+                updateRules();
+            };
+            tick.checked().addListener(this, toggled);
+            tick.unChecked().addListener(this, toggled);
+            name.addWidget(tick);
+            WText what = new WText(group.targetClass + " { " + group.permissions + " } on " + group.denials.size() + " types", TextFormat.Plain);
+            what.setAttributeValue("style", "font-family: monospace; font-size: 12px; font-weight: 600;");
+            what.setToolTip(String.join(", ", group.denials.stream().map(denial -> denial.target).toList()));
+            name.addWidget(what);
+            WComboBox how = new WComboBox();
+            choices.values().forEach(how::addItem);
+            List<String> ids = new ArrayList<String>(choices.keySet());
+            how.setCurrentIndex(ids.indexOf(choice));
+            how.setToolTip("How it's written in the module" + (searched.containsKey(key) ? "" : " - find macros (on the process) for macros and attributes they share"));
+            how.setAttributeValue("style", "width: auto; max-width: 260px; display: inline-block; font-size: 12px; padding: 0 4px; height: auto;");
+            how.changed().addListener(this, () -> {
+                String picked = ids.get(Math.max(0, how.getCurrentIndex()));
+                groupChoice.put(groupKey, picked);
+                if (tickedGroups.containsKey(groupKey))
+                {
+                    tickedGroups.put(groupKey, picked);
+                }
+                updateRules();
+                draw();
+            });
+            table.getElementAt(row, 3).addWidget(how);
+            int times = group.denials.stream().mapToInt(denial -> denial.count).sum();
+            table.getElementAt(row, 4).addWidget(new WText(times + (times == 1 ? " time" : " times"), TextFormat.Plain));
+            long allowed = group.denials.size() - open.size();
+            String now = allowed == 0 ? "no rule allows them" : open.isEmpty() ? "allowed now" : allowed + " allowed now";
+            WText nowText = new WText(now, TextFormat.Plain);
+            nowText.setAttributeValue("style", (open.isEmpty() ? "color: #3c763d;" : "color: #333;") + " margin-right: 8px;");
+            table.getElementAt(row, 5).addWidget(nowText);
+            if (chosen.startsWith("attribute:") || chosen.startsWith("macro:"))
+            {
+                String careful = chosen.startsWith("attribute:") ? "all " + chosen.substring("attribute:".length()) + ", not just these" : "all of a kind";
+                WText carefulText = new WText("careful: " + careful, TextFormat.Plain);
+                carefulText.setToolTip(chosen.startsWith("attribute:") ? "The rule reaches every type with the attribute " + chosen.substring("attribute:".length()) + ", not just the " + group.denials.size() + " denied" : selinux().caution(new SelinuxService.Macro(chosen.substring("macro:".length()), 0, true)));
+                carefulText.setAttributeValue("style", "color: #a94442; margin-right: 8px;");
+                table.getElementAt(row, 5).addWidget(carefulText);
+                if (chosen.startsWith("macro:"))
+                {
+                    table.getElementAt(row, 5).addWidget(action("what it grants\u2026", "The interface as it's written", () -> change.showDefinition(chosen.substring("macro:".length()).replaceAll("\\(.*", ""))));
+                }
+            }
+            cells(table, row, 6);
+            nowrap(table, row, 4);
+            indent(table, row, depth);
+            row++;
+            if (opened)
+            {
+                for (SelinuxService.Denial denial : group.denials)
+                {
+                    denialRow(table, row, denial, depth + 1);
+                    row++;
+                }
+            }
+        }
+        return row;
+    }
+
     /** the macros ticked that cover a denial */
     private boolean coveredByMacro(SelinuxService.Denial denial)
     {
@@ -637,6 +805,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
     {
         ticked.clear();
         tickedCalls.clear();
+        tickedGroups.clear();
         updateRules();
         trace();
     }
@@ -781,16 +950,52 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
     private void updateRules()
     {
         List<com.delcyon.capo.resources.PolicyModule.Allow> rules = new ArrayList<com.delcyon.capo.resources.PolicyModule.Allow>();
+        //a group ticked: its denials as a macro, a rule on an attribute, or each
+        java.util.Set<String> calls = new java.util.LinkedHashSet<String>(tickedCalls);
+        java.util.Set<String> inGroups = new java.util.HashSet<String>();
+        for (java.util.Map.Entry<String, String> one : tickedGroups.entrySet())
+        {
+            Group group = groups.get(one.getKey());
+            if (group == null)
+            {
+                continue;
+            }
+            String choice = one.getValue();
+            if (choice.startsWith("macro:"))
+            {
+                calls.add(choice.substring("macro:".length()));
+                group.denials.forEach(denial -> inGroups.add(denial.key()));
+            }
+            else if (choice.startsWith("attribute:"))
+            {
+                com.delcyon.capo.resources.PolicyModule.Allow rule = new com.delcyon.capo.resources.PolicyModule.Allow(group.source, choice.substring("attribute:".length()), group.targetClass, List.of(group.permissions.split("\\s+")));
+                rule.onAttribute = true;
+                rules.add(rule);
+                group.denials.forEach(denial -> inGroups.add(denial.key()));
+            }
+            else
+            {
+                for (SelinuxService.Denial denial : group.denials)
+                {
+                    SelinuxService.Why why = whys.get(denial.key());
+                    if ((why == null || why.state.equals("allowed") == false) && coveredByMacro(denial) == false)
+                    {
+                        rules.add(new com.delcyon.capo.resources.PolicyModule.Allow(denial.source, denial.target, denial.targetClass, List.of(denial.permissions.split("\\s+"))));
+                    }
+                    inGroups.add(denial.key());
+                }
+            }
+        }
         for (SelinuxService.Denial denial : ticked.values())
         {
-            if (coveredByMacro(denial))
+            if (coveredByMacro(denial) || inGroups.contains(denial.key()))
             {
                 continue;
             }
             rules.add(new com.delcyon.capo.resources.PolicyModule.Allow(denial.source, denial.target, denial.targetClass, List.of(denial.permissions.split("\\s+"))));
         }
         change.setRules(rules);
-        change.setCalls(new ArrayList<String>(tickedCalls));
+        change.setCalls(new ArrayList<String>(calls));
     }
 
     /** restorecon on a program: pressed twice */

@@ -239,4 +239,41 @@ public class PolicyModuleTest
         Assert.assertFalse(one.template);
         Assert.assertTrue(new SelinuxService.Interface("portage_compile_domain\tTemplate for portage sandbox.\tdomain\tinterface").template);
     }
+
+    @Test
+    public void aRuleOnAnAttributeRequiresTheAttribute() throws Exception
+    {
+        PolicyModule module = new PolicyModule("wazuh_control", "policy_module(wazuh_control, 1.0.5)\ntype wazuh_control_t;\n", "");
+        PolicyModule.Change change = new PolicyModule.Change();
+        for (String permission : List.of("signull", "getsession", "getpgid"))
+        {
+            PolicyModule.Allow rule = new PolicyModule.Allow("wazuh_control_t", "domain", "process", List.of(permission));
+            rule.onAttribute = true;
+            change.rules.add(rule);
+        }
+        PolicyModule.Changed changed = module.apply(change);
+        Assert.assertEquals(List.of("gen_require(`", "\tattribute domain;", "')", "allow wazuh_control_t domain:process { getpgid getsession signull };"), changed.addedTe);
+    }
+
+    @Test
+    public void aMacroForSomeOfATargetsPermissionsFitsOnlyThose()
+    {
+        SelinuxService service = new SelinuxService(null, null);
+        SelinuxService.Denial signull = new SelinuxService.Denial();
+        signull.source = "wazuh_control_t";
+        signull.target = "fwupd_t";
+        signull.targetClass = "process";
+        signull.permissions = "signull";
+        SelinuxService.Denial getpgid = new SelinuxService.Denial();
+        getpgid.source = "wazuh_control_t";
+        getpgid.target = "fwupd_t";
+        getpgid.targetClass = "process";
+        getpgid.permissions = "getpgid";
+        String said = "AV\twazuh_control_t\tfwupd_t\tprocess\tgetpgid getsession signull\nALL\tdomain_signull_all_domains(wazuh_control_t)\t0\tsignull\nALL\tdomain_getpgid_all_domains(wazuh_control_t)\t0\tgetpgid\nTYPE\tfwupd_t\tdaemon domain\nATTR\tdomain\t1104\nATTR\tdaemon\t310\n";
+        SelinuxService.Macros macros = service.readMacros(said, List.of(signull, getpgid));
+        Assert.assertEquals(List.of("domain_signull_all_domains(wazuh_control_t)"), macros.byDenial.get(signull.key()).stream().map(macro -> macro.call).toList());
+        Assert.assertEquals(List.of("domain_getpgid_all_domains(wazuh_control_t)"), macros.byDenial.get(getpgid.key()).stream().map(macro -> macro.call).toList());
+        Assert.assertEquals(java.util.Set.of("daemon", "domain"), macros.attributes.get("fwupd_t"));
+        Assert.assertEquals(Integer.valueOf(1104), macros.sizes.get("domain"));
+    }
 }

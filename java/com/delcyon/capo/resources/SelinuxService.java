@@ -1427,6 +1427,9 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
             this(call, distance, false);
         }
 
+        /** the permissions it grants of those asked; empty: all of them */
+        public final java.util.Set<String> grants = new java.util.TreeSet<String>();
+
         public Macro(String call, int distance, boolean broad)
         {
             this.call = call;
@@ -1449,6 +1452,10 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
         public String problem = "";
         /** what couldn't be looked for, though the rest was */
         public String note = "";
+        /** each target type's attributes (domain, port_type...) */
+        public final Map<String, java.util.Set<String>> attributes = new LinkedHashMap<String, java.util.Set<String>>();
+        /** how many types each attribute has */
+        public final Map<String, Integer> sizes = new LinkedHashMap<String, Integer>();
     }
 
     /** an interface the reference policy has: its name, summary and parameters */
@@ -1529,7 +1536,12 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
                 {
                     //not said
                 }
-                found.get(vector).add(new Macro(fields[1].trim(), distance, fields[0].equals("ALL")));
+                Macro macro = new Macro(fields[1].trim(), distance, fields[0].equals("ALL"));
+                if (fields.length > 3 && fields[3].isBlank() == false)
+                {
+                    macro.grants.addAll(List.of(fields[3].trim().split("\\s+")));
+                }
+                found.get(vector).add(macro);
             }
             else if (fields[0].equals("ERROR") && fields.length >= 2 && macros.problem.isEmpty())
             {
@@ -1539,15 +1551,35 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
             {
                 macros.note = fields[1].trim();
             }
+            else if (fields[0].equals("TYPE") && fields.length >= 3)
+            {
+                macros.attributes.put(fields[1].trim(), new java.util.TreeSet<String>(fields[2].isBlank() ? List.of() : List.of(fields[2].trim().split("\\s+"))));
+            }
+            else if (fields[0].equals("ATTR") && fields.length >= 3)
+            {
+                try
+                {
+                    macros.sizes.put(fields[1].trim(), Integer.parseInt(fields[2].trim()));
+                }
+                catch (NumberFormatException exception)
+                {
+                    //not known
+                }
+            }
         }
         for (Denial denial : denials)
         {
             java.util.Set<String> asked = new java.util.HashSet<String>(List.of(denial.permissions.split("\\s+")));
             for (String[] one : vectors)
             {
-                if (one[1].equals(denial.source) && one[2].equals(denial.target) && one[3].equals(denial.targetClass) && List.of(one[4].split("\\s+")).containsAll(asked) && found.get(one).isEmpty() == false)
+                if (one[1].equals(denial.source) && one[2].equals(denial.target) && one[3].equals(denial.targetClass) && List.of(one[4].split("\\s+")).containsAll(asked))
                 {
-                    macros.byDenial.put(denial.key(), found.get(one));
+                    //those granting what this one asked: a macro for some of the target's permissions may not grant this one's
+                    List<Macro> fitting = found.get(one).stream().filter(macro -> macro.grants.isEmpty() || macro.grants.containsAll(asked)).toList();
+                    if (fitting.isEmpty() == false)
+                    {
+                        macros.byDenial.put(denial.key(), new ArrayList<Macro>(fitting));
+                    }
                     break;
                 }
             }
