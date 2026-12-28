@@ -26,7 +26,7 @@ import eu.webtoolkit.jwt.WTable;
 import eu.webtoolkit.jwt.WText;
 
 /**
- * A client's SELinux: whether it's enforcing now and at boot (Status), its booleans, the denials in its audit log -
+ * A client's SELinux, its views as sub-tabs: whether it's enforcing now and at boot (Status), its booleans, the denials in its audit log -
  * ticked ones put through audit2allow (the rules that would allow them) or audit2why (why, and whether a boolean would)
  * - and its policy modules. Each view is read from the machine when it's shown.
  */
@@ -46,7 +46,10 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     /** the denials ticked, by key */
     private final Set<String> checked = new LinkedHashSet<String>();
 
-    private final WContainerWidget views = new WContainerWidget();
+    /** the views, as sub-tabs (as Configuration's); the one body - its bar, table and output - moves into the one showing */
+    private final eu.webtoolkit.jwt.WTabWidget views = new eu.webtoolkit.jwt.WTabWidget();
+    private final List<WContainerWidget> viewBoxes = new ArrayList<WContainerWidget>();
+    private final WContainerWidget body = new WContainerWidget();
     private final WText statusLine = new WText("", TextFormat.Plain);
     private final WPushButton readNow = new WPushButton("Read now");
     private final WText message = new WText("", TextFormat.Plain);
@@ -75,6 +78,20 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         addWidget(title);
         addWidget(new WText("The machine's SELinux: whether it's enforcing now and at boot, its booleans, what it has denied (and audit2allow / audit2why on those), and its policy modules.", TextFormat.Plain));
         views.setMargin(8, Side.Top);
+        views.addStyleClass("capo-subtabs");
+        for (String name : VIEWS)
+        {
+            WContainerWidget box = new WContainerWidget();
+            viewBoxes.add(box);
+            views.addTab(box, name, eu.webtoolkit.jwt.ContentLoading.Eager);
+        }
+        viewBoxes.get(0).addWidget(body);
+        views.currentChanged().addListener(this, (Integer index) -> {
+            if (index != view)
+            {
+                switchTo(index);
+            }
+        });
         addWidget(views);
         WContainerWidget statusBar = new WContainerWidget();
         statusBar.setMargin(8, Side.Top);
@@ -82,13 +99,13 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         statusBar.addWidget(statusLine);
         readNow.clicked().addListener(this, this::readNow);
         statusBar.addWidget(readNow);
-        addWidget(statusBar);
+        body.addWidget(statusBar);
         message.setInline(false);
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;");
-        addWidget(message);
+        body.addWidget(message);
         heading.setInline(false);
         heading.setAttributeValue("style", "font-weight: bold; margin-top: 12px; font-size: 15px;");
-        addWidget(heading);
+        body.addWidget(heading);
         toolBar.setMargin(4, Side.Bottom);
         show.setAttributeValue("style", "width: auto; display: inline-block; margin-right: 6px;");
         show.changed().addListener(this, this::showView);
@@ -116,15 +133,15 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         audit2why.setToolTip("Why each ticked denial happened, and whether a boolean would allow it");
         audit2why.clicked().addListener(this, () -> explain(false));
         toolBar.addWidget(audit2why);
-        addWidget(toolBar);
+        body.addWidget(toolBar);
         detail.setHidden(true);
         detail.setAttributeValue("style", "border: 1px solid #ddd; padding: 6px 10px; margin-bottom: 6px; background: #fafbfc;");
-        addWidget(detail);
+        body.addWidget(detail);
         WContainerWidget tableBox = new WContainerWidget();
         tableBox.setAttributeValue("style", "max-height: max(320px, calc(100vh - 380px)); overflow: auto; border: 1px solid #ddd;");
         table.setAttributeValue("style", "width: 100%; border-collapse: collapse; font-size: 13px;");
         tableBox.addWidget(table);
-        addWidget(tableBox);
+        body.addWidget(tableBox);
     }
 
     private SelinuxService service()
@@ -162,35 +179,23 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         located("view", view == 0 ? null : VIEWS[view]);
     }
 
-    /** the links between the views: the one showing isn't a link */
-    private void showViews()
-    {
-        views.clear();
-        for (int index = 0; index < VIEWS.length; index++)
-        {
-            int to = index;
-            if (index > 0)
-            {
-                views.addWidget(new WText(" \u00b7 ", TextFormat.Plain));
-            }
-            if (index == view)
-            {
-                WText here = new WText(VIEWS[index], TextFormat.Plain);
-                here.setAttributeValue("style", "font-weight: bold;");
-                views.addWidget(here);
-            }
-            else
-            {
-                views.addWidget(navLink(VIEWS[index], "Show its " + VIEWS[index].toLowerCase(), () -> switchTo(to)));
-            }
-        }
-    }
-
     private void switchTo(int to)
     {
         view = to;
         reportLocation();
-        showViews();
+        if (views.getCurrentIndex() != view)
+        {
+            views.setCurrentIndex(view);
+        }
+        //the body into the tab showing
+        if (body.getParent() != viewBoxes.get(view))
+        {
+            if (body.getParent() instanceof WContainerWidget old)
+            {
+                old.removeWidget(body);
+            }
+            viewBoxes.get(view).addWidget(body);
+        }
         detail.clear();
         detail.setHidden(true);
         show.clear();
@@ -292,13 +297,13 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             }
         }
         rows.add(new String[] { "Tools missing", missing.isEmpty() ? "none" : String.join(", ", missing) + " - " + packagesFor(missing), missing.isEmpty() ? "#333" : "#8a6d3b" });
-        headers("", "Setting", "Value");
+        headers("Setting", "Value");
         int row = 1;
         for (String[] one : rows)
         {
-            table.getElementAt(row, 1).addWidget(colored(one[0], "#333"));
-            table.getElementAt(row, 2).addWidget(colored(one[1], one[2]));
-            style(row, 3);
+            table.getElementAt(row, 0).addWidget(colored(one[0], "#333"));
+            table.getElementAt(row, 1).addWidget(colored(one[1], one[2]));
+            style(row, 2);
             row++;
         }
         if (status.sestatus.isBlank() == false)
@@ -333,7 +338,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         heading.setText(booleans.size() + " booleans  \u00b7  " + on + " on  \u00b7  " + changed + " changed from default");
         int kind = Math.max(0, show.getCurrentIndex());
         String find = filter.getText().trim().toLowerCase();
-        headers("", "Boolean", "Now", "Default", "Description");
+        headers("Boolean", "Now", "Default", "Description");
         int row = 1;
         for (SeBoolean one : booleans)
         {
@@ -348,11 +353,11 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             {
                 continue;
             }
-            table.getElementAt(row, 1).addWidget(colored(one.name, "#333"));
-            table.getElementAt(row, 2).addWidget(colored(one.on ? "on" : "off", one.isChanged() ? "#8a6d3b" : one.on ? "#3c763d" : "#6c757d"));
-            table.getElementAt(row, 3).addWidget(colored(one.byDefault.isEmpty() ? "?" : one.byDefault, "#6c757d"));
-            table.getElementAt(row, 4).addWidget(colored(one.description, "#333"));
-            style(row, 5);
+            table.getElementAt(row, 0).addWidget(colored(one.name, "#333"));
+            table.getElementAt(row, 1).addWidget(colored(one.on ? "on" : "off", one.isChanged() ? "#8a6d3b" : one.on ? "#3c763d" : "#6c757d"));
+            table.getElementAt(row, 2).addWidget(colored(one.byDefault.isEmpty() ? "?" : one.byDefault, "#6c757d"));
+            table.getElementAt(row, 3).addWidget(colored(one.description, "#333"));
+            style(row, 4);
             row++;
         }
     }
@@ -503,7 +508,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         heading.setText(modules.size() + " modules  \u00b7  " + local + " added here  \u00b7  " + disabled + " disabled");
         int kind = Math.max(0, show.getCurrentIndex());
         String find = filter.getText().trim().toLowerCase();
-        headers("", "Module", "Priority", "Kind", "State");
+        headers("Module", "Priority", "Kind", "State");
         int row = 1;
         for (Module one : modules)
         {
@@ -517,25 +522,25 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             {
                 continue;
             }
-            table.getElementAt(row, 1).addWidget(colored(one.name, "#333"));
+            table.getElementAt(row, 0).addWidget(colored(one.name, "#333"));
             WText priority = colored(one.priority, "#333");
             priority.setToolTip(one.isLocal() ? "Added on this machine (priority " + one.priority + ")" : "The distribution's (priority " + one.priority + ")");
-            table.getElementAt(row, 2).addWidget(priority);
-            table.getElementAt(row, 3).addWidget(colored(one.kind, "#333"));
-            table.getElementAt(row, 4).addWidget(colored(one.enabled ? "enabled" : "disabled", one.enabled ? "#3c763d" : "#a94442"));
-            style(row, 5);
+            table.getElementAt(row, 1).addWidget(priority);
+            table.getElementAt(row, 2).addWidget(colored(one.kind, "#333"));
+            table.getElementAt(row, 3).addWidget(colored(one.enabled ? "enabled" : "disabled", one.enabled ? "#3c763d" : "#a94442"));
+            style(row, 4);
             row++;
         }
         if (row == 1 && kind == 0)
         {
-            table.getElementAt(1, 1).addWidget(colored("No modules added on this machine - Show Everything for the distribution's", "#6c757d"));
-            style(1, 5);
+            table.getElementAt(1, 0).addWidget(colored("No modules added on this machine - Show Everything for the distribution's", "#6c757d"));
+            style(1, 4);
         }
     }
 
     // ===================================== drawing =====================================
 
-    /** the header row: the first column (ticks) has no title */
+    /** the header row; an empty title is the ticks' column (Denials) */
     private void headers(String... headers)
     {
         for (int column = 0; column < headers.length; column++)
@@ -544,7 +549,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             {
                 table.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
             }
-            table.getElementAt(0, column).setAttributeValue("style", "font-weight: bold; padding: 5px 8px; border-bottom: 2px solid #bbb; background: #f5f5f5; position: sticky; top: 0; text-align: left; z-index: 1; white-space: nowrap;" + (column == 0 ? " width: 30px;" : ""));
+            table.getElementAt(0, column).setAttributeValue("style", "font-weight: bold; padding: 5px 8px; border-bottom: 2px solid #bbb; background: #f5f5f5; position: sticky; top: 0; text-align: left; z-index: 1; white-space: nowrap;" + (headers[column].isEmpty() ? " width: 30px;" : ""));
         }
     }
 
