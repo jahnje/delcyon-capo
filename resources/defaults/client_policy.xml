@@ -85,4 +85,8 @@ This file is read again as soon as it changes: no restart needed.
          configuration policies say; on when this element is left out. Listing them and their status is always
          allowed. -->
     <services enabled="true"/>
+    <!-- the server changing SELinux here: enforcing or permissive now and at boot, booleans, and installing, removing,
+         enabling or disabling policy modules (built here from their source); on when this element is left out. Reading
+         its status, booleans, denials and modules, and audit2allow / audit2why, are always allowed. -->
+    <selinux enabled="true"/>
 </policy>

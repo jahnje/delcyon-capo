@@ -39,12 +39,24 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
 
     private String clientID;
     private int view;
+    /** what a change said, shown once the read after it is back (reading clears the last notice) */
+    private String[] sayAfterRead;
+    /** what each view was filtered by */
+    private final java.util.Map<Integer, String> filters = new java.util.HashMap<Integer, String>();
+    /** the new module editor is showing (Modules) */
+    private boolean editorOpen;
     private SelinuxService.Status status;
     private List<SeBoolean> booleans;
     private List<Denial> denials;
     private List<Module> modules;
     /** the denials ticked, by key */
     private final Set<String> checked = new LinkedHashSet<String>();
+    /** the booleans and modules ticked, by name */
+    private final Set<String> checkedBooleans = new LinkedHashSet<String>();
+    private final Set<String> checkedModules = new LinkedHashSet<String>();
+    /** what was last done to each boolean and module, shown on its row */
+    private final java.util.Map<String, String> doneBooleans = new java.util.concurrent.ConcurrentHashMap<String, String>();
+    private final java.util.Map<String, String> doneModules = new java.util.concurrent.ConcurrentHashMap<String, String>();
 
     /** the views, as sub-tabs (as Configuration's); the one body - its bar, table and output - moves into the one showing */
     private final eu.webtoolkit.jwt.WTabWidget views = new eu.webtoolkit.jwt.WTabWidget();
@@ -61,6 +73,26 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     private final WLineEdit moduleName = new WLineEdit();
     private final WPushButton audit2allow = new WPushButton("audit2allow");
     private final WPushButton audit2why = new WPushButton("audit2why");
+    /** Status: setting it now (setenforce) and at boot (/etc/selinux/config), each on its own */
+    private final WContainerWidget statusActions = new WContainerWidget();
+    private final WComboBox nowMode = new WComboBox();
+    private final WPushButton setNow = new WPushButton("Set now");
+    private final WComboBox bootMode = new WComboBox();
+    private final WPushButton setBoot = new WPushButton("Set at boot");
+    /** Booleans: the ticked ones on or off, now and (persist) at boot */
+    private final WPushButton turnOn = new WPushButton("Turn on");
+    private final WPushButton turnOff = new WPushButton("Turn off");
+    private final WCheckBox persist = new WCheckBox("and at boot (-P)");
+    /** Modules: the ticked ones enabled, disabled or removed; a new one built from its .te */
+    private final WPushButton enableModules = new WPushButton("Enable");
+    private final WPushButton disableModules = new WPushButton("Disable");
+    private final WPushButton removeModules = new WPushButton("Remove");
+    private final WContainerWidget newModuleLink = new WContainerWidget();
+    private final WContainerWidget moduleEditor = new WContainerWidget();
+    private final WLineEdit newModuleName = new WLineEdit();
+    private final eu.webtoolkit.jwt.WTextArea newModuleSource = new eu.webtoolkit.jwt.WTextArea();
+    private final WPushButton checkBuild = new WPushButton("Check it builds");
+    private final WPushButton install = new WPushButton("Install");
     /** command output: sestatus, audit2allow, audit2why */
     private final WContainerWidget detail = new WContainerWidget();
     private final WTable table = headed();
@@ -133,7 +165,84 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         audit2why.setToolTip("Why each ticked denial happened, and whether a boolean would allow it");
         audit2why.clicked().addListener(this, () -> explain(false));
         toolBar.addWidget(audit2why);
+        //Booleans
+        persist.setChecked(true);
+        persist.setToolTip("Ticked: setsebool -P - now and at every boot (it rebuilds the policy: a minute or so). Unticked: only until the next boot");
+        persist.setMargin(6, Side.Left);
+        turnOn.addStyleClass("btn-primary");
+        turnOn.setToolTip("Turn the ticked booleans on");
+        turnOn.clicked().addListener(this, () -> setBooleans(true));
+        turnOff.setToolTip("Turn the ticked booleans off");
+        turnOff.clicked().addListener(this, () -> setBooleans(false));
+        //Modules
+        enableModules.setToolTip("Enable the ticked modules (semodule -e)");
+        enableModules.clicked().addListener(this, () -> changeModules("enable", enableModules));
+        disableModules.setToolTip("Disable the ticked modules: kept, but not in the policy (semodule -d) - press it twice");
+        disableModules.clicked().addListener(this, () -> changeModules("disable", disableModules));
+        removeModules.setToolTip("Remove the ticked modules (semodule -r) - press it twice");
+        removeModules.clicked().addListener(this, () -> changeModules("remove", removeModules));
+        for (WPushButton button : List.of(turnOn, turnOff, enableModules, disableModules, removeModules))
+        {
+            button.setMargin(6, Side.Right);
+            toolBar.addWidget(button);
+        }
+        toolBar.addWidget(persist);
         body.addWidget(toolBar);
+        //Status: now and at boot, each on its own
+        statusActions.setMargin(10, Side.Top);
+        for (String mode : List.of("enforcing", "permissive"))
+        {
+            nowMode.addItem(mode);
+        }
+        for (String mode : List.of("enforcing", "permissive", "disabled"))
+        {
+            bootMode.addItem(mode);
+        }
+        WText nowLabel = new WText("Now: ", TextFormat.Plain);
+        nowMode.setAttributeValue("style", "width: auto; display: inline-block; margin-right: 6px;");
+        setNow.setToolTip("setenforce: until the next boot - press it twice");
+        setNow.clicked().addListener(this, this::setNow);
+        WText bootLabel = new WText("At boot: ", TextFormat.Plain);
+        bootLabel.setMargin(24, Side.Left);
+        bootMode.setAttributeValue("style", "width: auto; display: inline-block; margin-right: 6px;");
+        setBoot.setToolTip("SELINUX= in /etc/selinux/config: from the next boot - press it twice");
+        setBoot.clicked().addListener(this, this::setBoot);
+        for (eu.webtoolkit.jwt.WWidget widget : List.of(nowLabel, nowMode, setNow, bootLabel, bootMode, setBoot))
+        {
+            statusActions.addWidget(widget);
+        }
+        body.addWidget(statusActions);
+        //Modules: a new one, from its .te
+        newModuleLink.setMargin(4, Side.Bottom);
+        body.addWidget(newModuleLink);
+        moduleEditor.setHidden(true);
+        moduleEditor.setAttributeValue("style", "border: 1px solid #ddd; padding: 6px 10px; margin-bottom: 6px; background: #fafbfc;");
+        WContainerWidget editorBar = new WContainerWidget();
+        WText editorTitle = new WText("New module", TextFormat.Plain);
+        editorTitle.setAttributeValue("style", "font-weight: bold; margin-right: 8px;");
+        editorBar.addWidget(closeLink("Close (what's written stays for next time)", () -> {
+            editorOpen = false;
+            moduleEditor.setHidden(true);
+            showView();
+        }));
+        editorBar.addWidget(editorTitle);
+        editorBar.setMargin(4, Side.Bottom);
+        moduleEditor.addWidget(editorBar);
+        newModuleName.setPlaceholderText("module name");
+        newModuleName.setAttributeValue("style", "width: 220px; display: inline-block; margin-right: 6px;");
+        moduleEditor.addWidget(newModuleName);
+        checkBuild.setToolTip("Build it on the machine (checkmodule, semodule_package) - nothing's installed");
+        checkBuild.setMargin(6, Side.Right);
+        checkBuild.clicked().addListener(this, () -> buildModule(false));
+        moduleEditor.addWidget(checkBuild);
+        install.addStyleClass("btn-primary");
+        install.setToolTip("Build it on the machine and install it (semodule -i) - press it twice");
+        install.clicked().addListener(this, () -> buildModule(true));
+        moduleEditor.addWidget(install);
+        newModuleSource.setPlaceholderText("module mymodule 1.0;\n\nrequire {\n\ttype ...;\n}\n\nallow ...;");
+        newModuleSource.setAttributeValue("style", "width: 100%; height: 220px; font-family: monospace; font-size: 12px; margin-top: 6px;");
+        moduleEditor.addWidget(newModuleSource);
+        body.addWidget(moduleEditor);
         detail.setHidden(true);
         detail.setAttributeValue("style", "border: 1px solid #ddd; padding: 6px 10px; margin-bottom: 6px; background: #fafbfc;");
         body.addWidget(detail);
@@ -158,6 +267,11 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             denials = null;
             modules = null;
             checked.clear();
+            checkedBooleans.clear();
+            checkedModules.clear();
+            doneBooleans.clear();
+            doneModules.clear();
+            editorOpen = false;
             detail.clear();
             detail.setHidden(true);
             message.setText("");
@@ -181,6 +295,9 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
 
     private void switchTo(int to)
     {
+        //each view keeps its own filter
+        filters.put(view, filter.getText());
+        filter.setText(filters.getOrDefault(to, ""));
         view = to;
         reportLocation();
         if (views.getCurrentIndex() != view)
@@ -208,6 +325,18 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         moduleName.setHidden(view != 2);
         audit2allow.setHidden(view != 2);
         audit2why.setHidden(view != 2);
+        for (WPushButton button : List.of(turnOn, turnOff))
+        {
+            button.setHidden(view != 1);
+        }
+        persist.setHidden(view != 1);
+        for (WPushButton button : List.of(enableModules, disableModules, removeModules))
+        {
+            button.setHidden(view != 3);
+        }
+        statusActions.setHidden(view != 0);
+        newModuleLink.setHidden(view != 3);
+        moduleEditor.setHidden(view != 3 || editorOpen == false);
         filter.setHidden(view == 0);
         filter.setPlaceholderText(view == 1 ? "filter: name or description" : view == 2 ? "filter: command, type, class, permission or path" : "filter: name");
         readNow.setText(view == 0 ? "Read now" : view == 1 ? "List booleans" : view == 2 ? "Search the audit log" : "List modules");
@@ -237,6 +366,11 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
                 return;
             }
             message.setText("");
+            if (sayAfterRead != null)
+            {
+                say(sayAfterRead[0], sayAfterRead[1]);
+                sayAfterRead = null;
+            }
             switch (reading)
             {
                 case 0 -> status = (SelinuxService.Status) read;
@@ -282,6 +416,11 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             heading.setText("");
             return;
         }
+        nowMode.setCurrentIndex(status.mode.equals("permissive") ? 1 : 0);
+        bootMode.setCurrentIndex(status.bootMode.equals("permissive") ? 1 : status.bootMode.equals("disabled") ? 2 : 0);
+        nowMode.setDisabled(status.enabled == false);
+        setNow.setDisabled(status.enabled == false);
+        setNow.setToolTip(status.enabled ? "setenforce: until the next boot - press it twice" : "SELinux is disabled: it can only be turned on at boot (then a reboot, and a relabel)");
         heading.setText(status.enabled == false ? "SELinux is disabled" : "SELinux is " + status.mode + (status.bootMode.isEmpty() || status.bootMode.equals(status.mode) ? "" : " now, " + status.bootMode + " at boot"));
         List<String[]> rows = new ArrayList<String[]>();
         rows.add(new String[] { "Now", status.mode, status.mode.equals("enforcing") ? "#3c763d" : "#a94442" });
@@ -330,6 +469,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         {
             statusLine.setText(nameOf(clientID) + ": booleans not listed yet.");
             heading.setText("");
+            updateChangeButtons();
             return;
         }
         statusLine.setText(nameOf(clientID) + ":");
@@ -338,8 +478,8 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         heading.setText(booleans.size() + " booleans  \u00b7  " + on + " on  \u00b7  " + changed + " changed from default");
         int kind = Math.max(0, show.getCurrentIndex());
         String find = filter.getText().trim().toLowerCase();
-        headers("Boolean", "Now", "Default", "Description");
-        int row = 1;
+        List<String> shown = new ArrayList<String>();
+        List<SeBoolean> rows = new ArrayList<SeBoolean>();
         for (SeBoolean one : booleans)
         {
             boolean fits = switch (kind)
@@ -349,17 +489,27 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
                 case 3 -> one.on == false;
                 default -> true;
             };
-            if (fits == false || (find.isEmpty() == false && (one.name + " " + one.description).toLowerCase().contains(find) == false))
+            if (fits && (find.isEmpty() || (one.name + " " + one.description).toLowerCase().contains(find)))
             {
-                continue;
+                rows.add(one);
+                shown.add(one.name);
             }
-            table.getElementAt(row, 0).addWidget(colored(one.name, "#333"));
-            table.getElementAt(row, 1).addWidget(colored(one.on ? "on" : "off", one.isChanged() ? "#8a6d3b" : one.on ? "#3c763d" : "#6c757d"));
-            table.getElementAt(row, 2).addWidget(colored(one.byDefault.isEmpty() ? "?" : one.byDefault, "#6c757d"));
-            table.getElementAt(row, 3).addWidget(colored(one.description, "#333"));
-            style(row, 4);
+        }
+        headers("", "Boolean", "Now", "Default", "Description");
+        tickAll(checkedBooleans, shown);
+        int row = 1;
+        for (SeBoolean one : rows)
+        {
+            table.getElementAt(row, 0).addWidget(tick(checkedBooleans, one.name));
+            table.getElementAt(row, 1).addWidget(colored(one.name, "#333"));
+            String done = doneBooleans.get(one.name);
+            table.getElementAt(row, 2).addWidget(colored((one.on ? "on" : "off") + (done == null ? "" : done.startsWith("couldn't") ? " - " + done : " (" + done + ")"), done != null && done.startsWith("couldn't") ? "#a94442" : one.isChanged() ? "#8a6d3b" : one.on ? "#3c763d" : "#6c757d"));
+            table.getElementAt(row, 3).addWidget(colored(one.byDefault.isEmpty() ? "?" : one.byDefault, "#6c757d"));
+            table.getElementAt(row, 4).addWidget(colored(one.description, "#333"));
+            style(row, 5);
             row++;
         }
+        updateChangeButtons();
     }
 
     // ===================================== denials =====================================
@@ -485,6 +635,18 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             }
             message.setText("");
             output((allow ? "audit2allow" + (name.isEmpty() ? "" : " -m " + name) : "audit2why") + " - " + chosen.size() + " kind" + (chosen.size() == 1 ? "" : "s") + " of denial (nothing's installed)").setText(said.isBlank() ? "(it said nothing)" : said);
+            if (allow && name.isEmpty() == false && said.contains("module " + name))
+            {
+                //the module audit2allow wrote, to edit and install
+                WPushButton edit = new WPushButton("Edit and install as module " + name + "\u2026");
+                edit.setToolTip("Open it in Modules > New module: check it builds, change it, install it");
+                edit.setMargin(6, Side.Top);
+                edit.clicked().addListener(this, () -> {
+                    openEditor(name, said);
+                    switchTo(3);
+                });
+                detail.addWidget(edit);
+            }
             updateButtons();
         }, exception -> {
             fail(allow ? "audit2allow couldn't" : "audit2why couldn't", exception);
@@ -496,10 +658,16 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
 
     private void showModules()
     {
+        newModuleLink.clear();
+        if (editorOpen == false)
+        {
+            newModuleLink.addWidget(navLink("+ New module", "Write or paste a module's .te, check it builds and install it", () -> openEditor(newModuleName.getText(), newModuleSource.getText())));
+        }
         if (modules == null)
         {
             statusLine.setText(nameOf(clientID) + ": modules not listed yet.");
             heading.setText("");
+            updateChangeButtons();
             return;
         }
         statusLine.setText(nameOf(clientID) + ":");
@@ -508,8 +676,8 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         heading.setText(modules.size() + " modules  \u00b7  " + local + " added here  \u00b7  " + disabled + " disabled");
         int kind = Math.max(0, show.getCurrentIndex());
         String find = filter.getText().trim().toLowerCase();
-        headers("Module", "Priority", "Kind", "State");
-        int row = 1;
+        List<Module> rows = new ArrayList<Module>();
+        List<String> shown = new ArrayList<String>();
         for (Module one : modules)
         {
             boolean fits = switch (kind)
@@ -518,24 +686,304 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
                 case 2 -> one.enabled == false;
                 default -> true;
             };
-            if (fits == false || (find.isEmpty() == false && one.name.toLowerCase().contains(find) == false))
+            if (fits && (find.isEmpty() || one.name.toLowerCase().contains(find)))
             {
-                continue;
+                rows.add(one);
+                shown.add(one.name);
             }
-            table.getElementAt(row, 0).addWidget(colored(one.name, "#333"));
+        }
+        headers("", "Module", "Priority", "Kind", "State");
+        tickAll(checkedModules, shown);
+        int row = 1;
+        for (Module one : rows)
+        {
+            table.getElementAt(row, 0).addWidget(tick(checkedModules, one.name));
+            table.getElementAt(row, 1).addWidget(colored(one.name, "#333"));
             WText priority = colored(one.priority, "#333");
             priority.setToolTip(one.isLocal() ? "Added on this machine (priority " + one.priority + ")" : "The distribution's (priority " + one.priority + ")");
-            table.getElementAt(row, 1).addWidget(priority);
-            table.getElementAt(row, 2).addWidget(colored(one.kind, "#333"));
-            table.getElementAt(row, 3).addWidget(colored(one.enabled ? "enabled" : "disabled", one.enabled ? "#3c763d" : "#a94442"));
-            style(row, 4);
+            table.getElementAt(row, 2).addWidget(priority);
+            table.getElementAt(row, 3).addWidget(colored(one.kind, "#333"));
+            String done = doneModules.get(one.name);
+            table.getElementAt(row, 4).addWidget(colored((one.enabled ? "enabled" : "disabled") + (done == null ? "" : done.startsWith("couldn't") ? " - " + done : " (" + done + ")"), done != null && done.startsWith("couldn't") ? "#a94442" : one.enabled ? "#3c763d" : "#a94442"));
+            style(row, 5);
             row++;
         }
         if (row == 1 && kind == 0)
         {
-            table.getElementAt(1, 0).addWidget(colored("No modules added on this machine - Show Everything for the distribution's", "#6c757d"));
-            style(1, 4);
+            table.getElementAt(1, 1).addWidget(colored("No modules added on this machine - Show Everything for the distribution's", "#6c757d"));
+            style(1, 5);
         }
+        updateChangeButtons();
+    }
+
+    // ===================================== changing =====================================
+
+    /** a button that changes things asks first: its text becomes "Really ...?" for a few seconds; true on the second press */
+    private boolean confirmed(WPushButton button, String really)
+    {
+        if (button.getText().toString().startsWith("Really"))
+        {
+            button.removeStyleClass("btn-danger");
+            return true;
+        }
+        String was = button.getText().toString();
+        button.setText(really);
+        button.addStyleClass("btn-danger");
+        eu.webtoolkit.jwt.WTimer timer = new eu.webtoolkit.jwt.WTimer();
+        timer.setSingleShot(true);
+        timer.setInterval(java.time.Duration.ofSeconds(8));
+        timer.timeout().addListener(this, () -> {
+            if (button.getText().toString().startsWith("Really"))
+            {
+                button.setText(was);
+                button.removeStyleClass("btn-danger");
+            }
+        });
+        timer.start();
+        return false;
+    }
+
+    private void setNow()
+    {
+        String mode = nowMode.getCurrentText().toString();
+        if (confirmed(setNow, "Really make " + nameOf(clientID) + " " + mode + " now?") == false)
+        {
+            return;
+        }
+        setNow.setText("Set now");
+        String client = clientID;
+        busy.run(setNow, "Setting " + nameOf(client) + " " + mode + " now", () -> service().enforce(client, mode), (SelinuxService.Changed changed) -> afterStatusChange(client, "setenforce", changed), exception -> fail("Couldn't set it", exception));
+    }
+
+    private void setBoot()
+    {
+        String mode = bootMode.getCurrentText().toString();
+        if (confirmed(setBoot, "Really make " + nameOf(clientID) + " " + mode + " at boot?") == false)
+        {
+            return;
+        }
+        setBoot.setText("Set at boot");
+        String client = clientID;
+        busy.run(setBoot, "Setting " + nameOf(client) + " " + mode + " at boot", () -> service().boot(client, mode), (SelinuxService.Changed changed) -> afterStatusChange(client, "/etc/selinux/config", changed), exception -> fail("Couldn't set it", exception));
+    }
+
+    /** what a change said, then the status read again */
+    private void afterStatusChange(String client, String what, SelinuxService.Changed changed)
+    {
+        if (client.equals(clientID) == false)
+        {
+            return;
+        }
+        status = null;
+        sayAfterRead = new String[] { changed.worked() ? "Done." : what + " stopped with an error (exit " + changed.exit + ").", changed.worked() ? "#3c763d" : "#a94442" };
+        readNow();
+        output(what).setText(changed.output);
+    }
+
+    /** the ticked booleans on (or off), one after another, each one's result on its row; then listed again */
+    private void setBooleans(boolean on)
+    {
+        List<String> names = new ArrayList<String>(checkedBooleans);
+        if (names.isEmpty())
+        {
+            return;
+        }
+        boolean atBoot = persist.isChecked();
+        String client = clientID;
+        doneBooleans.clear();
+        WPushButton button = on ? turnOn : turnOff;
+        busy.run(button, "Turning " + names.size() + " boolean" + (names.size() == 1 ? "" : "s") + (on ? " on" : " off") + " on " + nameOf(client), () -> {
+            for (String name : names)
+            {
+                doneBooleans.put(name, "turning " + (on ? "on" : "off") + "\u2026");
+                try
+                {
+                    SelinuxService.Changed changed = service().setBoolean(client, name, on, atBoot);
+                    doneBooleans.put(name, changed.worked() ? (atBoot ? "just now, and at boot" : "just now, until boot") : "couldn't: " + changed.output.trim());
+                }
+                catch (Exception exception)
+                {
+                    doneBooleans.put(name, "couldn't: " + exception.getMessage());
+                }
+            }
+            return service().booleans(client);
+        }, (List<SeBoolean> listed) -> {
+            if (client.equals(clientID) == false)
+            {
+                return;
+            }
+            booleans = listed;
+            message.setText("");
+            showView();
+        }, exception -> {
+            fail("Couldn't list them again", exception);
+            showView();
+        }, () -> showView());
+    }
+
+    /** the ticked modules enabled, disabled or removed (the last two pressed twice) */
+    private void changeModules(String action, WPushButton button)
+    {
+        List<String> names = new ArrayList<String>(checkedModules);
+        if (names.isEmpty())
+        {
+            return;
+        }
+        if (action.equals("enable") == false && confirmed(button, "Really " + action + " " + (names.size() == 1 ? names.get(0) : names.size() + " modules") + "?") == false)
+        {
+            return;
+        }
+        //its own label back (the busy button returns to the label it started with)
+        button.setText((action.equals("enable") ? "Enable" : action.equals("disable") ? "Disable" : "Remove") + " (" + names.size() + ")");
+        String client = clientID;
+        doneModules.clear();
+        busy.run(button, (action.equals("remove") ? "Removing" : action.equals("enable") ? "Enabling" : "Disabling") + " " + (names.size() == 1 ? names.get(0) : names.size() + " modules") + " on " + nameOf(client), () -> {
+            for (String name : names)
+            {
+                try
+                {
+                    SelinuxService.Changed changed = service().module(client, action, name);
+                    doneModules.put(name, changed.worked() ? "just now" : "couldn't " + action + ": " + changed.output.trim());
+                }
+                catch (Exception exception)
+                {
+                    doneModules.put(name, "couldn't " + action + ": " + exception.getMessage());
+                }
+            }
+            return service().modules(client);
+        }, (List<Module> listed) -> {
+            if (client.equals(clientID) == false)
+            {
+                return;
+            }
+            modules = listed;
+            checkedModules.retainAll(listed.stream().map(one -> one.name).toList());
+            message.setText("");
+            showView();
+        }, exception -> {
+            fail("Couldn't list them again", exception);
+            showView();
+        }, () -> showView());
+    }
+
+    /** the new module editor, filled */
+    private void openEditor(String name, String source)
+    {
+        editorOpen = true;
+        newModuleName.setText(name);
+        newModuleSource.setText(source);
+        moduleEditor.setHidden(false);
+        showView();
+    }
+
+    /** the editor's module built on the machine (install: and installed, pressed twice) */
+    private void buildModule(boolean installIt)
+    {
+        String name = newModuleName.getText().trim();
+        String source = newModuleSource.getText();
+        if (name.isEmpty() || source.isBlank())
+        {
+            say("Give the module a name and its source (.te).", "#a94442");
+            return;
+        }
+        if (installIt && confirmed(install, "Really install " + name + " on " + nameOf(clientID) + "?") == false)
+        {
+            return;
+        }
+        install.setText("Install");
+        String client = clientID;
+        WPushButton button = installIt ? install : checkBuild;
+        busy.run(button, (installIt ? "Building and installing " : "Building ") + name + " on " + nameOf(client), () -> service().buildModule(client, name, source, installIt), (SelinuxService.Changed changed) -> {
+            if (client.equals(clientID) == false)
+            {
+                return;
+            }
+            String said = changed.worked() ? (installIt ? name + " is installed." : name + " builds - nothing's installed.") : (installIt ? "Couldn't install " : "Couldn't build ") + name + " (exit " + changed.exit + ").";
+            String color = changed.worked() ? "#3c763d" : "#a94442";
+            say(said, color);
+            if (installIt && changed.worked())
+            {
+                doneModules.clear();
+                doneModules.put(name, "installed just now");
+                modules = null;
+                sayAfterRead = new String[] { said, color };
+                readNow();
+            }
+            output((installIt ? "Installing " : "Building ") + name).setText(changed.output);
+        }, exception -> fail("Couldn't", exception));
+    }
+
+    /** the turn on/off, enable/disable/remove buttons: how many are ticked */
+    private void updateChangeButtons()
+    {
+        int booleansTicked = checkedBooleans.size();
+        for (WPushButton button : List.of(turnOn, turnOff))
+        {
+            if (button.getText().toString().startsWith("Really") == false && busy.isBusy() == false)
+            {
+                button.setText((button == turnOn ? "Turn on" : "Turn off") + " (" + booleansTicked + ")");
+            }
+            button.setDisabled(booleansTicked == 0 || busy.isBusy());
+        }
+        int modulesTicked = checkedModules.size();
+        for (WPushButton button : List.of(enableModules, disableModules, removeModules))
+        {
+            if (button.getText().toString().startsWith("Really") == false && busy.isBusy() == false)
+            {
+                button.setText((button == enableModules ? "Enable" : button == disableModules ? "Disable" : "Remove") + " (" + modulesTicked + ")");
+            }
+            button.setDisabled(modulesTicked == 0 || busy.isBusy());
+        }
+    }
+
+    /** the header's box ticking every row shown (in the ticks' column, 0) */
+    private void tickAll(Set<String> ticked, List<String> shown)
+    {
+        //what's ticked is what's shown: a row the filter or Show hides isn't acted on (nor counted)
+        ticked.retainAll(shown);
+        WCheckBox all = new WCheckBox();
+        all.setToolTip("Tick every row shown");
+        all.setChecked(shown.isEmpty() == false && ticked.containsAll(shown));
+        eu.webtoolkit.jwt.Signal.Listener toggled = () -> {
+            if (all.isChecked())
+            {
+                ticked.addAll(shown);
+            }
+            else
+            {
+                ticked.removeAll(shown);
+            }
+            showView();
+        };
+        all.checked().addListener(this, toggled);
+        all.unChecked().addListener(this, toggled);
+        table.getElementAt(0, 0).addWidget(all);
+    }
+
+    private WCheckBox tick(Set<String> ticked, String name)
+    {
+        WCheckBox check = new WCheckBox();
+        check.setChecked(ticked.contains(name));
+        eu.webtoolkit.jwt.Signal.Listener toggled = () -> {
+            if (check.isChecked())
+            {
+                ticked.add(name);
+            }
+            else
+            {
+                ticked.remove(name);
+            }
+            updateChangeButtons();
+        };
+        check.checked().addListener(this, toggled);
+        check.unChecked().addListener(this, toggled);
+        return check;
+    }
+
+    private void say(String text, String color)
+    {
+        message.setText(text);
+        message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap; color: " + color + ";");
     }
 
     // ===================================== drawing =====================================
@@ -577,11 +1025,11 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         WContainerWidget bar = new WContainerWidget();
         WText heading = new WText(title, TextFormat.Plain);
         heading.setAttributeValue("style", "font-weight: bold; margin-right: 8px;");
-        bar.addWidget(heading);
-        bar.addWidget(iconLink("remove", "Close", () -> {
+        bar.addWidget(closeLink("Close", () -> {
             detail.clear();
             detail.setHidden(true);
         }));
+        bar.addWidget(heading);
         detail.addWidget(bar);
         WText output = new WText("", TextFormat.Plain);
         output.setInline(false);

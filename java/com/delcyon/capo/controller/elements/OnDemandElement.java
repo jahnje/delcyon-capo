@@ -95,11 +95,7 @@ public class OnDemandElement extends AbstractControl
                 case "packages" -> security.require("change".equals(action) || "answer".equals(action) ? Permission.PACKAGES_CHANGE : Permission.VIEW, clientID);
                 case "services" -> security.require(ServicesElement.CHANGES.contains(action) ? Permission.SERVICES_CONTROL : Permission.VIEW, clientID);
                 case "selinux" -> {
-                    if (SelinuxElement.READS.contains(action) == false)
-                    {
-                        security.requireAdmin("change SELinux on " + clientID);
-                    }
-                    security.require(Permission.VIEW, clientID);
+                    security.require(SelinuxElement.READS.contains(action) ? Permission.VIEW : Permission.SELINUX_CHANGE, clientID);
                 }
                 case "runTask" -> {
                     if ("start".equals(action))

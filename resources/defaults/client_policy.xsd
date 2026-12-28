@@ -62,7 +62,7 @@
     <!-- ===================================== the policy ===================================== -->
 
     <xsd:element name="policy">
-        <xsd:annotation><xsd:documentation>What this client lets its server do. The client reads it again as soon as it changes. A switch left out is off, except onDemand, packages, reboot, services and tasks, which are on.</xsd:documentation></xsd:annotation>
+        <xsd:annotation><xsd:documentation>What this client lets its server do. The client reads it again as soon as it changes. A switch left out is off, except onDemand, packages, reboot, services, selinux and tasks, which are on.</xsd:documentation></xsd:annotation>
         <xsd:complexType>
             <xsd:choice minOccurs="0" maxOccurs="unbounded">
                 <xsd:element name="neverRead" type="path">
@@ -101,9 +101,12 @@
                 <xsd:element name="services" type="switch">
                     <xsd:annotation><xsd:documentation>The server starting, stopping, restarting and reloading this machine's services, and enabling or disabling them as its configuration policies say (systemctl, or service and chkconfig). Listing them and their status is always allowed. On when left out.</xsd:documentation></xsd:annotation>
                 </xsd:element>
+                <xsd:element name="selinux" type="switch">
+                    <xsd:annotation><xsd:documentation>The server changing SELinux on this machine: enforcing or permissive now (setenforce) and at boot (/etc/selinux/config), booleans (setsebool), and installing, removing, enabling or disabling policy modules (semodule; built here from their .te with checkmodule and semodule_package). Reading its status, booleans, denials and modules, and audit2allow / audit2why, are always allowed. On when left out.</xsd:documentation></xsd:annotation>
+                </xsd:element>
             </xsd:choice>
-            <xsd:assert test="every $name in ('commands', 'tasks', 'selfUpdate', 'otherResources', 'environment', 'onDemand', 'packages', 'reboot', 'services') satisfies count(*[local-name() = $name]) le 1">
-                <xsd:annotation><xsd:documentation>Each switch (commands, tasks, selfUpdate, otherResources, environment, onDemand, packages, reboot, services) can only be given once.</xsd:documentation></xsd:annotation>
+            <xsd:assert test="every $name in ('commands', 'tasks', 'selfUpdate', 'otherResources', 'environment', 'onDemand', 'packages', 'reboot', 'services', 'selinux') satisfies count(*[local-name() = $name]) le 1">
+                <xsd:annotation><xsd:documentation>Each switch (commands, tasks, selfUpdate, otherResources, environment, onDemand, packages, reboot, services, selinux) can only be given once.</xsd:documentation></xsd:annotation>
             </xsd:assert>
         </xsd:complexType>
     </xsd:element>

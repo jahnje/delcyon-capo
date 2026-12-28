@@ -35,7 +35,7 @@ public class ClientPolicy
     /** the switches in policy.xml, each an element with an enabled attribute */
     public enum Permission
     {
-        commands, tasks, selfUpdate, otherResources, environment, onDemand, packages, reboot, services
+        commands, tasks, selfUpdate, otherResources, environment, onDemand, packages, reboot, services, selinux
     }
 
     //each list is replaced whole when the policy's read again, never changed in place, so a check never sees half of one
@@ -149,8 +149,8 @@ public class ClientPolicy
         for (Permission permission : Permission.values())
         {
             NodeList elements = root.getElementsByTagName(permission.toString());
-            //anything not in the file is off, except staying available (the point of a client), package changes, reboots and services
-            boolean enabled = permission == Permission.onDemand || permission == Permission.packages || permission == Permission.reboot || permission == Permission.services;
+            //anything not in the file is off, except staying available (the point of a client), package changes, reboots, services and SELinux
+            boolean enabled = permission == Permission.onDemand || permission == Permission.packages || permission == Permission.reboot || permission == Permission.services || permission == Permission.selinux;
             if (elements.getLength() > 0)
             {
                 enabled = Boolean.parseBoolean(((Element) elements.item(0)).getAttribute("enabled"));

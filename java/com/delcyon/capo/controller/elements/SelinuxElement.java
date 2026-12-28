@@ -31,22 +31,36 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * <li>audit2allow (name: the module's, optional) and audit2why: the audit lines given as content, and what they make of
  * them - the rules that would allow them, or why each was denied. Only text: nothing's installed.</li>
  * </ul>
- * All of these only read.
+ * All of these only read. These change it - only with the policy's selinux permission (on when the policy leaves it
+ * out) - answering exit and what was done as content:
+ * <ul>
+ * <li>enforce (mode: enforcing or permissive): now, with setenforce - until the next boot.</li>
+ * <li>boot (mode: enforcing, permissive or disabled): SELINUX= in /etc/selinux/config, from the next boot. Turning it on
+ * from disabled asks for a relabel at that boot (/.autorelabel).</li>
+ * <li>boolean (name, value on/off, persist: true for at boot too, setsebool -P).</li>
+ * <li>module-build (name, its .te as content): built with checkmodule and semodule_package to see that it builds -
+ * nothing's installed. module-install builds it and installs it (semodule -i, priority 400).</li>
+ * <li>module-remove, module-enable, module-disable (name): semodule -r, -e, -d.</li>
+ * </ul>
  */
 @ControlElementProvider(name="selinux")
 public class SelinuxElement extends AbstractClientSideControl implements ClientSideControl, RunsCommands
 {
     public enum Attributes
     {
-        action, since, name, enabled, mode, bootMode, policyType, relabel, tools, exit, refused, error
+        action, since, name, value, persist, enabled, mode, bootMode, policyType, relabel, tools, exit, refused, error
     }
 
     /** what only reads */
     public static final List<String> READS = List.of("status", "booleans", "denials", "modules", "audit2allow", "audit2why");
+    /** what changes it: needs the selinux permission */
+    public static final List<String> CHANGES = List.of("enforce", "boot", "boolean", "module-build", "module-install", "module-remove", "module-enable", "module-disable");
+    /** how long building and installing a module may take */
+    private static final long MODULE_SECONDS = 300;
     /** how far back denials can be looked for: ausearch's -ts keywords */
     public static final List<String> SINCE = List.of("boot", "recent", "today", "yesterday", "this-week", "this-month");
     /** the SELinux tools looked for, and reported as installed */
-    private static final List<String> TOOLS = List.of("getenforce", "sestatus", "semanage", "setsebool", "getsebool", "semodule", "ausearch", "audit2allow", "audit2why", "checkmodule", "semodule_package", "restorecon");
+    private static final List<String> TOOLS = List.of("getenforce", "setenforce", "sestatus", "semanage", "setsebool", "getsebool", "semodule", "ausearch", "audit2allow", "audit2why", "checkmodule", "semodule_package", "restorecon");
     private static final long SECONDS = 60;
     /** semanage boolean -l -n: name (now , default) description */
     private static final Pattern SEMANAGE_BOOLEAN = Pattern.compile("^(\\S+)\\s+\\(\\s*(\\w+)\\s*,\\s*(\\w+)\\s*\\)\\s*(.*)$");
@@ -104,7 +118,24 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
                     selinuxElement.setAttribute(Attributes.exit.toString(), ran.exit + "");
                     content.setTextContent(encode(ran.output));
                 }
-                default -> throw new IllegalArgumentException("No such action on SELinux: " + action);
+                default -> {
+                    if (CHANGES.contains(action) == false)
+                    {
+                        throw new IllegalArgumentException("No such action on SELinux: " + action);
+                    }
+                    com.delcyon.capo.client.ClientPolicy policy = ((com.delcyon.capo.client.CapoClient) CapoApplication.getApplication()).getPolicy();
+                    if (policy.isAllowed(com.delcyon.capo.client.ClientPolicy.Permission.selinux) == false)
+                    {
+                        selinuxElement.setAttribute(Attributes.refused.toString(), "this client's policy doesn't allow changing SELinux - <selinux enabled=\"false\"/> in " + policy.getPolicyFile());
+                    }
+                    else
+                    {
+                        Ran ran = change(action, given);
+                        selinuxElement.setAttribute(Attributes.exit.toString(), ran.exit + "");
+                        content.setTextContent(encode(ran.output));
+                        CapoApplication.logger.log(java.util.logging.Level.INFO, "SELinux: " + action + " " + describe() + " (the server asked), exit " + ran.exit);
+                    }
+                }
             }
         }
         catch (Exception exception)
@@ -253,6 +284,195 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
             }
         }
         return lines.toString();
+    }
+
+    // ===================================== changing =====================================
+
+    private Ran change(String action, String given) throws Exception
+    {
+        return switch (action)
+        {
+            case "enforce" -> {
+                String mode = getAttributeValue(Attributes.mode);
+                if (List.of("enforcing", "permissive").contains(mode) == false)
+                {
+                    throw new IllegalArgumentException("It can be set enforcing or permissive now, not " + mode);
+                }
+                if (new File("/sys/fs/selinux/enforce").exists() == false && new File("/selinux/enforce").exists() == false)
+                {
+                    throw new IllegalStateException("SELinux is disabled: it can only be turned on at boot");
+                }
+                Ran ran = run(List.of(tool("setenforce"), mode.equals("enforcing") ? "1" : "0"), SECONDS);
+                if (ran.exit == 0)
+                {
+                    ran.output = ran.output + "Now " + mode + " (until the next boot: at boot it's as /etc/selinux/config says).\n";
+                }
+                yield ran;
+            }
+            case "boot" -> boot(getAttributeValue(Attributes.mode));
+            case "boolean" -> {
+                String name = getAttributeValue(Attributes.name);
+                String value = getAttributeValue(Attributes.value);
+                if (name == null || name.matches("[A-Za-z0-9_]+") == false)
+                {
+                    throw new IllegalArgumentException("Not a boolean's name: " + name);
+                }
+                if (List.of("on", "off").contains(value) == false)
+                {
+                    throw new IllegalArgumentException("A boolean is on or off, not " + value);
+                }
+                List<String> command = new ArrayList<String>(List.of(tool("setsebool")));
+                boolean persist = "true".equals(getAttributeValue(Attributes.persist));
+                if (persist)
+                {
+                    command.add("-P");
+                }
+                command.addAll(List.of(name, value));
+                //-P rebuilds the policy: it can take a minute
+                Ran ran = run(command, persist ? MODULE_SECONDS : SECONDS);
+                if (ran.exit == 0)
+                {
+                    ran.output = ran.output + name + " is " + value + (persist ? ", now and at boot" : " until the next boot") + ".\n";
+                }
+                yield ran;
+            }
+            case "module-build", "module-install" -> buildModule(getAttributeValue(Attributes.name), given, action.equals("module-install"));
+            default -> {
+                String name = moduleName(getAttributeValue(Attributes.name));
+                String flag = switch (action)
+                {
+                    case "module-remove" -> "-r";
+                    case "module-enable" -> "-e";
+                    default -> "-d";
+                };
+                yield run(List.of(tool("semodule"), flag, name), MODULE_SECONDS);
+            }
+        };
+    }
+
+    /** SELINUX= in /etc/selinux/config, its other lines kept; on from disabled, a relabel at the next boot */
+    private Ran boot(String mode) throws Exception
+    {
+        if (List.of("enforcing", "permissive", "disabled").contains(mode) == false)
+        {
+            throw new IllegalArgumentException("At boot it's enforcing, permissive or disabled, not " + mode);
+        }
+        File config = new File("/etc/selinux/config");
+        List<String> lines = config.exists() ? new ArrayList<String>(Files.readAllLines(config.toPath(), StandardCharsets.UTF_8)) : new ArrayList<String>();
+        boolean set = false;
+        String was = "";
+        for (int index = 0; index < lines.size(); index++)
+        {
+            if (lines.get(index).trim().startsWith("SELINUX="))
+            {
+                was = lines.get(index).trim().substring("SELINUX=".length());
+                lines.set(index, "SELINUX=" + mode);
+                set = true;
+            }
+        }
+        if (set == false)
+        {
+            lines.add("SELINUX=" + mode);
+        }
+        //written whole, then moved over it: never half written
+        File written = new File(config.getParentFile(), ".config.capo");
+        Files.write(written.toPath(), (String.join("\n", lines) + "\n").getBytes(StandardCharsets.UTF_8));
+        if (config.exists())
+        {
+            run(List.of("/bin/chmod", "--reference=" + config.getPath(), written.getPath()), SECONDS);
+        }
+        Files.move(written.toPath(), config.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        if (find("restorecon") != null)
+        {
+            run(List.of(find("restorecon"), config.getPath()), SECONDS);
+        }
+        Ran ran = new Ran();
+        StringBuilder said = new StringBuilder("SELINUX=" + mode + " in /etc/selinux/config (was " + (was.isEmpty() ? "not set" : was) + "): it's " + mode + " from the next boot.\n");
+        boolean enabledNow = new File("/sys/fs/selinux/enforce").exists() || new File("/selinux/enforce").exists();
+        if (enabledNow == false && mode.equals("disabled") == false)
+        {
+            //files made while it was off have no labels: relabel them as it comes back
+            new File("/.autorelabel").createNewFile();
+            said.append("It's disabled now, so /.autorelabel asks for every file to be relabelled at that boot (it takes a while).\n");
+        }
+        if (enabledNow && mode.equals("disabled"))
+        {
+            said.append("Disabling it takes a reboot; turning it back on later means relabelling every file. Permissive logs without blocking, and is usually what's wanted instead.\n");
+        }
+        ran.output = said.toString();
+        return ran;
+    }
+
+    /** builds a module from its .te in a directory of its own (checkmodule, semodule_package); installed with semodule -i when asked */
+    private Ran buildModule(String name, String source, boolean install) throws Exception
+    {
+        moduleName(name);
+        if (source == null || source.isBlank())
+        {
+            throw new IllegalArgumentException("No module source (.te) given");
+        }
+        Matcher declared = Pattern.compile("(?m)^\\s*module\\s+([A-Za-z][A-Za-z0-9_]*)\\s+[^;]+;").matcher(source);
+        if (declared.find() == false)
+        {
+            throw new IllegalArgumentException("Its source doesn't start with module " + name + " <version>;");
+        }
+        if (declared.group(1).equals(name) == false)
+        {
+            throw new IllegalArgumentException("Its source says module " + declared.group(1) + ", not " + name);
+        }
+        java.nio.file.Path directory = Files.createTempDirectory("capo-selinux-");
+        try
+        {
+            java.nio.file.Path te = directory.resolve(name + ".te");
+            java.nio.file.Path mod = directory.resolve(name + ".mod");
+            java.nio.file.Path pp = directory.resolve(name + ".pp");
+            Files.write(te, source.getBytes(StandardCharsets.UTF_8));
+            StringBuilder output = new StringBuilder();
+            Ran ran = run(List.of(tool("checkmodule"), "-M", "-m", "-o", mod.toString(), te.toString()), MODULE_SECONDS);
+            output.append("$ checkmodule -M -m -o ").append(name).append(".mod ").append(name).append(".te\n").append(ran.output);
+            if (ran.exit == 0)
+            {
+                ran = run(List.of(tool("semodule_package"), "-o", pp.toString(), "-m", mod.toString()), MODULE_SECONDS);
+                output.append("$ semodule_package -o ").append(name).append(".pp -m ").append(name).append(".mod\n").append(ran.output);
+            }
+            if (ran.exit == 0 && install)
+            {
+                ran = run(List.of(tool("semodule"), "-i", pp.toString()), MODULE_SECONDS);
+                output.append("$ semodule -i ").append(name).append(".pp\n").append(ran.output);
+            }
+            if (ran.exit == 0)
+            {
+                output.append(install ? name + " is installed.\n" : name + " builds - nothing's installed.\n");
+            }
+            ran.output = output.toString();
+            return ran;
+        }
+        finally
+        {
+            try (java.util.stream.Stream<java.nio.file.Path> files = Files.list(directory))
+            {
+                for (java.nio.file.Path file : files.toList())
+                {
+                    Files.deleteIfExists(file);
+                }
+            }
+            Files.deleteIfExists(directory);
+        }
+    }
+
+    /** what it was asked to change, for the log */
+    private String describe()
+    {
+        List<String> parts = new ArrayList<String>();
+        for (Attributes attribute : List.of(Attributes.name, Attributes.mode, Attributes.value, Attributes.persist))
+        {
+            String value = getAttributeValue(attribute);
+            if (value != null && value.isEmpty() == false)
+            {
+                parts.add(attribute + "=" + value);
+            }
+        }
+        return String.join(" ", parts);
     }
 
     // ===================================== helpers =====================================

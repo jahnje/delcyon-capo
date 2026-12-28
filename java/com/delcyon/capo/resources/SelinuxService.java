@@ -294,6 +294,80 @@ public class SelinuxService implements com.delcyon.capo.security.Secured
         return modules;
     }
 
+    // ===================================== changing =====================================
+
+    /** how long a change may take: setsebool -P and installing a module rebuild the policy */
+    private static final long CHANGE_TIMEOUT = 6 * 60 * 1000L;
+
+    /** what a change did: its exit (0 worked) and what it said */
+    public static class Changed
+    {
+        public final int exit;
+        public final String output;
+
+        Changed(Element answer, String output)
+        {
+            int code;
+            try
+            {
+                code = Integer.parseInt(answer.getAttribute("exit"));
+            }
+            catch (NumberFormatException exception)
+            {
+                code = -1;
+            }
+            this.exit = code;
+            this.output = output;
+        }
+
+        public boolean worked()
+        {
+            return exit == 0;
+        }
+    }
+
+    /** enforcing or permissive now (setenforce), until the next boot */
+    public Changed enforce(String clientID, String mode) throws Exception
+    {
+        return change(clientID, "enforce", Map.of("mode", mode), null);
+    }
+
+    /** enforcing, permissive or disabled from the next boot (/etc/selinux/config) */
+    public Changed boot(String clientID, String mode) throws Exception
+    {
+        return change(clientID, "boot", Map.of("mode", mode), null);
+    }
+
+    /** a boolean on or off: now, and at boot too when persist (setsebool -P) */
+    public Changed setBoolean(String clientID, String name, boolean on, boolean persist) throws Exception
+    {
+        return change(clientID, "boolean", Map.of("name", name, "value", on ? "on" : "off", "persist", persist + ""), null);
+    }
+
+    /** a module built on the client from its .te - installed (semodule -i) when install, else only seen to build */
+    public Changed buildModule(String clientID, String name, String source, boolean install) throws Exception
+    {
+        return change(clientID, install ? "module-install" : "module-build", Map.of("name", name), source);
+    }
+
+    /** remove, enable or disable a module */
+    public Changed module(String clientID, String action, String name) throws Exception
+    {
+        if (List.of("remove", "enable", "disable").contains(action) == false)
+        {
+            throw new IllegalArgumentException("A module is removed, enabled or disabled, not " + action);
+        }
+        return change(clientID, "module-" + action, Map.of("name", name), null);
+    }
+
+    private Changed change(String clientID, String action, Map<String, String> attributes, String input) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.SELINUX_CHANGE, clientID);
+        Element answer = onDemandService.ask(clientID, session -> session.selinux(action, attributes, input), CHANGE_TIMEOUT);
+        com.delcyon.capo.CapoApplication.logger.log(java.util.logging.Level.INFO, "SELinux on " + clientID + ": " + action + " " + attributes + ", exit " + answer.getAttribute("exit"));
+        return new Changed(answer, content(answer));
+    }
+
     // ===================================== asking =====================================
 
     private Element ask(String clientID, String action, Map<String, String> attributes, String input) throws Exception

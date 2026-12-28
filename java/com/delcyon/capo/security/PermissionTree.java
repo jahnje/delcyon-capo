@@ -51,6 +51,7 @@ public class PermissionTree
             { "servers/integrity", "Integrity", "Its integrity changes" },
             { "servers/packages", "Packages", "Its packages" },
             { "servers/services", "Services", "Its services" },
+            { "servers/selinux", "SELinux", "Its SELinux" },
             { "servers/configuration", "Configuration", "Its configuration files" },
             { "servers/compliance", "Compliance", "Its compliance policies and tests" },
             { "servers/capo-client", "Capo client", "The capo client on it" },
