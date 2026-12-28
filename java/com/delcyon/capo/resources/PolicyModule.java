@@ -98,10 +98,35 @@ public class PolicyModule
         public final List<StartDomain> domains = new ArrayList<StartDomain>();
         /** the reference policy's interfaces called: domain_read_all_domains_state(wazuh_control_t) */
         public final List<String> calls = new ArrayList<String>();
+        /** the library's lines taken out: the .te's and .fc's, counted from 0 */
+        public final Set<Integer> removeTe = new TreeSet<Integer>();
+        public final Set<Integer> removeFc = new TreeSet<Integer>();
+        /** permissions taken out of an allow rule: its .te line, and those */
+        public final Map<Integer, Set<String>> dropPermissions = new java.util.TreeMap<Integer, Set<String>>();
 
         public boolean isEmpty()
         {
-            return rules.isEmpty() && labels.isEmpty() && domains.isEmpty() && calls.isEmpty();
+            return rules.isEmpty() && labels.isEmpty() && domains.isEmpty() && calls.isEmpty() && removes() == false;
+        }
+
+        public boolean removes()
+        {
+            return removeTe.isEmpty() == false || removeFc.isEmpty() == false || dropPermissions.values().stream().anyMatch(dropped -> dropped.isEmpty() == false);
+        }
+    }
+
+    /** a line of a source as shown: ' ' kept, '-' taken out, '+' added; its line in the library's (-1: added) */
+    public static class Line
+    {
+        public final char mark;
+        public final String text;
+        public final int at;
+
+        public Line(char mark, String text, int at)
+        {
+            this.mark = mark;
+            this.text = text;
+            this.at = at;
         }
     }
 
@@ -118,6 +143,14 @@ public class PolicyModule
         public final List<String> moved = new ArrayList<String>();
         /** what was left out, and why: a permission it already allows, say */
         public final List<String> notes = new ArrayList<String>();
+        /** an allow rule with permissions taken out: as it's written now, and its line in the library's */
+        public final Map<String, Integer> rewritten = new LinkedHashMap<String, Integer>();
+        /** what the rules taken out (and the permissions) allowed */
+        public final List<Allow> removedAllows = new ArrayList<Allow>();
+        /** what its require blocks no longer need, taken out with them */
+        public final List<String> tidied = new ArrayList<String>();
+        /** lines were taken out on purpose */
+        public boolean removes;
     }
 
     private static final Pattern ALLOW = Pattern.compile("(?m)^\\s*allow\\s+([A-Za-z0-9_]+)\\s+([A-Za-z0-9_]+)\\s*:\\s*([A-Za-z0-9_]+)\\s+(\\{[^}]*\\}|[A-Za-z0-9_]+)\\s*;");
@@ -129,6 +162,12 @@ public class PolicyModule
     private static final Pattern NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_]*");
     private static final Pattern CALL = Pattern.compile("([A-Za-z][A-Za-z0-9_]*)\\(\\s*([A-Za-z0-9_]+(\\s*,\\s*[A-Za-z0-9_]+)*)?\\s*\\)");
     private static final Set<String> KINDS = Set.of("", "--", "-d", "-l", "-s", "-p", "-b", "-c");
+    /** a statement on one line: a rule, a declaration, an interface call */
+    private static final Pattern STATEMENT = Pattern.compile("^\\s*((allow|dontaudit|auditallow|allowxperm|type|typeattribute|typealias|attribute|permissive|role|type_transition|type_change|type_member)\\b[^;]*;|([a-z][a-z0-9_]*)\\([^()`']*\\))\\s*(#.*)?$");
+    /** what holds the rest: never taken out on its own */
+    private static final Set<String> STRUCTURE = Set.of("policy_module", "gen_require", "optional_policy", "ifdef", "ifndef", "tunable_policy", "require", "gen_tunable", "gen_bool");
+    private static final Pattern REQUIRED_LINE = Pattern.compile("^\\s*(type|attribute)\\s+([A-Za-z0-9_]+)\\s*;\\s*$");
+    private static final Pattern DECLARATION = Pattern.compile("^\\s*(type|attribute)\\s+([A-Za-z0-9_]+)\\b");
 
     public final String name;
     public final String te;
@@ -203,8 +242,242 @@ public class PolicyModule
         return allowed;
     }
 
-    /** the module with the change added; refused when the change can't be written in this module's style, or names nonsense */
+    /** the .te's lines (from 0) inside its require blocks */
+    private Set<Integer> requireLines()
+    {
+        Set<Integer> lines = new TreeSet<Integer>();
+        Matcher block = REQUIRE.matcher(te);
+        while (block.find())
+        {
+            int first = lineOf(te, block.start());
+            int last = lineOf(te, block.end() - 1);
+            for (int line = first; line <= last; line++)
+            {
+                lines.add(line);
+            }
+        }
+        return lines;
+    }
+
+    private int lineOf(String text, int offset)
+    {
+        int line = 0;
+        for (int at = 0; at < offset && at < text.length(); at++)
+        {
+            if (text.charAt(at) == '\n')
+            {
+                line++;
+            }
+        }
+        return line;
+    }
+
+    /** the .te's lines that can be taken out: a statement on a line of its own, outside its require blocks - not policy_module, the blocks that hold the rest */
+    public Set<Integer> removableTe()
+    {
+        Set<Integer> removable = new TreeSet<Integer>();
+        Set<Integer> required = requireLines();
+        String[] lines = te.split("\n", -1);
+        for (int line = 0; line < lines.length; line++)
+        {
+            Matcher statement = STATEMENT.matcher(lines[line]);
+            if (required.contains(line) == false && statement.matches() && (statement.group(3) == null || STRUCTURE.contains(statement.group(3)) == false))
+            {
+                removable.add(line);
+            }
+        }
+        return removable;
+    }
+
+    /** the .fc's lines that can be taken out: its labels */
+    public Set<Integer> removableFc()
+    {
+        Set<Integer> removable = new TreeSet<Integer>();
+        String[] lines = fc.split("\n", -1);
+        for (int line = 0; line < lines.length; line++)
+        {
+            if (lines[line].isBlank() == false && lines[line].trim().startsWith("#") == false)
+            {
+                removable.add(line);
+            }
+        }
+        return removable;
+    }
+
+    /** the module with the change made: what's taken out first, then what's added; refused when a line can't go (a type still used), the change can't be written in this module's style, or names nonsense */
     public Changed apply(Change change)
+    {
+        if (change.removes() == false)
+        {
+            return added(change);
+        }
+        String[] teLines = te.split("\n", -1);
+        Set<Integer> removable = removableTe();
+        Set<Integer> required = requireLines();
+        List<Allow> removedAllows = new ArrayList<Allow>();
+        Map<String, Integer> rewritten = new LinkedHashMap<String, Integer>();
+        Set<String> named = new TreeSet<String>();
+        Set<String> undeclared = new TreeSet<String>();
+        String[] kept = teLines.clone();
+        Set<Integer> gone = new TreeSet<Integer>();
+        for (int line : change.removeTe)
+        {
+            if (removable.contains(line) == false)
+            {
+                throw new IllegalArgumentException("Line " + (line + 1) + " of " + name + ".te can't be taken out on its own: " + (line < teLines.length ? teLines[line].trim() : "(it's past the end)"));
+            }
+            gone.add(line);
+            Matcher allow = ALLOW.matcher(teLines[line]);
+            if (allow.find())
+            {
+                removedAllows.add(new Allow(allow.group(1), allow.group(2).equals("self") ? allow.group(1) : allow.group(2), allow.group(3), List.of(allow.group(4).replaceAll("[{}]", " ").trim().split("\\s+"))));
+            }
+            Matcher declaration = DECLARATION.matcher(teLines[line]);
+            if (declaration.find())
+            {
+                undeclared.add(declaration.group(2));
+            }
+            Matcher words = NAME.matcher(teLines[line]);
+            while (words.find())
+            {
+                named.add(words.group());
+            }
+        }
+        for (Map.Entry<Integer, Set<String>> drop : change.dropPermissions.entrySet())
+        {
+            int line = drop.getKey();
+            if (gone.contains(line) || drop.getValue().isEmpty())
+            {
+                continue;
+            }
+            Matcher allow = line < teLines.length ? ALLOW.matcher(teLines[line]) : null;
+            if (allow == null || allow.find() == false || removable.contains(line) == false)
+            {
+                throw new IllegalArgumentException("Line " + (line + 1) + " of " + name + ".te isn't an allow rule to take permissions out of");
+            }
+            Set<String> permissions = new TreeSet<String>(List.of(allow.group(4).replaceAll("[{}]", " ").trim().split("\\s+")));
+            Set<String> dropping = new TreeSet<String>(drop.getValue());
+            dropping.retainAll(permissions);
+            permissions.removeAll(dropping);
+            String target = allow.group(2).equals("self") ? allow.group(1) : allow.group(2);
+            removedAllows.add(new Allow(allow.group(1), target, allow.group(3), dropping));
+            if (permissions.isEmpty())
+            {
+                gone.add(line);
+                Matcher words = NAME.matcher(teLines[line]);
+                while (words.find())
+                {
+                    named.add(words.group());
+                }
+                continue;
+            }
+            String indent = teLines[line].replaceAll("^(\\s*).*$", "$1");
+            kept[line] = indent + "allow " + allow.group(1) + " " + allow.group(2) + ":" + allow.group(3) + " { " + String.join(" ", permissions) + " };";
+            rewritten.put(kept[line], line);
+        }
+        Changed tidying = new Changed();
+        //what's still written outside the require blocks
+        StringBuilder rest = new StringBuilder();
+        for (int line = 0; line < kept.length; line++)
+        {
+            if (gone.contains(line) == false && required.contains(line) == false)
+            {
+                rest.append(kept[line]).append('\n');
+            }
+        }
+        List<String> fcLines = new ArrayList<String>(List.of(fc.split("\n", -1)));
+        Set<Integer> fcRemovable = removableFc();
+        for (int line : change.removeFc)
+        {
+            if (fcRemovable.contains(line) == false)
+            {
+                throw new IllegalArgumentException("Line " + (line + 1) + " of " + name + ".fc isn't a label");
+            }
+        }
+        StringBuilder fcKept = new StringBuilder();
+        for (int line = 0; line < fcLines.size(); line++)
+        {
+            if (change.removeFc.contains(line) == false)
+            {
+                fcKept.append(fcLines.get(line)).append(line < fcLines.size() - 1 ? "\n" : "");
+            }
+        }
+        //a type (or attribute) declared can go only when nothing uses it
+        for (String type : undeclared)
+        {
+            Pattern word = Pattern.compile("\\b" + Pattern.quote(type) + "\\b");
+            List<String> using = new ArrayList<String>();
+            for (String line : rest.toString().split("\n"))
+            {
+                if (word.matcher(line).find() && DECLARATION.matcher(line).find() == false)
+                {
+                    using.add(line.trim());
+                }
+            }
+            for (String line : fcKept.toString().split("\n"))
+            {
+                if (word.matcher(line).find())
+                {
+                    using.add(line.trim() + " (" + name + ".fc)");
+                }
+            }
+            if (using.isEmpty() == false)
+            {
+                throw new IllegalArgumentException(type + " can't be taken out: it's still used - " + String.join("  /  ", using.subList(0, Math.min(5, using.size()))) + (using.size() > 5 ? " (and " + (using.size() - 5) + " more)" : ""));
+            }
+        }
+        //what the require blocks named only for lines taken out goes with them; a block left empty goes too
+        Matcher block = REQUIRE.matcher(te);
+        while (block.find())
+        {
+            int first = lineOf(te, block.start());
+            int last = lineOf(te, block.end() - 1);
+            boolean anything = false;
+            boolean tidiedHere = false;
+            for (int line = first; line <= last; line++)
+            {
+                Matcher one = REQUIRED_LINE.matcher(kept[line]);
+                if (one.matches() && named.contains(one.group(2)) && Pattern.compile("\\b" + Pattern.quote(one.group(2)) + "\\b").matcher(rest).find() == false)
+                {
+                    gone.add(line);
+                    tidying.tidied.add(kept[line].trim());
+                    tidiedHere = true;
+                }
+                else if (line > first && line < last && kept[line].isBlank() == false)
+                {
+                    anything = true;
+                }
+            }
+            if (anything == false && first < last && tidiedHere)
+            {
+                for (int line = first; line <= last; line++)
+                {
+                    gone.add(line);
+                }
+            }
+        }
+        StringBuilder teKept = new StringBuilder();
+        for (int line = 0; line < kept.length; line++)
+        {
+            if (gone.contains(line) == false)
+            {
+                teKept.append(kept[line]).append(line < kept.length - 1 ? "\n" : "");
+            }
+        }
+        Changed changed = new PolicyModule(name, teKept.toString(), fcKept.toString()).added(change);
+        if (changed.addedTe.isEmpty() && changed.removedTe.isEmpty())
+        {
+            changed.te = bumped(changed.te);
+        }
+        changed.removes = true;
+        changed.rewritten.putAll(rewritten);
+        changed.removedAllows.addAll(removedAllows);
+        changed.tidied.addAll(tidying.tidied);
+        return changed;
+    }
+
+    /** the module with the change added */
+    private Changed added(Change change)
     {
         Changed changed = new Changed();
         List<String> declarations = new ArrayList<String>();
@@ -447,35 +720,8 @@ public class PolicyModule
     /** a line diff of before and after: each line marked " ", "-" or "+", unchanged runs cut to context lines either side ("\u2026" where cut) */
     public List<String> diff(String before, String after, int context)
     {
-        String[] a = before.replaceAll("\\s+$", "").split("\n", -1);
-        String[] b = after.replaceAll("\\s+$", "").split("\n", -1);
-        int[][] common = new int[a.length + 1][b.length + 1];
-        for (int i = a.length - 1; i >= 0; i--)
-        {
-            for (int j = b.length - 1; j >= 0; j--)
-            {
-                common[i][j] = a[i].equals(b[j]) ? common[i + 1][j + 1] + 1 : Math.max(common[i + 1][j], common[i][j + 1]);
-            }
-        }
         List<String> all = new ArrayList<String>();
-        int i = 0;
-        int j = 0;
-        while (i < a.length || j < b.length)
-        {
-            if (i < a.length && j < b.length && a[i].equals(b[j]))
-            {
-                all.add(" " + a[i++]);
-                j++;
-            }
-            else if (i < a.length && (j == b.length || common[i + 1][j] >= common[i][j + 1]))
-            {
-                all.add("-" + a[i++]);
-            }
-            else
-            {
-                all.add("+" + b[j++]);
-            }
-        }
+        lines(before, after).forEach(line -> all.add(line.mark + line.text));
         List<String> shown = new ArrayList<String>();
         boolean cut = false;
         for (int at = 0; at < all.size(); at++)
@@ -497,6 +743,43 @@ public class PolicyModule
             }
         }
         return shown;
+    }
+
+    /** every line of before and after: kept, taken out or added, with its line in before */
+    public List<Line> lines(String before, String after)
+    {
+        String[] a = before.replaceAll("\\s+$", "").split("\n", -1);
+        String[] b = after.replaceAll("\\s+$", "").split("\n", -1);
+        int[][] common = new int[a.length + 1][b.length + 1];
+        for (int i = a.length - 1; i >= 0; i--)
+        {
+            for (int j = b.length - 1; j >= 0; j--)
+            {
+                common[i][j] = a[i].equals(b[j]) ? common[i + 1][j + 1] + 1 : Math.max(common[i + 1][j], common[i][j + 1]);
+            }
+        }
+        List<Line> all = new ArrayList<Line>();
+        int i = 0;
+        int j = 0;
+        while (i < a.length || j < b.length)
+        {
+            if (i < a.length && j < b.length && a[i].equals(b[j]))
+            {
+                all.add(new Line(' ', a[i], i));
+                i++;
+                j++;
+            }
+            else if (i < a.length && (j == b.length || common[i + 1][j] >= common[i][j + 1]))
+            {
+                all.add(new Line('-', a[i], i));
+                i++;
+            }
+            else
+            {
+                all.add(new Line('+', b[j++], -1));
+            }
+        }
+        return all;
     }
 
     /** its version's last number one higher: 1.0.0 -> 1.0.1, so what's installed says it's the new one */

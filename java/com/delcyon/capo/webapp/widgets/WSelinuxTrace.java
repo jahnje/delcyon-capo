@@ -94,6 +94,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
     public WSelinuxTrace(Consumer<String> showDenials)
     {
         this.showDenials = showDenials;
+        change.onHandEdit(this::draw);
         WText about = new WText("How a service got the SELinux domain it runs in: systemd (init_t) runs the program its unit starts; that program's label (and the policy's rule for it) decides the domain; each process it starts keeps that domain unless what it runs has one of its own. Beside each step, what looks wrong and its denials - since the service last started, by default: install a module, restart the service, and trace it again to see what's still denied. Or trace a domain: the processes running in it.", TextFormat.Plain);
         about.setInline(false);
         about.setAttributeValue("style", "font-size: 12px; color: #6c757d; margin: 2px 0 6px 0;");
@@ -896,6 +897,11 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             default -> why.said;
         };
         List<SelinuxService.Macro> found = macros.get(denial.key());
+        boolean reopened = why != null && why.state.equals("allowed") && change.removedAllows().stream().anyMatch(allow -> allow.source.equals(denial.source) && allow.target.equals(denial.target) && allow.targetClass.equals(denial.targetClass) && List.of(denial.permissions.split("\\s+")).stream().anyMatch(allow.permissions::contains));
+        if (reopened)
+        {
+            now += " \u2013 a rule taken out allowed it";
+        }
         if (coveredByMacro(denial))
         {
             now += " \u2013 a ticked macro covers it";
@@ -909,7 +915,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         {
             nowText.setToolTip("Macros that would allow it, closest first: " + String.join(", ", found.stream().map(macro -> macro.call).toList()));
         }
-        nowText.setAttributeValue("style", (why == null ? "color: #6c757d;" : why.state.equals("allowed") ? "color: #3c763d;" : why.state.equals("boolean") ? "color: #8a6d3b;" : "color: #333;") + " margin-right: 8px;");
+        nowText.setAttributeValue("style", (why == null ? "color: #6c757d;" : reopened ? "color: #a94442;" : why.state.equals("allowed") ? "color: #3c763d;" : why.state.equals("boolean") ? "color: #8a6d3b;" : "color: #333;") + " margin-right: 8px;");
         table.getElementAt(row, 5).addWidget(nowText);
         String careful = tracer.caution(denial);
         if (careful.isEmpty() == false)

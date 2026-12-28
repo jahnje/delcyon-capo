@@ -27,6 +27,8 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
 {
     private static final String[] KIND_LABELS = { "files and directories", "files (--)", "directories (-d)" };
     private static final String[] KINDS = { "", "--", "-d" };
+    /** an allow rule on one line: what's before its permissions, the permissions, what's after */
+    private static final java.util.regex.Pattern ALLOW_LINE = java.util.regex.Pattern.compile("^(\\s*allow\\s+\\S+\\s+\\S+\\s*:\\s*\\S+\\s+)(\\{([^}]*)\\}|([A-Za-z0-9_]+))(\\s*;.*)$");
 
     private final WComboBox module = new WComboBox();
     private final WText summary = new WText("", TextFormat.Plain);
@@ -43,6 +45,16 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
     private final WLineEdit startedBy = new WLineEdit();
     private final WCheckBox startNew = new WCheckBox("a new domain (the module declares it; it starts permissive)");
     private final WText preview = new WText("", TextFormat.XHTML);
+    /** the module, all of it, as it would be: each statement can be taken out */
+    private final WContainerWidget listing = new WContainerWidget();
+    /** the library's lines taken out (.te, .fc, from 0), and permissions out of its rules */
+    private final java.util.Set<Integer> removeTe = new java.util.TreeSet<Integer>();
+    private final java.util.Set<Integer> removeFc = new java.util.TreeSet<Integer>();
+    private final java.util.Map<Integer, java.util.Set<String>> dropPermissions = new java.util.TreeMap<Integer, java.util.Set<String>>();
+    /** the library's sources the lines taken out count from: when they change, what was taken out is cleared */
+    private String removedFrom = null;
+    /** told when something's taken out or put back: the tree says what a removed rule allowed */
+    private Runnable handEdited = () -> {};
     private final WText message = new WText("", TextFormat.Plain);
     private final WPushButton check = new WPushButton("Check it builds");
     private final WPushButton save = new WPushButton("Save to library");
@@ -83,7 +95,11 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
         bar.addWidget(title);
         module.setAttributeValue("style", "width: auto; display: inline-block; margin-right: 12px;");
         module.setToolTip("The library module the rules, labels and domains go into");
-        module.changed().addListener(this, this::recompute);
+        module.changed().addListener(this, () -> {
+            clearRemovals();
+            recompute();
+            handEdited.run();
+        });
         bar.addWidget(module);
         WText labelLink = navLink("Label a path\u2026", "An .fc line: the type a path (a pattern) is labeled with - installing runs restorecon on it", () -> openLabel("", "", ""));
         labelLink.setMargin(12, Side.Right);
@@ -189,6 +205,8 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
         preview.setInline(false);
         preview.setAttributeValue("style", "white-space: pre-wrap; font-family: monospace; font-size: 12px; max-height: 260px; overflow: auto; margin-top: 6px; border-top: 1px solid #ddd; padding-top: 4px;");
         addWidget(preview);
+        listing.setAttributeValue("style", "font-family: monospace; font-size: 12px; max-height: 420px; overflow: auto; margin-top: 6px; border-top: 1px solid #ddd; padding-top: 4px; background: #fff;");
+        addWidget(listing);
         WContainerWidget actions = new WContainerWidget();
         actions.setMargin(6, Side.Top);
         check.setToolTip("Build the module as it would be on the machine - nothing's installed");
@@ -219,6 +237,9 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
         if (clientID != null && clientID.equals(this.clientID) == false)
         {
             this.clientID = clientID;
+            modules.clear();
+            module.clear();
+            clearRemovals();
             labels.clear();
             starts.clear();
             addedCalls.clear();
@@ -253,6 +274,55 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
         }
         module.setCurrentIndex(Math.max(0, at));
         recompute();
+    }
+
+    private void clearRemovals()
+    {
+        removeTe.clear();
+        removeFc.clear();
+        dropPermissions.clear();
+        removedFrom = null;
+    }
+
+    /** told when something's taken out or put back */
+    public void onHandEdit(Runnable told)
+    {
+        handEdited = told == null ? () -> {} : told;
+    }
+
+    /** what the rules (and permissions) taken out allowed */
+    public List<PolicyModule.Allow> removedAllows()
+    {
+        return changed == null ? List.of() : changed.removedAllows;
+    }
+
+    /** a line taken out, put back, a permission out of a rule: undone (and why said) when it can't be */
+    private void handEdit(Runnable change, Runnable undo)
+    {
+        String name = moduleName();
+        if (removedFrom == null && name != null)
+        {
+            try
+            {
+                SelinuxService.LibraryModule library = selinux().libraryModule(name);
+                removedFrom = library.source + "\u0000" + library.fileContexts;
+            }
+            catch (Exception exception)
+            {
+                say("Couldn't read " + name + " from the library: " + exception.getMessage(), "#a94442");
+                return;
+            }
+        }
+        message.setText("");
+        change.run();
+        if (recompute() == false)
+        {
+            undo.run();
+            String said = message.getText().toString();
+            recompute();
+            say(said, "#a94442");
+        }
+        handEdited.run();
     }
 
     /** the macros ticked in the tree */
@@ -438,6 +508,14 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
         change.rules.addAll(rules);
         change.labels.addAll(labels);
         change.domains.addAll(starts);
+        change.removeTe.addAll(removeTe);
+        change.removeFc.addAll(removeFc);
+        dropPermissions.forEach((line, dropped) -> {
+            if (dropped.isEmpty() == false)
+            {
+                change.dropPermissions.put(line, new java.util.TreeSet<String>(dropped));
+            }
+        });
         tickedCalls.forEach(call -> {
             if (change.calls.contains(call) == false)
             {
@@ -459,8 +537,11 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
         pending.clear();
         changed = null;
         PolicyModule.Change change = change();
-        setHidden(change.isEmpty() && labelForm.isHidden() && startForm.isHidden() && macroForm.isHidden() && definitionBox.isHidden() && message.getText().toString().isEmpty());
-        summary.setText((rules.isEmpty() ? "No denials ticked" : rules.size() + " denial" + (rules.size() == 1 ? "" : "s") + " ticked: allowed by the rules below") + (tickedCalls.isEmpty() ? "" : "; " + tickedCalls.size() + " macro" + (tickedCalls.size() == 1 ? "" : "s") + " ticked") + ".");
+        listing.clear();
+        setHidden(modules.isEmpty() && change.isEmpty() && labelForm.isHidden() && startForm.isHidden() && macroForm.isHidden() && definitionBox.isHidden() && message.getText().toString().isEmpty());
+        int permissionsOut = dropPermissions.values().stream().mapToInt(java.util.Set::size).sum();
+        int linesOut = removeTe.size() + removeFc.size();
+        summary.setText((rules.isEmpty() ? "No denials ticked" : rules.size() + " denial" + (rules.size() == 1 ? "" : "s") + " ticked: allowed by the rules below") + (tickedCalls.isEmpty() ? "" : "; " + tickedCalls.size() + " macro" + (tickedCalls.size() == 1 ? "" : "s") + " ticked") + (linesOut == 0 ? "" : "; " + linesOut + " line" + (linesOut == 1 ? "" : "s") + " taken out") + (permissionsOut == 0 ? "" : "; " + permissionsOut + " permission" + (permissionsOut == 1 ? "" : "s") + " taken out of rules") + ". Take a line out with its \u00d7, a permission by clicking it.");
         for (String call : addedCalls)
         {
             pending.addWidget(item("Call " + call, () -> addedCalls.remove(call)));
@@ -485,31 +566,43 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
             preview.setTextFormat(TextFormat.Plain);
             return change.isEmpty();
         }
-        if (change.isEmpty())
-        {
-            preview.setText("");
-            return true;
-        }
         try
         {
             PolicyModule module = selinux().policyModule(name);
-            changed = module.apply(change);
-            //the module's own sources, as a diff of the library's version and what it would be
-            StringBuilder text = new StringBuilder();
-            diffOf(text, module, name + ".te", module.te, changed.te);
-            diffOf(text, module, name + ".fc", module.fc, changed.fc);
-            changed.moved.forEach(moved -> text.append("<div style=\"color: #6c757d;\">(").append(escaped(moved)).append(": the path is labeled so)</div>"));
-            changed.notes.forEach(note -> text.append("<div style=\"color: #6c757d;\">(left out: ").append(escaped(note)).append(")</div>"));
-            boolean nothing = changed.addedTe.isEmpty() && changed.addedFc.isEmpty() && changed.removedTe.isEmpty();
-            preview.setTextFormat(nothing ? TextFormat.Plain : TextFormat.XHTML);
-            preview.setText(nothing ? "Nothing to add: " + String.join("; ", changed.notes) : text.toString());
-            if (changed.addedTe.isEmpty() && changed.addedFc.isEmpty() && changed.removedTe.isEmpty())
+            //the library's changed under what was taken out (edited meanwhile): those lines aren't the same ones
+            if (removedFrom != null && change.removes())
             {
-                changed = null;
-                for (WPushButton button : List.of(check, save, install))
+                SelinuxService.LibraryModule library = selinux().libraryModule(name);
+                if (removedFrom.equals(library.source + "\u0000" + library.fileContexts) == false)
                 {
-                    button.setDisabled(true);
+                    clearRemovals();
+                    say("The library's " + name + " changed meanwhile: what was taken out is put back - take it out again.", "#8a6d3b");
+                    return recompute();
                 }
+            }
+            changed = change.isEmpty() ? null : module.apply(change);
+            //notes on what it adds
+            StringBuilder text = new StringBuilder();
+            if (changed != null)
+            {
+                changed.moved.forEach(moved -> text.append("<div style=\"color: #6c757d;\">(").append(escaped(moved)).append(": the path is labeled so)</div>"));
+                changed.notes.forEach(note -> text.append("<div style=\"color: #6c757d;\">(left out: ").append(escaped(note)).append(")</div>"));
+                changed.tidied.forEach(tidied -> text.append("<div style=\"color: #6c757d;\">(").append(escaped(tidied)).append(" out of its require block: nothing left uses it)</div>"));
+            }
+            preview.setTextFormat(TextFormat.XHTML);
+            preview.setText(text.toString());
+            //all of it, as it would be
+            listFile(module, name + ".te", module.te, changed == null ? module.te : changed.te, true);
+            listFile(module, name + ".fc", module.fc, changed == null ? module.fc : changed.fc, false);
+            if (changed != null && changed.addedTe.isEmpty() && changed.addedFc.isEmpty() && changed.removedTe.isEmpty() && changed.removes == false)
+            {
+                preview.setTextFormat(TextFormat.Plain);
+                preview.setText("Nothing to add: " + String.join("; ", changed.notes));
+                changed = null;
+            }
+            for (WPushButton button : List.of(check, save, install))
+            {
+                button.setDisabled(changed == null);
             }
             return true;
         }
@@ -520,18 +613,91 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
         }
     }
 
-    /** one source's diff: its name, then each line - added green, taken out red, around them a little of what's unchanged */
-    private void diffOf(StringBuilder text, PolicyModule module, String file, String before, String after)
+    /** one source, all of it, as it would be: kept lines plain, added green, taken out red; a statement's \u00d7 takes it out (again: puts it back), a rule's permission clicked takes it out of the rule */
+    private void listFile(PolicyModule module, String file, String before, String after, boolean te)
     {
-        if (before.equals(after))
+        WText head = new WText(file + (before.equals(after) ? "" : " (as it would be: added green, taken out red)"), TextFormat.Plain);
+        head.setInline(false);
+        head.setAttributeValue("style", "font-weight: bold; font-family: inherit; margin-top: 4px;");
+        listing.addWidget(head);
+        java.util.Set<Integer> removable = te ? module.removableTe() : module.removableFc();
+        java.util.Set<Integer> removing = te ? removeTe : removeFc;
+        for (PolicyModule.Line line : module.lines(before, after))
         {
-            return;
-        }
-        text.append("<div style=\"font-weight: bold; margin-top: 4px;\">").append(escaped(file)).append(" (the library's, and as it would be)</div>");
-        for (String line : module.diff(before, after, 2))
-        {
-            String style = line.startsWith("+") ? "background: #dff0d8; color: #2b542c;" : line.startsWith("-") ? "background: #f2dede; color: #843534;" : "color: #6c757d;";
-            text.append("<div style=\"white-space: pre; ").append(style).append("\">").append(line.isEmpty() ? " " : escaped(line.startsWith("\u2026") ? line : line.charAt(0) + " " + line.substring(1))).append("</div>");
+            if (line.mark == '+' && changed != null && changed.rewritten.containsKey(line.text))
+            {
+                continue;
+            }
+            WContainerWidget row = new WContainerWidget();
+            int at = line.at;
+            boolean dropping = te && line.mark == '-' && removing.contains(at) == false && dropPermissions.getOrDefault(at, java.util.Set.of()).isEmpty() == false;
+            String style = line.mark == '+' ? "background: #dff0d8; color: #2b542c;" : dropping ? "background: #fcf8e3; color: #333;" : line.mark == '-' ? "background: #f2dede; color: #843534;" : "color: #333;";
+            row.setAttributeValue("style", "white-space: pre; " + style);
+            //the \u00d7 (or put back), in a column of its own
+            WContainerWidget gutter = new WContainerWidget();
+            gutter.setInline(true);
+            gutter.setAttributeValue("style", "display: inline-block; width: 18px; text-align: center;");
+            if (line.mark == '-' && removing.contains(at))
+            {
+                WText back = new WText("\u21b6", TextFormat.Plain);
+                back.setToolTip("Put it back");
+                back.setAttributeValue("style", "cursor: pointer; color: #337ab7;");
+                back.clicked().addListener(this, () -> handEdit(() -> removing.remove(at), () -> removing.add(at)));
+                gutter.addWidget(back);
+            }
+            else if (line.mark != '+' && removable.contains(at))
+            {
+                WText out = new WText("\u00d7", TextFormat.Plain);
+                out.setToolTip("Take this line out");
+                out.setAttributeValue("style", "cursor: pointer; color: #a94442; font-weight: bold;");
+                out.clicked().addListener(this, () -> handEdit(() -> removing.add(at), () -> removing.remove(at)));
+                gutter.addWidget(out);
+            }
+            row.addWidget(gutter);
+            WText mark = new WText(dropping ? "~ " : line.mark + " ", TextFormat.Plain);
+            mark.setAttributeValue("style", "color: #999;");
+            row.addWidget(mark);
+            java.util.regex.Matcher allow = ALLOW_LINE.matcher(line.text);
+            if (te && (line.mark == ' ' && removable.contains(at) || dropping) && allow.matches())
+            {
+                //each permission: click it out of the rule (or, struck, back in)
+                java.util.Set<String> dropped = dropPermissions.getOrDefault(at, java.util.Set.of());
+                row.addWidget(new WText(allow.group(1) + (allow.group(3) != null ? "{ " : ""), TextFormat.Plain));
+                for (String permission : (allow.group(3) != null ? allow.group(3) : allow.group(4)).trim().split("\\s+"))
+                {
+                    boolean out = dropped.contains(permission);
+                    WText one = new WText(permission, TextFormat.Plain);
+                    one.setToolTip(out ? "Put " + permission + " back in this rule" : "Take " + permission + " out of this rule");
+                    one.setAttributeValue("style", "cursor: pointer; border-bottom: 1px dotted #999;" + (out ? " text-decoration: line-through; color: #a94442;" : ""));
+                    one.clicked().addListener(this, () -> {
+                        Runnable toggle = () -> {
+                            java.util.Set<String> mine = dropPermissions.computeIfAbsent(at, ignored -> new java.util.TreeSet<String>());
+                            if (mine.remove(permission) == false)
+                            {
+                                mine.add(permission);
+                            }
+                        };
+                        handEdit(toggle, toggle);
+                    });
+                    row.addWidget(one);
+                    row.addWidget(new WText(" ", TextFormat.Plain));
+                }
+                row.addWidget(new WText((allow.group(3) != null ? "}" : "") + allow.group(5), TextFormat.Plain));
+            }
+            else
+            {
+                WText text = new WText(line.text.isEmpty() ? " " : line.text, TextFormat.Plain);
+                if (line.mark == '-' && removing.contains(at))
+                {
+                    text.setAttributeValue("style", "text-decoration: line-through;");
+                }
+                else if (line.mark == '-')
+                {
+                    text.setToolTip("Taken out with what's changed: rules moved to a path's own type, or what a require block no longer needs");
+                }
+                row.addWidget(text);
+            }
+            listing.addWidget(row);
         }
     }
 
@@ -609,6 +775,7 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
                 rules.clear();
                 labels.clear();
                 starts.clear();
+                clearRemovals();
                 addedCalls.clear();
                 tickedCalls.clear();
                 say("Installed " + name + " on " + nameOf(client) + " (and saved to the library). Tracing again: what it allows now shows as allowed.\n" + last, "#3c763d");

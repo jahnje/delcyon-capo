@@ -276,4 +276,95 @@ public class PolicyModuleTest
         Assert.assertEquals(java.util.Set.of("daemon", "domain"), macros.attributes.get("fwupd_t"));
         Assert.assertEquals(Integer.valueOf(1104), macros.sizes.get("domain"));
     }
+
+    private static final String WAZUH = "policy_module(wazuh_control, 1.0.5)\n\ntype wazuh_control_t;\ntype wazuh_var_t;\nfiles_type(wazuh_var_t)\n\ngen_require(`\n\ttype tmp_t;\n\ttype net_conf_t;\n')\n\nallow wazuh_control_t tmp_t:file { create rename unlink write };\nallow wazuh_control_t net_conf_t:file { open read };\nallow wazuh_control_t wazuh_var_t:dir { search };\ndomain_read_all_domains_state(wazuh_control_t)\n";
+
+    @Test
+    public void onlyStatementsCanBeTakenOut()
+    {
+        PolicyModule module = new PolicyModule("wazuh_control", WAZUH, "/var/ossec(/.*)?\t\tgen_context(system_u:object_r:wazuh_var_t,s0)\n");
+        //type, type, files_type, the three rules, the call - not policy_module, not the require block
+        Assert.assertEquals(java.util.Set.of(2, 3, 4, 11, 12, 13, 14), module.removableTe());
+        Assert.assertEquals(java.util.Set.of(0), module.removableFc());
+    }
+
+    @Test
+    public void aRuleTakenOutGoesWithWhatOnlyItRequired() throws Exception
+    {
+        PolicyModule module = new PolicyModule("wazuh_control", WAZUH, "");
+        PolicyModule.Change change = new PolicyModule.Change();
+        change.removeTe.add(11);
+        change.removeTe.add(14);
+        PolicyModule.Changed changed = module.apply(change);
+        Assert.assertTrue(changed.te, changed.te.contains("policy_module(wazuh_control, 1.0.6)"));
+        Assert.assertFalse(changed.te.contains("tmp_t"));
+        Assert.assertFalse(changed.te.contains("domain_read_all_domains_state"));
+        Assert.assertTrue(changed.te.contains("\ttype net_conf_t;"));
+        Assert.assertEquals(List.of("type tmp_t;"), changed.tidied);
+        Assert.assertEquals("tmp_t", changed.removedAllows.get(0).target);
+        Assert.assertTrue(changed.removes);
+    }
+
+    @Test
+    public void permissionsComeOutOfARule() throws Exception
+    {
+        PolicyModule module = new PolicyModule("wazuh_control", WAZUH, "");
+        PolicyModule.Change change = new PolicyModule.Change();
+        change.dropPermissions.put(11, new java.util.TreeSet<String>(List.of("rename", "unlink")));
+        PolicyModule.Changed changed = module.apply(change);
+        Assert.assertTrue(changed.te, changed.te.contains("allow wazuh_control_t tmp_t:file { create write };"));
+        Assert.assertEquals(Integer.valueOf(11), changed.rewritten.get("allow wazuh_control_t tmp_t:file { create write };"));
+        Assert.assertEquals(java.util.Set.of("rename", "unlink"), changed.removedAllows.get(0).permissions);
+        //every permission out: the rule goes, and what only it required
+        change.dropPermissions.put(12, new java.util.TreeSet<String>(List.of("open", "read")));
+        Assert.assertFalse(module.apply(change).te.contains("net_conf_t"));
+    }
+
+    @Test
+    public void aTypeStillUsedStays() throws Exception
+    {
+        PolicyModule module = new PolicyModule("wazuh_control", WAZUH, "/var/ossec(/.*)?\t\tgen_context(system_u:object_r:wazuh_var_t,s0)\n");
+        PolicyModule.Change change = new PolicyModule.Change();
+        change.removeTe.add(3);
+        try
+        {
+            module.apply(change);
+            Assert.fail("wazuh_var_t is still used");
+        }
+        catch (IllegalArgumentException expected)
+        {
+            Assert.assertTrue(expected.getMessage(), expected.getMessage().contains("wazuh_var_t:dir") && expected.getMessage().contains(".fc"));
+        }
+        change.removeTe.add(4);
+        change.removeTe.add(13);
+        change.removeFc.add(0);
+        PolicyModule.Changed changed = module.apply(change);
+        Assert.assertFalse(changed.te.contains("wazuh_var_t"));
+        Assert.assertFalse(changed.fc.contains("wazuh_var_t"));
+        change.removeTe.add(0);
+        try
+        {
+            module.apply(change);
+            Assert.fail("policy_module stays");
+        }
+        catch (IllegalArgumentException expected)
+        {
+            //it can't be taken out
+        }
+    }
+
+    @Test
+    public void removingAndAddingTogether() throws Exception
+    {
+        PolicyModule module = new PolicyModule("wazuh_control", WAZUH, "");
+        PolicyModule.Change change = new PolicyModule.Change();
+        change.removeTe.add(11);
+        change.rules.add(new PolicyModule.Allow("wazuh_control_t", "tmp_t", "dir", List.of("search")));
+        PolicyModule.Changed changed = module.apply(change);
+        //tmp_t is still required: the added rule uses it
+        Assert.assertTrue(changed.te, changed.te.contains("allow wazuh_control_t tmp_t:dir { search };"));
+        Assert.assertTrue(changed.te, changed.te.contains("type tmp_t;"));
+        Assert.assertTrue(changed.te, changed.te.contains("policy_module(wazuh_control, 1.0.6)"));
+        Assert.assertFalse(changed.te.contains("tmp_t:file"));
+    }
 }
