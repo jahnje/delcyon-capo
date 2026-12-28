@@ -57,6 +57,8 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
     private final WPushButton stop = new WPushButton("Stop");
     private final WPushButton restart = new WPushButton("Restart");
     private final WPushButton reload = new WPushButton("Reload");
+    private final WPushButton enable = new WPushButton("Enable");
+    private final WPushButton disable = new WPushButton("Disable");
     private final WPushButton apply = new WPushButton("Apply policy");
     private final WComboBox show = new WComboBox();
     private final WLineEdit filter = new WLineEdit();
@@ -76,7 +78,7 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         title.setInline(false);
         title.setAttributeValue("style", "font-size: 17px; font-weight: bold;");
         addWidget(title);
-        addWidget(new WText("The machine's services (systemd units, or init scripts): start, stop, restart and reload them here. Whether each is enabled - started at boot - is said only by its configuration policies: Apply puts it as they say, Enable / Disable in policy changes its own policy.", TextFormat.Plain));
+        addWidget(new WText("The machine's services (systemd units, or init scripts): start, stop, restart and reload them here. Whether each is enabled - started at boot - is said only by its configuration policies: Enable / Disable says so in its own policy and does it now; Apply puts it as its policies say.", TextFormat.Plain));
         WContainerWidget statusBar = new WContainerWidget();
         statusBar.setMargin(8, Side.Top);
         status.setMargin(8, Side.Right);
@@ -100,20 +102,24 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         addWidget(policyNote);
         //what acts on the checked rows: each says how many
         listBar.setMargin(4, Side.Bottom);
-        for (WPushButton button : List.of(start, stop, restart, reload, apply))
+        for (WPushButton button : List.of(start, stop, restart, reload, enable, disable, apply))
         {
             button.setMargin(6, Side.Right);
             listBar.addWidget(button);
         }
         start.addStyleClass("btn-primary");
         start.setToolTip("Start the checked services");
-        start.clicked().addListener(this, () -> change("start", start));
+        start.clicked().addListener(this, () -> change("start", start, new ArrayList<String>(checked)));
         stop.setToolTip("Stop the checked services (press it twice)");
-        stop.clicked().addListener(this, () -> change("stop", stop));
+        stop.clicked().addListener(this, () -> change("stop", stop, new ArrayList<String>(checked)));
         restart.setToolTip("Restart the checked services (press it twice)");
-        restart.clicked().addListener(this, () -> change("restart", restart));
+        restart.clicked().addListener(this, () -> change("restart", restart, new ArrayList<String>(checked)));
         reload.setToolTip("Have the checked services read their configuration again, without stopping");
-        reload.clicked().addListener(this, () -> change("reload", reload));
+        reload.clicked().addListener(this, () -> change("reload", reload, new ArrayList<String>(checked)));
+        enable.setToolTip("Enable the checked services (started at boot): said in its own policy, and done now");
+        enable.clicked().addListener(this, () -> setEnabled(true, enable, new ArrayList<String>(checked)));
+        disable.setToolTip("Disable the checked services (not started at boot): said in its own policy, and done now - press it twice");
+        disable.clicked().addListener(this, () -> setEnabled(false, disable, new ArrayList<String>(checked)));
         apply.setToolTip("Enable or disable the checked services as their configuration policies say");
         apply.clicked().addListener(this, this::applyPolicy);
         addWidget(listBar);
@@ -410,30 +416,8 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         else if (one.isSwitchable())
         {
             WText none = colored("none", "#6c757d");
-            none.setToolTip("No configuration policy says whether it's enabled - Import services, or the button, puts it in its own");
+            none.setToolTip("No configuration policy says whether it's enabled - Import services, or Enable / Disable, puts it in its own");
             box.addWidget(none);
-        }
-        if (one.isSwitchable() || said != null)
-        {
-            boolean wantEnabled = said == null ? one.isEnabled() == false : said.applied.wanted.enabled == false;
-            WPushButton flip = new WPushButton(wantEnabled ? "enable" : "disable");
-            flip.addStyleClass("btn-mini");
-            flip.setMargin(4, Side.Left);
-            flip.setToolTip("Say " + one.name + " is " + (wantEnabled ? "enabled" : "disabled") + " in its own policy (" + own + ") - done at its configuration check, or Apply policy");
-            flip.clicked().addListener(this, () -> {
-                try
-                {
-                    configuration().saveServices(own, List.of(new ConfigurationService.ServiceWanted(one.name, wantEnabled)));
-                    say(one.name + " is " + (wantEnabled ? "enabled" : "disabled") + " in " + own + " - Apply policy (ticked) does it now, or its configuration check by its mode.", "#3c763d");
-                    readPolicy();
-                    showServices();
-                }
-                catch (Exception exception)
-                {
-                    fail("Couldn't change its policy", exception);
-                }
-            });
-            box.addWidget(flip);
         }
         return box;
     }
@@ -449,7 +433,7 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
     private void updateButtons()
     {
         int notSo = (int) checked.stream().filter(name -> policy.containsKey(name) && policy.get(name).inPlace == false).count();
-        for (WPushButton button : List.of(start, stop, restart, reload))
+        for (WPushButton button : List.of(start, stop, restart, reload, enable, disable))
         {
             if (button.getText().toString().startsWith("Really") == false)
             {
@@ -463,34 +447,56 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
 
     private String label(WPushButton button)
     {
-        return button == start ? "Start" : button == stop ? "Stop" : button == restart ? "Restart" : "Reload";
+        return button == start ? "Start" : button == stop ? "Stop" : button == restart ? "Restart" : button == reload ? "Reload" : button == enable ? "Enable" : "Disable";
     }
 
     // ===================================== acting =====================================
 
-    /** start, stop, restart or reload the checked services, one at a time; stop and restart are pressed twice */
-    private void change(String action, WPushButton button)
+    /** the toolbar's buttons say how many are checked; the status box's act on its one service and say only what they do */
+    private String plainLabel(WPushButton button, String action, List<String> names)
     {
-        List<String> names = new ArrayList<String>(checked);
-        if ((button == stop || button == restart) && button.getText().toString().startsWith("Really") == false)
+        String label = action.substring(0, 1).toUpperCase() + action.substring(1);
+        return List.of(start, stop, restart, reload, enable, disable).contains(button) ? label + " (" + names.size() + ")" : label;
+    }
+
+    /** stop, restart and disable are pressed twice: true when this is the second press */
+    private boolean confirmed(WPushButton button, String action, List<String> names)
+    {
+        if (List.of("stop", "restart", "disable").contains(action) == false || button.getText().toString().startsWith("Really"))
         {
-            button.setText("Really " + action + " " + (names.size() == 1 ? names.get(0) : names.size() + " services") + "?");
-            button.addStyleClass("btn-danger");
-            eu.webtoolkit.jwt.WTimer timer = new eu.webtoolkit.jwt.WTimer();
-            timer.setSingleShot(true);
-            timer.setInterval(java.time.Duration.ofSeconds(8));
-            timer.timeout().addListener(this, () -> {
-                button.removeStyleClass("btn-danger");
-                updateButtons();
-            });
-            timer.start();
+            button.removeStyleClass("btn-danger");
+            //back from "Really ...?" first: it's what the button says again when it's done
+            button.setText(plainLabel(button, action, names));
+            return true;
+        }
+        button.setText("Really " + action + " " + (names.size() == 1 ? names.get(0) : names.size() + " services") + "?");
+        button.addStyleClass("btn-danger");
+        eu.webtoolkit.jwt.WTimer timer = new eu.webtoolkit.jwt.WTimer();
+        timer.setSingleShot(true);
+        timer.setInterval(java.time.Duration.ofSeconds(8));
+        timer.timeout().addListener(this, () -> {
+            button.removeStyleClass("btn-danger");
+            if (button.getText().toString().startsWith("Really"))
+            {
+                button.setText(plainLabel(button, action, names));
+            }
+            updateButtons();
+        });
+        timer.start();
+        return false;
+    }
+
+    /** start, stop, restart or reload these services, one at a time; stop and restart are pressed twice */
+    private void change(String action, WPushButton button, List<String> names)
+    {
+        if (names.isEmpty() || confirmed(button, action, names) == false)
+        {
             return;
         }
-        button.removeStyleClass("btn-danger");
-        //back from "Really ...?" first: it's what the button says again when it's done
-        button.setText(label(button) + " (" + names.size() + ")");
         String client = clientID;
-        String doing = action.equals("stop") ? "Stopping" : label(button) + "ing";
+        //from its status box: that box comes back when it's done, with its status then
+        String statusOf = names.size() == 1 && names.get(0).equals(detailOf) ? detailOf : null;
+        String doing = action.equals("stop") ? "Stopping" : action.substring(0, 1).toUpperCase() + action.substring(1) + "ing";
         //each one's row says where it's got to, and the box above the table shows what each said, as it goes
         Map<String, String> progress = java.util.Collections.synchronizedMap(new LinkedHashMap<String, String>());
         names.forEach(name -> progress.put(name, "waiting"));
@@ -561,7 +567,9 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
             done.clear();
             done.putAll(said);
             long failed = said.values().stream().filter(text -> text.contains("failed")).count();
-            say(action.substring(0, 1).toUpperCase() + action.substring(1) + ": " + (said.size() - failed) + " done" + (failed > 0 ? ", " + failed + " failed - see their rows" : "") + ".", failed > 0 ? "#a94442" : "#3c763d");
+            String summary = action.substring(0, 1).toUpperCase() + action.substring(1) + ": " + (said.size() - failed) + " done" + (failed > 0 ? ", " + failed + " failed - " + (said.size() == 1 ? said.values().iterator().next().replaceAll("[.\\s]+$", "") : "see their rows") : "") + ".";
+            String summaryColor = failed > 0 ? "#a94442" : "#3c763d";
+            say(summary, summaryColor);
             try
             {
                 services = service().latest(client);
@@ -571,8 +579,71 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
             {
                 //the rows say what was done
             }
-            showServices();
+            if (statusOf != null)
+            {
+                showStatus(statusOf, summary, summaryColor);
+            }
+            else
+            {
+                showServices();
+            }
         }, exception -> fail("Couldn't " + action, exception), ticking);
+    }
+
+    /** enabled (or disabled) in its own policy, then done now - each one's result on its row; disable is pressed twice */
+    private void setEnabled(boolean on, WPushButton button, List<String> names)
+    {
+        String action = on ? "enable" : "disable";
+        if (names.isEmpty() || confirmed(button, action, names) == false)
+        {
+            return;
+        }
+        String client = clientID;
+        String own = configuration().clientPolicyName(client);
+        String which = names.size() == 1 ? names.get(0) : names.size() + " services";
+        busy.run(button, (on ? "Enabling " : "Disabling ") + which + " on " + nameOf(client), () -> {
+            List<ConfigurationService.ServiceWanted> wanted = new ArrayList<ConfigurationService.ServiceWanted>();
+            for (String name : names)
+            {
+                wanted.add(new ConfigurationService.ServiceWanted(name, on));
+            }
+            configuration().saveServices(own, wanted);
+            return configuration().applyServices(client, names);
+        }, (List<String> said) -> {
+            done.clear();
+            for (String line : said)
+            {
+                int colon = line.indexOf(": ");
+                if (colon > 0)
+                {
+                    done.put(line.substring(0, colon), line.substring(colon + 2));
+                }
+            }
+            for (String name : names)
+            {
+                done.putIfAbsent(name, (on ? "enabled" : "disabled") + " already");
+            }
+            boolean failed = said.stream().anyMatch(line -> line.contains("couldn't"));
+            String summary = which + (on ? " enabled" : " disabled") + " in " + own + (said.isEmpty() ? " - already so." : "; " + String.join("; ", said));
+            say(summary, failed ? "#a94442" : "#3c763d");
+            try
+            {
+                services = service().latest(client);
+                readPolicy();
+            }
+            catch (Exception exception)
+            {
+                //the rows say what was done
+            }
+            if (detailOf != null && names.contains(detailOf))
+            {
+                showStatus(detailOf, summary, failed ? "#a94442" : "#3c763d");
+            }
+            else
+            {
+                showServices();
+            }
+        }, exception -> fail("Couldn't " + action + " " + which, exception));
     }
 
     /** enable or disable the checked services that aren't as their policies say */
@@ -607,20 +678,26 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
     /** a service's status, above the table */
     private void showStatus(String name)
     {
+        showStatus(name, null, null);
+    }
+
+    /** its status; what was just done to it (said, in color) stays said once its status is back */
+    private void showStatus(String name, String said, String color)
+    {
         detailOf = name;
         detail.clear();
         detail.setHidden(false);
         WContainerWidget bar = new WContainerWidget();
-        WText title = new WText(name, TextFormat.Plain);
-        title.setAttributeValue("style", "font-weight: bold; margin-right: 8px;");
-        bar.addWidget(title);
-        WText close = iconLink("remove", "Close", () -> {
+        //close, on the right (as the other boxes')
+        bar.addWidget(closeLink("Close", () -> {
             detailOf = null;
             detail.clear();
             detail.setHidden(true);
             showServices();
-        });
-        bar.addWidget(close);
+        }));
+        WText title = new WText(name, TextFormat.Plain);
+        title.setAttributeValue("style", "font-weight: bold; margin-right: 8px;");
+        bar.addWidget(title);
         detail.addWidget(bar);
         WText output = new WText("Asking " + nameOf(clientID) + "...", TextFormat.Plain);
         output.setInline(false);
@@ -628,16 +705,43 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         detail.addWidget(output);
         showServices();
         String client = clientID;
-        WPushButton again = new WPushButton("Again");
-        again.addStyleClass("btn-mini");
-        again.setMargin(8, Side.Left);
-        again.setToolTip("Ask for its status again");
-        again.clicked().addListener(this, () -> showStatus(name));
-        bar.addWidget(again);
-        busy.run(again, "Asking for " + name + "'s status", () -> service().status(client, name), (ServicesService.Result result) -> {
+        WPushButton refresh = new WPushButton("Refresh");
+        refresh.setToolTip("Ask for its status again");
+        refresh.clicked().addListener(this, () -> showStatus(name));
+        bar.addWidget(refresh);
+        //what the toolbar does, to this one service
+        List<String> only = List.of(name);
+        ServiceState state = services == null ? null : services.services.stream().filter(one -> one.name.equals(name)).findFirst().orElse(null);
+        for (String action : List.of("start", "stop", "restart"))
+        {
+            WPushButton button = new WPushButton(action.substring(0, 1).toUpperCase() + action.substring(1));
+            button.setToolTip(action.substring(0, 1).toUpperCase() + action.substring(1) + " " + name + (action.equals("start") ? "" : " (press it twice)"));
+            button.clicked().addListener(this, () -> change(action, button, only));
+            bar.addWidget(button);
+        }
+        if (state == null || state.isSwitchable())
+        {
+            boolean enabledNow = state != null && state.isEnabled();
+            WPushButton switchIt = new WPushButton(enabledNow ? "Disable" : "Enable");
+            switchIt.setToolTip((enabledNow ? "Disable " : "Enable ") + name + ": said in its own policy, and done now" + (enabledNow ? " - press it twice" : ""));
+            switchIt.clicked().addListener(this, () -> setEnabled(enabledNow == false, switchIt, only));
+            bar.addWidget(switchIt);
+        }
+        for (int index = 0; index < bar.getCount(); index++)
+        {
+            if (bar.getWidget(index) instanceof WPushButton button)
+            {
+                button.setMargin(6, Side.Left);
+            }
+        }
+        busy.run(refresh, "Asking for " + name + "'s status", () -> service().status(client, name), (ServicesService.Result result) -> {
             if (name.equals(detailOf))
             {
                 output.setText(result.output.isBlank() ? "(it said nothing; exit " + result.exit + ")" : result.output);
+            }
+            if (said != null)
+            {
+                say(said, color);
             }
         }, exception -> output.setText("Couldn't: " + exception.getMessage()));
     }
@@ -651,11 +755,11 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         WContainerWidget bar = new WContainerWidget();
         WText heading = new WText(title, TextFormat.Plain);
         heading.setAttributeValue("style", "font-weight: bold; margin-right: 8px;");
-        bar.addWidget(heading);
-        bar.addWidget(iconLink("remove", "Close", () -> {
+        bar.insertWidget(0, closeLink("Close", () -> {
             detail.clear();
             detail.setHidden(true);
         }));
+        bar.addWidget(heading);
         detail.addWidget(bar);
         WText output = new WText("", TextFormat.Plain);
         output.setInline(false);

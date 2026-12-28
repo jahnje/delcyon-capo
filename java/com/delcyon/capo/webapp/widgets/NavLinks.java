@@ -40,4 +40,12 @@ public interface NavLinks
         link.clicked().addListener(link, go::run);
         return link;
     }
+
+    /** a box's close: the same icon everywhere, at the right of the box's title bar (added first, so it floats there) */
+    default WText closeLink(String tip, Runnable go)
+    {
+        WText link = iconLink("remove", tip, go);
+        link.setAttributeValue("style", "float: right;");
+        return link;
+    }
 }
