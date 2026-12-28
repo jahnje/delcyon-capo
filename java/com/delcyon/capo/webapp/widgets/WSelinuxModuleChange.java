@@ -57,6 +57,8 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
     private PolicyModule.Changed changed;
     /** the label of the program the start form was opened for, where it's known */
     private String labeledNow = "";
+    /** the catch-all type the label form was opened from */
+    private String replaces = "";
 
     public WSelinuxModuleChange(Runnable installed)
     {
@@ -210,13 +212,21 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
 
     public void openLabel(String path, String kind, String type)
     {
+        openLabel(path, kind, type, "");
+    }
+
+    /** replaces: the catch-all type (var_t) the path has now - rules on it move to the new type */
+    public void openLabel(String path, String kind, String type, String replaces)
+    {
+        this.replaces = replaces;
         startForm.setHidden(true);
         labelForm.setHidden(false);
         setHidden(false);
         labelPath.setText(path);
         labelKind.setCurrentIndex(Math.max(0, java.util.Arrays.asList(KINDS).indexOf(kind)));
         labelType.setText(type);
-        labelNew.setChecked(type.isEmpty());
+        //in place of a catch-all type: a type of its own, which the module declares
+        labelNew.setChecked(type.isEmpty() || replaces.isEmpty() == false);
     }
 
     public void openStart(String program, String domain, String execType, String by, boolean newDomain)
@@ -240,7 +250,9 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
 
     private void addLabel()
     {
-        labels.add(new PolicyModule.FileContext(labelPath.getText().trim(), KINDS[Math.max(0, labelKind.getCurrentIndex())], labelType.getText().trim(), labelNew.isChecked()));
+        PolicyModule.FileContext label = new PolicyModule.FileContext(labelPath.getText().trim(), KINDS[Math.max(0, labelKind.getCurrentIndex())], labelType.getText().trim(), labelNew.isChecked());
+        label.replaces = replaces;
+        labels.add(label);
         if (recompute() == false)
         {
             labels.remove(labels.size() - 1);
@@ -292,7 +304,7 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
         summary.setText(rules.isEmpty() ? "No denials ticked." : rules.size() + " denial" + (rules.size() == 1 ? "" : "s") + " ticked: allowed by the rules below.");
         for (PolicyModule.FileContext label : labels)
         {
-            pending.addWidget(item("Label " + label.pattern + (label.kind.isEmpty() ? "" : " (" + label.kind + ")") + " as " + label.type + (label.newType ? " (new)" : ""), () -> labels.remove(label)));
+            pending.addWidget(item("Label " + label.pattern + (label.kind.isEmpty() ? "" : " (" + label.kind + ")") + " as " + label.type + (label.newType ? " (new)" : "") + (label.replaces.isEmpty() ? "" : ", in place of " + label.replaces + ": rules on " + label.replaces + " move to it"), () -> labels.remove(label)));
         }
         for (PolicyModule.StartDomain start : starts)
         {
@@ -318,6 +330,12 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
         {
             changed = selinux().policyModule(name).apply(change);
             StringBuilder text = new StringBuilder();
+            if (changed.removedTe.isEmpty() == false)
+            {
+                text.append(name).append(".te loses:\n");
+                changed.removedTe.forEach(line -> text.append("- ").append(line).append('\n'));
+                text.append('\n');
+            }
             text.append(name).append(".te gains:\n");
             changed.addedTe.forEach(line -> text.append("+ ").append(line).append('\n'));
             if (changed.addedFc.isEmpty() == false)
@@ -325,9 +343,10 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
                 text.append('\n').append(name).append(".fc gains:\n");
                 changed.addedFc.forEach(line -> text.append("+ ").append(line).append('\n'));
             }
+            changed.moved.forEach(moved -> text.append("\n(").append(moved).append(": the path is labeled so)"));
             changed.notes.forEach(note -> text.append("\n(left out: ").append(note).append(")"));
-            preview.setText(changed.addedTe.isEmpty() && changed.addedFc.isEmpty() ? "Nothing to add: " + String.join("; ", changed.notes) : text.toString());
-            if (changed.addedTe.isEmpty() && changed.addedFc.isEmpty())
+            preview.setText(changed.addedTe.isEmpty() && changed.addedFc.isEmpty() && changed.removedTe.isEmpty() ? "Nothing to add: " + String.join("; ", changed.notes) : text.toString());
+            if (changed.addedTe.isEmpty() && changed.addedFc.isEmpty() && changed.removedTe.isEmpty())
             {
                 changed = null;
                 for (WPushButton button : List.of(check, save, install))
@@ -370,7 +389,7 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
         }, saved -> say("Saved " + name + " " + saved.version + " to the library (Library: history shows its versions).", "#3c763d"), exception -> say("Couldn't save it: " + exception.getMessage(), "#a94442"));
     }
 
-    /** builds it on the machine; install: saved to the library first, then installed (pressed twice) */
+    /** builds it on the machine; install: installed (pressed twice), then - only when it installed - saved to the library */
     private void build(boolean andInstall)
     {
         String name = moduleName();
@@ -399,11 +418,12 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
         WPushButton button = andInstall ? install : check;
         busy.run(button, (andInstall ? "Installing " : "Building ") + name + " on " + nameOf(client), () -> {
             SelinuxService.LibraryModule was = selinux().libraryModule(name);
-            if (andInstall)
+            SelinuxService.Changed built = selinux().buildModule(client, name, now.te, was.interfaceSource, now.fc, andInstall);
+            if (andInstall && built.worked())
             {
                 selinux().saveToLibrary(name, now.te, was.interfaceSource, now.fc);
             }
-            return selinux().buildModule(client, name, now.te, was.interfaceSource, now.fc, andInstall);
+            return built;
         }, (SelinuxService.Changed built) -> {
             String last = built.output.trim();
             last = last.length() > 1500 ? "\u2026" + last.substring(last.length() - 1500) : last;
@@ -417,7 +437,7 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
                 installed.run();
                 return;
             }
-            say((built.worked() ? "It builds on " + nameOf(client) + " (nothing installed).\n" : "It doesn't build (exit " + built.exit + "):\n") + last, built.worked() ? "#3c763d" : "#a94442");
+            say((built.worked() ? "It builds on " + nameOf(client) + " (nothing installed).\n" : (andInstall ? "It didn't install (exit " + built.exit + "; the library is unchanged):\n" : "It doesn't build (exit " + built.exit + "):\n")) + last, built.worked() ? "#3c763d" : "#a94442");
         }, exception -> say("Couldn't " + (andInstall ? "install" : "build") + " it: " + exception.getMessage(), "#a94442"));
     }
 

@@ -445,6 +445,8 @@ public class SelinuxTrace
     /** types whose files hold secrets or the system itself, and the permissions that give a domain the run of the machine */
     private static final Set<String> SENSITIVE_TYPES = Set.of("shadow_t", "security_t", "kernel_t", "boot_t", "bin_t", "lib_t", "etc_t", "usr_t", "sysfs_t", "proc_kcore_t", "memory_device_t", "fixed_disk_device_t", "selinux_config_t", "default_t", "auditd_log_t", "sshd_key_t", "cert_t");
     private static final Set<String> SENSITIVE_PERMISSIONS = Set.of("sys_admin", "sys_module", "sys_ptrace", "sys_rawio", "dac_override", "dac_read_search", "setuid", "setgid", "execmem", "execstack", "execheap", "execmod", "setenforce", "load_policy", "relabelfrom", "relabelto", "ptrace", "mac_admin", "mac_override", "transition", "dyntransition", "module_load");
+    /** the types a path has when nothing labels it otherwise: a rule on one reaches every such file, not just the program's */
+    public static final Map<String, String> CATCH_ALL = Map.of("var_t", "/var", "usr_t", "/usr", "etc_t", "/etc", "tmp_t", "/tmp", "default_t", "/", "file_t", "/");
     private static final Set<String> CHANGING = Set.of("write", "append", "create", "unlink", "rename", "setattr", "link", "add_name", "remove_name", "rmdir", "reparent");
 
     /** why allowing a denial needs a second look ("" it doesn't): what it reaches, or what it would let the domain do */
@@ -463,7 +465,11 @@ public class SelinuxTrace
                 said.add(permission + " is a powerful permission");
             }
         }
-        if (denial.target.equals("shadow_t") || denial.target.equals("security_t") || denial.target.equals("selinux_config_t") || denial.target.equals("sshd_key_t"))
+        if (CATCH_ALL.containsKey(denial.target))
+        {
+            said.add(denial.target + " is every file under " + CATCH_ALL.get(denial.target) + " with no label of its own - label the path instead (label it\u2026)");
+        }
+        else if (denial.target.equals("shadow_t") || denial.target.equals("security_t") || denial.target.equals("selinux_config_t") || denial.target.equals("sshd_key_t"))
         {
             said.add("it reaches " + denial.target);
         }

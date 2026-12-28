@@ -498,9 +498,13 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             String suggested = existing ? denial.target.substring(0, denial.target.length() - "_exec_t".length()) + "_t" : denial.source.replaceAll("_t$", "") + "_" + base + "_t";
             table.getElementAt(row, 5).addWidget(action("give it a domain\u2026", "Start " + denial.path + " in a domain of its own when " + denial.source + " runs it", () -> change.openStart(denial.path, suggested, existing ? denial.target : "", denial.source, existing == false, denial.target)));
         }
-        if (denial.path.startsWith("/") && denial.permissions.contains("execute_no_trans") == false)
+        if (SelinuxTrace.CATCH_ALL.containsKey(denial.target) && denial.permissions.contains("execute_no_trans") == false)
         {
-            table.getElementAt(row, 5).addWidget(action("label it\u2026", "Label " + denial.path + " with a type of its own (an .fc line)", () -> change.openLabel(denial.path, denial.targetClass.equals("dir") ? "-d" : denial.targetClass.equals("file") ? "--" : "", "")));
+            //its directory (two levels down: /var/ossec) and all in it, a type of the program's own (wazuh_var_t), in place of the catch-all
+            String[] parts = denial.path.split("/");
+            String pattern = denial.path.startsWith("/") ? (parts.length > 3 ? "/" + parts[1] + "/" + parts[2] + "(/.*)?" : denial.path) : "";
+            String type = denial.source.replaceAll("_.*$", "") + "_" + denial.target;
+            table.getElementAt(row, 5).addWidget(action("label it\u2026", "Give " + (pattern.isEmpty() ? "its path" : pattern) + " a type of its own (an .fc line) in place of " + denial.target + ": rules on " + denial.target + " move to it", () -> change.openLabel(pattern, "", type, denial.target)));
         }
         cells(table, row, 6);
         nowrap(table, row, 4);

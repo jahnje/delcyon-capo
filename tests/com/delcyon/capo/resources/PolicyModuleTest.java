@@ -124,15 +124,49 @@ public class PolicyModuleTest
         Assert.assertTrue(tracer.caution(run).contains("a domain of its own"));
         SelinuxService.Denial read = new SelinuxService.Denial();
         read.source = "wazuh_control_t";
-        read.target = "var_t";
+        read.target = "var_log_t";
         read.permissions = "read open";
         Assert.assertEquals("", tracer.caution(read));
         read.target = "shadow_t";
         Assert.assertTrue(tracer.caution(read).contains("shadow_t"));
         SelinuxService.Denial write = new SelinuxService.Denial();
         write.source = "x_t";
-        write.target = "etc_t";
+        write.target = "bin_t";
         write.permissions = "write";
-        Assert.assertTrue(tracer.caution(write).contains("changes etc_t"));
+        Assert.assertTrue(tracer.caution(write).contains("changes bin_t"));
+        write.target = "etc_t";
+        Assert.assertTrue(tracer.caution(write).startsWith("etc_t is every file under /etc"));
+    }
+
+    @Test
+    public void labelingMovesRulesOffACatchAllType() throws Exception
+    {
+        String te = "policy_module(wazuh_control, 1.0.1)\ntype wazuh_control_t;\ntype wazuh_control_exec_t;\ninit_daemon_domain(wazuh_control_t, wazuh_control_exec_t)\ngen_require(`\n\ttype var_t;\n')\nallow wazuh_control_t var_t:file { getattr open read };\nallow wazuh_control_t self:fifo_file rw_fifo_file_perms;\n";
+        PolicyModule module = new PolicyModule("wazuh_control", te, "/var/ossec/bin/wazuh-control\t--\tgen_context(system_u:object_r:wazuh_control_exec_t,s0)\n");
+        PolicyModule.Change change = new PolicyModule.Change();
+        PolicyModule.FileContext label = new PolicyModule.FileContext("/var/ossec(/.*)?", "", "wazuh_var_t", true);
+        label.replaces = "var_t";
+        change.labels.add(label);
+        change.rules.add(new PolicyModule.Allow("wazuh_control_t", "var_t", "file", List.of("write", "create")));
+        PolicyModule.Changed changed = module.apply(change);
+        Assert.assertEquals(List.of("allow wazuh_control_t var_t:file { getattr open read };"), changed.removedTe);
+        Assert.assertFalse(changed.te.contains(" var_t:file"));
+        Assert.assertTrue(changed.te, changed.te.contains("allow wazuh_control_t wazuh_var_t:file { create getattr open read write };"));
+        Assert.assertTrue(changed.te.contains("files_type(wazuh_var_t)"));
+        Assert.assertTrue(changed.te.contains("policy_module(wazuh_control, 1.0.2)"));
+        Assert.assertTrue(changed.fc.contains("/var/ossec(/.*)?\t\tgen_context(system_u:object_r:wazuh_var_t,s0)"));
+        Assert.assertTrue(changed.te.contains("self:fifo_file"));
+        Assert.assertEquals(List.of("2 rules on var_t moved to wazuh_var_t"), changed.moved);
+    }
+
+    @Test
+    public void catchAllTypesAreCautioned()
+    {
+        SelinuxService.Denial denial = new SelinuxService.Denial();
+        denial.source = "wazuh_control_t";
+        denial.target = "var_t";
+        denial.targetClass = "file";
+        denial.permissions = "read";
+        Assert.assertTrue(new SelinuxTrace().caution(denial).startsWith("var_t is every file under /var"));
     }
 }

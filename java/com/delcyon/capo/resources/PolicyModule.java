@@ -55,6 +55,8 @@ public class PolicyModule
         public String type = "";
         /** the type is new: the module declares it, as a file type */
         public boolean newType;
+        /** the catch-all type (var_t) the path had: rules on it - ticked, and the module's own - move to the new type */
+        public String replaces = "";
 
         public FileContext()
         {
@@ -106,6 +108,10 @@ public class PolicyModule
         public String fc = "";
         public final List<String> addedTe = new ArrayList<String>();
         public final List<String> addedFc = new ArrayList<String>();
+        /** the module's own lines taken out: rules on a catch-all type moved to a path's own */
+        public final List<String> removedTe = new ArrayList<String>();
+        /** rules moved off a catch-all type: var_t -> wazuh_var_t, how many */
+        public final List<String> moved = new ArrayList<String>();
         /** what was left out, and why: a permission it already allows, say */
         public final List<String> notes = new ArrayList<String>();
     }
@@ -291,9 +297,52 @@ public class PolicyModule
                 changed.addedFc.add(fcLine(start.program, "--", start.execType));
             }
         }
+        //a path given its own type in place of a catch-all one (var_t): rules on the catch-all move to it - the module's own taken out
+        Map<String, String> moving = new LinkedHashMap<String, String>();
+        for (FileContext label : change.labels)
+        {
+            if (label.replaces != null && label.replaces.isEmpty() == false)
+            {
+                name(label.replaces, "a type");
+                moving.put(label.replaces, label.type);
+            }
+        }
+        String te = this.te;
+        List<Allow> wanted = new ArrayList<Allow>();
+        List<Allow> keeping = new ArrayList<Allow>(allows);
+        Matcher own = ALLOW.matcher(this.te);
+        while (own.find())
+        {
+            String target = own.group(2);
+            if (moving.containsKey(target))
+            {
+                Allow was = new Allow(own.group(1), target, own.group(3), List.of(own.group(4).replaceAll("[{}]", " ").trim().split("\\s+")));
+                changed.removedTe.add(own.group().trim());
+                te = te.replace(own.group(), "");
+                keeping.removeIf(allow -> allow.source.equals(was.source) && allow.target.equals(was.target) && allow.targetClass.equals(was.targetClass));
+                wanted.add(new Allow(was.source, moving.get(target), was.targetClass, was.permissions));
+            }
+        }
+        Map<String, Integer> movedCount = new LinkedHashMap<String, Integer>();
+        changed.removedTe.forEach(line -> moving.forEach((from, to) -> {
+            if (line.contains(" " + from + ":"))
+            {
+                movedCount.merge(from, 1, Integer::sum);
+            }
+        }));
+        for (Allow rule : change.rules)
+        {
+            String to = moving.get(rule.target);
+            wanted.add(to == null ? rule : new Allow(rule.source, to, rule.targetClass, rule.permissions));
+            if (to != null)
+            {
+                movedCount.merge(rule.target, 1, Integer::sum);
+            }
+        }
+        movedCount.forEach((from, count) -> changed.moved.add(count + " rule" + (count == 1 ? "" : "s") + " on " + from + " moved to " + moving.get(from)));
         //allow rules: the same source, target and class as one; what its own rules allow already left out
         Map<String, Allow> merged = new LinkedHashMap<String, Allow>();
-        for (Allow rule : change.rules)
+        for (Allow rule : wanted)
         {
             name(rule.source, "a type");
             name(rule.target, "a type");
@@ -304,19 +353,19 @@ public class PolicyModule
         }
         for (Allow rule : merged.values())
         {
-            Set<String> already = allowed(rule.source, rule.target, rule.targetClass);
-            Set<String> wanted = new TreeSet<String>(rule.permissions);
-            wanted.removeAll(already);
-            if (wanted.isEmpty())
+            Set<String> already = new TreeSet<String>();
+            keeping.stream().filter(allow -> allow.source.equals(rule.source) && allow.target.equals(rule.target) && allow.targetClass.equals(rule.targetClass)).forEach(allow -> already.addAll(allow.permissions));
+            Set<String> adding = new TreeSet<String>(rule.permissions);
+            adding.removeAll(already);
+            if (adding.isEmpty())
             {
                 changed.notes.add(rule.text() + " - its rules allow it already");
                 continue;
             }
-            Allow adding = new Allow(rule.source, rule.target, rule.targetClass, wanted);
-            rules.add(adding.text());
+            rules.add(new Allow(rule.source, rule.target, rule.targetClass, adding).text());
             used.add(rule.source);
             used.add(rule.target);
-            classes.computeIfAbsent(rule.targetClass, key -> new TreeSet<String>()).addAll(wanted);
+            classes.computeIfAbsent(rule.targetClass, key -> new TreeSet<String>()).addAll(adding);
         }
         used.removeAll(declared);
         used.removeAll(requiredTypes);
@@ -342,7 +391,8 @@ public class PolicyModule
         changed.addedTe.addAll(requires);
         changed.addedTe.addAll(declarations);
         changed.addedTe.addAll(rules);
-        changed.te = changed.addedTe.isEmpty() ? te : bumped(te).replaceAll("\\s+$", "") + "\n\n########################################\n#\n# Added from capo (denials, labels, domains)\n#\n" + String.join("\n", changed.addedTe) + "\n";
+        te = te.replaceAll("\n[ \t]*\n([ \t]*\n)+", "\n\n");
+        changed.te = changed.addedTe.isEmpty() && changed.removedTe.isEmpty() ? te : bumped(te).replaceAll("\\s+$", "") + "\n\n########################################\n#\n# Added from capo (denials, labels, domains)\n#\n" + String.join("\n", changed.addedTe) + "\n";
         changed.fc = changed.addedFc.isEmpty() ? fc : (fc.isBlank() ? "" : fc.replaceAll("\\s+$", "") + "\n\n") + "# added from capo\n" + String.join("\n", changed.addedFc) + "\n";
         return changed;
     }
