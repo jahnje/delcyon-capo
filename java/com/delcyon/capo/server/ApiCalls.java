@@ -359,6 +359,23 @@ public class ApiCalls implements Secured
             configuration.saveServices(request.path.get("policy"), java.util.List.of(wanted));
             return policyMap(configuration.getPolicy(request.path.get("policy")));
         });
+        add("GET", "/api/clients/{client}/configuration/left-behind", Permission.VIEW.getPath(), "Configuration > Files > Left behind", "Files capo put on it that no policy manages there any more: path, how capo first had it (origin: made, replaced - with the backup kept of what was there -, found, imported), its old rule and after task, and what cleaning it up does (suggested: restore, remove, keep, or \"\" to choose)", request -> {
+            List<Map<String, Object>> shown = new java.util.ArrayList<Map<String, Object>>();
+            for (ConfigurationService.LeftBehind left : server.getConfigurationService().leftBehind(request.client()))
+            {
+                Map<String, Object> one = new java.util.LinkedHashMap<String, Object>();
+                one.put("path", left.synced.path);
+                one.put("origin", left.synced.origin);
+                one.put("backup", left.synced.backup);
+                one.put("rule", left.synced.rule);
+                one.put("policy", left.synced.policy);
+                one.put("after", left.synced.after);
+                one.put("suggested", left.suggested);
+                shown.add(one);
+            }
+            return shown;
+        });
+        add("POST", "/api/clients/{client}/configuration/clean-up", Permission.CONFIGURATION_PUSH.getPath(), "Configuration > Files > Left behind > Clean up", "Cleans up the file at path left behind on it: action restore (what was there before capo put back), remove (into its backups), keep (left, no longer tracked), or left out for what it suggests; only while it's the file capo wrote", request -> server.getConfigurationService().cleanUp(request.client(), request.text("path", ""), request.text("action", "")));
         add("GET", "/api/clients/{client}/configuration/policies", Permission.VIEW.getPath(), "a client's Configuration tab > Policies", "The configuration policies it's in, most closely aimed (then highest priority) first; its own, client-<id>, always", request -> {
             List<Map<String, Object>> shown = new java.util.ArrayList<Map<String, Object>>();
             for (com.delcyon.capo.configuration.ConfigurationService.Policy policy : server.getConfigurationService().policiesFor(request.client()))

@@ -134,7 +134,7 @@ public class ConfigurationServiceTest
                 "CONFLICT: package telnet - sl6 and legacy at the same priority"), service.differences(before, after));
         Assert.assertEquals(List.of(
                 "/etc/aide.conf: etc/aide.conf from every-client instead of etc/aide.conf@el6 from sl6",
-                "stops managing /etc/motd (the file on the client stays)",
+                "stops managing /etc/motd (left behind on the client: Configuration > Files, Left behind, cleans it up)",
                 "aide: installed from every-client instead of installed at 0.14 from sl6",
                 "telnet: installed from legacy instead of absent from sl6"), service.differences(after, before));
     }
@@ -462,5 +462,25 @@ public class ConfigurationServiceTest
                 //it says why
             }
         }
+    }
+
+    /** what cleaning up a file left behind does: depends on what was there before capo */
+    @Test
+    public void cleaningUpPutsBackWhatWasThereBeforeCapo()
+    {
+        java.util.function.BiFunction<String, String, ConfigurationService.LeftBehind> left = (origin, backup) -> {
+            ConfigurationService.Synced synced = new ConfigurationService.Synced();
+            synced.path = "/etc/x";
+            synced.origin = origin;
+            synced.backup = backup;
+            return new ConfigurationService.LeftBehind(synced);
+        };
+        Assert.assertEquals("capo made it: removed", "remove", left.apply("made", "").suggested);
+        Assert.assertEquals("written over: the copy from before put back", "restore", left.apply("replaced", "/opt/capo/client/backups/20261228-101010/etc/x").suggested);
+        Assert.assertEquals("written over, nothing kept: a person says", "", left.apply("replaced", "").suggested);
+        Assert.assertEquals("it was there anyway: kept", "keep", left.apply("found", "").suggested);
+        Assert.assertEquals("keep", left.apply("imported", "").suggested);
+        Assert.assertEquals("from before capo kept it: a person says", "", left.apply("", "").suggested);
+        Assert.assertTrue(left.apply("", "").synced.describeOrigin().contains("not known"));
     }
 }

@@ -53,6 +53,17 @@ Where several put a file at one path on a client, the one aimed most closely at 
 - **changed on both sides**;
 - **no telling**: it has never been pushed or seen in place.
 
+## Left behind: cleaning up
+
+Taking a copy rule out of a policy, changing its path, or no longer having a policy apply to a client leaves the file capo put there. capo remembers how it first had each file - **made** it (nothing was there), **replaced** a file (the client kept the old copy in capo's `backups`), **found** it already so, or **imported** it - and the Files view lists what no policy manages any more under **Left behind**, with what cleaning it up does:
+
+- one capo made is removed;
+- one capo wrote over has the copy from before put back (**Put back**);
+- one that was there anyway is kept, and no longer tracked (**Keep**);
+- one from before capo kept this (an older push) waits for you to say: **Remove** or **Keep**.
+
+**Clean up** does what each ticked one says; **Put back**, **Remove** and **Keep** do that to all the ticked ones. Removing moves the file into the client's backups - nothing is deleted - and taking it out of the integrity baseline; putting back keeps capo's copy in the backups too. A file changed on the client since capo wrote it is left alone. Then the old rule's after task runs again (`systemd-reload` once a unit is gone). Put back and Remove ask twice. In a mode other than Manual (the old rule's policy's, else the default) the configuration check cleans up on its own, except those waiting for you. The API: `GET /api/clients/<id>/configuration/left-behind`, `POST /api/clients/<id>/configuration/clean-up` with `path` and `action`. It needs client release 0.1.18.49 or later.
+
 ## Update modes
 
 Each rule, and each imported file, has an update mode. Without one of its own it gets the configuration's default (set on the configuration node's page, or `update` on `configuration.xml`'s root), which is **Manual** unless changed.

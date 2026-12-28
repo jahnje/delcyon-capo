@@ -969,6 +969,46 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
      * ("pushed from the repository"), so it can be undone - and stops waiting as a change. Nothing happens for a client
      * that isn't tracked, or a path its policy doesn't watch. Returns what it did.
      */
+    /** a file capo removed from a client (cleaning up after a policy): gone from its baseline, recorded as approved */
+    public String recordRemoval(String clientID, String path) throws Exception
+    {
+        synchronized (repositoryLock)
+        {
+            ScanArchive baseline = baseline(clientID);
+            if (baseline == null || baseline.entries.containsKey(path) == false)
+            {
+                return "";
+            }
+            ScanEntry was = baseline.entries.get(path);
+            recordApprovals(clientID, getTracking(clientID).getAttribute("lastScan"), List.of(new Change(path, ScanComparison.Kind.removed, List.of(), was, null)), baseline, "removed by capo (cleaning up after a policy)");
+            baseline.entries.remove(path);
+            baseline.content.remove(path);
+            writeBytes(clientURI(clientID) + "/" + BASELINE, baseline.toBytes());
+            clearPendingChange(clientID, path);
+            return "it's out of the baseline now";
+        }
+    }
+
+    /** a path's waiting change, gone: capo made it */
+    private void clearPendingChange(String clientID, String path) throws Exception
+    {
+        Document changes = readDocument(clientURI(clientID) + "/" + CHANGES);
+        if (changes != null)
+        {
+            NodeList nodes = changes.getDocumentElement().getElementsByTagName("change");
+            for (int index = nodes.getLength() - 1; index >= 0; index--)
+            {
+                if (((Element) nodes.item(index)).getAttribute("path").equals(path))
+                {
+                    nodes.item(index).getParentNode().removeChild(nodes.item(index));
+                }
+            }
+            changes.getDocumentElement().setAttribute("pending", changes.getDocumentElement().getElementsByTagName("change").getLength() + "");
+            writeDocument(clientURI(clientID) + "/" + CHANGES, changes);
+        }
+    }
+
+    /** a file capo wrote on a client: its baseline takes it (content null: what it holds isn't archived) */
     public String recordPush(String clientID, ScanEntry written, byte[] content) throws Exception
     {
         synchronized (repositoryLock)
@@ -997,7 +1037,7 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
             Change change = new Change(written.path, was == null ? ScanComparison.Kind.added : ScanComparison.Kind.changed, was == null ? List.of() : written.differences(was), was, written);
             recordApprovals(clientID, getTracking(clientID).getAttribute("lastScan"), List.of(change), baseline, "pushed from the repository");
             baseline.entries.put(written.path, written);
-            if (decision.archive && written.secret == false && content.length <= decision.archiveLimit)
+            if (decision.archive && written.secret == false && content != null && content.length <= decision.archiveLimit)
             {
                 baseline.content.put(written.path, content);
             }
@@ -1007,20 +1047,7 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
             }
             writeBytes(clientURI(clientID) + "/" + BASELINE, baseline.toBytes());
             //it no longer waits as a change
-            Document changes = readDocument(clientURI(clientID) + "/" + CHANGES);
-            if (changes != null)
-            {
-                NodeList nodes = changes.getDocumentElement().getElementsByTagName("change");
-                for (int index = nodes.getLength() - 1; index >= 0; index--)
-                {
-                    if (((Element) nodes.item(index)).getAttribute("path").equals(written.path))
-                    {
-                        nodes.item(index).getParentNode().removeChild(nodes.item(index));
-                    }
-                }
-                changes.getDocumentElement().setAttribute("pending", changes.getDocumentElement().getElementsByTagName("change").getLength() + "");
-                writeDocument(clientURI(clientID) + "/" + CHANGES, changes);
-            }
+            clearPendingChange(clientID, written.path);
             return "it's the baseline now (undo on the client's Integrity tab, Approved)";
         }
     }

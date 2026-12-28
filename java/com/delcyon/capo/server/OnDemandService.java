@@ -132,6 +132,15 @@ public class OnDemandService implements com.delcyon.capo.security.Secured
         return ask(clientID, session -> session.write(path, content, owner, group, mode), timeoutMillis);
     }
 
+    /**
+     * Cleans up a file a client was given and isn't any more: moved into its backups (restore ""), or that backup put
+     * back - only while it's the file with this sha256 (the one written)
+     */
+    public Element cleanUp(String clientID, String path, String sha256, String restore, long timeoutMillis) throws Exception
+    {
+        return ask(clientID, session -> session.cleanUp(path, sha256, restore), timeoutMillis);
+    }
+
     /** the largest file import takes (bytes) */
     public static final long MAXIMUM_IMPORT_BYTES = 10 * 1024 * 1024;
 

@@ -243,6 +243,45 @@ public class OnDemandElement extends AbstractControl
         return answer;
     }
 
+    /**
+     * Cleans up a file the server no longer manages (client:write remove / restore): moved into the client's backups, or
+     * the backup given put back - only while it's still the file with this sha256. Returns the client's answer (backup:
+     * where its copy went; entry after a restore; missing when it was already gone), or refused / error.
+     */
+    public Element cleanUp(String path, String sha256, String restore) throws Exception
+    {
+        Element writeElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:write");
+        writeElement.setAttribute("path", path);
+        writeElement.setAttribute("sha256", sha256);
+        if (restore.isEmpty())
+        {
+            writeElement.setAttribute("remove", "true");
+        }
+        else
+        {
+            writeElement.setAttribute("restore", restore);
+        }
+        Element answer = send(writeElement);
+        if (answer != null && "write".equals(answer.getLocalName()) == false)
+        {
+            answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "write").item(0);
+        }
+        if (answer == null)
+        {
+            throw new Exception("The client didn't answer the clean-up of " + path);
+        }
+        if (answer.hasAttribute("refused"))
+        {
+            throw new SecurityException(answer.getAttribute("refused"));
+        }
+        if (answer.hasAttribute("error"))
+        {
+            //an older client takes it for a write with nothing in it, and refuses that
+            throw new IllegalArgumentException(answer.getAttribute("error").contains("damaged") ? "the client's release can't clean up files - update it (0.1.18.49 or later)" : answer.getAttribute("error"));
+        }
+        return answer;
+    }
+
     /** asks the client to restart (client:restart): it does unless its policy's selfUpdate is off */
     public Element restart() throws Exception
     {

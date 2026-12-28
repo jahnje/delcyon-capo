@@ -31,6 +31,10 @@ import com.delcyon.capo.integrity.ScanEntry;
  * owner, group and mode (octal), when given, are set on it (owner and group only as root); otherwise an existing
  * file's are kept.
  * <pre>&lt;client:write path="/home/jeremiah/.zshrc" sha256="..." [owner="root" group="root" mode="0600"]&gt;&lt;content&gt;base64&lt;/content&gt;&lt;/client:write&gt;</pre>
+ * Cleaning up after a file the server no longer manages: remove="true" moves it into the backups (nothing is deleted);
+ * restore="&lt;a backup&gt;" puts that copy (one under the backups) back, the file there now kept in the backups too. Both
+ * only when the file is still the one the server wrote (sha256: what it should be now) - one changed since is refused.
+ * Answers missing="true" when it's already gone.
  */
 @ControlElementProvider(name="write")
 public class WriteElement extends AbstractClientSideControl implements ClientSideControl
@@ -40,7 +44,7 @@ public class WriteElement extends AbstractClientSideControl implements ClientSid
 
     public enum Attributes
     {
-        path, sha256, refused, error, backup, entry, owner, group, mode
+        path, sha256, refused, error, backup, entry, owner, group, mode, remove, restore, missing
     }
 
     private static final String[] supportedNamespaces = {CapoApplication.CLIENT_NAMESPACE_URI};
@@ -104,6 +108,11 @@ public class WriteElement extends AbstractClientSideControl implements ClientSid
         if (policy.canWrite(file) == false)
         {
             writeElement.setAttribute(Attributes.refused.toString(), "this client's policy doesn't allow writing " + policy.realPath(file) + " - add <allowWrite path=\"...\"/> to " + policy.getPolicyFile() + " (as root): the client reads it again at once");
+            return;
+        }
+        if ("true".equals(writeElement.getAttribute(Attributes.remove.toString())) || writeElement.getAttribute(Attributes.restore.toString()).isEmpty() == false)
+        {
+            cleanUp(writeElement, policy, file);
             return;
         }
         byte[] content = Base64.getDecoder().decode(base64);
@@ -180,6 +189,86 @@ public class WriteElement extends AbstractClientSideControl implements ClientSid
             catch (java.nio.file.FileSystemException notRoot)
             {
                 throw new IllegalArgumentException("can't give it to " + owner + ":" + group + " - the client isn't running as root");
+            }
+            try
+            {
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            }
+            catch (AtomicMoveNotSupportedException atomicMoveNotSupportedException)
+            {
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+        finally
+        {
+            Files.deleteIfExists(temporary);
+        }
+        writeElement.setAttribute(Attributes.entry.toString(), new ScanEntry(target, true).toLine());
+    }
+
+    /** remove (into the backups) or restore (a backup put back): only while it's the file the server wrote */
+    private void cleanUp(Element writeElement, ClientPolicy policy, File file) throws Exception
+    {
+        Path target = file.toPath();
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) == false)
+        {
+            writeElement.setAttribute(Attributes.missing.toString(), "true");
+            return;
+        }
+        if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) == false)
+        {
+            throw new IllegalArgumentException(target + " isn't a file");
+        }
+        String sha256 = HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(target)));
+        if (sha256.equals(writeElement.getAttribute(Attributes.sha256.toString())) == false)
+        {
+            writeElement.setAttribute(Attributes.refused.toString(), target + " has changed since capo wrote it - left as it is");
+            return;
+        }
+        Path backups = policy.fileFor("file:" + BACKUPS).toPath().toAbsolutePath().normalize();
+        Path restore = null;
+        if (writeElement.getAttribute(Attributes.restore.toString()).isEmpty() == false)
+        {
+            restore = new File(writeElement.getAttribute(Attributes.restore.toString())).toPath().toAbsolutePath().normalize();
+            if (restore.startsWith(backups) == false)
+            {
+                throw new IllegalArgumentException(restore + " isn't one of capo's backups");
+            }
+            if (Files.isRegularFile(restore, LinkOption.NOFOLLOW_LINKS) == false)
+            {
+                throw new IllegalArgumentException("the copy from before, " + restore + ", isn't there any more");
+            }
+        }
+        //capo's copy, kept in the backups either way
+        Path backup = backups.resolve(new SimpleDateFormat("yyyyMMdd-HHmmss").format(new Date()) + target.toAbsolutePath());
+        Files.createDirectories(backup.getParent());
+        if (restore == null)
+        {
+            Files.move(target, backup, StandardCopyOption.REPLACE_EXISTING);
+            writeElement.setAttribute(Attributes.backup.toString(), backup.toString());
+            return;
+        }
+        Files.copy(target, backup, StandardCopyOption.COPY_ATTRIBUTES, StandardCopyOption.REPLACE_EXISTING, LinkOption.NOFOLLOW_LINKS);
+        writeElement.setAttribute(Attributes.backup.toString(), backup.toString());
+        //beside it, then renamed in: it gets the directory's SELinux label, and the copy's owner and permissions
+        PosixFileAttributes was = Files.readAttributes(restore, PosixFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        Path temporary = Files.createTempFile(target.getParent(), "." + target.getFileName() + ".capo-", ".tmp");
+        try
+        {
+            Files.write(temporary, Files.readAllBytes(restore));
+            PosixFileAttributeView view = Files.getFileAttributeView(temporary, PosixFileAttributeView.class);
+            if (view != null)
+            {
+                view.setPermissions(was.permissions());
+                try
+                {
+                    view.setOwner(was.owner());
+                    view.setGroup(was.group());
+                }
+                catch (java.io.IOException notRoot)
+                {
+                    //only root can give a file away
+                }
             }
             try
             {

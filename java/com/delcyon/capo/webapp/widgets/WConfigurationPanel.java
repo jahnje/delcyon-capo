@@ -116,6 +116,8 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
     private final WConfigurationPackages packagesView = new WConfigurationPackages();
     private final WConfigurationServices servicesView = new WConfigurationServices();
     private final WConfigurationSelinux selinuxView = new WConfigurationSelinux();
+    /** files no policy manages any more, under the files */
+    private final WConfigurationLeftBehind leftBehind = new WConfigurationLeftBehind();
     private final WConfigurationPolicies policiesView = new WConfigurationPolicies();
 
     public WConfigurationPanel()
@@ -166,6 +168,7 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
         table.setAttributeValue("style", "border-collapse: collapse; width: 100%; font-size: 13px;");
         tableBox.addWidget(table);
         filesTab.addWidget(tableBox);
+        filesTab.addWidget(leftBehind);
         detail.setAttributeValue("style", "margin-top: 10px;");
         filesTab.addWidget(detail);
         values.setAttributeValue("style", "margin-top: 14px;");
@@ -219,6 +222,7 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
         packagesView.setClient(clientID);
         servicesView.setClient(clientID);
         selinuxView.setClient(clientID);
+        leftBehind.setClient(clientID);
         policiesView.setClient(clientID);
     }
 
@@ -353,6 +357,7 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
         }
         checked.retainAll(pairs.stream().map(Pair::key).toList());
         showTable();
+        leftBehind.load();
         showValues();
     }
 

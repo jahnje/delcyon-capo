@@ -1864,7 +1864,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         {
             if (will.containsKey(old.rule.path) == false)
             {
-                said.add("stops managing " + old.rule.path + " (the file on the client stays)");
+                said.add("stops managing " + old.rule.path + " (left behind on the client: Configuration > Files, Left behind, cleans it up)");
             }
         }
         Map<String, AppliedPackage> wasPackages = new java.util.LinkedHashMap<String, AppliedPackage>();
@@ -2683,7 +2683,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         String server = hash(status.filled.content);
         if (status.state == Status.State.same)
         {
-            recordSynced(clientID, status.rule.path, server);
+            recordSynced(clientID, status.rule.path, server, "found", "", status.rule);
             return;
         }
         status.side = side(server, status.onClient == null ? null : status.onClient.sha256, synced(clientID).get(status.rule.path), status.state);
@@ -2731,7 +2731,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         String path = resolve(clientID, rule.path);
         Element answer = onDemandService.write(clientID, path, filled.content, rule.owner, group, rule.mode, TIMEOUT);
         ScanEntry written = new ScanEntry(answer.getAttribute("entry"));
-        recordSynced(clientID, rule.path, hash(filled.content));
+        recordSynced(clientID, rule.path, hash(filled.content), answer.getAttribute("backup").isEmpty() ? "made" : "replaced", answer.getAttribute("backup"), rule);
         String baselined = integrityService.recordPush(clientID, written, filled.content);
         //and what's to be done once it's there (newaliases after /etc/aliases)
         String after = runAfter(clientID, rule.path, rule.after);
@@ -3104,7 +3104,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         byte[] content = readBytes(uri);
         if (content != null)
         {
-            recordSynced(clientID, path, hash(content));
+            recordSynced(clientID, path, hash(content), "imported", "", null);
         }
         return stored;
     }
@@ -3320,8 +3320,38 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
 
     // ===================================== what was last in place =====================================
 
-    /** client -> path -> the SHA-256 of what was last in place there */
-    private final Map<String, Map<String, String>> syncedCache = new java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>();
+    /** what capo last had in place at a path on a client, and how it came to have it */
+    public static class Synced
+    {
+        public String path = "";
+        public String sha256 = "";
+        /**
+         * how capo first had it there: made (written where nothing was), replaced (written over a file, kept at
+         * backup), found (already as the library's), imported (taken from the client); "" when that wasn't kept yet
+         */
+        public String origin = "";
+        /** the client's copy of what was there before capo wrote it (replaced) */
+        public String backup = "";
+        /** the task its rule runs after writing it: run again when it's cleaned up */
+        public String after = "";
+        public String rule = "";
+        public String policy = "";
+
+        public String describeOrigin()
+        {
+            return switch (origin)
+            {
+                case "made" -> "nothing - capo made it";
+                case "replaced" -> "a file, kept at " + backup;
+                case "found" -> "the same file - capo found it so";
+                case "imported" -> "this file - imported from the client";
+                default -> "not known (from before capo kept it)";
+            };
+        }
+    }
+
+    /** client -> path -> what was last in place there */
+    private final Map<String, Map<String, Synced>> syncedCache = new java.util.concurrent.ConcurrentHashMap<String, Map<String, Synced>>();
 
     private String syncURI(String clientID)
     {
@@ -3335,16 +3365,32 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
     /** path -> the SHA-256 of what was last in place on the client: pushed, imported, or found so */
     public Map<String, String> synced(String clientID) throws Exception
     {
-        Map<String, String> synced = syncedCache.get(clientID);
+        Map<String, String> synced = new java.util.HashMap<String, String>();
+        syncedRecords(clientID).forEach((path, record) -> synced.put(path, record.sha256));
+        return synced;
+    }
+
+    /** path -> what was last in place on the client, and how capo came to have it */
+    public Map<String, Synced> syncedRecords(String clientID) throws Exception
+    {
+        Map<String, Synced> synced = syncedCache.get(clientID);
         if (synced == null)
         {
-            synced = new java.util.concurrent.ConcurrentHashMap<String, String>();
+            synced = new java.util.concurrent.ConcurrentHashMap<String, Synced>();
             Document document = readDocument(syncURI(clientID));
             if (document != null)
             {
                 for (Element file : children(document.getDocumentElement(), "file"))
                 {
-                    synced.put(file.getAttribute("path"), file.getAttribute("sha256"));
+                    Synced record = new Synced();
+                    record.path = file.getAttribute("path");
+                    record.sha256 = file.getAttribute("sha256");
+                    record.origin = file.getAttribute("origin");
+                    record.backup = file.getAttribute("backup");
+                    record.after = file.getAttribute("after");
+                    record.rule = file.getAttribute("rule");
+                    record.policy = file.getAttribute("policy");
+                    synced.put(record.path, record);
                 }
             }
             syncedCache.put(clientID, synced);
@@ -3352,39 +3398,207 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         return synced;
     }
 
-    /** remembers what's in place at a path on a client now (written only when it's new) */
-    private synchronized void recordSynced(String clientID, String path, String sha256) throws Exception
+    /**
+     * remembers what's in place at a path on a client now, from a rule (null: imported). How capo first had it - and
+     * the copy of what was there before - is kept from the first time; the rule, its after and the hash are the latest
+     */
+    private synchronized void recordSynced(String clientID, String path, String sha256, String origin, String backup, Rule rule) throws Exception
     {
-        Map<String, String> synced = synced(clientID);
-        if (sha256.equals(synced.get(path)) == false)
+        Map<String, Synced> synced = syncedRecords(clientID);
+        Synced record = synced.get(path);
+        boolean first = record == null;
+        if (first)
         {
-            synced.put(path, sha256);
+            record = new Synced();
+            record.path = path;
+        }
+        String was = record.sha256 + "|" + record.origin + "|" + record.backup + "|" + record.after + "|" + record.rule + "|" + record.policy;
+        record.sha256 = sha256;
+        //what was there before capo is what it first found
+        if (record.origin.isEmpty())
+        {
+            record.origin = origin;
+            record.backup = backup;
+        }
+        record.after = rule == null ? "" : rule.after;
+        record.rule = rule == null ? "" : rule.name;
+        record.policy = rule == null ? "" : rule.policy;
+        if (first || was.equals(record.sha256 + "|" + record.origin + "|" + record.backup + "|" + record.after + "|" + record.rule + "|" + record.policy) == false)
+        {
+            synced.put(path, record);
             writeSynced(clientID, synced);
         }
     }
 
     private synchronized void forgetSynced(String clientID, String path) throws Exception
     {
-        Map<String, String> synced = synced(clientID);
+        Map<String, Synced> synced = syncedRecords(clientID);
         if (synced.remove(path) != null)
         {
             writeSynced(clientID, synced);
         }
     }
 
-    private void writeSynced(String clientID, Map<String, String> synced) throws Exception
+    private void writeSynced(String clientID, Map<String, Synced> synced) throws Exception
     {
         Document document = CapoApplication.getDocumentBuilder().newDocument();
         Element root = document.createElement("sync");
         document.appendChild(root);
-        for (Map.Entry<String, String> entry : new java.util.TreeMap<String, String>(synced).entrySet())
+        for (Synced record : new java.util.TreeMap<String, Synced>(synced).values())
         {
             Element file = document.createElement("file");
-            file.setAttribute("path", entry.getKey());
-            file.setAttribute("sha256", entry.getValue());
+            file.setAttribute("path", record.path);
+            file.setAttribute("sha256", record.sha256);
+            for (String[] attribute : new String[][] { { "origin", record.origin }, { "backup", record.backup }, { "after", record.after }, { "rule", record.rule }, { "policy", record.policy } })
+            {
+                if (attribute[1].isEmpty() == false)
+                {
+                    file.setAttribute(attribute[0], attribute[1]);
+                }
+            }
             root.appendChild(file);
         }
         writeDocument(syncURI(clientID), document);
+    }
+
+    // ===================================== cleaning up =====================================
+
+    /** a file capo put on a client that no policy manages there any more: a rule taken out, its path changed, a policy unassigned */
+    public static class LeftBehind
+    {
+        public final Synced synced;
+        /** what cleaning it up does unless told otherwise: restore, remove or keep ("" when a person has to say) */
+        public final String suggested;
+
+        public LeftBehind(Synced synced)
+        {
+            this.synced = synced;
+            this.suggested = switch (synced.origin)
+            {
+                case "made" -> "remove";
+                case "replaced" -> synced.backup.isEmpty() ? "" : "restore";
+                case "found", "imported" -> "keep";
+                default -> "";
+            };
+        }
+
+        public String describeSuggested()
+        {
+            return switch (suggested)
+            {
+                case "remove" -> "remove it (capo made it)";
+                case "restore" -> "put back the copy from before capo";
+                case "keep" -> "keep it (it was there before capo)";
+                default -> "choose: remove it, or keep it";
+            };
+        }
+    }
+
+    /** what capo put on a client that no policy manages there now */
+    public List<LeftBehind> leftBehind(String clientID) throws Exception
+    {
+        Set<String> managed = new java.util.HashSet<String>();
+        appliedFor(clientID).forEach(one -> managed.add(one.rule.path));
+        List<LeftBehind> left = new ArrayList<LeftBehind>();
+        for (Synced record : new java.util.TreeMap<String, Synced>(syncedRecords(clientID)).values())
+        {
+            if (managed.contains(record.path) == false)
+            {
+                left.add(new LeftBehind(record));
+            }
+        }
+        return left;
+    }
+
+    /**
+     * Cleans up a file left behind on a client: restore (the copy from before capo put back), remove (into the client's
+     * backups) or keep (left as it is, no longer tracked); "" does what it suggests. Only while it's still the file capo
+     * wrote; then its old rule's after task runs again (systemd-reload after a unit, say).
+     */
+    public String cleanUp(String clientID, String path, String action) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.CONFIGURATION_PUSH, clientID);
+        LeftBehind left = leftBehind(clientID).stream().filter(one -> one.synced.path.equals(path)).findFirst().orElse(null);
+        if (left == null)
+        {
+            throw new IllegalArgumentException(syncedRecords(clientID).containsKey(path) ? path + " is still managed by a policy on " + clientID : "capo doesn't track " + path + " on " + clientID);
+        }
+        String doing = action == null || action.isEmpty() ? left.suggested : action;
+        Synced record = left.synced;
+        switch (doing)
+        {
+            case "keep" -> {
+                forgetSynced(clientID, path);
+                return path + " stays as it is on " + clientID + "; capo no longer tracks it.";
+            }
+            case "remove", "restore" -> {
+                if (doing.equals("restore") && record.backup.isEmpty())
+                {
+                    throw new IllegalArgumentException("capo didn't keep a copy of what was at " + path + " before it - remove it, or keep it");
+                }
+                Element answer = onDemandService.cleanUp(clientID, path, record.sha256, doing.equals("restore") ? record.backup : "", TIMEOUT);
+                forgetSynced(clientID, path);
+                if ("true".equals(answer.getAttribute("missing")))
+                {
+                    return path + " was already gone from " + clientID + "; capo no longer tracks it.";
+                }
+                String baselined = doing.equals("remove") ? integrityService.recordRemoval(clientID, path) : integrityService.recordPush(clientID, new ScanEntry(answer.getAttribute("entry")), null);
+                String after = runAfter(clientID, path, record.after);
+                return (doing.equals("remove") ? "Removed " + path + " from " + clientID + " (it's kept in the client's backups: " + answer.getAttribute("backup") + ")" : "Put back what was at " + path + " on " + clientID + " before capo (capo's copy is kept in its backups: " + answer.getAttribute("backup") + ")")
+                        + (baselined.isEmpty() ? "" : "; " + baselined) + (after.isEmpty() ? "" : "; " + after) + ".";
+            }
+            default -> throw new IllegalArgumentException(doing.isEmpty() ? "say what to do with " + path + ": remove it, or keep it (what was there before capo isn't known)" : "not a clean-up: " + doing + " (restore, remove or keep)");
+        }
+    }
+
+    /**
+     * the configuration check's clean-up: in a mode other than manual (the old rule's policy's, else the default), what's
+     * left behind is cleaned up as suggested - never one a person has to choose for
+     */
+    public List<String> autoCleanUp(String clientID)
+    {
+        List<String> done = new ArrayList<String>();
+        try
+        {
+            for (LeftBehind left : leftBehind(clientID))
+            {
+                if (left.suggested.isEmpty() || cleanUpMode(left.synced) == Update.manual)
+                {
+                    continue;
+                }
+                try
+                {
+                    String said = asServer(() -> cleanUp(clientID, left.synced.path, left.suggested));
+                    CapoApplication.logger.log(java.util.logging.Level.INFO, "Auto-update clean-up on " + clientID + ": " + said);
+                    done.add(said);
+                }
+                catch (Exception exception)
+                {
+                    CapoApplication.logger.log(java.util.logging.Level.WARNING, "Auto-update couldn't clean up " + left.synced.path + " on " + clientID + ": " + exception.getMessage());
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(java.util.logging.Level.WARNING, "Auto-update couldn't look for what's left behind on " + clientID, exception);
+        }
+        return done;
+    }
+
+    /** a left-behind file's update mode: its old policy's, when it's still there and says one, else the default */
+    public Update cleanUpMode(Synced record) throws Exception
+    {
+        if (record.policy.isEmpty() == false)
+        {
+            for (Policy policy : getPolicies())
+            {
+                if (policy.name.equals(record.policy) && Update.of(policy.update) != null)
+                {
+                    return Update.of(policy.update);
+                }
+            }
+        }
+        return getDefaultUpdate();
     }
 
     // ===================================== auto-update =====================================
@@ -3458,6 +3672,8 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
                 }
             }
         }
+        //what its policies no longer manage there
+        written.addAll(autoCleanUp(clientID));
         //and its policies' packages
         String packages = autoUpdatePackages(clientID);
         if (packages.isEmpty() == false)
