@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="selinux-boolean-off" title="An SELinux boolean is off, now and after a reboot" severity="medium">
+    <description>A boolean that loosens SELinux - httpd_execmem, or a service's write access it shouldn't have - is off now and stays off at boot. Put it right with setsebool -P BOOLEAN off, or a configuration policy's &lt;boolean&gt; (the client's SELinux tab: Booleans, Turn off with "and at boot"). At boot is read with semanage (policycoreutils-python-utils), which needs capo's client to run as root.</description>
+    <parameter name="BOOLEAN" description="The boolean, e.g. httpd_execmem"/>
+    <boolean name="@@BOOLEAN@@" value="off" boot="off"/>
+</test>

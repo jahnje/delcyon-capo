@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="selinux-boolean-on" title="An SELinux boolean is on, now and after a reboot" severity="medium">
+    <description>A boolean a service needs - httpd_can_network_connect for a web server that talks to a database, say - is on now and stays on at boot. Put it right with setsebool -P BOOLEAN on, or a configuration policy's &lt;boolean&gt; (the client's SELinux tab: Booleans, Turn on with "and at boot"). At boot is read with semanage (policycoreutils-python-utils), which needs capo's client to run as root.</description>
+    <parameter name="BOOLEAN" description="The boolean, e.g. httpd_can_network_connect"/>
+    <boolean name="@@BOOLEAN@@" value="on" boot="on"/>
+</test>

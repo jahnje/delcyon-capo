@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="selinux-module-installed" title="An SELinux policy module is installed and enabled" severity="high">
+    <description>A local policy module a service needs to run confined (one written for it, say wazuh_control) is installed and enabled. Without it the service runs unconfined, or is denied what it needs. Put it right from the server's SELinux library: the client's SELinux tab, Library, Install here - or a configuration policy's &lt;module&gt;.</description>
+    <parameter name="MODULE" description="The module's name, as semodule -l lists it"/>
+    <module name="@@MODULE@@" enabled="true"/>
+</test>

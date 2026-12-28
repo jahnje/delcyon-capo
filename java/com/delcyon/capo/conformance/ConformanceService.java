@@ -41,12 +41,12 @@ public class ConformanceService implements RepositoryDocuments, com.delcyon.capo
     public static final String POLICIES = CONFORMANCE + "/policies";
     public static final String RESULTS = "conformance.xml";
     public static final String SCHEMA = "defaults/conformance/conformance.xsd";
-    private static final String[] SHIPPED_TESTS = { "selinux-enforcing", "sshd-no-root-password", "firewalld-running", "time-synchronized", "postgres-from-pgdg", "jetty-confined", "webapp-responds", "sshd-confined", "no-unconfined-services", "aide-database-stored", "aide-installed", "aide-scheduled-daily", "aide-ran-recently" };
+    private static final String[] SHIPPED_TESTS = { "selinux-enforcing", "selinux-boolean-on", "selinux-boolean-off", "selinux-module-installed", "sshd-no-root-password", "firewalld-running", "time-synchronized", "postgres-from-pgdg", "jetty-confined", "webapp-responds", "sshd-confined", "no-unconfined-services", "aide-database-stored", "aide-installed", "aide-scheduled-daily", "aide-ran-recently" };
     private static final String[] SHIPPED_POLICIES = { "linux-baseline", "web-jetty", "postgres-pgdg", "aide" };
     private static final String DECLARATION = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     private static final Pattern PLACEHOLDER = Pattern.compile("@@([A-Z][A-Z0-9_]*)@@");
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9._\\-]+");
-    private static final Set<String> CHECKS = Set.of("file", "package", "service", "process", "task", "stored", "and", "or", "xor");
+    private static final Set<String> CHECKS = Set.of("file", "package", "service", "process", "selinux", "boolean", "module", "task", "stored", "and", "or", "xor");
     /** checks made of checks: all of them pass (and), at least one (or), exactly one (xor) */
     private static final Set<String> GROUPS = Set.of("and", "or", "xor");
     private static final long TIMEOUT = 5 * 60 * 1000L;

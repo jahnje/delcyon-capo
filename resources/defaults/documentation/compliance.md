@@ -2,7 +2,7 @@
 
 Compliance checks that machines are what they should be, by looking. The [library](capo:/compliance) holds two kinds of file:
 
-- **Tests**, under `compliance/tests`. Each holds checks: a file's contents, a package, a service, a process's user and SELinux context, or a read-only task's output and records (see [Tasks](page:tasks)).
+- **Tests**, under `compliance/tests`. Each holds checks: a file's contents, a package, a service, a process's user and SELinux context, SELinux's mode, a boolean or a policy module, or a read-only task's output and records (see [Tasks](page:tasks)).
 - **Policies**, under `compliance/policies`. Each chooses tests and gives their parameters values. A policy applies to the clients it names (`clients`), to clients with its `tags`, or to every client (`all="true"`).
 
 Tests run on a schedule, or when you click **Check now**. A check only looks. How often: a policy's `every` (minutes; `0` not scheduled). Where several of a client's policies say, its own (`client-<id>`) wins, then one naming it, then a tag's, then every client's; as closely aimed, the higher `priority`. None saying: the server's `STATUS_CHECK_HOURS`. A client's **Status** tab shows its schedules and which policy set each (see [Configuration](page:configuration), *Schedules*).
@@ -33,6 +33,16 @@ A `<service>` check asks systemd (`systemctl is-enabled` and `is-active`). On a 
 - at boot: `chkconfig` where there is one, otherwise a start link (`S..name`) in the default runlevel's `/etc/rc<n>.d`.
 
 What was seen then says it was started by SysV init. A SysV script on a systemd machine is answered by systemd.
+
+## SELinux
+
+Three checks look at SELinux. Like services, they need the client's policy to allow on-demand requests, and they only look.
+
+- `<selinux mode="enforcing" boot="enforcing"/>`: its mode now (`enforcing` or `permissive`, `disabled` when it's off) and at boot (`SELINUX=` in /etc/selinux/config). Say either or both.
+- `<boolean name="httpd_can_network_connect" value="on" boot="on"/>`: a boolean on or off now, and at boot (what `setsebool -P` made it). At boot is read with `semanage boolean -l`, which needs policycoreutils-python-utils and capo's client running as root; it isn't asked when `boot` is left out.
+- `<module name="wazuh_control" enabled="true"/>`: a policy module is installed (`installed="false"`: it mustn't be), and enabled or disabled.
+
+The shipped `selinux-boolean-on`, `selinux-boolean-off` (parameter `BOOLEAN`) and `selinux-module-installed` (parameter `MODULE`) tests use them. `selinux-enforcing` reads the files instead, so it works on any client release. To put a failure right, use the client's SELinux tab, or have a configuration policy say it (see [Configuration](page:configuration), *SELinux*): compliance looks, configuration puts it so.
 
 ## A client's Compliance tab
 

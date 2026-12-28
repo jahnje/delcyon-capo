@@ -16,9 +16,9 @@ import org.w3c.dom.Element;
 
 /**
  * A conformance test's checks, run on the client: each looks at the machine - a file, a package, a service, a process,
- * or a command's result - and says pass, fail or error, with what it saw. They only look: a check never changes
+ * SELinux's mode, a boolean or a module, or a command's result - and says pass, fail or error, with what it saw. They only look: a check never changes
  * anything. What a check may look at is the client policy's to say: files it can read (or list, for a file's details),
- * packages when packages are allowed, services and processes when on-demand requests are, and commands only when
+ * packages when packages are allowed, services, processes and SELinux when on-demand requests are, and commands only when
  * commands are.
  * <p>
  * A check is an element with attributes; the result goes onto it: result="pass|fail|error", observed (what it saw)
@@ -61,6 +61,15 @@ public class ClientChecks
                     break;
                 case "task":
                     task(check);
+                    break;
+                case "selinux":
+                    selinux(check);
+                    break;
+                case "boolean":
+                    seBoolean(check);
+                    break;
+                case "module":
+                    module(check);
                     break;
                 case "command":
                     error(check, "commands run here only as tasks - make it a task in the server's library and check that (a task check)");
@@ -371,6 +380,209 @@ public class ClientChecks
             }
         }
         result(check, wrong.isEmpty(), enabled + ", " + active + (sysv ? "; init.d" : ""), String.join("; ", wrong));
+    }
+
+    // ===================================== SELinux =====================================
+
+    /** SELinux's file system: EL7 and later at /sys/fs/selinux, EL6 at /selinux; null when SELinux is disabled */
+    private File selinuxfs()
+    {
+        for (String path : List.of("/sys/fs/selinux", "/selinux"))
+        {
+            if (new File(path, "enforce").exists())
+            {
+                return new File(path);
+            }
+        }
+        return null;
+    }
+
+    private String sbin(String name)
+    {
+        for (String directory : List.of("/usr/sbin", "/usr/bin", "/sbin", "/bin"))
+        {
+            File file = new File(directory, name);
+            if (file.canExecute())
+            {
+                return file.getPath();
+            }
+        }
+        return null;
+    }
+
+    private boolean selinuxAllowed(Element check)
+    {
+        if (policy.isAllowed(ClientPolicy.Permission.onDemand) == false)
+        {
+            error(check, "this client's policy doesn't allow on-demand requests");
+            return false;
+        }
+        return true;
+    }
+
+    /** mode (now) and boot (SELINUX= in /etc/selinux/config): enforcing, permissive or disabled. Seen as "now: x; at boot: y" */
+    private void selinux(Element check) throws Exception
+    {
+        if (selinuxAllowed(check) == false)
+        {
+            return;
+        }
+        File selinuxfs = selinuxfs();
+        String now = selinuxfs == null ? "disabled" : Files.readString(new File(selinuxfs, "enforce").toPath()).trim().startsWith("1") ? "enforcing" : "permissive";
+        String boot = "not set";
+        File config = new File("/etc/selinux/config");
+        if (config.canRead())
+        {
+            for (String line : Files.readAllLines(config.toPath(), StandardCharsets.UTF_8))
+            {
+                if (line.trim().startsWith("SELINUX="))
+                {
+                    boot = line.trim().substring("SELINUX=".length()).trim();
+                }
+            }
+        }
+        else
+        {
+            boot = config.exists() ? "unreadable" : "no /etc/selinux/config";
+        }
+        List<String> wrong = new ArrayList<String>();
+        if (check.getAttribute("mode").isEmpty() == false && check.getAttribute("mode").equals(now) == false)
+        {
+            wrong.add("it's " + now + " now, not " + check.getAttribute("mode"));
+        }
+        if (check.getAttribute("boot").isEmpty() == false && check.getAttribute("boot").equals(boot) == false)
+        {
+            wrong.add("at boot it's " + boot + ", not " + check.getAttribute("boot"));
+        }
+        result(check, wrong.isEmpty(), "now: " + now + "; at boot: " + boot, String.join("; ", wrong));
+    }
+
+    /**
+     * name; value (now) and boot (what setsebool -P made it, from semanage - which needs policycoreutils-python-utils, and
+     * root): on or off. Seen as "now: on; at boot: on"
+     */
+    private void seBoolean(Element check) throws Exception
+    {
+        if (selinuxAllowed(check) == false)
+        {
+            return;
+        }
+        String name = check.getAttribute("name");
+        if (name.matches("[A-Za-z0-9_]+") == false)
+        {
+            error(check, "a boolean's name is letters, digits and underscores");
+            return;
+        }
+        File selinuxfs = selinuxfs();
+        if (selinuxfs == null)
+        {
+            result(check, false, "SELinux is disabled", "SELinux is disabled: it has no booleans");
+            return;
+        }
+        File file = new File(new File(selinuxfs, "booleans"), name);
+        if (file.exists() == false)
+        {
+            result(check, false, "no such boolean", "it has no boolean " + name + " (a module adds it?)");
+            return;
+        }
+        //"1 1": now, and pending
+        String now = Files.readString(file.toPath()).trim().startsWith("1") ? "on" : "off";
+        List<String> wrong = new ArrayList<String>();
+        List<String> seen = new ArrayList<String>(List.of("now: " + now));
+        if (check.getAttribute("value").isEmpty() == false && check.getAttribute("value").equals(now) == false)
+        {
+            wrong.add("it's " + now + " now, not " + check.getAttribute("value"));
+        }
+        if (check.getAttribute("boot").isEmpty() == false)
+        {
+            String semanage = sbin("semanage");
+            if (semanage == null)
+            {
+                error(check, "at boot needs semanage (policycoreutils-python-utils) to read; now it's " + now);
+                return;
+            }
+            Probe probe = probe(List.of(semanage, "boolean", "-l", "-n"), PROBE_SECONDS);
+            if (probe.exit != 0)
+            {
+                error(check, "semanage boolean -l: " + lastLine(probe.output) + "; now it's " + now);
+                return;
+            }
+            java.util.regex.Matcher matcher = Pattern.compile("(?m)^" + name + "\\s+\\(\\s*\\w+\\s*,\\s*(\\w+)\\s*\\)").matcher(probe.output);
+            String boot = matcher.find() ? matcher.group(1) : "unknown";
+            seen.add("at boot: " + boot);
+            if (check.getAttribute("boot").equals(boot) == false)
+            {
+                wrong.add("at boot it's " + boot + ", not " + check.getAttribute("boot"));
+            }
+        }
+        result(check, wrong.isEmpty(), String.join("; ", seen), String.join("; ", wrong));
+    }
+
+    /** name; installed (default true), enabled. Seen as "installed: priority 400; state: enabled" */
+    private void module(Element check) throws Exception
+    {
+        if (selinuxAllowed(check) == false)
+        {
+            return;
+        }
+        String name = check.getAttribute("name");
+        if (name.matches("[A-Za-z0-9_]+") == false)
+        {
+            error(check, "a module's name is letters, digits and underscores");
+            return;
+        }
+        String semodule = sbin("semodule");
+        if (semodule == null)
+        {
+            error(check, "semodule isn't installed (policycoreutils)");
+            return;
+        }
+        //the highest priority one is the one in use: 100 abrt pp, or 400 mine pp disabled
+        String priority = null;
+        boolean enabled = false;
+        Probe full = probe(List.of(semodule, "-lfull"), PROBE_SECONDS);
+        if (full.exit == 0)
+        {
+            for (String line : full.output.split("\n"))
+            {
+                String[] fields = line.trim().split("\\s+");
+                if (fields.length >= 3 && fields[0].matches("\\d+") && fields[1].equals(name) && (priority == null || Integer.parseInt(fields[0]) > Integer.parseInt(priority)))
+                {
+                    priority = fields[0];
+                    enabled = (fields.length > 3 && fields[3].equals("disabled")) == false;
+                }
+            }
+        }
+        else
+        {
+            //EL6: name version [Disabled]
+            Probe listed = probe(List.of(semodule, "-l"), PROBE_SECONDS);
+            if (listed.exit != 0)
+            {
+                error(check, "semodule -l: " + lastLine(listed.output) + " - capo's client runs as " + System.getProperty("user.name"));
+                return;
+            }
+            for (String line : listed.output.split("\n"))
+            {
+                String[] fields = line.trim().split("\\s+");
+                if (fields[0].equals(name))
+                {
+                    priority = "";
+                    enabled = line.contains("Disabled") == false;
+                }
+            }
+        }
+        boolean installed = priority != null;
+        List<String> wrong = new ArrayList<String>();
+        if (installed != flag(check, "installed", true))
+        {
+            wrong.add(installed ? "it's installed" : "it isn't installed");
+        }
+        if (installed && check.getAttribute("enabled").isEmpty() == false && enabled != flag(check, "enabled", true))
+        {
+            wrong.add(enabled ? "it's enabled" : "it's disabled");
+        }
+        result(check, wrong.isEmpty(), installed ? "installed: " + (priority.isEmpty() ? "yes" : "priority " + priority) + "; state: " + (enabled ? "enabled" : "disabled") : "installed: no", String.join("; ", wrong));
     }
 
     private String lastLine(String output)

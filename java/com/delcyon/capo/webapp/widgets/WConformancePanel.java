@@ -679,6 +679,12 @@ public class WConformancePanel extends WContainerWidget implements ClientNames, 
                     html.append(field("vendor", escape(seenPackage.group(3)), false));
                 }
             }
+            else if (List.of("selinux", "boolean", "module").contains(check.kind) && part.trim().matches("(now|at boot|installed|state): .*"))
+            {
+                //"now: enforcing; at boot: enforcing"
+                int colon = part.trim().indexOf(": ");
+                html.append(field(part.trim().substring(0, colon), escape(part.trim().substring(colon + 2)), false));
+            }
             else if (check.kind.equals("service") && part.trim().equals("init.d"))
             {
                 html.append(field("started by", "SysV init (init.d)", false));

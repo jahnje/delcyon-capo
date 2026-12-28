@@ -145,4 +145,37 @@ public class ClientChecksTest
         Assert.assertEquals("pass", run(checks, "<package name='no-such-package-anywhere' installed='false'/>").getAttribute("result"));
         Assert.assertEquals("error", run(checks("<packages enabled='false'/>"), "<package name='bash'/>").getAttribute("result"));
     }
+
+    /** SELinux checks only look: they're run against this machine, when it has SELinux */
+    @Test
+    public void selinuxChecksSayWhatItIsNowAndAtBoot() throws Exception
+    {
+        java.io.File selinuxfs = new java.io.File("/sys/fs/selinux/enforce");
+        org.junit.Assume.assumeTrue("SELinux is on here", selinuxfs.exists());
+        String now = Files.readString(selinuxfs.toPath()).trim().startsWith("1") ? "enforcing" : "permissive";
+        ClientChecks checks = checks("");
+        Element mode = run(checks, "<selinux mode='" + now + "'/>");
+        Assert.assertEquals(mode.getAttribute("message"), "pass", mode.getAttribute("result"));
+        Assert.assertTrue(mode.getAttribute("observed"), mode.getAttribute("observed").startsWith("now: " + now + "; at boot: "));
+        Element wrong = run(checks, "<selinux mode='disabled'/>");
+        Assert.assertEquals("fail", wrong.getAttribute("result"));
+        Assert.assertTrue(wrong.getAttribute("message"), wrong.getAttribute("message").contains("it's " + now + " now, not disabled"));
+        //a boolean, as it is now - and the other way
+        java.io.File[] booleans = new java.io.File("/sys/fs/selinux/booleans").listFiles();
+        org.junit.Assume.assumeTrue(booleans != null && booleans.length > 0);
+        String name = booleans[0].getName();
+        String value = Files.readString(booleans[0].toPath()).trim().startsWith("1") ? "on" : "off";
+        Assert.assertEquals("pass", run(checks, "<boolean name='" + name + "' value='" + value + "'/>").getAttribute("result"));
+        Element other = run(checks, "<boolean name='" + name + "' value='" + (value.equals("on") ? "off" : "on") + "'/>");
+        Assert.assertEquals("fail", other.getAttribute("result"));
+        Assert.assertEquals("now: " + value, other.getAttribute("observed"));
+        Element missing = run(checks, "<boolean name='no_such_boolean_here' value='on'/>");
+        Assert.assertEquals("fail", missing.getAttribute("result"));
+        Assert.assertEquals("error", run(checks, "<boolean name='bad name' value='on'/>").getAttribute("result"));
+        //a module that isn't there: so when it mustn't be (or an error where semodule needs root)
+        Element module = run(checks, "<module name='no_such_module_here' installed='false'/>");
+        Assert.assertTrue(module.getAttribute("message"), java.util.List.of("pass", "error").contains(module.getAttribute("result")));
+        //they only look when on-demand requests are allowed
+        Assert.assertEquals("error", run(checks("<onDemand enabled='false'/>"), "<selinux mode='enforcing'/>").getAttribute("result"));
+    }
 }
