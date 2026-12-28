@@ -128,11 +128,11 @@ public class WConfigurationPolicies extends WContainerWidget implements ClientNa
             return;
         }
         introduction.setText(clientID == null
-                ? "Each policy has files (copy rules), packages and services for every client, some tags or some clients. A client gets everything from every policy it's in; where two say different things about one path, package or service, the one aimed more closely at it wins - a client's own (client-<id>, with its imported files), then a policy naming it, then a tag it has, then every client - and, as closely aimed, the higher priority. A policy can set how often its clients' configuration is checked (every, minutes) and its update mode."
+                ? "Each policy has files (copy rules), packages, services and SELinux settings for every client, some tags or some clients. A client gets everything from every policy it's in; where two say different things about one path, package, service or SELinux setting, the one aimed more closely at it wins - a client's own (client-<id>, with its imported files), then a policy naming it, then a tag it has, then every client - and, as closely aimed, the higher priority. A policy can set how often its clients' configuration is checked (every, minutes) and its update mode."
                 : "The policies " + nameOf(clientID) + " is in, most closely aimed first: what each says about a path or package beats those below it. Its own, " + service().clientPolicyName(clientID) + ", is for it alone - with the files imported from it - and is edited here; a shared one (\u2197) opens in the policy editor.");
         newBar.setHidden(clientID != null);
         table.clear();
-        String[] headers = { "Policy", "For", "Priority", "Check every", "Update mode", "Files", "Packages", "Services" };
+        String[] headers = { "Policy", "For", "Priority", "Check every", "Update mode", "Files", "Packages", "Services", "SELinux" };
         for (int column = 0; column < headers.length; column++)
         {
             table.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
@@ -166,6 +166,7 @@ public class WConfigurationPolicies extends WContainerWidget implements ClientNa
                 table.getElementAt(row, 5).addWidget(new WText(files + (policy.isClientOwn() && imported > 0 ? " (" + imported + " imported)" : ""), TextFormat.Plain));
                 table.getElementAt(row, 6).addWidget(new WText(policy.packages.size() + "", TextFormat.Plain));
                 table.getElementAt(row, 7).addWidget(new WText(policy.services.size() + "", TextFormat.Plain));
+                table.getElementAt(row, 8).addWidget(new WText(policy.selinux.size() + "", TextFormat.Plain));
                 row++;
             }
             if (selected != null)
@@ -196,7 +197,7 @@ public class WConfigurationPolicies extends WContainerWidget implements ClientNa
         newBar.setHidden(true);
         table.clear();
         detail.clear();
-        String[] headers = { "Policy", "For", "Applies here", "Priority", "Files", "Packages", "Services", "" };
+        String[] headers = { "Policy", "For", "Applies here", "Priority", "Files", "Packages", "Services", "SELinux", "" };
         for (int column = 0; column < headers.length; column++)
         {
             table.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
@@ -223,25 +224,26 @@ public class WConfigurationPolicies extends WContainerWidget implements ClientNa
                 table.getElementAt(row, 4).addWidget(new WText(policy.rules.size() + "", TextFormat.Plain));
                 table.getElementAt(row, 5).addWidget(new WText(policy.packages.size() + "", TextFormat.Plain));
                 table.getElementAt(row, 6).addWidget(new WText(policy.services.size() + "", TextFormat.Plain));
+                table.getElementAt(row, 7).addWidget(new WText(policy.selinux.size() + "", TextFormat.Plain));
                 if (policy.clients.contains(clientID))
                 {
                     WPushButton off = new WPushButton("Take it off\u2026");
                     off.setToolTip("Stop naming " + nameOf(clientID) + " in " + policy.name + " - see what that changes first" + (policy.all || policy.tags.stream().anyMatch(tags::contains) ? " (it would still apply by tag or every client)" : ""));
                     off.clicked().addListener(this, () -> propose(policy.name, false));
-                    table.getElementAt(row, 7).addWidget(off);
+                    table.getElementAt(row, 8).addWidget(off);
                 }
                 else if (level > 0)
                 {
                     WText anyway = hint("applies anyway");
                     anyway.setToolTip("It's for " + named(policy.appliesTo()) + ", so it applies to " + nameOf(clientID) + " without naming it; change whom it's for in the policy editor (\u2197)");
-                    table.getElementAt(row, 7).addWidget(anyway);
+                    table.getElementAt(row, 8).addWidget(anyway);
                 }
                 else
                 {
                     WPushButton assign = new WPushButton("Assign\u2026");
                     assign.setToolTip("Name " + nameOf(clientID) + " in " + policy.name + " - see what that changes first");
                     assign.clicked().addListener(this, () -> propose(policy.name, true));
-                    table.getElementAt(row, 7).addWidget(assign);
+                    table.getElementAt(row, 8).addWidget(assign);
                 }
                 if (policy.name.equals(proposed))
                 {
@@ -482,6 +484,110 @@ public class WConfigurationPolicies extends WContainerWidget implements ClientNa
         WText servicesHint = hint("Whether each is so, and starting or stopping them: its Services tab.");
         servicesHint.setInline(false);
         detail.addWidget(servicesHint);
+
+        //its SELinux: mode, booleans, modules
+        List<ConfigurationService.AppliedSelinux> selinux = service().selinuxAppliedFor(clientID);
+        detail.addWidget(subheading("SELinux (" + selinux.size() + ")"));
+        WTable selinuxTable = headed();
+        selinuxTable.setAttributeValue("style", "border-collapse: collapse; font-size: 13px; width: 100%;");
+        String[] selinuxHeaders = { "Setting", "Should be", "From", "Update mode", "Beats / ties", "" };
+        for (int column = 0; column < selinuxHeaders.length; column++)
+        {
+            selinuxTable.getElementAt(0, column).addWidget(new WText(selinuxHeaders[column], TextFormat.Plain));
+        }
+        row = 1;
+        for (ConfigurationService.AppliedSelinux applied : selinux)
+        {
+            ConfigurationService.SelinuxWanted wanted = applied.wanted;
+            boolean ownOne = wanted.policy.equals(ownName);
+            selinuxTable.getElementAt(row, 0).addWidget(new WText(wanted.label(), TextFormat.Plain));
+            selinuxTable.getElementAt(row, 1).addWidget(new WText(wanted.describe(), TextFormat.Plain));
+            selinuxTable.getElementAt(row, 2).addWidget(new WText(named(wanted.policy) + (ownOne ? " (its own)" : ""), TextFormat.Plain));
+            selinuxTable.getElementAt(row, 3).addWidget(new WText(service().updateFor(wanted).label, TextFormat.Plain));
+            selinuxTable.getElementAt(row, 4).addWidget(beats(applied.overridden.stream().map(other -> named(other.policy) + " (" + other.describe() + ")").toList(), applied.tied.stream().map(other -> named(other.policy) + " (" + other.describe() + ")").toList()));
+            if (ownOne)
+            {
+                selinuxTable.getElementAt(row, 5).addWidget(takeOutSelinux(ownName, wanted));
+            }
+            row++;
+        }
+        if (selinux.isEmpty())
+        {
+            selinuxTable.getElementAt(1, 0).addWidget(new WText("None - Import SELinux (Configuration > SELinux) takes in how it is now.", TextFormat.Plain));
+        }
+        detail.addWidget(selinuxTable);
+        detail.addWidget(addSelinuxRow(ownName, "for " + nameOf(clientID) + " alone: beats what a shared policy says about it"));
+        WText selinuxHint = hint("Whether each is so: Configuration > SELinux, or its SELinux tab. Modules come from the SELinux library (its SELinux tab > Library).");
+        selinuxHint.setInline(false);
+        detail.addWidget(selinuxHint);
+    }
+
+    /** take a setting out of a policy: nothing on a client changes */
+    private WPushButton takeOutSelinux(String policyName, ConfigurationService.SelinuxWanted wanted)
+    {
+        WPushButton remove = new WPushButton("Take out");
+        remove.addStyleClass("btn-mini");
+        remove.setToolTip("Take " + wanted.label() + " out of " + named(policyName) + "; nothing on any client changes");
+        remove.clicked().addListener(this, () -> {
+            try
+            {
+                service().removeSelinux(policyName, wanted.kind, wanted.name);
+                say("Took " + wanted.label() + " out of " + policyName, true);
+            }
+            catch (Exception exception)
+            {
+                fail("Couldn't take " + wanted.label() + " out", exception);
+            }
+            load();
+        });
+        return remove;
+    }
+
+    /** what, its name, its value, the mode, Add: into this policy (adding one it already has changes it) */
+    private WContainerWidget addSelinuxRow(String policyName, String tip)
+    {
+        WContainerWidget add = new WContainerWidget();
+        add.setMargin(6, Side.Top);
+        WComboBox kind = new WComboBox();
+        kind.addItem("SELinux mode");
+        kind.addItem("boolean");
+        kind.addItem("module");
+        WLineEdit name = new WLineEdit();
+        WComboBox value = new WComboBox();
+        Runnable kinds = () -> {
+            int chosen = kind.getCurrentIndex();
+            value.clear();
+            List<String> values = chosen == 0 ? ConfigurationService.SelinuxWanted.MODES : chosen == 1 ? List.of("on", "off") : List.of("installed", "removed");
+            values.forEach(value::addItem);
+            name.setHidden(chosen == 0);
+            name.setPlaceholderText(chosen == 1 ? "boolean: httpd_can_network_connect" : "module (from the library): wazuh_control");
+        };
+        kinds.run();
+        kind.changed().addListener(this, kinds::run);
+        WComboBox mode = updateChooser("", "the policy's");
+        WPushButton addIt = new WPushButton("Add");
+        addIt.setToolTip("Into " + named(policyName) + ": " + tip + " (one it says already is changed)");
+        addIt.clicked().addListener(this, () -> {
+            try
+            {
+                String which = List.of(ConfigurationService.SelinuxWanted.MODE, ConfigurationService.SelinuxWanted.BOOLEAN, ConfigurationService.SelinuxWanted.MODULE).get(kind.getCurrentIndex());
+                ConfigurationService.SelinuxWanted wanted = new ConfigurationService.SelinuxWanted(which, name.getText().trim(), value.getCurrentText().toString());
+                wanted.update = modeValue(mode);
+                service().saveSelinux(policyName, List.of(wanted));
+                say("Added " + wanted.label() + " " + wanted.describe() + " to " + policyName, true);
+            }
+            catch (Exception exception)
+            {
+                fail("Couldn't add it", exception);
+            }
+            load();
+        });
+        for (eu.webtoolkit.jwt.WWidget widget : List.of(kind, name, value, mode, addIt))
+        {
+            widget.setMargin(6, Side.Right);
+            add.addWidget(widget);
+        }
+        return add;
     }
 
     /** enable or disable a service in a policy (the other of what it says), or take it out: nothing on a client changes until its check or Apply */
@@ -858,6 +964,27 @@ public class WConfigurationPolicies extends WContainerWidget implements ClientNa
         serviceBox.addWidget(serviceTable);
         detail.addWidget(serviceBox);
         detail.addWidget(addServiceRow(policy.name, "for the clients it's for"));
+
+        //its SELinux: mode, booleans, modules
+        detail.addWidget(subheading("SELinux (" + policy.selinux.size() + ")"));
+        WTable selinuxTable = headed();
+        selinuxTable.setAttributeValue("style", "border-collapse: collapse; font-size: 13px;");
+        String[] selinuxHeaders = { "Setting", "Should be", "Update mode", "" };
+        for (int column = 0; column < selinuxHeaders.length; column++)
+        {
+            selinuxTable.getElementAt(0, column).addWidget(new WText(selinuxHeaders[column], TextFormat.Plain));
+        }
+        row = 1;
+        for (ConfigurationService.SelinuxWanted wanted : policy.selinux)
+        {
+            selinuxTable.getElementAt(row, 0).addWidget(new WText(wanted.label(), TextFormat.Plain));
+            selinuxTable.getElementAt(row, 1).addWidget(new WText(wanted.describe(), TextFormat.Plain));
+            selinuxTable.getElementAt(row, 2).addWidget(new WText(wanted.update.isEmpty() ? "the policy's" : ConfigurationService.Update.of(wanted.update).label, TextFormat.Plain));
+            selinuxTable.getElementAt(row, 3).addWidget(takeOutSelinux(policy.name, wanted));
+            row++;
+        }
+        detail.addWidget(selinuxTable);
+        detail.addWidget(addSelinuxRow(policy.name, "for the clients it's for"));
 
         //its files
         detail.addWidget(subheading("Files"));

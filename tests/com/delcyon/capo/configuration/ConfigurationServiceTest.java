@@ -413,4 +413,54 @@ public class ConfigurationServiceTest
         Assert.assertEquals(List.of("postfix", "crond", "kdump"), result.added);
         Assert.assertEquals(List.of(false, true, false), adding.stream().map(one -> one.enabled).toList());
     }
+
+    private ConfigurationService.SelinuxWanted wantedSelinux(String kind, String name, String value, String policy, int priority, boolean all, List<String> tags, List<String> clients)
+    {
+        ConfigurationService.SelinuxWanted wanted = new ConfigurationService.SelinuxWanted(kind, name, value);
+        wanted.policy = policy;
+        wanted.priority = priority;
+        wanted.all = all;
+        wanted.tags.addAll(tags);
+        wanted.clients.addAll(clients);
+        return wanted;
+    }
+
+    /** SELinux settings are applied as services are: one a setting (the mode, each boolean, each module), most closely aimed, then priority */
+    @Test
+    public void aClientsSelinuxIsWhatItsClosestPolicySays()
+    {
+        String mode = ConfigurationService.SelinuxWanted.MODE;
+        String bool = ConfigurationService.SelinuxWanted.BOOLEAN;
+        String module = ConfigurationService.SelinuxWanted.MODULE;
+        ConfigurationService.SelinuxWanted everyoneEnforcing = wantedSelinux(mode, "", "enforcing", "base", 0, true, List.of(), List.of());
+        ConfigurationService.SelinuxWanted ownPermissive = wantedSelinux(mode, "", "permissive", "client-capo.client.4", 0, false, List.of(), List.of("capo.client.4"));
+        ConfigurationService.SelinuxWanted el10Wazuh = wantedSelinux(module, "wazuh_control", "installed", "tag-el10", 0, false, List.of("el10"), List.of());
+        ConfigurationService.SelinuxWanted el10Http = wantedSelinux(bool, "httpd_can_network_connect", "on", "tag-el10", 0, false, List.of("el10"), List.of());
+        ConfigurationService.SelinuxWanted webHttpOff = wantedSelinux(bool, "httpd_can_network_connect", "off", "tag-web", 0, false, List.of("web"), List.of());
+        List<ConfigurationService.AppliedSelinux> applied = service.selinuxAppliedFor("capo.client.4", List.of("el10"), List.of(el10Wazuh, el10Http, everyoneEnforcing, ownPermissive));
+        //the mode, then booleans, then modules
+        Assert.assertEquals(List.of("selinux:mode", "boolean:httpd_can_network_connect", "module:wazuh_control"), applied.stream().map(one -> one.wanted.key()).toList());
+        Assert.assertSame("its own policy beats every client's", ownPermissive, applied.get(0).wanted);
+        Assert.assertEquals(List.of(everyoneEnforcing), applied.get(0).overridden);
+        //two tags at the same priority saying different things: a conflict
+        ConfigurationService.AppliedSelinux http = service.selinuxAppliedFor("capo.client.4", List.of("el10", "web"), List.of(el10Http, webHttpOff)).get(0);
+        Assert.assertEquals(1, http.tied.size());
+        webHttpOff.priority = 1;
+        http = service.selinuxAppliedFor("capo.client.4", List.of("el10", "web"), List.of(el10Http, webHttpOff)).get(0);
+        Assert.assertSame(webHttpOff, http.wanted);
+        Assert.assertTrue(http.tied.isEmpty());
+        //what a setting can be
+        for (ConfigurationService.SelinuxWanted wrong : List.of(new ConfigurationService.SelinuxWanted(mode, "", "on"), new ConfigurationService.SelinuxWanted(bool, "x y", "on"), new ConfigurationService.SelinuxWanted(module, "wazuh", "enabled")))
+        {
+            try
+            {
+                wrong.check();
+                Assert.fail("not a setting: " + wrong.key() + " " + wrong.value);
+            }
+            catch (IllegalArgumentException expected)
+            {
+                //it says why
+            }
+        }
+    }
 }

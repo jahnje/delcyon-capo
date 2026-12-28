@@ -218,12 +218,23 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
             {
                 throw new IllegalStateException("semanage boolean -l: " + ran.output.trim());
             }
+            //those set here (setsebool -P), not the policy's own: a fifth field, local
+            java.util.Set<String> local = new java.util.HashSet<String>();
+            Ran customized = run(List.of(find("semanage"), "boolean", "-l", "-C", "-n"), SECONDS * 2);
+            for (String line : customized.exit == 0 ? customized.output.split("\n") : new String[0])
+            {
+                Matcher matcher = SEMANAGE_BOOLEAN.matcher(line.trim());
+                if (matcher.matches())
+                {
+                    local.add(matcher.group(1));
+                }
+            }
             for (String line : ran.output.split("\n"))
             {
                 Matcher matcher = SEMANAGE_BOOLEAN.matcher(line.trim());
                 if (matcher.matches())
                 {
-                    lines.append(String.join("\t", matcher.group(1), matcher.group(2), matcher.group(3), matcher.group(4).replace('\t', ' '))).append("\n");
+                    lines.append(String.join("\t", matcher.group(1), matcher.group(2), matcher.group(3), matcher.group(4).replace('\t', ' '), local.contains(matcher.group(1)) ? "local" : "")).append("\n");
                 }
             }
             return lines.toString();

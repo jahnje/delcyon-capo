@@ -86,7 +86,7 @@
         <xsd:complexType>
             <xsd:sequence>
                 <xsd:element name="policy" minOccurs="0" maxOccurs="unbounded">
-                    <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A configuration policy: files (copy rules), packages and services for the clients it applies to. A client gets everything from every policy it's in; where two say different things about one path, package or service, the one aimed more closely at it wins (a policy naming it, then a tag it has, then every client), then the higher priority. Each client has its own, client-&lt;id&gt;.</xsd:documentation></xsd:annotation>
+                    <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>A configuration policy: files (copy rules), packages, services and SELinux (its mode, booleans and modules) for the clients it applies to. A client gets everything from every policy it's in; where two say different things about one path, package or service, the one aimed more closely at it wins (a policy naming it, then a tag it has, then every client), then the higher priority. Each client has its own, client-&lt;id&gt;.</xsd:documentation></xsd:annotation>
                     <xsd:complexType>
                         <xsd:sequence>
                             <xsd:element name="rule" minOccurs="0" maxOccurs="unbounded">
@@ -160,6 +160,52 @@
                                     </xsd:attribute>
                                 </xsd:complexType>
                             </xsd:element>
+                            <xsd:choice minOccurs="0" maxOccurs="unbounded">
+                                <xsd:annotation><xsd:documentation>Its clients' SELinux, after its services, in any order: its mode, booleans and modules.</xsd:documentation></xsd:annotation>
+                                <xsd:element name="selinux">
+                                    <xsd:annotation><xsd:appinfo><ui:element label="SELinux {@mode}"/></xsd:appinfo><xsd:documentation>Whether SELinux is enforcing, permissive or disabled on its clients: at boot (SELINUX= in /etc/selinux/config), and now (setenforce) where it's on. Turning it off or on from off takes a reboot.</xsd:documentation></xsd:annotation>
+                                    <xsd:complexType>
+                                        <xsd:attribute name="mode" use="required">
+                                            <xsd:annotation><xsd:documentation>enforcing, permissive or disabled.</xsd:documentation><xsd:appinfo><ui:attribute order="1"/></xsd:appinfo></xsd:annotation>
+                                            <xsd:simpleType><xsd:restriction base="xsd:string"><xsd:enumeration value="enforcing"/><xsd:enumeration value="permissive"/><xsd:enumeration value="disabled"/></xsd:restriction></xsd:simpleType>
+                                        </xsd:attribute>
+                                        <xsd:attribute name="update" type="update">
+                                            <xsd:annotation><xsd:documentation>What's done when it isn't so: manual, shown (Apply); otherwise done at the next configuration check. Left out: its policy's, else the configuration's.</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation>
+                                        </xsd:attribute>
+                                    </xsd:complexType>
+                                </xsd:element>
+                                <xsd:element name="boolean">
+                                    <xsd:annotation><xsd:appinfo><ui:element label="{@name} {@value}"/></xsd:appinfo><xsd:documentation>An SELinux boolean its clients should have on or off, now and at boot (setsebool -P).</xsd:documentation></xsd:annotation>
+                                    <xsd:complexType>
+                                        <xsd:attribute name="name" use="required">
+                                            <xsd:annotation><xsd:documentation>The boolean: httpd_can_network_connect.</xsd:documentation><xsd:appinfo><ui:attribute order="1"/></xsd:appinfo></xsd:annotation>
+                                            <xsd:simpleType><xsd:restriction base="xsd:string"><xsd:pattern value="[A-Za-z0-9_]+"/></xsd:restriction></xsd:simpleType>
+                                        </xsd:attribute>
+                                        <xsd:attribute name="value" default="on">
+                                            <xsd:annotation><xsd:documentation>on or off.</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation>
+                                            <xsd:simpleType><xsd:restriction base="xsd:string"><xsd:enumeration value="on"/><xsd:enumeration value="off"/></xsd:restriction></xsd:simpleType>
+                                        </xsd:attribute>
+                                        <xsd:attribute name="update" type="update">
+                                            <xsd:annotation><xsd:documentation>What's done when it isn't so: manual, shown (Apply); otherwise done at the next configuration check. Left out: its policy's, else the configuration's.</xsd:documentation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation>
+                                        </xsd:attribute>
+                                    </xsd:complexType>
+                                </xsd:element>
+                                <xsd:element name="module">
+                                    <xsd:annotation><xsd:appinfo><ui:element label="{@name}"/></xsd:appinfo><xsd:documentation>An SELinux policy module from the library (selinux/&lt;name&gt;.te, and its .if and .fc): built on each of its clients and installed (semodule -i) and enabled - as the library's version; or, installed="false", not there.</xsd:documentation></xsd:annotation>
+                                    <xsd:complexType>
+                                        <xsd:attribute name="name" use="required">
+                                            <xsd:annotation><xsd:documentation>The module, as named in the library: wazuh_control.</xsd:documentation><xsd:appinfo><ui:attribute order="1"/></xsd:appinfo></xsd:annotation>
+                                            <xsd:simpleType><xsd:restriction base="xsd:string"><xsd:pattern value="[A-Za-z][A-Za-z0-9_]*"/></xsd:restriction></xsd:simpleType>
+                                        </xsd:attribute>
+                                        <xsd:attribute name="installed" type="xsd:boolean" default="true">
+                                            <xsd:annotation><xsd:documentation>Installed and enabled (true), or not there (false).</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation>
+                                        </xsd:attribute>
+                                        <xsd:attribute name="update" type="update">
+                                            <xsd:annotation><xsd:documentation>What's done when it isn't so: manual, shown (Apply); otherwise done at the next configuration check. Left out: its policy's, else the configuration's.</xsd:documentation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation>
+                                        </xsd:attribute>
+                                    </xsd:complexType>
+                                </xsd:element>
+                            </xsd:choice>
                         </xsd:sequence>
                         <xsd:attribute name="name" type="name" use="required">
                             <xsd:annotation><xsd:documentation>The policy's name: web-servers, el6, client-capo.client.3 (a client's own).</xsd:documentation><xsd:appinfo><ui:attribute order="1"/></xsd:appinfo></xsd:annotation>

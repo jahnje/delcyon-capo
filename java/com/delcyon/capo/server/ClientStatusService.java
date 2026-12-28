@@ -391,6 +391,20 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
                     }
                 }
             }
+            //what its policies say about its SELinux counts as configuration too, beside how it was last read
+            for (com.delcyon.capo.resources.SelinuxService.SettingStatus setting : ((CapoServer) CapoApplication.getApplication()).getSelinuxService().policyStatus(clientID, false))
+            {
+                summary.rules++;
+                if (setting.read == 0)
+                {
+                    continue;
+                }
+                summary.checked++;
+                if (setting.inPlace)
+                {
+                    summary.inPlace++;
+                }
+            }
             Long checked = configurationChecked.get(clientID);
             Document configuration = readDocument(healthURI(clientID) + "/" + CONFIGURATION);
             summary.configurationChecked = checked != null ? checked : configuration == null ? 0 : number(configuration.getDocumentElement().getAttribute("time"));
@@ -797,6 +811,8 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
                 //its services: imported into its own policy the first time (a new client), then enabled or disabled as its policies say
                 configurationService.asServer(() -> configurationService.importServicesIfNew(clientID));
                 configurationService.asServer(() -> configurationService.autoUpdateServices(clientID));
+                //its SELinux: read (where its policies say something about it), and put as they say where their mode says
+                configurationService.asServer(() -> ((CapoServer) CapoApplication.getApplication()).getSelinuxService().autoUpdate(clientID));
             }
             catch (Exception exception)
             {

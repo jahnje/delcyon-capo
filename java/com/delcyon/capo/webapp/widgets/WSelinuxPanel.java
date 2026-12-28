@@ -41,6 +41,12 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     private int view;
     /** what a change said, shown once the read after it is back (reading clears the last notice) */
     private String[] sayAfterRead;
+    /** what its configuration policies say about its SELinux, by kind:name, beside how it was last read */
+    private java.util.Map<String, SelinuxService.SettingStatus> policy = new java.util.HashMap<String, SelinuxService.SettingStatus>();
+    private final WPushButton applyPolicy = new WPushButton("Apply policy");
+    /** Status's: with the mode's own buttons */
+    private final WPushButton applyMode = new WPushButton("Apply policy");
+    private final WPushButton importSelinux = new WPushButton("Import SELinux");
     /** what each view was filtered by */
     private final java.util.Map<Integer, String> filters = new java.util.HashMap<Integer, String>();
     /** the new module editor is showing (Modules) */
@@ -146,6 +152,10 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         statusBar.addWidget(statusLine);
         readNow.clicked().addListener(this, this::readNow);
         statusBar.addWidget(readNow);
+        importSelinux.setMargin(6, Side.Left);
+        importSelinux.setToolTip("Into its own configuration policy, as it is now: its mode at boot, the booleans set on it, and the modules added on it that are in the library - those a policy already says, or a shared one says otherwise, left as they are");
+        importSelinux.clicked().addListener(this, this::importSelinux);
+        statusBar.addWidget(importSelinux);
         body.addWidget(statusBar);
         message.setInline(false);
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;");
@@ -202,6 +212,10 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             toolBar.addWidget(button);
         }
         toolBar.addWidget(persist);
+        applyPolicy.setToolTip("Put the ticked ones as its configuration policies say (Policy says)");
+        applyPolicy.setMargin(12, Side.Left);
+        applyPolicy.clicked().addListener(this, this::applyPolicy);
+        toolBar.addWidget(applyPolicy);
         //Library
         installHere.addStyleClass("btn-primary");
         installHere.setToolTip("Build the ticked library modules on this machine and install them (semodule -i) - press it twice");
@@ -239,7 +253,10 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         bootMode.setAttributeValue("style", "width: auto; display: inline-block; margin-right: 6px;");
         setBoot.setToolTip("SELINUX= in /etc/selinux/config: from the next boot - press it twice");
         setBoot.clicked().addListener(this, this::setBoot);
-        for (eu.webtoolkit.jwt.WWidget widget : List.of(nowLabel, nowMode, setNow, bootLabel, bootMode, setBoot))
+        applyMode.setToolTip("Put its mode as its configuration policies say (Policy says, below)");
+        applyMode.setMargin(12, Side.Left);
+        applyMode.clicked().addListener(this, this::applyPolicy);
+        for (eu.webtoolkit.jwt.WWidget widget : List.of(nowLabel, nowMode, setNow, bootLabel, bootMode, setBoot, applyMode))
         {
             statusActions.addWidget(widget);
         }
@@ -319,6 +336,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             checkedModules.clear();
             checkedLibrary.clear();
             doneLibrary.clear();
+            policy.clear();
             doneBooleans.clear();
             doneModules.clear();
             editorOpen = false;
@@ -386,6 +404,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         }
         statusActions.setHidden(view != 0);
         installHere.setHidden(view != 4);
+        applyPolicy.setHidden(view == 0 || view == 2);
         deleteFromLibrary.setHidden(view != 4);
         importPath.setHidden(view != 4);
         importModules.setHidden(view != 4);
@@ -459,6 +478,11 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     private void showView()
     {
         table.clear();
+        if (clientID != null && view != 2)
+        {
+            //beside what was just read or changed
+            readPolicy();
+        }
         switch (view)
         {
             case 0 -> showStatus();
@@ -488,6 +512,8 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         List<String[]> rows = new ArrayList<String[]>();
         rows.add(new String[] { "Now", status.mode, status.mode.equals("enforcing") ? "#3c763d" : "#a94442" });
         rows.add(new String[] { "At boot (/etc/selinux/config)", status.bootMode.isEmpty() ? "(not set)" : status.bootMode, status.bootMode.equals("enforcing") ? "#3c763d" : "#a94442" });
+        SelinuxService.SettingStatus said = policy.get(com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODE + ":mode");
+        rows.add(new String[] { "Policy says", said == null ? "nothing (Import SELinux, or Set at boot, says it in its own policy)" : said.applied.wanted.describe() + " (" + said.applied.wanted.policy + ")" + (said.inPlace ? "" : said.problem.isEmpty() ? " - it isn't: Apply policy" : " - " + said.problem), said == null ? "#6c757d" : said.inPlace ? "#3c763d" : "#a94442" });
         rows.add(new String[] { "Policy", status.policyType, "#333" });
         rows.add(new String[] { "Relabel at next boot", status.relabel ? "waiting (/.autorelabel)" : "no", status.relabel ? "#8a6d3b" : "#333" });
         List<String> missing = new ArrayList<String>();
@@ -512,6 +538,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         {
             output("sestatus").setText(status.sestatus);
         }
+        updateChangeButtons();
     }
 
     private String packagesFor(List<String> missing)
@@ -558,7 +585,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
                 shown.add(one.name);
             }
         }
-        headers("", "Boolean", "Now", "Default", "Description");
+        headers("", "Boolean", "Now", "Default", "Policy says", "Description");
         tickAll(checkedBooleans, shown);
         int row = 1;
         for (SeBoolean one : rows)
@@ -568,8 +595,9 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             String done = doneBooleans.get(one.name);
             table.getElementAt(row, 2).addWidget(colored((one.on ? "on" : "off") + (done == null ? "" : done.startsWith("couldn't") ? " - " + done : " (" + done + ")"), done != null && done.startsWith("couldn't") ? "#a94442" : one.isChanged() ? "#8a6d3b" : one.on ? "#3c763d" : "#6c757d"));
             table.getElementAt(row, 3).addWidget(colored(one.byDefault.isEmpty() ? "?" : one.byDefault, "#6c757d"));
-            table.getElementAt(row, 4).addWidget(colored(one.description, "#333"));
-            style(row, 5);
+            table.getElementAt(row, 4).addWidget(policySays(com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.BOOLEAN + ":" + one.name));
+            table.getElementAt(row, 5).addWidget(colored(one.description, "#333"));
+            style(row, 6);
             row++;
         }
         updateChangeButtons();
@@ -750,7 +778,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
                 shown.add(one.name);
             }
         }
-        headers("", "Module", "Priority", "Kind", "State");
+        headers("", "Module", "Priority", "Kind", "State", "Policy says");
         tickAll(checkedModules, shown);
         int row = 1;
         for (Module one : rows)
@@ -763,13 +791,14 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             table.getElementAt(row, 3).addWidget(colored(one.kind, "#333"));
             String done = doneModules.get(one.name);
             table.getElementAt(row, 4).addWidget(colored((one.enabled ? "enabled" : "disabled") + (done == null ? "" : done.startsWith("couldn't") ? " - " + done : " (" + done + ")"), done != null && done.startsWith("couldn't") ? "#a94442" : one.enabled ? "#3c763d" : "#a94442"));
-            style(row, 5);
+            table.getElementAt(row, 5).addWidget(policySays(com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODULE + ":" + one.name));
+            style(row, 6);
             row++;
         }
         if (row == 1 && kind == 0)
         {
             table.getElementAt(1, 1).addWidget(colored("No modules added on this machine - Show Everything for the distribution's", "#6c757d"));
-            style(1, 5);
+            style(1, 6);
         }
         updateChangeButtons();
     }
@@ -800,7 +829,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         heading.setText(library.size() + " module" + (library.size() == 1 ? "" : "s") + " in the library  \u00b7  " + installed + " installed on " + nameOf(clientID));
         String find = filter.getText().trim().toLowerCase();
         List<SelinuxService.LibraryModule> rows = library.stream().filter(one -> find.isEmpty() || one.name.toLowerCase().contains(find)).toList();
-        headers("", "Module", "Version", "Files", "On " + nameOf(clientID), "Versions");
+        headers("", "Module", "Version", "Files", "On " + nameOf(clientID), "Policy says", "Versions");
         tickAll(checkedLibrary, rows.stream().map(one -> one.name).toList());
         int row = 1;
         for (SelinuxService.LibraryModule one : rows)
@@ -818,14 +847,15 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             boolean failed = done != null && done.startsWith("couldn't");
             table.getElementAt(row, 4).addWidget(colored(state + (done == null ? "" : failed ? " - " + done : " (" + done + ")"), failed ? "#a94442" : installedHere == null ? "#6c757d" : installedHere.enabled ? "#3c763d" : "#8a6d3b"));
             String path = "/configuration/library/" + one.file();
-            table.getElementAt(row, 5).addWidget(navLink("history", "Its versions in the library (" + path + ")", () -> eu.webtoolkit.jwt.WApplication.getInstance().setInternalPath(path, true)));
-            style(row, 6);
+            table.getElementAt(row, 5).addWidget(policySays(com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODULE + ":" + one.name));
+            table.getElementAt(row, 6).addWidget(navLink("history", "Its versions in the library (" + path + ")", () -> eu.webtoolkit.jwt.WApplication.getInstance().setInternalPath(path, true)));
+            style(row, 7);
             row++;
         }
         if (row == 1)
         {
             table.getElementAt(1, 1).addWidget(colored(library.isEmpty() ? "None yet - + New module, Save to library on audit2allow's module, or Import from the machine" : "None match the filter", "#6c757d"));
-            style(1, 6);
+            style(1, 7);
         }
         updateChangeButtons();
     }
@@ -875,7 +905,11 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
                 try
                 {
                     SelinuxService.Changed changed = service().installFromLibrary(client, name);
-                    doneLibrary.put(name, changed.worked() ? "installed just now" : "couldn't install (exit " + changed.exit + ") - see below");
+                    doneLibrary.put(name, changed.worked() ? "installed just now - in its own policy" : "couldn't install (exit " + changed.exit + ") - see below");
+                    if (changed.worked())
+                    {
+                        service().sayInOwnPolicy(client, new com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted(com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODULE, name, "installed"));
+                    }
                     log.append("== ").append(name).append("\n").append(changed.output).append("\n");
                 }
                 catch (Exception exception)
@@ -968,6 +1002,118 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         }, exception -> fail("Couldn't import " + path, exception));
     }
 
+    // ===================================== as its policies say =====================================
+
+    /** what its policies say, beside how it was last read (no asking it again) */
+    private void readPolicy()
+    {
+        try
+        {
+            java.util.Map<String, SelinuxService.SettingStatus> read = new java.util.HashMap<String, SelinuxService.SettingStatus>();
+            for (SelinuxService.SettingStatus one : service().policyStatus(clientID, false))
+            {
+                read.put(one.applied.wanted.key(), one);
+            }
+            policy = read;
+        }
+        catch (Exception exception)
+        {
+            fail("Couldn't read its configuration policies", exception);
+        }
+    }
+
+    /** a row's Policy says: what (and from which policy), and whether it's so */
+    private WText policySays(String key)
+    {
+        SelinuxService.SettingStatus said = policy.get(key);
+        if (said == null)
+        {
+            return colored("", "#6c757d");
+        }
+        String text = said.applied.wanted.describe() + (said.inPlace ? "" : " - it isn't");
+        WText widget = colored(text, said.inPlace ? "#3c763d" : said.problem.isEmpty() ? "#a94442" : "#8a6d3b");
+        widget.setToolTip(said.applied.wanted.label() + " " + said.applied.wanted.describe() + " in " + said.applied.wanted.policy + ", " + said.update.label + (said.inPlace ? " - and it is" : said.problem.isEmpty() ? " - it isn't: tick it and Apply policy, or its configuration check (by its mode)" : " - " + said.problem) + (said.applied.tied.isEmpty() ? "" : "; CONFLICT with " + said.applied.tied.stream().map(other -> other.policy).toList() + " at the same priority"));
+        return widget;
+    }
+
+    /** the settings Apply policy would put as their policies say, in this view: ticked ones (the mode on Status) */
+    private List<String> applicableKeys()
+    {
+        List<String> keys = new ArrayList<String>();
+        java.util.function.BiConsumer<Set<String>, String> from = (ticked, kind) -> ticked.forEach(name -> {
+            SelinuxService.SettingStatus said = policy.get(kind + ":" + name);
+            if (said != null && said.isApplicable())
+            {
+                keys.add(said.applied.wanted.key());
+            }
+        });
+        switch (view)
+        {
+            case 0 -> {
+                SelinuxService.SettingStatus said = policy.get(com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODE + ":mode");
+                if (said != null && said.isApplicable())
+                {
+                    keys.add(said.applied.wanted.key());
+                }
+            }
+            case 1 -> from.accept(checkedBooleans, com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.BOOLEAN);
+            case 3 -> from.accept(checkedModules, com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODULE);
+            case 4 -> from.accept(checkedLibrary, com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODULE);
+            default -> {
+            }
+        }
+        return keys;
+    }
+
+    private void applyPolicy()
+    {
+        List<String> keys = applicableKeys();
+        if (keys.isEmpty())
+        {
+            return;
+        }
+        String client = clientID;
+        busy.run(view == 0 ? applyMode : applyPolicy, "Putting " + keys.size() + " as its policies say on " + nameOf(client), () -> service().applyPolicy(client, keys), (List<String> said) -> {
+            if (client.equals(clientID) == false)
+            {
+                return;
+            }
+            boolean failed = said.stream().anyMatch(line -> line.contains("couldn't"));
+            //what was read after applying: shown again
+            status = null;
+            booleans = null;
+            modules = null;
+            sayAfterRead = new String[] { said.isEmpty() ? "Nothing to change." : String.join("\n", said), failed ? "#a94442" : "#3c763d" };
+            readNow();
+        }, exception -> fail("Couldn't apply its policies", exception));
+    }
+
+    private void importSelinux()
+    {
+        String client = clientID;
+        busy.run(importSelinux, "Importing " + nameOf(client) + "'s SELinux into its own policy", () -> service().importToPolicy(client), (SelinuxService.SelinuxImport imported) -> {
+            if (client.equals(clientID) == false)
+            {
+                return;
+            }
+            sayAfterRead = new String[] { "Imported: " + imported.describe(), "#3c763d" };
+            readNow();
+        }, exception -> fail("Couldn't import its SELinux", exception));
+    }
+
+    /** a change that lasts said in its own policy too (as Services' Enable / Disable): what it gets from now on */
+    private void sayInOwnPolicy(String kind, String name, String value)
+    {
+        try
+        {
+            service().sayInOwnPolicy(clientID, new com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted(kind, name, value));
+        }
+        catch (Exception exception)
+        {
+            fail("Done, but couldn't say so in its own policy", exception);
+        }
+    }
+
     // ===================================== changing =====================================
 
     /** a button that changes things asks first: its text becomes "Really ...?" for a few seconds; true on the second press */
@@ -1016,7 +1162,15 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         }
         setBoot.setText("Set at boot");
         String client = clientID;
-        busy.run(setBoot, "Setting " + nameOf(client) + " " + mode + " at boot", () -> service().boot(client, mode), (SelinuxService.Changed changed) -> afterStatusChange(client, "/etc/selinux/config", changed), exception -> fail("Couldn't set it", exception));
+        busy.run(setBoot, "Setting " + nameOf(client) + " " + mode + " at boot", () -> {
+            SelinuxService.Changed changed = service().boot(client, mode);
+            if (changed.worked())
+            {
+                //what it gets from now on: its own policy says so
+                service().sayInOwnPolicy(client, new com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted(com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODE, "mode", mode));
+            }
+            return changed;
+        }, (SelinuxService.Changed changed) -> afterStatusChange(client, "/etc/selinux/config", changed), exception -> fail("Couldn't set it", exception));
     }
 
     /** what a change said, then the status read again */
@@ -1051,7 +1205,12 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
                 try
                 {
                     SelinuxService.Changed changed = service().setBoolean(client, name, on, atBoot);
-                    doneBooleans.put(name, changed.worked() ? (atBoot ? "just now, and at boot" : "just now, until boot") : "couldn't: " + changed.output.trim());
+                    doneBooleans.put(name, changed.worked() ? (atBoot ? "just now, and at boot - in its own policy" : "just now, until boot") : "couldn't: " + changed.output.trim());
+                    if (changed.worked() && atBoot)
+                    {
+                        //lasting: its own policy says so, as Services' Enable / Disable
+                        service().sayInOwnPolicy(client, new com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted(com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.BOOLEAN, name, on ? "on" : "off"));
+                    }
                 }
                 catch (Exception exception)
                 {
@@ -1098,6 +1257,13 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
                 {
                     SelinuxService.Changed changed = service().module(client, action, name);
                     doneModules.put(name, changed.worked() ? "just now" : "couldn't " + action + ": " + changed.output.trim());
+                    //removed where a policy wants it: its own policy says removed, or the next check puts it back
+                    SelinuxService.SettingStatus said = policy.get(com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODULE + ":" + name);
+                    if (changed.worked() && action.equals("remove") && said != null && said.applied.wanted.value.equals("installed"))
+                    {
+                        service().sayInOwnPolicy(client, new com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted(com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODULE, name, "removed"));
+                        doneModules.put(name, "just now - removed in its own policy");
+                    }
                 }
                 catch (Exception exception)
                 {
@@ -1196,6 +1362,17 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             deleteFromLibrary.setText("Delete from library (" + checkedLibrary.size() + ")");
         }
         deleteFromLibrary.setDisabled(checkedLibrary.isEmpty() || busy.isBusy());
+        int applicable = applicableKeys().size();
+        if (busy.isBusy() == false)
+        {
+            applyPolicy.setText("Apply policy (" + applicable + ")");
+        }
+        applyPolicy.setDisabled(applicable == 0 || busy.isBusy());
+        if (busy.isBusy() == false)
+        {
+            applyMode.setText("Apply policy (" + applicable + ")");
+        }
+        applyMode.setDisabled(applicable == 0 || busy.isBusy());
         int modulesTicked = checkedModules.size();
         for (WPushButton button : List.of(enableModules, disableModules, removeModules))
         {

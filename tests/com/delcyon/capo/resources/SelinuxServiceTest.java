@@ -89,4 +89,60 @@ public class SelinuxServiceTest
             }
         }
     }
+
+    private SelinuxService.SettingStatus compared(SelinuxService.Kept kept, String kind, String name, String value, SelinuxService.LibraryModule library) throws Exception
+    {
+        SelinuxService.SettingStatus status = new SelinuxService.SettingStatus(new com.delcyon.capo.configuration.ConfigurationService.AppliedSelinux(new com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted(kind, name, value)));
+        new SelinuxService(null, null).compare(status, kept, library);
+        return status;
+    }
+
+    /** whether each setting is as its policy says, beside the last read */
+    @Test
+    public void aSettingIsAsItsPolicySaysOrNot() throws Exception
+    {
+        String mode = com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODE;
+        String bool = com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.BOOLEAN;
+        String module = com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODULE;
+        SelinuxService.Kept kept = new SelinuxService.Kept();
+        Assert.assertTrue("not read yet", compared(kept, mode, "", "enforcing", null).problem.startsWith("not read yet"));
+        kept.status = new SelinuxService.Status();
+        kept.status.enabled = true;
+        kept.status.mode = "permissive";
+        kept.status.bootMode = "enforcing";
+        kept.statusRead = 1;
+        SelinuxService.SettingStatus enforcing = compared(kept, mode, "", "enforcing", null);
+        Assert.assertFalse("permissive now, enforcing at boot: not so until it's set now", enforcing.inPlace);
+        Assert.assertTrue(enforcing.isApplicable());
+        kept.status.mode = "enforcing";
+        Assert.assertTrue(compared(kept, mode, "", "enforcing", null).inPlace);
+        //disabled at boot, still on: only a reboot does it
+        kept.status.bootMode = "disabled";
+        SelinuxService.SettingStatus disabled = compared(kept, mode, "", "disabled", null);
+        Assert.assertFalse(disabled.inPlace);
+        Assert.assertFalse(disabled.isApplicable());
+        Assert.assertTrue(disabled.problem.contains("reboot"));
+
+        kept.booleans = List.of(new SeBoolean("httpd_can_network_connect\ton\toff\tAllow HTTPD scripts to connect\t"), new SeBoolean("abrt_anon_write\toff\toff\tAllow ABRT\tlocal"));
+        kept.booleansRead = 1;
+        Assert.assertFalse("on now, off at boot: not so", compared(kept, bool, "httpd_can_network_connect", "on", null).inPlace);
+        Assert.assertTrue(compared(kept, bool, "abrt_anon_write", "off", null).inPlace);
+        Assert.assertTrue(kept.booleans.get(1).local);
+        Assert.assertFalse(compared(kept, bool, "no_such", "on", null).isApplicable());
+
+        kept.modules = List.of(new Module("400\twazuh_control\tpp\tenabled"), new Module("400\told_thing\tpp\tdisabled"));
+        kept.modulesRead = 1;
+        SelinuxService.LibraryModule library = new SelinuxService.LibraryModule("wazuh_control", "policy_module(wazuh_control, 1.0.0)\n");
+        Assert.assertTrue("installed, not by capo: which version isn't known - so", compared(kept, module, "wazuh_control", "installed", library).inPlace);
+        kept.installed.put("wazuh_control", "an older source's hash");
+        SelinuxService.SettingStatus older = compared(kept, module, "wazuh_control", "installed", library);
+        Assert.assertFalse(older.inPlace);
+        Assert.assertEquals("installed, not the library's version", older.now);
+        kept.installed.put("wazuh_control", new SelinuxService(null, null).sourceHash(library.source, null, null));
+        Assert.assertTrue(compared(kept, module, "wazuh_control", "installed", library).inPlace);
+        Assert.assertFalse("disabled isn't installed and enabled", compared(kept, module, "old_thing", "installed", library).inPlace);
+        Assert.assertFalse(compared(kept, module, "old_thing", "removed", null).inPlace);
+        Assert.assertTrue(compared(kept, module, "gone", "removed", null).inPlace);
+        Assert.assertFalse("not in the library: can't be applied", compared(kept, module, "gone", "installed", null).isApplicable());
+    }
 }

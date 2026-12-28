@@ -20,6 +20,7 @@ The **Configuration** tab (on the configuration node, every client; on a client,
 - **Files**: each managed file, its policy, whether it's in place (below);
 - **Packages**: each package a client's policies mention, what it should be (installed, at a version or any, or absent) and what its last package list says it is. Tick those that aren't so and **Install / remove checked** - one package change per client, its output on the Packages tab;
 - **Services**: each service a client's policies mention, whether it should be enabled, and what its last list of services (its Services tab) says - those not so by default (**Show: Everything** for all). Tick those that aren't so and **Apply checked**; **Import services** takes in how each client's services are now (below);
+- **SELinux**: what each client's policies say about its SELinux - its mode, booleans and modules - beside how it was last read (its SELinux tab, or its configuration check; **Read now** reads it again), those not so by default. Tick those that aren't so and **Apply checked**; **Import SELinux** takes in how a client's SELinux is now (below);
 - **Policies**, on the configuration node: the policy editor - every policy; click one to change whom it's for, its priority, schedule, update mode and description, and to add or take out packages. **New policy** makes one for nobody yet.
 - **Policies**, on a client: every shared policy and whether it applies there (names it, by a tag it has, every client, or no). **Assign…** names the client in one and **Take it off…** stops naming it; each first shows what it would change there - files and packages it adds, takes over, stops managing, or fights over (a conflict) - and does it only when you confirm. A shared policy's name (↗) opens it in the policy editor; Back returns. Below is its **effective policy**: when it's checked, its own schedule and update mode (in its own policy, `client-<id>`), and each file and package it gets with the policy it comes from and what that beat. Packages added there go in its own policy.
 
@@ -108,6 +109,24 @@ Whether a service is **enabled** - started at boot - is said only by configurati
 **Import services** (its Services tab, or the Configuration > Services view for one client or every client) takes in how a client's services are now: each that's enabled or disabled (not static, masked or a template) goes into its own policy as it is - unless a policy already says the same, or a shared policy says otherwise (that one's left to win, and shows it isn't so). A new client's services are imported at its first configuration check, so its own policy says how they were when it came; from then on what changes them is a policy. A service a policy wants enabled that isn't there says so (install its package); one wanted disabled that isn't there is so.
 
 The client lists its services with `systemctl` (systemd), or from its init scripts with `chkconfig` and each script's `status` (SysV, such as EL6). Changing one needs its `services` switch (`config/policy.xml`, on when left out); listing them and a status are always allowed.
+
+## SELinux
+
+A policy can say a client's SELinux mode, booleans and modules, after its services:
+
+```xml
+<selinux mode="enforcing"/>
+<boolean name="httpd_can_network_connect" value="on"/>
+<module name="wazuh_control" installed="true"/>
+```
+
+- **mode** is `enforcing`, `permissive` or `disabled`: at boot (`SELINUX=` in /etc/selinux/config) and now, where it can be. Turning SELinux on or off takes a reboot, so a mode that's so at boot but not yet now says so, and isn't applied.
+- **boolean** is `on` or `off` (on when left out), now and at boot (`setsebool -P`).
+- **module** is installed (`installed="true"`, the default) or removed. An installed one comes from the SELinux library (a client's SELinux tab > Library): it's so when it's installed and enabled and, where capo installed it, the library's version is the one installed; one installed some other way is taken as so. A module the library doesn't have can't be applied, and says so.
+
+As with services, where two policies say different things about one setting, the one aimed more closely at the client wins, then the higher priority; the same priority is a conflict, shown and not applied. A client's **SELinux** tab shows **Policy says** beside its mode, each boolean and each module, and **Apply policy** puts the ticked ones (the mode, on Status) as their policies say. What it changes there for good is said in its own policy too, so its policy keeps up: **Set at boot** says its mode, turning a boolean on or off with -P says that boolean, **Install** says that module is installed, and removing a module a policy wants installed says it's removed. Changes until boot (Set now, a boolean without -P) aren't said. Otherwise the update mode decides: **Manual** shows it, and either other mode applies it at the client's next configuration check, which reads its SELinux first.
+
+**Import SELinux** (a client's SELinux tab, or the Configuration > SELinux view) takes in how it is now, into its own policy: its mode at boot, the booleans set locally (`semanage boolean -l -C`), and the modules added on it that are in the library (those that aren't are named, to import their source). One a policy already says, or a shared one says otherwise, is left as it is.
 
 ## The API
 

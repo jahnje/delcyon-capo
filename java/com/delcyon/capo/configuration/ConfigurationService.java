@@ -376,6 +376,8 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         public final List<Rule> rules = new ArrayList<Rule>();
         public final List<PackageWanted> packages = new ArrayList<PackageWanted>();
         public final List<ServiceWanted> services = new ArrayList<ServiceWanted>();
+        /** its SELinux: &lt;selinux mode/&gt;, &lt;boolean name value/&gt;, &lt;module name installed/&gt; */
+        public final List<SelinuxWanted> selinux = new ArrayList<SelinuxWanted>();
 
         /** a client's own policy: client-&lt;id&gt;, for that client alone */
         public boolean isClientOwn()
@@ -486,6 +488,88 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         public String describe()
         {
             return enabled ? "enabled" : "disabled";
+        }
+    }
+
+    /**
+     * Something a policy says about its clients' SELinux: its mode (&lt;selinux mode="enforcing"/&gt;: at boot, and now
+     * where it can be), a boolean (&lt;boolean name="httpd_can_network_connect" value="on"/&gt;, now and at boot), or a
+     * module from the library (&lt;module name="wazuh_control"/&gt; installed and enabled, installed="false" not there).
+     */
+    public static class SelinuxWanted
+    {
+        public static final String MODE = "selinux";
+        public static final String BOOLEAN = "boolean";
+        public static final String MODULE = "module";
+        public static final List<String> MODES = List.of("enforcing", "permissive", "disabled");
+
+        /** selinux, boolean or module - its element */
+        public String kind = "";
+        /** the boolean's or module's name; "mode" for the mode */
+        public String name = "";
+        /** enforcing/permissive/disabled, on/off, or installed/removed */
+        public String value = "";
+        public String update = "";
+        public String policy = "";
+        public int priority;
+        public String policyUpdate = "";
+        public boolean all;
+        public final Set<String> tags = new LinkedHashSet<String>();
+        public final Set<String> clients = new LinkedHashSet<String>();
+
+        public SelinuxWanted()
+        {
+        }
+
+        public SelinuxWanted(String kind, String name, String value)
+        {
+            this.kind = kind;
+            this.name = kind.equals(MODE) ? "mode" : name;
+            this.value = value;
+        }
+
+        /** one a name: kind:name */
+        public String key()
+        {
+            return kind + ":" + name;
+        }
+
+        /** "SELinux enforcing", "boolean httpd_can_network_connect on", "module wazuh_control installed" */
+        public String label()
+        {
+            return kind.equals(MODE) ? "SELinux" : kind + " " + name;
+        }
+
+        public String describe()
+        {
+            return value;
+        }
+
+        /** the value is one it can be */
+        public void check()
+        {
+            switch (kind)
+            {
+                case MODE -> {
+                    if (MODES.contains(value) == false)
+                    {
+                        throw new IllegalArgumentException("SELinux is enforcing, permissive or disabled, not " + value);
+                    }
+                }
+                case BOOLEAN -> {
+                    if (name.matches("[A-Za-z0-9_]+") == false || List.of("on", "off").contains(value) == false)
+                    {
+                        throw new IllegalArgumentException("A boolean is a name (letters, digits, _) on or off: " + name + " " + value);
+                    }
+                }
+                case MODULE -> {
+                    if (name.matches("[A-Za-z][A-Za-z0-9_]*") == false || List.of("installed", "removed").contains(value) == false)
+                    {
+                        throw new IllegalArgumentException("A module is a name (letters, digits, _) installed or removed: " + name + " " + value);
+                    }
+                }
+                default -> throw new IllegalArgumentException("Not something about SELinux: " + kind);
+            }
         }
     }
 
@@ -650,6 +734,26 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
                 wanted.tags.addAll(policy.tags);
                 wanted.clients.addAll(policy.clients);
                 policy.services.add(wanted);
+            }
+            for (String kind : List.of(SelinuxWanted.MODE, SelinuxWanted.BOOLEAN, SelinuxWanted.MODULE))
+            {
+                for (Element child : children(element, kind))
+                {
+                    SelinuxWanted wanted = new SelinuxWanted(kind, child.getAttribute("name").trim(), switch (kind)
+                    {
+                        case SelinuxWanted.MODE -> child.getAttribute("mode").trim();
+                        case SelinuxWanted.BOOLEAN -> child.getAttribute("value").trim().isEmpty() ? "on" : child.getAttribute("value").trim();
+                        default -> child.getAttribute("installed").trim().equals("false") ? "removed" : "installed";
+                    });
+                    wanted.update = child.getAttribute("update").trim();
+                    wanted.policy = policy.name;
+                    wanted.priority = policy.priority;
+                    wanted.policyUpdate = policy.update;
+                    wanted.all = policy.all;
+                    wanted.tags.addAll(policy.tags);
+                    wanted.clients.addAll(policy.clients);
+                    policy.selinux.add(wanted);
+                }
             }
         }
         return policy;
@@ -1072,11 +1176,21 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
                 element = document.createElementNS(null, "service");
                 Node last = policy.getLastChild();
                 Node before = last != null && last.getNodeType() == Node.TEXT_NODE && last.getTextContent().isBlank() ? last : null;
-                policy.insertBefore(document.createTextNode("\n        "), before);
-                policy.insertBefore(element, before);
-                if (before == null)
+                //services come before what it says about SELinux
+                Node selinux = firstOf(policy, SelinuxWanted.MODE, SelinuxWanted.BOOLEAN, SelinuxWanted.MODULE);
+                if (selinux != null)
                 {
-                    policy.appendChild(document.createTextNode("\n    "));
+                    policy.insertBefore(element, selinux);
+                    policy.insertBefore(document.createTextNode("\n        "), selinux);
+                }
+                else
+                {
+                    policy.insertBefore(document.createTextNode("\n        "), before);
+                    policy.insertBefore(element, before);
+                    if (before == null)
+                    {
+                        policy.appendChild(document.createTextNode("\n    "));
+                    }
                 }
             }
             element.removeAttribute("update");
@@ -1118,6 +1232,189 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             throw new IllegalArgumentException("Policy " + policyName + " doesn't have " + name);
         }
         saveDocument(document);
+    }
+
+    // ===================================== SELinux =====================================
+
+    /**
+     * Puts what policies say about SELinux in one (or changes it): its mode, booleans, modules - after its services. A
+     * client's own policy is made when it's first given something. One save for them all.
+     */
+    public synchronized void saveSelinux(String policyName, List<SelinuxWanted> settings) throws Exception
+    {
+        settings.forEach(SelinuxWanted::check);
+        Document document = getDocument();
+        Element policy = policyElement(document, policyName);
+        if (policy == null && policyName.startsWith(CLIENT_POLICY_PREFIX))
+        {
+            policy = policyElementFor(document, false, new LinkedHashSet<String>(), new LinkedHashSet<String>(List.of(policyName.substring(CLIENT_POLICY_PREFIX.length()))));
+        }
+        if (policy == null)
+        {
+            throw new IllegalArgumentException("There's no configuration policy " + policyName);
+        }
+        Policy read = readPolicy(policy, false);
+        requireAudience(read.all, read.tags, read.clients);
+        for (SelinuxWanted wanted : settings)
+        {
+            Element element = selinuxElement(policy, wanted.kind, wanted.name);
+            if (element == null)
+            {
+                element = document.createElementNS(null, wanted.kind);
+                Node last = policy.getLastChild();
+                Node before = last != null && last.getNodeType() == Node.TEXT_NODE && last.getTextContent().isBlank() ? last : null;
+                policy.insertBefore(document.createTextNode("\n        "), before);
+                policy.insertBefore(element, before);
+                if (before == null)
+                {
+                    policy.appendChild(document.createTextNode("\n    "));
+                }
+            }
+            element.removeAttribute("update");
+            switch (wanted.kind)
+            {
+                case SelinuxWanted.MODE -> element.setAttributeNS(null, "mode", wanted.value);
+                case SelinuxWanted.BOOLEAN -> {
+                    element.setAttributeNS(null, "name", wanted.name);
+                    element.setAttributeNS(null, "value", wanted.value);
+                }
+                default -> {
+                    element.setAttributeNS(null, "name", wanted.name);
+                    if (wanted.value.equals("removed"))
+                    {
+                        element.setAttributeNS(null, "installed", "false");
+                    }
+                    else
+                    {
+                        element.removeAttribute("installed");
+                    }
+                }
+            }
+            setIfThere(element, "update", wanted.update);
+        }
+        saveDocument(document);
+    }
+
+    /** takes what a policy says about SELinux out of it (nothing on any client changes): kind and name as SelinuxWanted's */
+    public synchronized void removeSelinux(String policyName, String kind, String name) throws Exception
+    {
+        Document document = getDocument();
+        Element policy = policyElement(document, policyName);
+        if (policy == null)
+        {
+            throw new IllegalArgumentException("There's no configuration policy " + policyName);
+        }
+        Policy read = readPolicy(policy, false);
+        requireAudience(read.all, read.tags, read.clients);
+        Element existing = selinuxElement(policy, kind, name);
+        if (existing == null)
+        {
+            throw new IllegalArgumentException("Policy " + policyName + " doesn't say anything about " + (kind.equals(SelinuxWanted.MODE) ? "SELinux's mode" : kind + " " + name));
+        }
+        Node before = existing.getPreviousSibling();
+        if (before != null && before.getNodeType() == Node.TEXT_NODE && before.getTextContent().isBlank())
+        {
+            policy.removeChild(before);
+        }
+        policy.removeChild(existing);
+        saveDocument(document);
+    }
+
+    private Element selinuxElement(Element policy, String kind, String name)
+    {
+        for (Element existing : children(policy, kind))
+        {
+            if (kind.equals(SelinuxWanted.MODE) || existing.getAttribute("name").equals(name))
+            {
+                return existing;
+            }
+        }
+        return null;
+    }
+
+    /** a setting's mode: its own, else its policy's, else the default */
+    public Update updateFor(SelinuxWanted wanted) throws Exception
+    {
+        Update update = Update.of(wanted.update);
+        if (update == null)
+        {
+            update = Update.of(wanted.policyUpdate);
+        }
+        return update == null ? getDefaultUpdate() : update;
+    }
+
+    /** what a client gets from its policies about one setting (kind:name), and the others that said something about it */
+    public static class AppliedSelinux
+    {
+        public final SelinuxWanted wanted;
+        public final List<SelinuxWanted> overridden = new ArrayList<SelinuxWanted>();
+        public final List<SelinuxWanted> tied = new ArrayList<SelinuxWanted>();
+
+        public AppliedSelinux(SelinuxWanted wanted)
+        {
+            this.wanted = wanted;
+        }
+    }
+
+    /** a client's SELinux from its policies, one a setting: the most closely aimed, then the highest priority */
+    public List<AppliedSelinux> selinuxAppliedFor(String clientID) throws Exception
+    {
+        List<SelinuxWanted> all = new ArrayList<SelinuxWanted>();
+        for (Policy policy : getPolicies())
+        {
+            all.addAll(policy.selinux);
+        }
+        return selinuxAppliedFor(clientID, releaseService.getTags(clientID), all);
+    }
+
+    List<AppliedSelinux> selinuxAppliedFor(String clientID, List<String> tags, List<SelinuxWanted> wanted)
+    {
+        Map<String, List<SelinuxWanted>> byKey = new java.util.LinkedHashMap<String, List<SelinuxWanted>>();
+        for (SelinuxWanted one : wanted)
+        {
+            if (level(one, clientID, tags) > 0)
+            {
+                byKey.computeIfAbsent(one.key(), key -> new ArrayList<SelinuxWanted>()).add(one);
+            }
+        }
+        List<AppliedSelinux> applied = new ArrayList<AppliedSelinux>();
+        for (List<SelinuxWanted> variants : byKey.values())
+        {
+            SelinuxWanted winner = variants.get(0);
+            for (SelinuxWanted variant : variants)
+            {
+                int level = level(variant, clientID, tags);
+                int winning = level(winner, clientID, tags);
+                if (level > winning || (level == winning && variant.priority > winner.priority))
+                {
+                    winner = variant;
+                }
+            }
+            AppliedSelinux one = new AppliedSelinux(winner);
+            for (SelinuxWanted variant : variants)
+            {
+                if (variant == winner)
+                {
+                    continue;
+                }
+                boolean tie = level(variant, clientID, tags) == level(winner, clientID, tags) && variant.priority == winner.priority;
+                //two saying the same thing don't fight
+                (tie && variant.value.equals(winner.value) == false ? one.tied : one.overridden).add(variant);
+            }
+            applied.add(one);
+        }
+        //the mode first, then booleans, then modules
+        applied.sort(java.util.Comparator.comparing((AppliedSelinux one) -> List.of(SelinuxWanted.MODE, SelinuxWanted.BOOLEAN, SelinuxWanted.MODULE).indexOf(one.wanted.kind)).thenComparing(one -> one.wanted.name));
+        return applied;
+    }
+
+    private int level(SelinuxWanted wanted, String clientID, List<String> tags)
+    {
+        Rule audience = new Rule();
+        audience.all = wanted.all;
+        audience.tags.addAll(wanted.tags);
+        audience.clients.addAll(wanted.clients);
+        return audience.level(clientID, tags);
     }
 
     /** a service's mode: its own, else its policy's, else the default */
@@ -3185,6 +3482,10 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             withModes.add(policy);
             withModes.addAll(children(policy, "package"));
             withModes.addAll(children(policy, "service"));
+            for (String kind : List.of(SelinuxWanted.MODE, SelinuxWanted.BOOLEAN, SelinuxWanted.MODULE))
+            {
+                withModes.addAll(children(policy, kind));
+            }
         }
         for (List<Element> group : List.of(withModes))
         {

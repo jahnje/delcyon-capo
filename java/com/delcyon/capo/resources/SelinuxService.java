@@ -17,7 +17,7 @@ import com.delcyon.capo.server.OnDemandService;
  * A client's SELinux, asked of the machine (client:selinux): whether it's enforcing now and at boot, its booleans, the
  * denials in its audit log (grouped, each group keeping its audit lines for audit2allow), and its policy modules.
  */
-public class SelinuxService implements com.delcyon.capo.security.Secured
+public class SelinuxService implements com.delcyon.capo.security.Secured, com.delcyon.capo.server.RepositoryDocuments
 {
     /** how long asking may take: listing booleans with semanage, or searching a big audit log, can take a while */
     private static final long TIMEOUT = 3 * 60 * 1000L;
@@ -75,6 +75,7 @@ public class SelinuxService implements com.delcyon.capo.security.Secured
             }
         }
         status.sestatus = content(answer);
+        keep(clientID, "status", null, status);
         return status;
     }
 
@@ -87,6 +88,8 @@ public class SelinuxService implements com.delcyon.capo.security.Secured
         public final boolean on;
         public final String byDefault;
         public final String description;
+        /** set on the machine (setsebool -P, semanage -C), not as its policy comes */
+        public final boolean local;
 
         public SeBoolean(String line)
         {
@@ -99,6 +102,7 @@ public class SelinuxService implements com.delcyon.capo.security.Secured
             on = "on".equals(fields[1]);
             byDefault = fields[2];
             description = fields[3];
+            local = fields.length > 4 && fields[4].equals("local");
         }
 
         /** changed from its default (false when the default isn't known) */
@@ -112,7 +116,9 @@ public class SelinuxService implements com.delcyon.capo.security.Secured
     {
         require(com.delcyon.capo.security.Permission.VIEW, clientID);
         List<SeBoolean> booleans = new ArrayList<SeBoolean>();
-        for (String line : content(ask(clientID, "booleans", Map.of(), null)).split("\n"))
+        String listed = content(ask(clientID, "booleans", Map.of(), null));
+        keep(clientID, "booleans", listed, null);
+        for (String line : listed.split("\n"))
         {
             if (line.isBlank() == false)
             {
@@ -287,7 +293,9 @@ public class SelinuxService implements com.delcyon.capo.security.Secured
     {
         require(com.delcyon.capo.security.Permission.VIEW, clientID);
         List<Module> modules = new ArrayList<Module>();
-        for (String line : content(ask(clientID, "modules", Map.of(), null)).split("\n"))
+        String listed = content(ask(clientID, "modules", Map.of(), null));
+        keep(clientID, "modules", listed, null);
+        for (String line : listed.split("\n"))
         {
             if (line.isBlank() == false)
             {
@@ -554,6 +562,536 @@ public class SelinuxService implements com.delcyon.capo.security.Secured
         return name;
     }
 
+    // ===================================== kept: the last read of each, per client =====================================
+
+    /** the last read of a client's SELinux: its status, booleans and modules (each when read), and which source capo installed each module from */
+    public static class Kept
+    {
+        public Status status;
+        public long statusRead;
+        public List<SeBoolean> booleans;
+        public long booleansRead;
+        public List<Module> modules;
+        public long modulesRead;
+        /** module -&gt; the hash of the source capo installed it from */
+        public final Map<String, String> installed = new LinkedHashMap<String, String>();
+    }
+
+    private String keptURI(String clientID)
+    {
+        if (clientID == null || clientID.matches("[A-Za-z0-9._-]+") == false)
+        {
+            throw new IllegalArgumentException("Not a client id: " + clientID);
+        }
+        return "repo:/clients/" + clientID + "/selinux.xml";
+    }
+
+    /** what was last read from a client (all null when nothing has been) */
+    public synchronized Kept kept(String clientID) throws Exception
+    {
+        Kept kept = new Kept();
+        org.w3c.dom.Document document = readDocument(keptURI(clientID));
+        if (document == null)
+        {
+            return kept;
+        }
+        Element root = document.getDocumentElement();
+        Element status = first(root, "status");
+        if (status != null)
+        {
+            kept.status = new Status();
+            kept.status.enabled = "true".equals(status.getAttribute("enabled"));
+            kept.status.mode = status.getAttribute("mode");
+            kept.status.bootMode = status.getAttribute("bootMode");
+            kept.status.policyType = status.getAttribute("policyType");
+            kept.status.relabel = "true".equals(status.getAttribute("relabel"));
+            kept.statusRead = parseLong(status.getAttribute("read"));
+        }
+        Element booleans = first(root, "booleans");
+        if (booleans != null)
+        {
+            kept.booleans = new ArrayList<SeBoolean>();
+            for (String line : booleans.getTextContent().split("\n"))
+            {
+                if (line.isBlank() == false)
+                {
+                    kept.booleans.add(new SeBoolean(line));
+                }
+            }
+            kept.booleansRead = parseLong(booleans.getAttribute("read"));
+        }
+        Element modules = first(root, "modules");
+        if (modules != null)
+        {
+            kept.modules = new ArrayList<Module>();
+            for (String line : modules.getTextContent().split("\n"))
+            {
+                if (line.isBlank() == false)
+                {
+                    kept.modules.add(new Module(line));
+                }
+            }
+            kept.modulesRead = parseLong(modules.getAttribute("read"));
+        }
+        org.w3c.dom.NodeList installed = root.getElementsByTagName("installed");
+        for (int index = 0; index < installed.getLength(); index++)
+        {
+            Element one = (Element) installed.item(index);
+            kept.installed.put(one.getAttribute("name"), one.getAttribute("hash"));
+        }
+        return kept;
+    }
+
+    private long parseLong(String text)
+    {
+        try
+        {
+            return Long.parseLong(text);
+        }
+        catch (NumberFormatException exception)
+        {
+            return 0;
+        }
+    }
+
+    private Element first(Element root, String name)
+    {
+        org.w3c.dom.NodeList found = root.getElementsByTagName(name);
+        return found.getLength() == 0 ? null : (Element) found.item(0);
+    }
+
+    /** a read kept: status (as a Status), or booleans or modules (as listed) */
+    private synchronized void keep(String clientID, String what, String listed, Status status)
+    {
+        try
+        {
+            org.w3c.dom.Document document = keptDocument(clientID);
+            Element root = document.getDocumentElement();
+            Element element = first(root, what);
+            if (element == null)
+            {
+                element = document.createElement(what);
+                root.appendChild(element);
+            }
+            element.setAttribute("read", System.currentTimeMillis() + "");
+            if (status != null)
+            {
+                element.setAttribute("enabled", status.enabled + "");
+                element.setAttribute("mode", status.mode);
+                element.setAttribute("bootMode", status.bootMode);
+                element.setAttribute("policyType", status.policyType);
+                element.setAttribute("relabel", status.relabel + "");
+            }
+            else
+            {
+                element.setTextContent(listed);
+            }
+            writeDocument(keptURI(clientID), document);
+        }
+        catch (Exception exception)
+        {
+            //only what's shown without asking it again: the read itself worked
+            com.delcyon.capo.CapoApplication.logger.log(java.util.logging.Level.WARNING, "Couldn't keep " + clientID + "'s SELinux " + what, exception);
+        }
+    }
+
+    /** which source capo installed a module from (null: it's been removed) */
+    private synchronized void installed(String clientID, String name, String hash) throws Exception
+    {
+        org.w3c.dom.Document document = keptDocument(clientID);
+        Element root = document.getDocumentElement();
+        org.w3c.dom.NodeList installed = root.getElementsByTagName("installed");
+        for (int index = installed.getLength() - 1; index >= 0; index--)
+        {
+            if (((Element) installed.item(index)).getAttribute("name").equals(name))
+            {
+                root.removeChild(installed.item(index));
+            }
+        }
+        if (hash != null)
+        {
+            Element one = document.createElement("installed");
+            one.setAttribute("name", name);
+            one.setAttribute("hash", hash);
+            one.setAttribute("at", System.currentTimeMillis() + "");
+            root.appendChild(one);
+        }
+        writeDocument(keptURI(clientID), document);
+    }
+
+    private org.w3c.dom.Document keptDocument(String clientID) throws Exception
+    {
+        org.w3c.dom.Document document = readDocument(keptURI(clientID));
+        if (document == null)
+        {
+            document = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument();
+            document.appendChild(document.createElement("selinux"));
+        }
+        return document;
+    }
+
+    /** a module's source, its .if and .fc together, as one hash */
+    public String sourceHash(String source, String interfaceSource, String fileContexts) throws Exception
+    {
+        return hash(((source == null ? "" : source) + "\u0000" + (interfaceSource == null ? "" : interfaceSource) + "\u0000" + (fileContexts == null ? "" : fileContexts)).getBytes(StandardCharsets.UTF_8));
+    }
+
+    // ===================================== as its configuration policies say =====================================
+
+    /** what a client's policies say about one setting of its SELinux, beside how it is (as last read) */
+    public static class SettingStatus
+    {
+        public final com.delcyon.capo.configuration.ConfigurationService.AppliedSelinux applied;
+        /** how it is: "enforcing (at boot enforcing)", "on", "installed" */
+        public String now = "";
+        public boolean inPlace;
+        /** why it can't be applied: not read yet, not in the library, takes a reboot */
+        public String problem = "";
+        public com.delcyon.capo.configuration.ConfigurationService.Update update = com.delcyon.capo.configuration.ConfigurationService.Update.manual;
+        /** when what it's beside was read, ms */
+        public long read;
+
+        public SettingStatus(com.delcyon.capo.configuration.ConfigurationService.AppliedSelinux applied)
+        {
+            this.applied = applied;
+        }
+
+        /** it can be applied: not so, and nothing in the way */
+        public boolean isApplicable()
+        {
+            return inPlace == false && problem.isEmpty() && applied.tied.isEmpty();
+        }
+    }
+
+    /** what a client's policies say about its SELinux, each beside how it is: read now (live), or as last read */
+    public List<SettingStatus> policyStatus(String clientID, boolean live) throws Exception
+    {
+        List<com.delcyon.capo.configuration.ConfigurationService.AppliedSelinux> applied = configurationService.selinuxAppliedFor(clientID);
+        if (applied.isEmpty())
+        {
+            return new ArrayList<SettingStatus>();
+        }
+        if (live)
+        {
+            boolean modes = applied.stream().anyMatch(one -> one.wanted.kind.equals(com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODE));
+            boolean booleans = applied.stream().anyMatch(one -> one.wanted.kind.equals(com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.BOOLEAN));
+            boolean modules = applied.stream().anyMatch(one -> one.wanted.kind.equals(com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODULE));
+            if (modes)
+            {
+                status(clientID);
+            }
+            if (booleans)
+            {
+                booleans(clientID);
+            }
+            if (modules)
+            {
+                modules(clientID);
+            }
+        }
+        return policyStatus(applied, kept(clientID));
+    }
+
+    /** the settings wanted, beside what was last read */
+    public List<SettingStatus> policyStatus(List<com.delcyon.capo.configuration.ConfigurationService.AppliedSelinux> applied, Kept kept) throws Exception
+    {
+        List<SettingStatus> statuses = new ArrayList<SettingStatus>();
+        for (com.delcyon.capo.configuration.ConfigurationService.AppliedSelinux one : applied)
+        {
+            SettingStatus status = new SettingStatus(one);
+            status.update = configurationService.updateFor(one.wanted);
+            compare(status, kept, one.wanted.kind.equals(com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODULE) ? libraryModule(one.wanted.name) : null);
+            statuses.add(status);
+        }
+        return statuses;
+    }
+
+    /** whether one setting is as its policy says, beside what was last read (a module: beside the library's, null when it's not there) */
+    void compare(SettingStatus status, Kept kept, LibraryModule library) throws Exception
+    {
+        com.delcyon.capo.configuration.ConfigurationService.AppliedSelinux one = status.applied;
+        String wanted = one.wanted.value;
+        switch (one.wanted.kind)
+        {
+            case com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODE -> {
+                if (kept.status == null)
+                {
+                    status.problem = "not read yet - its SELinux tab, or its configuration check";
+                    break;
+                }
+                status.read = kept.statusRead;
+                String now = kept.status.enabled ? kept.status.mode : "disabled";
+                status.now = now + (kept.status.bootMode.equals(now) ? "" : " (at boot " + kept.status.bootMode + ")");
+                status.inPlace = kept.status.bootMode.equals(wanted) && now.equals(wanted);
+                if (status.inPlace == false && kept.status.bootMode.equals(wanted) && (kept.status.enabled == false || wanted.equals("disabled")))
+                {
+                    //at boot it's so; only a reboot changes whether it's on
+                    status.problem = "it's " + wanted + " from the next boot - it takes a reboot" + (wanted.equals("disabled") ? "" : " (and a relabel)");
+                }
+            }
+            case com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.BOOLEAN -> {
+                if (kept.booleans == null)
+                {
+                    status.problem = "not read yet - its SELinux tab, or its configuration check";
+                    break;
+                }
+                status.read = kept.booleansRead;
+                SeBoolean found = kept.booleans.stream().filter(seBoolean -> seBoolean.name.equals(one.wanted.name)).findFirst().orElse(null);
+                if (found == null)
+                {
+                    status.problem = "it has no such boolean (a module adds it?)";
+                    break;
+                }
+                String now = found.on ? "on" : "off";
+                status.now = now + (found.byDefault.isEmpty() || found.byDefault.equals(now) ? "" : " (at boot " + found.byDefault + ")");
+                status.inPlace = now.equals(wanted) && (found.byDefault.isEmpty() || found.byDefault.equals(wanted));
+            }
+            default -> {
+                if (kept.modules == null)
+                {
+                    status.problem = "not read yet - its SELinux tab, or its configuration check";
+                    break;
+                }
+                status.read = kept.modulesRead;
+                Module found = kept.modules.stream().filter(module -> module.name.equals(one.wanted.name)).findFirst().orElse(null);
+                if (wanted.equals("removed"))
+                {
+                    status.now = found == null ? "not installed" : "installed";
+                    status.inPlace = found == null;
+                    break;
+                }
+                String from = kept.installed.get(one.wanted.name);
+                String libraryHash = library == null ? null : sourceHash(library.source, library.interfaceSource, library.fileContexts);
+                status.now = found == null ? "not installed" : found.enabled == false ? "installed, disabled" : from == null ? "installed (not by capo: which version isn't known)" : from.equals(libraryHash) ? "installed, the library's " + library.version : "installed, not the library's version";
+                status.inPlace = found != null && found.enabled && (from == null || from.equals(libraryHash));
+                if (status.inPlace == false && library == null)
+                {
+                    status.problem = "there's no " + one.wanted.name + " in the library - Library: import or write it";
+                }
+            }
+        }
+    }
+
+    /**
+     * Puts a client's SELinux as its policies say, where it isn't (these settings, by kind:name; all of them for null),
+     * one at a time; reads again after. Says what it did, a line a setting.
+     */
+    public List<String> applyPolicy(String clientID, java.util.Collection<String> keys) throws Exception
+    {
+        List<String> done = new ArrayList<String>();
+        boolean modes = false;
+        boolean booleans = false;
+        boolean modules = false;
+        Kept kept = kept(clientID);
+        for (SettingStatus status : policyStatus(clientID, true))
+        {
+            com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted wanted = status.applied.wanted;
+            if (status.isApplicable() == false || (keys != null && keys.contains(wanted.key()) == false))
+            {
+                continue;
+            }
+            try
+            {
+                Changed changed;
+                switch (wanted.kind)
+                {
+                    case com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODE -> {
+                        modes = true;
+                        changed = boot(clientID, wanted.value);
+                        Status now = kept(clientID).status;
+                        if (changed.worked() && now != null && now.enabled && wanted.value.equals("disabled") == false)
+                        {
+                            changed = enforce(clientID, wanted.value);
+                        }
+                    }
+                    case com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.BOOLEAN -> {
+                        booleans = true;
+                        changed = setBoolean(clientID, wanted.name, wanted.value.equals("on"), true);
+                    }
+                    default -> {
+                        modules = true;
+                        Module found = kept.modules == null ? null : kept.modules.stream().filter(module -> module.name.equals(wanted.name)).findFirst().orElse(null);
+                        if (wanted.value.equals("removed"))
+                        {
+                            changed = module(clientID, "remove", wanted.name);
+                        }
+                        else
+                        {
+                            //disabled: enabled first; then installed again only when it isn't the library's version
+                            changed = null;
+                            if (found != null && found.enabled == false)
+                            {
+                                changed = module(clientID, "enable", wanted.name);
+                            }
+                            LibraryModule library = libraryModule(wanted.name);
+                            String from = kept.installed.get(wanted.name);
+                            boolean libraryVersion = found != null && (from == null || (library != null && from.equals(sourceHash(library.source, library.interfaceSource, library.fileContexts))));
+                            if (changed == null || (changed.worked() && libraryVersion == false))
+                            {
+                                changed = installFromLibrary(clientID, wanted.name);
+                            }
+                        }
+                    }
+                }
+                done.add(wanted.label() + ": " + (changed.worked() ? wanted.describe() : "couldn't be " + wanted.describe() + " (exit " + changed.exit + "): " + lastLine(changed.output)));
+            }
+            catch (Exception exception)
+            {
+                done.add(wanted.label() + ": couldn't be " + wanted.describe() + " - " + exception.getMessage());
+            }
+        }
+        //read again, so what's shown is how it is now
+        if (modes)
+        {
+            status(clientID);
+        }
+        if (booleans)
+        {
+            booleans(clientID);
+        }
+        if (modules)
+        {
+            modules(clientID);
+        }
+        return done;
+    }
+
+    private String lastLine(String output)
+    {
+        List<String> lines = output.lines().filter(line -> line.isBlank() == false).toList();
+        return lines.isEmpty() ? "" : lines.get(lines.size() - 1).trim();
+    }
+
+    /** the configuration check's part: settings whose mode isn't manual and aren't so, put so. Says what it did. */
+    public String autoUpdate(String clientID)
+    {
+        try
+        {
+            List<com.delcyon.capo.configuration.ConfigurationService.AppliedSelinux> applied = configurationService.selinuxAppliedFor(clientID);
+            if (applied.isEmpty())
+            {
+                return "";
+            }
+            List<String> keys = new ArrayList<String>();
+            for (SettingStatus status : policyStatus(clientID, true))
+            {
+                if (status.isApplicable() && status.update != com.delcyon.capo.configuration.ConfigurationService.Update.manual)
+                {
+                    keys.add(status.applied.wanted.key());
+                }
+            }
+            if (keys.isEmpty())
+            {
+                return "";
+            }
+            List<String> done = applyPolicy(clientID, keys);
+            com.delcyon.capo.CapoApplication.logger.log(java.util.logging.Level.INFO, "Auto-update: " + clientID + "'s SELinux, as its configuration policies say: " + String.join("; ", done));
+            return "SELinux " + String.join(", ", keys);
+        }
+        catch (Exception exception)
+        {
+            com.delcyon.capo.CapoApplication.logger.log(java.util.logging.Level.WARNING, "Auto-update: couldn't put " + clientID + "'s SELinux as its policies say", exception);
+            return "";
+        }
+    }
+
+    /** what importing a client's SELinux did */
+    public static class SelinuxImport
+    {
+        public final List<String> added = new ArrayList<String>();
+        public final List<String> alreadySo = new ArrayList<String>();
+        /** a policy that isn't its own says otherwise: left to that policy */
+        public final List<String> otherwise = new ArrayList<String>();
+        /** modules added on it that aren't in the library: their source is needed first */
+        public final List<String> notInLibrary = new ArrayList<String>();
+
+        public String describe()
+        {
+            return added.size() + " added to its own policy" + (added.isEmpty() ? "" : " (" + String.join(", ", added) + ")") + ", " + alreadySo.size() + " already in a policy" + (otherwise.isEmpty() ? "" : ", " + otherwise.size() + " left to a policy that says otherwise (" + String.join(", ", otherwise) + ")") + (notInLibrary.isEmpty() ? "" : "; not in the library, so not added: " + String.join(", ", notInLibrary) + " - import their source in Library");
+        }
+    }
+
+    /**
+     * Import SELinux: its mode at boot, the booleans set on it (not as its policy comes), and the modules added on it that
+     * are in the library go into its own policy as they are - unless a policy already says the same, or one that isn't
+     * its own says otherwise.
+     */
+    public SelinuxImport importToPolicy(String clientID) throws Exception
+    {
+        Status status = status(clientID);
+        List<SeBoolean> booleans = booleans(clientID);
+        List<Module> modules = modules(clientID);
+        String own = configurationService.clientPolicyName(clientID);
+        Map<String, com.delcyon.capo.configuration.ConfigurationService.AppliedSelinux> applied = new LinkedHashMap<String, com.delcyon.capo.configuration.ConfigurationService.AppliedSelinux>();
+        configurationService.selinuxAppliedFor(clientID).forEach(one -> applied.put(one.wanted.key(), one));
+        List<com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted> now = new ArrayList<com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted>();
+        SelinuxImport result = new SelinuxImport();
+        if (status.bootMode.isEmpty() == false)
+        {
+            now.add(new com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted(com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODE, "mode", status.bootMode));
+        }
+        for (SeBoolean seBoolean : booleans)
+        {
+            if (seBoolean.local)
+            {
+                String atBoot = seBoolean.byDefault.isEmpty() ? (seBoolean.on ? "on" : "off") : seBoolean.byDefault;
+                now.add(new com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted(com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.BOOLEAN, seBoolean.name, atBoot));
+            }
+        }
+        List<String> inLibrary = library().stream().map(one -> one.name).toList();
+        for (Module module : modules)
+        {
+            if (module.isLocal() && module.enabled)
+            {
+                if (inLibrary.contains(module.name))
+                {
+                    now.add(new com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted(com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted.MODULE, module.name, "installed"));
+                }
+                else
+                {
+                    result.notInLibrary.add(module.name);
+                }
+            }
+        }
+        List<com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted> adding = new ArrayList<com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted>();
+        for (com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted one : now)
+        {
+            com.delcyon.capo.configuration.ConfigurationService.AppliedSelinux said = applied.get(one.key());
+            if (said != null && said.wanted.value.equals(one.value))
+            {
+                result.alreadySo.add(one.label());
+            }
+            else if (said != null && said.wanted.policy.equals(own) == false)
+            {
+                result.otherwise.add(one.label());
+            }
+            else
+            {
+                adding.add(one);
+                result.added.add(one.label() + " " + one.value);
+            }
+        }
+        if (adding.isEmpty() == false)
+        {
+            configurationService.saveSelinux(own, adding);
+        }
+        com.delcyon.capo.CapoApplication.logger.log(java.util.logging.Level.INFO, "Imported " + clientID + "'s SELinux: " + result.describe());
+        return result;
+    }
+
+    /** says in a client's own policy what it should be (the SELinux tab's changes that last), unless that's what it gets already */
+    public void sayInOwnPolicy(String clientID, com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted wanted) throws Exception
+    {
+        for (com.delcyon.capo.configuration.ConfigurationService.AppliedSelinux one : configurationService.selinuxAppliedFor(clientID))
+        {
+            if (one.wanted.key().equals(wanted.key()) && one.wanted.value.equals(wanted.value) && one.wanted.policy.equals(configurationService.clientPolicyName(clientID)))
+            {
+                return;
+            }
+        }
+        configurationService.saveSelinux(configurationService.clientPolicyName(clientID), List.of(wanted));
+    }
+
     // ===================================== changing =====================================
 
     /** how long a change may take: setsebool -P and installing a module rebuild the policy */
@@ -618,7 +1156,13 @@ public class SelinuxService implements com.delcyon.capo.security.Secured
         {
             attributes.put("fileContexts", Base64.getEncoder().encodeToString(fileContexts.getBytes(StandardCharsets.UTF_8)));
         }
-        return change(clientID, install ? "module-install" : "module-build", attributes, source);
+        Changed changed = change(clientID, install ? "module-install" : "module-build", attributes, source);
+        if (install && changed.worked())
+        {
+            //which source it was, so it's known whether it's the library's
+            installed(clientID, name, sourceHash(source, interfaceSource, fileContexts));
+        }
+        return changed;
     }
 
     /** remove, enable or disable a module */
@@ -628,7 +1172,12 @@ public class SelinuxService implements com.delcyon.capo.security.Secured
         {
             throw new IllegalArgumentException("A module is removed, enabled or disabled, not " + action);
         }
-        return change(clientID, "module-" + action, Map.of("name", name), null);
+        Changed changed = change(clientID, "module-" + action, Map.of("name", name), null);
+        if (action.equals("remove") && changed.worked())
+        {
+            installed(clientID, name, null);
+        }
+        return changed;
     }
 
     private Changed change(String clientID, String action, Map<String, String> attributes, String input) throws Exception
