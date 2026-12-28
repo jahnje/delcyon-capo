@@ -341,14 +341,14 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
                     : bar(summary.changes, maximumChanges, plural(summary.changes, "change") + " since the baseline to approve" + (summary.taskChanges > 0 ? " (" + summary.taskChanges + " in task results)" : "") + (summary.lastScan > 0 ? ", last scanned " + ago(summary.lastScan) : "")) + (summary.lastScan > 0 ? " " + muted("scanned " + ago(summary.lastScan), "") : "")
                     + (summary.taskHigh > 0 ? " <span style='color: #dc3c3d; font-weight: 600;' title='" + escape(summary.taskHigh + " high-severity changes in task results") + "'>" + summary.taskHigh + " high</span>" : ""), summary.clientID, "Integrity"));
             int percent = summary.checked == 0 ? -1 : (int) Math.floor(summary.inPlace * 100.0 / summary.checked);
-            table.getElementAt(row, 8).addWidget(toTab(summary.rules == 0 ? muted("no files", "") : percent < 0 ? muted(plural(summary.rules, "file") + ", not checked", "") : meter(percent, TABLE_METER) + " <span title='" + escape(summary.inPlace + " of " + summary.checked + " checked files in place") + "'>" + mark(percent) + " " + percent + "%</span> " + muted(summary.inPlace + "/" + summary.checked, ""), summary.clientID, "Configuration"));
+            table.getElementAt(row, 8).addWidget(toTab(summary.rules == 0 ? muted("no files", "") : percent < 0 ? muted(plural(summary.rules, "file") + ", not checked", "") : meter(percent, TABLE_METER) + " <span title='" + escape(summary.inPlace + " of " + summary.checked + " checked files in place") + "'>" + percent + "%</span> " + muted(summary.inPlace + "/" + summary.checked, ""), summary.clientID, "Configuration"));
             int tests = summary.testsPassed + summary.testsFailed + summary.testsErrors;
             int testsPercent = summary.testsConformance();
             String testsNote = summary.testsPassed + " of " + plural(tests, "test") + " passed" + (summary.testsFailed > 0 ? ", " + summary.testsFailed + " failed" : "") + (summary.testsErrors > 0 ? ", " + summary.testsErrors + " couldn't be checked" : "") + ", checked " + ago(summary.testsChecked);
             table.getElementAt(row, 9).addWidget(toTab(summary.policies == 0 && tests == 0 ? muted("no policy", "No compliance policy applies to it") : summary.testsChecked == 0 ? muted("not checked", "")
                     : tests == 0 ? muted(summary.testsProblem.isEmpty() ? "no policy" : "couldn't check", summary.testsProblem)
                     : testsPercent < 0 ? muted("couldn't check", testsNote)
-                    : meter(testsPercent, TABLE_METER) + " <span title='" + escape(testsNote) + "'>" + mark(testsPercent) + " " + testsPercent + "%</span> " + muted(summary.testsPassed + "/" + (summary.testsPassed + summary.testsFailed) + (summary.testsErrors > 0 ? " +" + summary.testsErrors + "?" : ""), testsNote), summary.clientID, "Compliance"));
+                    : meter(testsPercent, TABLE_METER) + " <span title='" + escape(testsNote) + "'>" + testsPercent + "%</span> " + muted(summary.testsPassed + "/" + (summary.testsPassed + summary.testsFailed) + (summary.testsErrors > 0 ? " +" + summary.testsErrors + "?" : ""), testsNote), summary.clientID, "Compliance"));
             table.getElementAt(row, 10).addWidget(toTab(services(summary), summary.clientID, "Services"));
             if (summary.standingBy)
             {
@@ -373,7 +373,7 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
         }
         int percent = summary.servicesConformance();
         String note = summary.servicesOk + " of " + plural(summary.servicesCounted, "service") + " as they should be (" + summary.servicesAsPolicy + " of " + summary.servicesWanted + " as its configuration policies say, " + summary.servicesFailed.size() + " failed), listed " + ago(summary.servicesListed);
-        String shown = percent < 0 ? muted("none to check", note) : meter(percent, TABLE_METER) + " <span title='" + escape(note) + "'>" + mark(percent) + " " + percent + "%</span> " + muted(summary.servicesOk + "/" + summary.servicesCounted, note);
+        String shown = percent < 0 ? muted("none to check", note) : meter(percent, TABLE_METER) + " <span title='" + escape(note) + "'>" + percent + "%</span> " + muted(summary.servicesOk + "/" + summary.servicesCounted, note);
         if (summary.servicesFailed.isEmpty() == false)
         {
             shown += "<br/><span style='color: " + CRITICAL + "; font-weight: 600;' title='" + escape("failed: " + String.join(", ", summary.servicesFailed)) + "'>" + summary.servicesFailed.size() + " failed</span>";
@@ -671,12 +671,6 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
     private String color(int percent)
     {
         return percent >= 100 ? GOOD : percent >= 80 ? WARNING : CRITICAL;
-    }
-
-    /** the meter's state as a mark, so it isn't color alone */
-    private String mark(int percent)
-    {
-        return "<span style='color: " + (percent >= 100 ? "#006c10" : percent >= 80 ? "#8a5d00" : CRITICAL) + "; font-weight: 600;'>" + (percent >= 100 ? "\u2713" : percent >= 80 ? "!" : "\u2717") + "</span>";
     }
 
     private String dot(String color)
