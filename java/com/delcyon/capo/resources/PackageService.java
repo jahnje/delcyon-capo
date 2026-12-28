@@ -846,6 +846,21 @@ public class PackageService implements RepositoryDocuments, com.delcyon.capo.sec
             {
                 summary.append(", but its package list couldn't be read again: ").append(exception.getMessage());
             }
+            //what's left to update, recorded as a Check for updates is (its Status tab, the tree's count), and whether it needs a reboot now
+            try
+            {
+                int left = updates(plan.target, job.questions).size();
+                summary.append("; checked for updates again: ").append(left == 0 ? "none left" : left + " left");
+                String[] needed = rebootNeeded(plan.target);
+                if ("true".equals(needed[0]))
+                {
+                    summary.append("; it needs a reboot").append(needed[1].isEmpty() ? "" : " (" + needed[1] + ")");
+                }
+            }
+            catch (Exception exception)
+            {
+                summary.append(", but it couldn't be checked for updates again: ").append(exception.getMessage());
+            }
             if ("true".equals(answer.getAttribute("javaReplaced")))
             {
                 //it updated the Java capo's client runs on: restart it onto the new one
