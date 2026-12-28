@@ -44,6 +44,25 @@ public class SelinuxServiceTest
     }
 
     @Test
+    public void onlyWhatWasDeniedSinceShows()
+    {
+        SelinuxService service = new SelinuxService(null, null);
+        //the two at ...801 are before; the one at ...901 is at the time asked for (its ms dropped)
+        List<Denial> since = service.groupDenials(AUDIT, 1798462901999L);
+        Assert.assertEquals(1, since.size());
+        Assert.assertEquals(1, since.get(0).count);
+        Assert.assertEquals(2, service.groupDenials(AUDIT, 0).size());
+        Assert.assertTrue(service.groupDenials(AUDIT, 1798462999000L).isEmpty());
+    }
+
+    @Test
+    public void aModuleSaysWhenItWasInstalled()
+    {
+        Assert.assertEquals(1798462801000L, new Module("400\twazuh_control\tpp\tenabled\t1798462801000").installed);
+        Assert.assertEquals("an older client doesn't say", 0, new Module("400\twazuh_control\tpp\tenabled").installed);
+    }
+
+    @Test
     public void nothingDeniedIsNoDenials()
     {
         Assert.assertTrue(new SelinuxService(null, null).groupDenials("").isEmpty());

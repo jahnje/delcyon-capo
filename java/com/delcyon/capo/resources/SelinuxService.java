@@ -175,11 +175,22 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
     /** ausearch's output as groups of the same denial */
     public List<Denial> groupDenials(String audit)
     {
+        return groupDenials(audit, 0);
+    }
+
+    /** only what was denied at or after sinceMs (0 all) */
+    public List<Denial> groupDenials(String audit, long sinceMs)
+    {
         Map<String, Denial> groups = new LinkedHashMap<String, Denial>();
         for (String line : audit.split("\n"))
         {
             Matcher avc = AVC.matcher(line);
             if (line.startsWith("type=") == false || avc.find() == false)
+            {
+                continue;
+            }
+            Matcher when = TIME.matcher(line);
+            if (sinceMs > 0 && (when.find() == false || Long.parseLong(when.group(1)) * 1000 < sinceMs / 1000 * 1000))
             {
                 continue;
             }
@@ -261,6 +272,8 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
         public final String name;
         public final String kind;
         public final boolean enabled;
+        /** when it was installed (ms; 0 not known - a client before 0.1.18.53) */
+        public final long installed;
 
         public Module(String line)
         {
@@ -273,6 +286,16 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
             name = fields[1];
             kind = fields[2];
             enabled = "enabled".equals(fields[3]);
+            long when = 0;
+            try
+            {
+                when = fields.length > 4 ? Long.parseLong(fields[4].trim()) : 0;
+            }
+            catch (NumberFormatException exception)
+            {
+                //not known
+            }
+            installed = when;
         }
 
         /** added on this machine, not the distribution's (priority above 100) */
@@ -1214,6 +1237,22 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
      */
     public SelinuxTrace.Trace trace(String clientID, String unitName, String domain) throws Exception
     {
+        return trace(clientID, unitName, domain, "boot");
+    }
+
+    /** the choices of what denials a trace shows: since the service started, since its module was installed, today, since boot */
+    public static final List<String> SINCE = List.of("started", "installed", "today", "boot");
+
+    /**
+     * a trace showing only what was denied since: the service last started (a trace of a domain: its module's install),
+     * the domain's module was installed here, midnight, or boot - each falling back to the next when it isn't known
+     */
+    public SelinuxTrace.Trace trace(String clientID, String unitName, String domain, String since) throws Exception
+    {
+        if (SINCE.contains(since) == false)
+        {
+            throw new IllegalArgumentException("Since is one of " + String.join(", ", SINCE) + ": " + since);
+        }
         require(com.delcyon.capo.security.Permission.VIEW, clientID);
         boolean byUnit = unitName != null && unitName.isBlank() == false;
         if (byUnit == false && (domain == null || domain.matches("[A-Za-z0-9_]+") == false))
@@ -1221,8 +1260,59 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
             throw new IllegalArgumentException("Say a service, or a domain (letters, digits and _: wazuh_control_t)");
         }
         SelinuxTrace.Unit unit = byUnit ? unit(clientID, unitName.trim()) : null;
-        SelinuxTrace.Trace trace = tracer.trace(unit, byUnit ? null : domain, processes(clientID), denials(clientID, "boot"));
         List<Module> installed = modules(clientID);
+        String audit = content(ask(clientID, "denials", Map.of("since", "boot"), null));
+        SelinuxTrace.Processes running = processes(clientID);
+        //what each domain's module is, and when it went in
+        SelinuxTrace.Trace all = tracer.trace(unit, byUnit ? null : domain, running, groupDenials(audit));
+        long moduleMs = 0;
+        String moduleName = "";
+        for (String one : all.domains)
+        {
+            String name = one.endsWith("_t") ? one.substring(0, one.length() - 2) : one;
+            for (Module module : installed)
+            {
+                if (module.name.equals(name) && module.installed > moduleMs)
+                {
+                    moduleMs = module.installed;
+                    moduleName = name;
+                }
+            }
+        }
+        long startedMs = 0;
+        try
+        {
+            startedMs = unit == null ? 0 : Long.parseLong(unit.shown.getOrDefault("StartedMs", "0").trim());
+        }
+        catch (NumberFormatException exception)
+        {
+            //not known
+        }
+        java.text.SimpleDateFormat at = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+        long sinceMs = 0;
+        String said = "since boot";
+        if (since.equals("started") && startedMs > 0)
+        {
+            sinceMs = startedMs;
+            said = "since " + unit.id() + " started, " + at.format(new java.util.Date(startedMs)) + (moduleMs > 0 ? " (" + moduleName + " installed " + at.format(new java.util.Date(moduleMs)) + (moduleMs > startedMs ? " - after it started: restart it to see what the module changes" : "") + ")" : "");
+        }
+        else if ((since.equals("installed") || since.equals("started")) && moduleMs > 0)
+        {
+            sinceMs = moduleMs;
+            said = "since " + moduleName + " was installed, " + at.format(new java.util.Date(moduleMs));
+        }
+        else if (since.equals("today"))
+        {
+            sinceMs = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+            said = "today";
+        }
+        else if (since.equals("boot") == false)
+        {
+            said = "since boot (when " + (since.equals("started") ? "it started" : "its module was installed") + " isn't known)";
+        }
+        SelinuxTrace.Trace trace = tracer.trace(unit, byUnit ? null : domain, running, groupDenials(audit, sinceMs), said);
+        trace.sinceMs = sinceMs;
+        trace.earlierKinds = all.denials.values().stream().mapToInt(counts -> counts[0]).sum() - trace.denials.values().stream().mapToInt(counts -> counts[0]).sum();
         java.util.Set<String> inLibrary = new java.util.HashSet<String>();
         library().forEach(one -> inLibrary.add(one.name));
         for (String one : trace.domains)

@@ -178,6 +178,12 @@ public class SelinuxTrace
         public String permissiveUnknown = "";
         /** domain -> the module said to be for it: installed or not, in the library or not */
         public final Map<String, String> modules = new LinkedHashMap<String, String>();
+        /** what denials it shows: "since boot", "since wazuh-agent.service started, 2026-12-28 14:02:11 (...)" */
+        public String since = "since boot";
+        /** from when (ms; 0 boot) */
+        public long sinceMs;
+        /** kinds of denial before that, not shown */
+        public int earlierKinds;
     }
 
     /** the processes read's lines: P, pid, parent, context, cgroup, command, arguments; permissive, type */
@@ -270,7 +276,15 @@ public class SelinuxTrace
      */
     public Trace trace(Unit unit, String domain, Processes processes, List<Denial> denials)
     {
+        return trace(unit, domain, processes, denials, "since boot");
+    }
+
+    /** since: what the denials given are ("since boot", "since wazuh-agent.service started ...") */
+    public Trace trace(Unit unit, String domain, Processes processes, List<Denial> denials, String since)
+    {
         Trace trace = new Trace();
+        trace.since = since;
+        String when = since.replaceAll(",.*$", "").replaceAll(" \\(.*$", "");
         trace.unit = unit;
         trace.permissive.addAll(processes.permissive);
         trace.permissiveUnknown = processes.permissiveUnknown;
@@ -427,11 +441,11 @@ public class SelinuxTrace
             }
             if (trace.permissive.contains(one))
             {
-                trace.problems.add(one + " is permissive: what it's denied is only logged" + (counts[0] == 0 ? "." : " - " + counts[0] + " kinds since boot, " + counts[1] + " times. A module allowing them (audit2allow on Denials, filtered to it) lets it run enforced."));
+                trace.problems.add(one + " is permissive: what it's denied is only logged" + (counts[0] == 0 ? "." : " - " + counts[0] + " kinds " + when + ", " + counts[1] + " times. A module allowing them (audit2allow on Denials, filtered to it) lets it run enforced."));
             }
             else if (counts[0] > 0)
             {
-                trace.problems.add(one + " was denied " + counts[0] + " kinds of thing since boot, " + counts[1] + " times.");
+                trace.problems.add(one + " was denied " + counts[0] + " kinds of thing " + when + ", " + counts[1] + " times.");
             }
             long inherited = commands.values().stream().filter(seen -> seen.inherited).count();
             if (inherited > 0)

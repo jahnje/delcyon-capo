@@ -58,11 +58,14 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
     /** the change to a module: rules from what's ticked, labels, start domains */
     private final WSelinuxModuleChange change = new WSelinuxModuleChange(this::installed);
     private final SelinuxTrace tracer = new SelinuxTrace();
+    /** which denials: since the service started, since its module was installed, today, since boot (SelinuxService.SINCE) */
+    private final WComboBox since = new WComboBox();
+    private final WText sinceText = new WText("", TextFormat.Plain);
 
     public WSelinuxTrace(Consumer<String> showDenials)
     {
         this.showDenials = showDenials;
-        WText about = new WText("How a service got the SELinux domain it runs in: systemd (init_t) runs the program its unit starts; that program's label (and the policy's rule for it) decides the domain; each process it starts keeps that domain unless what it runs has one of its own. Beside each step, what looks wrong and its denials since boot. Or trace a domain: the processes running in it.", TextFormat.Plain);
+        WText about = new WText("How a service got the SELinux domain it runs in: systemd (init_t) runs the program its unit starts; that program's label (and the policy's rule for it) decides the domain; each process it starts keeps that domain unless what it runs has one of its own. Beside each step, what looks wrong and its denials - since the service last started, by default: install a module, restart the service, and trace it again to see what's still denied. Or trace a domain: the processes running in it.", TextFormat.Plain);
         about.setInline(false);
         about.setAttributeValue("style", "font-size: 12px; color: #6c757d; margin: 2px 0 6px 0;");
         addWidget(about);
@@ -81,8 +84,21 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         domain.setAttributeValue("style", "width: 220px; display: inline-block; margin-right: 6px;");
         domain.enterPressed().addListener(this, this::trace);
         bar.addWidget(domain);
+        for (String label : List.of("since it started", "since its module was installed", "today", "since boot"))
+        {
+            since.addItem(label);
+        }
+        since.setToolTip("Which denials: since the service last started (a domain: since its module was installed), since the domain's module was installed here, today, or since boot");
+        since.setAttributeValue("style", "width: auto; display: inline-block; margin-right: 6px;");
+        since.changed().addListener(this, () -> {
+            if (trace != null)
+            {
+                trace();
+            }
+        });
+        bar.addWidget(since);
         traceButton.addStyleClass("btn-primary");
-        traceButton.setToolTip("Read its processes, how the service starts, and its denials since boot - nothing's changed");
+        traceButton.setToolTip("Read its processes, how the service starts, and its denials - nothing's changed");
         traceButton.clicked().addListener(this, this::trace);
         bar.addWidget(traceButton);
         addWidget(bar);
@@ -92,6 +108,9 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         heading.setInline(false);
         heading.setAttributeValue("style", "font-weight: bold; margin-top: 12px; font-size: 15px;");
         addWidget(heading);
+        sinceText.setInline(false);
+        sinceText.setAttributeValue("style", "font-size: 12px; color: #6c757d; margin-top: 2px;");
+        addWidget(sinceText);
         problems.setMargin(4, Side.Top);
         addWidget(problems);
         fixes.setMargin(6, Side.Top);
@@ -179,7 +198,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             say("Pick a service, or say a domain.", "#a94442");
             return;
         }
-        busy.run(traceButton, "Tracing " + (unit.isEmpty() ? type : unit) + " on " + nameOf(client), () -> selinux().trace(client, unit, type), (SelinuxTrace.Trace read) -> {
+        busy.run(traceButton, "Tracing " + (unit.isEmpty() ? type : unit) + " on " + nameOf(client), () -> selinux().trace(client, unit, type, SelinuxService.SINCE.get(Math.max(0, since.getCurrentIndex()))), (SelinuxTrace.Trace read) -> {
             if (client.equals(clientID) == false)
             {
                 return;
@@ -217,14 +236,17 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         if (have == false)
         {
             heading.setText("");
+            sinceText.setText("");
             return;
         }
+        String when = trace.since.replaceAll(",.*$", "").replaceAll(" \\(.*$", "");
+        sinceText.setText("Denials " + trace.since + (trace.earlierKinds > 0 ? " - " + trace.earlierKinds + " kind" + (trace.earlierKinds == 1 ? "" : "s") + " from before then aren't shown (since boot shows them)" : "") + ".");
         //wazuh-agent.service runs as wazuh_control_t (permissive) - 297 kinds of denial since boot
         List<String> parts = new ArrayList<String>();
         for (String one : trace.domains)
         {
             int[] counts = trace.denials.getOrDefault(one, new int[2]);
-            parts.add(one + (trace.permissive.contains(one) ? " (permissive - only logged)" : "") + (counts[0] == 0 ? "" : ", " + counts[0] + " kinds of denial since boot"));
+            parts.add(one + (trace.permissive.contains(one) ? " (permissive - only logged)" : "") + (counts[0] == 0 ? "" : ", " + counts[0] + " kinds of denial " + when));
         }
         long running = trace.steps.stream().filter(step -> step.pid.isEmpty() == false && step.pid.equals("1") == false).count();
         heading.setText(trace.unit != null ? trace.subject + (parts.isEmpty() ? " - nothing running" : " runs as " + String.join("; ", parts)) : String.join("; ", parts) + " - " + (running == 0 ? "nothing running in it" : running + " process" + (running == 1 ? "" : "es") + " running in it"));
@@ -254,11 +276,20 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
                 fixes.addWidget(relabel);
             }
         }
+        if (trace.unit != null && trace.unit.found())
+        {
+            //the loop when working on its module: install it, restart the service, trace again
+            WPushButton restart = new WPushButton("Restart " + trace.unit.id());
+            restart.setToolTip("systemctl restart " + trace.unit.id() + ", then trace it again: what's denied since it started shows - press it twice");
+            restart.setMargin(6, Side.Right);
+            restart.clicked().addListener(this, () -> restart(restart, trace.unit.id()));
+            fixes.addWidget(restart);
+        }
         if (trace.unit != null && trace.unit.programs.stream().anyMatch(program -> program.rulesUnknown.isEmpty() == false))
         {
             fixes.addWidget(grey("The policy's rules for each program aren't shown: sesearch isn't installed here (setools-console). The domain is seen from what runs."));
         }
-        header(steps, "Process, or what it was denied", "PID", "Domain", "How it got there, or the path", "Denials since boot", "What's wrong");
+        header(steps, "Process, or what it was denied", "PID", "Domain", "How it got there, or the path", "Denials", "What's wrong");
         int row = 1;
         for (SelinuxTrace.Step step : trace.steps)
         {
@@ -322,7 +353,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             }
         }
         //the commands each domain's denials show, and a way to them on Denials
-        WText title = new WText("Commands seen in its denials since boot", TextFormat.Plain);
+        WText title = new WText("Commands seen in its denials " + when, TextFormat.Plain);
         title.setMargin(12, Side.Right);
         seenTitle.addWidget(title);
         for (String one : trace.domains)
@@ -356,7 +387,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         seenBox.setHidden(trace.seen.isEmpty());
         if (trace.seen.isEmpty())
         {
-            title.setText("No denials since boot in " + (trace.domains.isEmpty() ? "its domains" : String.join(", ", trace.domains)));
+            title.setText("No denials " + when + " in " + (trace.domains.isEmpty() ? "its domains" : String.join(", ", trace.domains)));
         }
     }
 
@@ -393,6 +424,38 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         WText leaf = new WText("", TextFormat.Plain);
         leaf.setAttributeValue("style", "display: inline-block; width: 16px;");
         return leaf;
+    }
+
+    /** restarts the service (pressed twice), then traces it again - since it started */
+    private void restart(WPushButton button, String unit)
+    {
+        String client = clientID;
+        if (button.getText().toString().startsWith("Really") == false)
+        {
+            button.setText("Really restart " + unit + " on " + nameOf(client) + "?");
+            button.addStyleClass("btn-danger");
+            eu.webtoolkit.jwt.WTimer timer = new eu.webtoolkit.jwt.WTimer();
+            timer.setSingleShot(true);
+            timer.setInterval(java.time.Duration.ofSeconds(8));
+            timer.timeout().addListener(this, () -> {
+                button.removeStyleClass("btn-danger");
+                button.setText("Restart " + unit);
+            });
+            timer.start();
+            return;
+        }
+        button.removeStyleClass("btn-danger");
+        button.setText("Restart " + unit);
+        busy.run(button, "Restarting " + unit + " on " + nameOf(client), () -> ((CapoServer) CapoApplication.getApplication()).getServicesService().change(client, unit, "restart"), (ServicesService.Result result) -> {
+            if (result.exit != 0)
+            {
+                say("Couldn't restart " + unit + " (exit " + result.exit + "): " + result.output.trim(), "#a94442");
+                return;
+            }
+            say("Restarted " + unit + ". Tracing it again: what's denied since it started.", "#3c763d");
+            since.setCurrentIndex(0);
+            trace();
+        }, exception -> say("Couldn't restart " + unit + ": " + exception.getMessage(), "#a94442"));
     }
 
     /** a module installed: what was ticked is in it now - unticked, and traced again */

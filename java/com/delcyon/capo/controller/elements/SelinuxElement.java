@@ -290,7 +290,7 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
                 String[] fields = line.trim().split("\\s+");
                 if (fields.length >= 3 && fields[0].matches("\\d+"))
                 {
-                    lines.append(String.join("\t", fields[0], fields[1], fields[2], fields.length > 3 && fields[3].equals("disabled") ? "disabled" : "enabled")).append("\n");
+                    lines.append(String.join("\t", fields[0], fields[1], fields[2], fields.length > 3 && fields[3].equals("disabled") ? "disabled" : "enabled", installedMs(fields[0], fields[1]) + "")).append("\n");
                 }
             }
             return lines.toString();
@@ -310,6 +310,26 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
             }
         }
         return lines.toString();
+    }
+
+    /** when a module was installed (ms): the newest file in its directory in the policy store, 0 when it can't be seen */
+    private long installedMs(String priority, String name)
+    {
+        long newest = 0;
+        for (String store : List.of("/var/lib/selinux", "/etc/selinux"))
+        {
+            File[] policies = new File(store).listFiles(File::isDirectory);
+            for (File policy : policies == null ? new File[0] : policies)
+            {
+                File module = new File(policy, "active/modules/" + priority + "/" + name);
+                File[] files = module.listFiles();
+                for (File file : files == null ? new File[0] : files)
+                {
+                    newest = Math.max(newest, file.lastModified());
+                }
+            }
+        }
+        return newest;
     }
 
     // ===================================== tracing =====================================
@@ -379,8 +399,15 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
         {
             throw new IllegalStateException("systemd isn't running here");
         }
-        Ran shown = run(List.of(systemctl, "show", name, "--no-pager", "-p", "Id", "-p", "LoadState", "-p", "ActiveState", "-p", "MainPID", "-p", "ControlGroup", "-p", "SELinuxContext", "-p", "FragmentPath", "-p", "ExecStart", "-p", "User"), SECONDS);
+        Ran shown = run(List.of(systemctl, "show", name, "--no-pager", "-p", "Id", "-p", "LoadState", "-p", "ActiveState", "-p", "MainPID", "-p", "ControlGroup", "-p", "SELinuxContext", "-p", "FragmentPath", "-p", "ExecStart", "-p", "User", "-p", "ActiveEnterTimestampMonotonic"), SECONDS);
         StringBuilder lines = new StringBuilder("[show]\n").append(shown.output.trim()).append('\n');
+        //when it last started, as a time: boot (btime in /proc/stat) plus the monotonic microseconds systemd keeps
+        java.util.regex.Matcher monotonic = Pattern.compile("ActiveEnterTimestampMonotonic=(\\d+)").matcher(shown.output);
+        java.util.regex.Matcher boot = Pattern.compile("(?m)^btime\\s+(\\d+)").matcher(readOr(new File("/proc/stat"), ""));
+        if (monotonic.find() && boot.find() && Long.parseLong(monotonic.group(1)) > 0)
+        {
+            lines.append("StartedMs=").append(Long.parseLong(boot.group(1)) * 1000 + Long.parseLong(monotonic.group(1)) / 1000).append('\n');
+        }
         String sesearch = find("sesearch");
         java.util.Set<String> programs = new java.util.LinkedHashSet<String>();
         java.util.regex.Matcher path = Pattern.compile("path=(/\\S+)").matcher(shown.output);
