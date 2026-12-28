@@ -25,7 +25,7 @@ public class SelinuxServiceTest
     @Test
     public void denialsAreGroupedTheSameWayTheyWereDenied()
     {
-        List<Denial> denials = new SelinuxService(null).groupDenials(AUDIT);
+        List<Denial> denials = new SelinuxService(null, null).groupDenials(AUDIT);
         Assert.assertEquals(2, denials.size());
         Denial aide = denials.get(0);
         Assert.assertEquals("the most recent first", "aide", aide.command);
@@ -46,7 +46,7 @@ public class SelinuxServiceTest
     @Test
     public void nothingDeniedIsNoDenials()
     {
-        Assert.assertTrue(new SelinuxService(null).groupDenials("").isEmpty());
+        Assert.assertTrue(new SelinuxService(null, null).groupDenials("").isEmpty());
     }
 
     @Test
@@ -59,5 +59,34 @@ public class SelinuxServiceTest
         Assert.assertTrue(new Module("400\tcapo_aide\tpp\tenabled").isLocal());
         Assert.assertFalse(new Module("100\tabrt\tpp\tenabled").isLocal());
         Assert.assertFalse(new Module("400\told\tcil\tdisabled").enabled);
+    }
+
+    @Test
+    public void aModulesNameAndVersionComeFromItsModuleLine()
+    {
+        String source = "# made by audit2allow\n\nmodule wazuh_control 1.2.3;\n\nrequire {\n\ttype init_t;\n}\n";
+        Assert.assertEquals("wazuh_control", new SelinuxService(null, null).declaredName(source));
+        Assert.assertEquals("1.2.3", new SelinuxService.LibraryModule("wazuh_control", source).version);
+        Assert.assertEquals("selinux/wazuh_control.te", new SelinuxService.LibraryModule("wazuh_control", source).file());
+        //the reference policy's style, as sepolicy generate writes it
+        String generated = "policy_module(wazuh_control, 1.0.0)\n\ntype wazuh_control_t;\n";
+        Assert.assertEquals("wazuh_control", new SelinuxService(null, null).declaredName(generated));
+        SelinuxService.LibraryModule module = new SelinuxService.LibraryModule("wazuh_control", generated, "## <summary>interfaces</summary>", "/var/ossec/bin/wazuh-control -- gen_context(...)");
+        Assert.assertEquals("1.0.0", module.version);
+        Assert.assertTrue(module.isReferenceStyle());
+        Assert.assertEquals("wazuh_control.te, .if, .fc", module.files());
+        Assert.assertFalse(new SelinuxService.LibraryModule("wazuh_control", source).isReferenceStyle());
+        for (String notOne : new String[] { "", "require { type init_t; }", "module 9bad 1.0;" })
+        {
+            try
+            {
+                new SelinuxService(null, null).declaredName(notOne);
+                Assert.fail("not a module: " + notOne);
+            }
+            catch (IllegalArgumentException expected)
+            {
+                //it says why
+            }
+        }
     }
 }

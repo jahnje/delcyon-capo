@@ -169,6 +169,18 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         writeVersioned(libraryURI(name), content);
     }
 
+    /** a library file deleted, with its versions - not while a copy rule uses it */
+    public void deleteLibraryFile(String name) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.LIBRARY_CONFIGURATION, null);
+        List<Rule> using = rulesUsing(name);
+        if (using.isEmpty() == false)
+        {
+            throw new IllegalStateException(name + " is used by " + using.stream().map(rule -> rule.name).toList() + ": change those rules first");
+        }
+        delete(libraryURI(name));
+    }
+
     /** reads a text file from a client into the library */
     public void importToLibrary(String clientID, String path, String name) throws Exception
     {

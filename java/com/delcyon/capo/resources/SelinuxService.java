@@ -24,8 +24,11 @@ public class SelinuxService implements com.delcyon.capo.security.Secured
 
     private final OnDemandService onDemandService;
 
-    public SelinuxService(OnDemandService onDemandService)
+    private final com.delcyon.capo.configuration.ConfigurationService configurationService;
+
+    public SelinuxService(OnDemandService onDemandService, com.delcyon.capo.configuration.ConfigurationService configurationService)
     {
+        this.configurationService = configurationService;
         this.onDemandService = onDemandService;
     }
 
@@ -294,6 +297,263 @@ public class SelinuxService implements com.delcyon.capo.security.Secured
         return modules;
     }
 
+    // ===================================== the library =====================================
+
+    /** where the modules' sources are kept in the configuration library: selinux/&lt;name&gt;.te, versioned */
+    public static final String LIBRARY_FOLDER = "selinux/";
+    /** module &lt;name&gt; &lt;version&gt;;  or, in the reference policy's style, policy_module(&lt;name&gt;, &lt;version&gt;) */
+    private static final Pattern MODULE_LINE = Pattern.compile("(?m)^\\s*(?:module\\s+([A-Za-z][A-Za-z0-9_]*)\\s+([^;\\s]+)\\s*;|policy_module\\(\\s*([A-Za-z][A-Za-z0-9_]*)\\s*,\\s*([^)\\s]+)\\s*\\))");
+    private static final int MAXIMUM_SOURCE = 1024 * 1024;
+
+    /** a module's source in the library: its .te, and in the reference policy's style its .if and .fc (or null) */
+    public static class LibraryModule
+    {
+        public final String name;
+        /** what its module line says (1.0) */
+        public final String version;
+        public final String source;
+        public final String interfaceSource;
+        public final String fileContexts;
+
+        LibraryModule(String name, String source)
+        {
+            this(name, source, null, null);
+        }
+
+        LibraryModule(String name, String source, String interfaceSource, String fileContexts)
+        {
+            this.name = name;
+            this.source = source;
+            this.interfaceSource = interfaceSource;
+            this.fileContexts = fileContexts;
+            Matcher matcher = MODULE_LINE.matcher(source);
+            this.version = matcher.find() ? (matcher.group(2) != null ? matcher.group(2) : matcher.group(4)) : "";
+        }
+
+        /** policy_module(...), or a .if or .fc: built with the devel Makefile */
+        public boolean isReferenceStyle()
+        {
+            Matcher matcher = MODULE_LINE.matcher(source);
+            return (matcher.find() && matcher.group(3) != null) || interfaceSource != null || fileContexts != null;
+        }
+
+        /** its files' names: name.te, and name.if and name.fc when it has them */
+        public String files()
+        {
+            return name + ".te" + (interfaceSource == null ? "" : ", .if") + (fileContexts == null ? "" : ", .fc");
+        }
+
+        /** its library file's name, and its path in the repository (for its versions) */
+        public String file()
+        {
+            return LIBRARY_FOLDER + name + ".te";
+        }
+    }
+
+    /** the library's modules, by name */
+    public List<LibraryModule> library() throws Exception
+    {
+        List<LibraryModule> modules = new ArrayList<LibraryModule>();
+        for (String file : configurationService.listLibrary())
+        {
+            if (file.startsWith(LIBRARY_FOLDER) && file.endsWith(".te") && file.indexOf('/', LIBRARY_FOLDER.length()) < 0)
+            {
+                modules.add(libraryModule(file.substring(LIBRARY_FOLDER.length(), file.length() - 3)));
+            }
+        }
+        modules.sort(java.util.Comparator.comparing((LibraryModule one) -> one.name));
+        return modules;
+    }
+
+    /** one of the library's modules, or null */
+    public LibraryModule libraryModule(String name) throws Exception
+    {
+        byte[] content = configurationService.getLibraryFile(LIBRARY_FOLDER + moduleName(name) + ".te");
+        return content == null ? null : new LibraryModule(name, new String(content, StandardCharsets.UTF_8), libraryText(name + ".if"), libraryText(name + ".fc"));
+    }
+
+    private String libraryText(String file) throws Exception
+    {
+        byte[] content = configurationService.getLibraryFile(LIBRARY_FOLDER + file);
+        return content == null ? null : new String(content, StandardCharsets.UTF_8);
+    }
+
+    /** the module a .te declares: its name, or why it isn't one */
+    public String declaredName(String source)
+    {
+        if (source == null || source.isBlank())
+        {
+            throw new IllegalArgumentException("No module source (.te) given");
+        }
+        Matcher matcher = MODULE_LINE.matcher(source);
+        if (matcher.find() == false)
+        {
+            throw new IllegalArgumentException("It doesn't say which module it is: a .te starts with  module <name> <version>;  or  policy_module(<name>, <version>)");
+        }
+        return matcher.group(1) != null ? matcher.group(1) : matcher.group(3);
+    }
+
+    /**
+     * saved in the library, each file changed as a new version (its name is the one its module line says); a .if or
+     * .fc that's blank or null is left out - and taken out if it was there
+     */
+    public LibraryModule saveToLibrary(String name, String source, String interfaceSource, String fileContexts) throws Exception
+    {
+        String declared = declaredName(source);
+        if (name != null && name.isEmpty() == false && declared.equals(name) == false)
+        {
+            throw new IllegalArgumentException("Its source says module " + declared + ", not " + name);
+        }
+        LibraryModule existing = libraryModule(declared);
+        saveIfChanged(declared + ".te", existing == null ? null : existing.source, source);
+        saveIfChanged(declared + ".if", existing == null ? null : existing.interfaceSource, interfaceSource);
+        saveIfChanged(declared + ".fc", existing == null ? null : existing.fileContexts, fileContexts);
+        return libraryModule(declared);
+    }
+
+    private void saveIfChanged(String file, String was, String now) throws Exception
+    {
+        boolean none = now == null || now.isBlank();
+        if (none && was != null)
+        {
+            configurationService.deleteLibraryFile(LIBRARY_FOLDER + file);
+        }
+        else if (none == false && now.equals(was) == false)
+        {
+            configurationService.saveLibraryFile(LIBRARY_FOLDER + file, now.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    /**
+     * .te files read from a machine into the library: one (/root/wazuh_control.te), or every .te in a directory
+     * (/root) - each one's result, "name: saved" or "file: couldn't ...", in order
+     */
+    public List<String> importToLibrary(String clientID, String path) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        if (path == null || path.startsWith("/") == false)
+        {
+            throw new IllegalArgumentException("Give the whole path on the machine: a .te (/root/mymodule.te) or a directory of them (/root)");
+        }
+        Element listing = onDemandService.list(clientID, path, TIMEOUT);
+        if (listing.hasAttribute("refused"))
+        {
+            throw new IllegalStateException(path + ": refused - " + listing.getAttribute("refused"));
+        }
+        if ("false".equals(listing.getAttribute("exists")))
+        {
+            throw new IllegalArgumentException("There's no " + path + " on " + clientID);
+        }
+        List<String> files = new ArrayList<String>();
+        java.util.Set<String> present = new java.util.HashSet<String>();
+        if ("directory".equals(listing.getAttribute("type")))
+        {
+            org.w3c.dom.NodeList entries = listing.getElementsByTagName(com.delcyon.capo.controller.elements.ListElement.ENTRY);
+            for (int index = 0; index < entries.getLength(); index++)
+            {
+                String name = ((Element) entries.item(index)).getAttribute("name");
+                present.add(path.replaceAll("/+$", "") + "/" + name);
+                if (name.endsWith(".te"))
+                {
+                    files.add(path.replaceAll("/+$", "") + "/" + name);
+                }
+            }
+            if (files.isEmpty())
+            {
+                throw new IllegalArgumentException("There's no .te in " + path);
+            }
+            java.util.Collections.sort(files);
+        }
+        else
+        {
+            files.add(path);
+        }
+        List<String> said = new ArrayList<String>();
+        for (String file : files)
+        {
+            try
+            {
+                String name = file.substring(file.lastIndexOf('/') + 1).replaceAll("\\.te$", "");
+                LibraryModule before = name.matches("[A-Za-z][A-Za-z0-9_]*") ? libraryModule(name) : null;
+                LibraryModule module = importOne(clientID, file, present);
+                boolean same = before != null && before.source.equals(module.source) && java.util.Objects.equals(before.interfaceSource, module.interfaceSource) && java.util.Objects.equals(before.fileContexts, module.fileContexts);
+                said.add(module.name + " " + module.version + ": " + (same ? "unchanged" : before == null ? "saved" : "saved as a new version") + " (from " + file + ", " + module.files() + ")");
+            }
+            catch (Exception exception)
+            {
+                said.add(file + ": couldn't - " + exception.getMessage());
+            }
+        }
+        return said;
+    }
+
+    /** a .te, and its .if and .fc beside it (in present, when the directory was listed; asked for otherwise) */
+    private LibraryModule importOne(String clientID, String path, java.util.Set<String> present) throws Exception
+    {
+        String base = path.endsWith(".te") ? path.substring(0, path.length() - 3) : path;
+        String interfaceSource = sibling(clientID, base + ".if", present);
+        String fileContexts = sibling(clientID, base + ".fc", present);
+        byte[] content = onDemandService.read(clientID, path, MAXIMUM_SOURCE, TIMEOUT);
+        if (content == null)
+        {
+            throw new IllegalArgumentException("There's no " + path + " on " + clientID);
+        }
+        return saveToLibrary(null, new String(content, StandardCharsets.UTF_8), interfaceSource, fileContexts);
+    }
+
+    private String sibling(String clientID, String path, java.util.Set<String> present) throws Exception
+    {
+        if (present.isEmpty() == false && present.contains(path) == false)
+        {
+            return null;
+        }
+        Element listing = onDemandService.list(clientID, path, TIMEOUT);
+        if ("false".equals(listing.getAttribute("exists")) || listing.hasAttribute("refused"))
+        {
+            return null;
+        }
+        byte[] content = onDemandService.read(clientID, path, MAXIMUM_SOURCE, TIMEOUT);
+        return content == null ? null : new String(content, StandardCharsets.UTF_8);
+    }
+
+    /** a module's source taken out of the library (machines it's installed on keep it) */
+    public void deleteFromLibrary(String name) throws Exception
+    {
+        LibraryModule module = libraryModule(name);
+        if (module == null)
+        {
+            throw new IllegalArgumentException("There's no module " + name + " in the library");
+        }
+        configurationService.deleteLibraryFile(LIBRARY_FOLDER + name + ".te");
+        for (String file : List.of(name + ".if", name + ".fc"))
+        {
+            if (configurationService.getLibraryFile(LIBRARY_FOLDER + file) != null)
+            {
+                configurationService.deleteLibraryFile(LIBRARY_FOLDER + file);
+            }
+        }
+    }
+
+    /** the library's module built and installed on a machine */
+    public Changed installFromLibrary(String clientID, String name) throws Exception
+    {
+        LibraryModule module = libraryModule(name);
+        if (module == null)
+        {
+            throw new IllegalArgumentException("There's no module " + name + " in the library");
+        }
+        return buildModule(clientID, module.name, module.source, module.interfaceSource, module.fileContexts, true);
+    }
+
+    private String moduleName(String name)
+    {
+        if (name == null || name.matches("[A-Za-z][A-Za-z0-9_]*") == false)
+        {
+            throw new IllegalArgumentException("Not a module's name: " + name + " (letters, digits and _)");
+        }
+        return name;
+    }
+
     // ===================================== changing =====================================
 
     /** how long a change may take: setsebool -P and installing a module rebuild the policy */
@@ -345,9 +605,20 @@ public class SelinuxService implements com.delcyon.capo.security.Secured
     }
 
     /** a module built on the client from its .te - installed (semodule -i) when install, else only seen to build */
-    public Changed buildModule(String clientID, String name, String source, boolean install) throws Exception
+    public Changed buildModule(String clientID, String name, String source, String interfaceSource, String fileContexts, boolean install) throws Exception
     {
-        return change(clientID, install ? "module-install" : "module-build", Map.of("name", name), source);
+        Map<String, String> attributes = new LinkedHashMap<String, String>();
+        attributes.put("name", name);
+        //its .if and .fc ride along, base64
+        if (interfaceSource != null && interfaceSource.isBlank() == false)
+        {
+            attributes.put("interfaceSource", Base64.getEncoder().encodeToString(interfaceSource.getBytes(StandardCharsets.UTF_8)));
+        }
+        if (fileContexts != null && fileContexts.isBlank() == false)
+        {
+            attributes.put("fileContexts", Base64.getEncoder().encodeToString(fileContexts.getBytes(StandardCharsets.UTF_8)));
+        }
+        return change(clientID, install ? "module-install" : "module-build", attributes, source);
     }
 
     /** remove, enable or disable a module */

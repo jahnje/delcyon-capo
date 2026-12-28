@@ -38,17 +38,22 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * <li>boot (mode: enforcing, permissive or disabled): SELINUX= in /etc/selinux/config, from the next boot. Turning it on
  * from disabled asks for a relabel at that boot (/.autorelabel).</li>
  * <li>boolean (name, value on/off, persist: true for at boot too, setsebool -P).</li>
- * <li>module-build (name, its .te as content): built with checkmodule and semodule_package to see that it builds -
- * nothing's installed. module-install builds it and installs it (semodule -i, priority 400).</li>
+ * <li>module-build (name, its .te as content; interfaceSource and fileContexts, base64, its .if and .fc if it has them):
+ * a .te that says module &lt;name&gt; &lt;version&gt;; is built with checkmodule and semodule_package; one in the
+ * reference policy's style (policy_module(name, version), its macros, a .if and .fc) with the devel Makefile
+ * (selinux-policy-devel) - to see that it builds, nothing's installed. module-install builds it and installs it
+ * (semodule -i, priority 400), then restorecon on the paths its .fc labels.</li>
  * <li>module-remove, module-enable, module-disable (name): semodule -r, -e, -d.</li>
  * </ul>
  */
 @ControlElementProvider(name="selinux")
-public class SelinuxElement extends AbstractClientSideControl implements ClientSideControl, RunsCommands
+public class SelinuxElement extends AbstractClientSideControl implements ClientSideControl, RunsCommands, FileContexts
 {
     public enum Attributes
     {
-        action, since, name, value, persist, enabled, mode, bootMode, policyType, relabel, tools, exit, refused, error
+        action, since, name, value, persist, enabled, mode, bootMode, policyType, relabel, tools, exit, refused, error,
+        /** a module's .if and .fc, base64, beside its .te (the content) */
+        interfaceSource, fileContexts
     }
 
     /** what only reads */
@@ -60,7 +65,7 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
     /** how far back denials can be looked for: ausearch's -ts keywords */
     public static final List<String> SINCE = List.of("boot", "recent", "today", "yesterday", "this-week", "this-month");
     /** the SELinux tools looked for, and reported as installed */
-    private static final List<String> TOOLS = List.of("getenforce", "setenforce", "sestatus", "semanage", "setsebool", "getsebool", "semodule", "ausearch", "audit2allow", "audit2why", "checkmodule", "semodule_package", "restorecon");
+    private static final List<String> TOOLS = List.of("getenforce", "setenforce", "sestatus", "semanage", "setsebool", "getsebool", "semodule", "ausearch", "audit2allow", "audit2why", "checkmodule", "semodule_package", "restorecon", "make");
     private static final long SECONDS = 60;
     /** semanage boolean -l -n: name (now , default) description */
     private static final Pattern SEMANAGE_BOOLEAN = Pattern.compile("^(\\S+)\\s+\\(\\s*(\\w+)\\s*,\\s*(\\w+)\\s*\\)\\s*(.*)$");
@@ -336,7 +341,7 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
                 }
                 yield ran;
             }
-            case "module-build", "module-install" -> buildModule(getAttributeValue(Attributes.name), given, action.equals("module-install"));
+            case "module-build", "module-install" -> buildModule(getAttributeValue(Attributes.name), given, decoded(Attributes.interfaceSource), decoded(Attributes.fileContexts), action.equals("module-install"));
             default -> {
                 String name = moduleName(getAttributeValue(Attributes.name));
                 String flag = switch (action)
@@ -403,42 +408,87 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
         return ran;
     }
 
-    /** builds a module from its .te in a directory of its own (checkmodule, semodule_package); installed with semodule -i when asked */
-    private Ran buildModule(String name, String source, boolean install) throws Exception
+    /** the devel Makefile that builds a module in the reference policy's style */
+    private static final String DEVEL_MAKEFILE = "/usr/share/selinux/devel/Makefile";
+    /** module name version;  or  policy_module(name, version) */
+    private static final Pattern DECLARED = Pattern.compile("(?m)^\\s*(?:module\\s+([A-Za-z][A-Za-z0-9_]*)\\s+[^;\\s]+\\s*;|policy_module\\(\\s*([A-Za-z][A-Za-z0-9_]*)\\s*,\\s*[^)\\s]+\\s*\\))");
+
+    /** an attribute that's base64, decoded; null when it's not given */
+    private String decoded(Attributes attribute)
+    {
+        String value = getAttributeValue(attribute);
+        return value == null || value.isEmpty() ? null : new String(java.util.Base64.getDecoder().decode(value), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * builds a module in a directory of its own: checkmodule and semodule_package for a plain .te, the devel Makefile for
+     * one in the reference policy's style; installed with semodule -i when asked, then its .fc's paths relabelled
+     */
+    private Ran buildModule(String name, String source, String interfaceSource, String fileContexts, boolean install) throws Exception
     {
         moduleName(name);
         if (source == null || source.isBlank())
         {
             throw new IllegalArgumentException("No module source (.te) given");
         }
-        Matcher declared = Pattern.compile("(?m)^\\s*module\\s+([A-Za-z][A-Za-z0-9_]*)\\s+[^;]+;").matcher(source);
+        Matcher declared = DECLARED.matcher(source);
         if (declared.find() == false)
         {
-            throw new IllegalArgumentException("Its source doesn't start with module " + name + " <version>;");
+            throw new IllegalArgumentException("Its source doesn't say which module it is: module " + name + " <version>;  or  policy_module(" + name + ", <version>)");
         }
-        if (declared.group(1).equals(name) == false)
+        String says = declared.group(1) != null ? declared.group(1) : declared.group(2);
+        if (says.equals(name) == false)
         {
-            throw new IllegalArgumentException("Its source says module " + declared.group(1) + ", not " + name);
+            throw new IllegalArgumentException("Its source says module " + says + ", not " + name);
+        }
+        boolean referenceStyle = declared.group(2) != null || interfaceSource != null || fileContexts != null;
+        if (referenceStyle && new File(DEVEL_MAKEFILE).exists() == false)
+        {
+            throw new IllegalStateException("It's in the reference policy's style (policy_module, a .if or .fc): building it needs " + DEVEL_MAKEFILE + " - install selinux-policy-devel (Packages)");
         }
         java.nio.file.Path directory = Files.createTempDirectory("capo-selinux-");
         try
         {
             java.nio.file.Path te = directory.resolve(name + ".te");
-            java.nio.file.Path mod = directory.resolve(name + ".mod");
             java.nio.file.Path pp = directory.resolve(name + ".pp");
             Files.write(te, source.getBytes(StandardCharsets.UTF_8));
             StringBuilder output = new StringBuilder();
-            Ran ran = run(List.of(tool("checkmodule"), "-M", "-m", "-o", mod.toString(), te.toString()), MODULE_SECONDS);
-            output.append("$ checkmodule -M -m -o ").append(name).append(".mod ").append(name).append(".te\n").append(ran.output);
-            if (ran.exit == 0)
+            Ran ran;
+            if (referenceStyle)
             {
-                ran = run(List.of(tool("semodule_package"), "-o", pp.toString(), "-m", mod.toString()), MODULE_SECONDS);
-                output.append("$ semodule_package -o ").append(name).append(".pp -m ").append(name).append(".mod\n").append(ran.output);
+                //the Makefile wants all three
+                Files.write(directory.resolve(name + ".if"), (interfaceSource == null ? "" : interfaceSource).getBytes(StandardCharsets.UTF_8));
+                Files.write(directory.resolve(name + ".fc"), (fileContexts == null ? "" : fileContexts).getBytes(StandardCharsets.UTF_8));
+                ran = run(List.of(tool("make"), "-C", directory.toString(), "-f", DEVEL_MAKEFILE, name + ".pp"), MODULE_SECONDS);
+                output.append("$ make -f ").append(DEVEL_MAKEFILE).append(" ").append(name).append(".pp\n").append(ran.output);
+            }
+            else
+            {
+                java.nio.file.Path mod = directory.resolve(name + ".mod");
+                ran = run(List.of(tool("checkmodule"), "-M", "-m", "-o", mod.toString(), te.toString()), MODULE_SECONDS);
+                output.append("$ checkmodule -M -m -o ").append(name).append(".mod ").append(name).append(".te\n").append(ran.output);
+                if (ran.exit == 0)
+                {
+                    ran = run(List.of(tool("semodule_package"), "-o", pp.toString(), "-m", mod.toString()), MODULE_SECONDS);
+                    output.append("$ semodule_package -o ").append(name).append(".pp -m ").append(name).append(".mod\n").append(ran.output);
+                }
             }
             if (ran.exit == 0 && install)
             {
                 ran = run(List.of(tool("semodule"), "-i", pp.toString()), MODULE_SECONDS);
                 output.append("$ semodule -i ").append(name).append(".pp\n").append(ran.output);
+                if (ran.exit == 0 && fileContexts != null)
+                {
+                    //what its .fc labels, labelled so now (where it's there)
+                    for (String path : labelledPaths(fileContexts))
+                    {
+                        if (new File(path).exists())
+                        {
+                            Ran relabelled = run(List.of(tool("restorecon"), "-R", "-v", path), MODULE_SECONDS);
+                            output.append("$ restorecon -R -v ").append(path).append("\n").append(relabelled.output);
+                        }
+                    }
+                }
             }
             if (ran.exit == 0)
             {
@@ -449,16 +499,16 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
         }
         finally
         {
-            try (java.util.stream.Stream<java.nio.file.Path> files = Files.list(directory))
+            try (java.util.stream.Stream<java.nio.file.Path> files = Files.walk(directory))
             {
-                for (java.nio.file.Path file : files.toList())
+                for (java.nio.file.Path file : files.sorted(java.util.Comparator.reverseOrder()).toList())
                 {
                     Files.deleteIfExists(file);
                 }
             }
-            Files.deleteIfExists(directory);
         }
     }
+
 
     /** what it was asked to change, for the log */
     private String describe()

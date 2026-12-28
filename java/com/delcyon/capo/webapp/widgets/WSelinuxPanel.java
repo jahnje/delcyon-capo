@@ -32,7 +32,7 @@ import eu.webtoolkit.jwt.WText;
  */
 public class WSelinuxPanel extends WContainerWidget implements ClientNames, HeadedTables, NavLinks, Located
 {
-    private static final String[] VIEWS = { "Status", "Booleans", "Denials", "Modules" };
+    private static final String[] VIEWS = { "Status", "Booleans", "Denials", "Modules", "Library" };
     private static final String[] BOOLEAN_SHOWS = { "Everything", "Changed from default", "On", "Off" };
     private static final String[] MODULE_SHOWS = { "Added here", "Everything", "Disabled" };
     private static final String[] SINCE_LABELS = { "since boot", "in the last 10 minutes", "today", "since yesterday", "this week", "this month" };
@@ -49,6 +49,10 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     private List<SeBoolean> booleans;
     private List<Denial> denials;
     private List<Module> modules;
+    /** the server's library of module sources (selinux/&lt;name&gt;.te in the configuration library) */
+    private List<SelinuxService.LibraryModule> library;
+    private final Set<String> checkedLibrary = new LinkedHashSet<String>();
+    private final java.util.Map<String, String> doneLibrary = new java.util.concurrent.ConcurrentHashMap<String, String>();
     /** the denials ticked, by key */
     private final Set<String> checked = new LinkedHashSet<String>();
     /** the booleans and modules ticked, by name */
@@ -90,9 +94,20 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     private final WContainerWidget newModuleLink = new WContainerWidget();
     private final WContainerWidget moduleEditor = new WContainerWidget();
     private final WLineEdit newModuleName = new WLineEdit();
+    /** New module, or which one's being changed */
+    private final WText editorTitle = new WText("New module");
     private final eu.webtoolkit.jwt.WTextArea newModuleSource = new eu.webtoolkit.jwt.WTextArea();
+    /** in the reference policy's style: its interfaces (.if) and file contexts (.fc) - optional */
+    private final eu.webtoolkit.jwt.WTextArea newModuleInterface = new eu.webtoolkit.jwt.WTextArea();
+    private final eu.webtoolkit.jwt.WTextArea newModuleContexts = new eu.webtoolkit.jwt.WTextArea();
     private final WPushButton checkBuild = new WPushButton("Check it builds");
     private final WPushButton install = new WPushButton("Install");
+    private final WPushButton saveToLibrary = new WPushButton("Save to library");
+    /** Library: the ticked ones installed here; .te files taken in from the machine */
+    private final WPushButton installHere = new WPushButton("Install here");
+    private final WPushButton deleteFromLibrary = new WPushButton("Delete from library");
+    private final WLineEdit importPath = new WLineEdit();
+    private final WPushButton importModules = new WPushButton("Import from the machine");
     /** command output: sestatus, audit2allow, audit2why */
     private final WContainerWidget detail = new WContainerWidget();
     private final WTable table = headed();
@@ -187,6 +202,23 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             toolBar.addWidget(button);
         }
         toolBar.addWidget(persist);
+        //Library
+        installHere.addStyleClass("btn-primary");
+        installHere.setToolTip("Build the ticked library modules on this machine and install them (semodule -i) - press it twice");
+        installHere.setMargin(6, Side.Right);
+        installHere.clicked().addListener(this, this::installHere);
+        toolBar.addWidget(installHere);
+        deleteFromLibrary.setToolTip("Take the ticked modules' sources out of the library, with their versions (machines they're installed on keep them) - press it twice");
+        deleteFromLibrary.setMargin(6, Side.Right);
+        deleteFromLibrary.clicked().addListener(this, this::deleteFromLibrary);
+        toolBar.addWidget(deleteFromLibrary);
+        importPath.setPlaceholderText("/root, or /root/mymodule.te");
+        importPath.setToolTip("A .te on this machine, or a directory: every .te in it is saved in the library (a new version where it's changed)");
+        importPath.setAttributeValue("style", "width: 220px; display: inline-block; margin-right: 6px; margin-left: 12px;");
+        toolBar.addWidget(importPath);
+        importModules.setToolTip("Read the .te (or every .te in the directory) from this machine into the library");
+        importModules.clicked().addListener(this, this::importModules);
+        toolBar.addWidget(importModules);
         body.addWidget(toolBar);
         //Status: now and at boot, each on its own
         statusActions.setMargin(10, Side.Top);
@@ -218,7 +250,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         moduleEditor.setHidden(true);
         moduleEditor.setAttributeValue("style", "border: 1px solid #ddd; padding: 6px 10px; margin-bottom: 6px; background: #fafbfc;");
         WContainerWidget editorBar = new WContainerWidget();
-        WText editorTitle = new WText("New module", TextFormat.Plain);
+        editorTitle.setTextFormat(TextFormat.Plain);
         editorTitle.setAttributeValue("style", "font-weight: bold; margin-right: 8px;");
         editorBar.addWidget(closeLink("Close (what's written stays for next time)", () -> {
             editorOpen = false;
@@ -239,9 +271,25 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         install.setToolTip("Build it on the machine and install it (semodule -i) - press it twice");
         install.clicked().addListener(this, () -> buildModule(true));
         moduleEditor.addWidget(install);
+        saveToLibrary.setToolTip("Keep it in the server's library (a new version if it's changed) - then Install here puts it on any machine");
+        saveToLibrary.setMargin(6, Side.Left);
+        saveToLibrary.clicked().addListener(this, this::saveToLibrary);
+        moduleEditor.addWidget(saveToLibrary);
         newModuleSource.setPlaceholderText("module mymodule 1.0;\n\nrequire {\n\ttype ...;\n}\n\nallow ...;");
         newModuleSource.setAttributeValue("style", "width: 100%; height: 220px; font-family: monospace; font-size: 12px; margin-top: 6px;");
         moduleEditor.addWidget(newModuleSource);
+        //a module in the reference policy's style (policy_module, as sepolicy generate makes) has these too
+        for (Object[] part : new Object[][] { { ".if - its interfaces (optional)", newModuleInterface, "For a module in the reference policy's style (policy_module(...)): built with the devel Makefile (selinux-policy-devel)" }, { ".fc - its file contexts (optional)", newModuleContexts, "What it labels: installing it runs restorecon on those paths" } })
+        {
+            WText label = new WText((String) part[0], TextFormat.Plain);
+            label.setInline(false);
+            label.setToolTip((String) part[2]);
+            label.setAttributeValue("style", "font-weight: bold; margin-top: 6px;");
+            moduleEditor.addWidget(label);
+            eu.webtoolkit.jwt.WTextArea area = (eu.webtoolkit.jwt.WTextArea) part[1];
+            area.setAttributeValue("style", "width: 100%; height: 90px; font-family: monospace; font-size: 12px;");
+            moduleEditor.addWidget(area);
+        }
         body.addWidget(moduleEditor);
         detail.setHidden(true);
         detail.setAttributeValue("style", "border: 1px solid #ddd; padding: 6px 10px; margin-bottom: 6px; background: #fafbfc;");
@@ -269,6 +317,8 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             checked.clear();
             checkedBooleans.clear();
             checkedModules.clear();
+            checkedLibrary.clear();
+            doneLibrary.clear();
             doneBooleans.clear();
             doneModules.clear();
             editorOpen = false;
@@ -335,12 +385,16 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             button.setHidden(view != 3);
         }
         statusActions.setHidden(view != 0);
-        newModuleLink.setHidden(view != 3);
-        moduleEditor.setHidden(view != 3 || editorOpen == false);
+        installHere.setHidden(view != 4);
+        deleteFromLibrary.setHidden(view != 4);
+        importPath.setHidden(view != 4);
+        importModules.setHidden(view != 4);
+        newModuleLink.setHidden(view != 4);
+        moduleEditor.setHidden(view != 4 || editorOpen == false);
         filter.setHidden(view == 0);
         filter.setPlaceholderText(view == 1 ? "filter: name or description" : view == 2 ? "filter: command, type, class, permission or path" : "filter: name");
-        readNow.setText(view == 0 ? "Read now" : view == 1 ? "List booleans" : view == 2 ? "Search the audit log" : "List modules");
-        boolean have = view == 0 ? status != null : view == 1 ? booleans != null : view == 2 ? denials != null : modules != null;
+        readNow.setText(view == 0 ? "Read now" : view == 1 ? "List booleans" : view == 2 ? "Search the audit log" : view == 3 ? "List modules" : "List the library");
+        boolean have = view == 0 ? status != null : view == 1 ? booleans != null : view == 2 ? denials != null : view == 3 ? modules != null : library != null && modules != null;
         showView();
         if (have == false)
         {
@@ -353,13 +407,15 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         String client = clientID;
         int reading = view;
         String sinceWhen = SelinuxElement.SINCE.get(Math.max(0, since.getCurrentIndex()));
-        String doing = reading == 0 ? "Reading " + nameOf(client) + "'s SELinux status" : reading == 1 ? "Listing " + nameOf(client) + "'s booleans" : reading == 2 ? "Searching " + nameOf(client) + "'s audit log" : "Listing " + nameOf(client) + "'s modules";
+        String doing = reading == 0 ? "Reading " + nameOf(client) + "'s SELinux status" : reading == 1 ? "Listing " + nameOf(client) + "'s booleans" : reading == 2 ? "Searching " + nameOf(client) + "'s audit log" : reading == 3 ? "Listing " + nameOf(client) + "'s modules" : "Listing the library, and " + nameOf(client) + "'s modules";
         busy.run(readNow, doing, () -> switch (reading)
         {
             case 0 -> service().status(client);
             case 1 -> service().booleans(client);
             case 2 -> service().denials(client, sinceWhen);
-            default -> service().modules(client);
+            case 3 -> service().modules(client);
+            //the library, and what's installed here to set beside it
+            default -> List.of(service().library(), service().modules(client));
         }, (Object read) -> {
             if (client.equals(clientID) == false)
             {
@@ -379,7 +435,13 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
                     denials = castList(read);
                     checked.retainAll(denials.stream().map(Denial::key).toList());
                 }
-                default -> modules = castList(read);
+                case 3 -> modules = castList(read);
+                default -> {
+                    List<Object> both = castList(read);
+                    library = castList(both.get(0));
+                    modules = castList(both.get(1));
+                    checkedLibrary.retainAll(library.stream().map(one -> one.name).toList());
+                }
             }
             if (reading == view)
             {
@@ -402,7 +464,8 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             case 0 -> showStatus();
             case 1 -> showBooleans();
             case 2 -> showDenials();
-            default -> showModules();
+            case 3 -> showModules();
+            default -> showLibrary();
         }
     }
 
@@ -638,12 +701,12 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             if (allow && name.isEmpty() == false && said.contains("module " + name))
             {
                 //the module audit2allow wrote, to edit and install
-                WPushButton edit = new WPushButton("Edit and install as module " + name + "\u2026");
-                edit.setToolTip("Open it in Modules > New module: check it builds, change it, install it");
+                WPushButton edit = new WPushButton("Open as module " + name + " in the Library\u2026");
+                edit.setToolTip("Open it in Library's editor: change it, check it builds, install it here, save it in the library");
                 edit.setMargin(6, Side.Top);
                 edit.clicked().addListener(this, () -> {
-                    openEditor(name, said);
-                    switchTo(3);
+                    openEditor(name, said, "", "");
+                    switchTo(4);
                 });
                 detail.addWidget(edit);
             }
@@ -658,11 +721,6 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
 
     private void showModules()
     {
-        newModuleLink.clear();
-        if (editorOpen == false)
-        {
-            newModuleLink.addWidget(navLink("+ New module", "Write or paste a module's .te, check it builds and install it", () -> openEditor(newModuleName.getText(), newModuleSource.getText())));
-        }
         if (modules == null)
         {
             statusLine.setText(nameOf(clientID) + ": modules not listed yet.");
@@ -714,6 +772,200 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             style(1, 5);
         }
         updateChangeButtons();
+    }
+
+    // ===================================== library =====================================
+
+    private void showLibrary()
+    {
+        newModuleLink.clear();
+        if (editorOpen == false)
+        {
+            newModuleLink.addWidget(navLink("+ New module", "Write or paste a module's .te: check it builds, install it here, save it in the library", () -> openEditor("", "", "", "")));
+        }
+        if (library == null)
+        {
+            statusLine.setText(nameOf(clientID) + ": the library not listed yet.");
+            heading.setText("");
+            updateChangeButtons();
+            return;
+        }
+        statusLine.setText(nameOf(clientID) + ":");
+        java.util.Map<String, Module> here = new java.util.HashMap<String, Module>();
+        if (modules != null)
+        {
+            modules.forEach(one -> here.put(one.name, one));
+        }
+        long installed = library.stream().filter(one -> here.containsKey(one.name)).count();
+        heading.setText(library.size() + " module" + (library.size() == 1 ? "" : "s") + " in the library  \u00b7  " + installed + " installed on " + nameOf(clientID));
+        String find = filter.getText().trim().toLowerCase();
+        List<SelinuxService.LibraryModule> rows = library.stream().filter(one -> find.isEmpty() || one.name.toLowerCase().contains(find)).toList();
+        headers("", "Module", "Version", "Files", "On " + nameOf(clientID), "Versions");
+        tickAll(checkedLibrary, rows.stream().map(one -> one.name).toList());
+        int row = 1;
+        for (SelinuxService.LibraryModule one : rows)
+        {
+            table.getElementAt(row, 0).addWidget(tick(checkedLibrary, one.name));
+            //its name opens it in the editor
+            table.getElementAt(row, 1).addWidget(navLink(one.name, "Open its source: change it, check it builds, install it here, save it as a new version", () -> openEditor(one.name, one.source, one.interfaceSource, one.fileContexts)));
+            table.getElementAt(row, 2).addWidget(colored(one.version, "#333"));
+            WText files = colored(one.files(), "#333");
+            files.setToolTip(one.isReferenceStyle() ? "In the reference policy's style: built with the devel Makefile (the machine needs selinux-policy-devel)" : "A plain .te: built with checkmodule and semodule_package");
+            table.getElementAt(row, 3).addWidget(files);
+            Module installedHere = here.get(one.name);
+            String done = doneLibrary.get(one.name);
+            String state = installedHere == null ? "not installed" : installedHere.enabled ? "installed" : "installed, disabled";
+            boolean failed = done != null && done.startsWith("couldn't");
+            table.getElementAt(row, 4).addWidget(colored(state + (done == null ? "" : failed ? " - " + done : " (" + done + ")"), failed ? "#a94442" : installedHere == null ? "#6c757d" : installedHere.enabled ? "#3c763d" : "#8a6d3b"));
+            String path = "/configuration/library/" + one.file();
+            table.getElementAt(row, 5).addWidget(navLink("history", "Its versions in the library (" + path + ")", () -> eu.webtoolkit.jwt.WApplication.getInstance().setInternalPath(path, true)));
+            style(row, 6);
+            row++;
+        }
+        if (row == 1)
+        {
+            table.getElementAt(1, 1).addWidget(colored(library.isEmpty() ? "None yet - + New module, Save to library on audit2allow's module, or Import from the machine" : "None match the filter", "#6c757d"));
+            style(1, 6);
+        }
+        updateChangeButtons();
+    }
+
+    /** the editor's module kept in the library */
+    private void saveToLibrary()
+    {
+        String name = newModuleName.getText().trim();
+        String source = newModuleSource.getText();
+        try
+        {
+            SelinuxService.LibraryModule saved = service().saveToLibrary(name, source, newModuleInterface.getText(), newModuleContexts.getText());
+            newModuleName.setText(saved.name);
+            library = null;
+            doneLibrary.clear();
+            doneLibrary.put(saved.name, "saved just now");
+            sayAfterRead = new String[] { saved.name + " " + saved.version + " is in the library (" + saved.file() + ").", "#3c763d" };
+            readNow();
+        }
+        catch (Exception exception)
+        {
+            fail("Couldn't save it", exception);
+        }
+    }
+
+    /** the ticked library modules built and installed here, one after another; pressed twice */
+    private void installHere()
+    {
+        List<String> names = new ArrayList<String>(checkedLibrary);
+        if (names.isEmpty())
+        {
+            return;
+        }
+        String which = names.size() == 1 ? names.get(0) : names.size() + " modules";
+        if (confirmed(installHere, "Really install " + which + " on " + nameOf(clientID) + "?") == false)
+        {
+            return;
+        }
+        installHere.setText("Install here (" + names.size() + ")");
+        String client = clientID;
+        doneLibrary.clear();
+        StringBuffer log = new StringBuffer();
+        busy.run(installHere, "Installing " + which + " on " + nameOf(client), () -> {
+            for (String name : names)
+            {
+                doneLibrary.put(name, "installing\u2026");
+                try
+                {
+                    SelinuxService.Changed changed = service().installFromLibrary(client, name);
+                    doneLibrary.put(name, changed.worked() ? "installed just now" : "couldn't install (exit " + changed.exit + ") - see below");
+                    log.append("== ").append(name).append("\n").append(changed.output).append("\n");
+                }
+                catch (Exception exception)
+                {
+                    doneLibrary.put(name, "couldn't install: " + exception.getMessage());
+                }
+            }
+            return service().modules(client);
+        }, (List<Module> listed) -> {
+            if (client.equals(clientID) == false)
+            {
+                return;
+            }
+            modules = listed;
+            long failed = names.stream().filter(name -> doneLibrary.getOrDefault(name, "").startsWith("couldn't")).count();
+            say("Installed " + (names.size() - failed) + " of " + names.size() + (failed > 0 ? " - see their rows" : "") + ".", failed > 0 ? "#a94442" : "#3c763d");
+            showView();
+            output("Installing " + which + " on " + nameOf(client)).setText(log.toString());
+        }, exception -> {
+            fail("Couldn't list its modules again", exception);
+            showView();
+        }, () -> showView());
+    }
+
+    /** the ticked modules' sources out of the library; pressed twice */
+    private void deleteFromLibrary()
+    {
+        List<String> names = new ArrayList<String>(checkedLibrary);
+        if (names.isEmpty())
+        {
+            return;
+        }
+        String which = names.size() == 1 ? names.get(0) : names.size() + " modules";
+        if (confirmed(deleteFromLibrary, "Really delete " + which + " from the library?") == false)
+        {
+            return;
+        }
+        List<String> said = new ArrayList<String>();
+        for (String name : names)
+        {
+            try
+            {
+                service().deleteFromLibrary(name);
+                said.add(name + ": deleted");
+            }
+            catch (Exception exception)
+            {
+                said.add(name + ": couldn't - " + exception.getMessage());
+            }
+        }
+        checkedLibrary.clear();
+        doneLibrary.clear();
+        boolean failed = said.stream().anyMatch(line -> line.contains("couldn't"));
+        library = null;
+        sayAfterRead = new String[] { String.join("\n", said), failed ? "#a94442" : "#3c763d" };
+        readNow();
+    }
+
+    /** a .te, or every .te in a directory, read from this machine into the library */
+    private void importModules()
+    {
+        String path = importPath.getText().trim();
+        if (path.isEmpty())
+        {
+            say("Give the path of a .te on " + nameOf(clientID) + ", or a directory of them.", "#a94442");
+            return;
+        }
+        String client = clientID;
+        busy.run(importModules, "Importing " + path + " from " + nameOf(client), () -> service().importToLibrary(client, path), (List<String> said) -> {
+            if (client.equals(clientID) == false)
+            {
+                return;
+            }
+            doneLibrary.clear();
+            for (String line : said)
+            {
+                if (line.contains(": saved"))
+                {
+                    doneLibrary.put(line.substring(0, line.indexOf(' ')), "imported just now");
+                }
+                else if (line.contains(": unchanged"))
+                {
+                    doneLibrary.put(line.substring(0, line.indexOf(' ')), "imported, unchanged");
+                }
+            }
+            boolean failed = said.stream().anyMatch(line -> line.contains("couldn't"));
+            library = null;
+            sayAfterRead = new String[] { "Imported from " + path + ":\n" + String.join("\n", said), failed ? "#a94442" : "#3c763d" };
+            readNow();
+        }, exception -> fail("Couldn't import " + path, exception));
     }
 
     // ===================================== changing =====================================
@@ -837,6 +1089,8 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         button.setText((action.equals("enable") ? "Enable" : action.equals("disable") ? "Disable" : "Remove") + " (" + names.size() + ")");
         String client = clientID;
         doneModules.clear();
+        //what Library said about them is old now
+        names.forEach(doneLibrary::remove);
         busy.run(button, (action.equals("remove") ? "Removing" : action.equals("enable") ? "Enabling" : "Disabling") + " " + (names.size() == 1 ? names.get(0) : names.size() + " modules") + " on " + nameOf(client), () -> {
             for (String name : names)
             {
@@ -867,11 +1121,15 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     }
 
     /** the new module editor, filled */
-    private void openEditor(String name, String source)
+    private void openEditor(String name, String source, String interfaceSource, String fileContexts)
     {
         editorOpen = true;
         newModuleName.setText(name);
         newModuleSource.setText(source);
+        newModuleInterface.setText(interfaceSource == null ? "" : interfaceSource);
+        newModuleContexts.setText(fileContexts == null ? "" : fileContexts);
+        boolean inLibrary = library != null && library.stream().anyMatch(one -> one.name.equals(name));
+        editorTitle.setText(name.isEmpty() ? "New module" : inLibrary ? "Module " + name + " (from the library: Save to library keeps your changes as a new version)" : "Module " + name);
         moduleEditor.setHidden(false);
         showView();
     }
@@ -881,6 +1139,8 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     {
         String name = newModuleName.getText().trim();
         String source = newModuleSource.getText();
+        String interfaceSource = newModuleInterface.getText();
+        String fileContexts = newModuleContexts.getText();
         if (name.isEmpty() || source.isBlank())
         {
             say("Give the module a name and its source (.te).", "#a94442");
@@ -893,7 +1153,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         install.setText("Install");
         String client = clientID;
         WPushButton button = installIt ? install : checkBuild;
-        busy.run(button, (installIt ? "Building and installing " : "Building ") + name + " on " + nameOf(client), () -> service().buildModule(client, name, source, installIt), (SelinuxService.Changed changed) -> {
+        busy.run(button, (installIt ? "Building and installing " : "Building ") + name + " on " + nameOf(client), () -> service().buildModule(client, name, source, interfaceSource, fileContexts, installIt), (SelinuxService.Changed changed) -> {
             if (client.equals(clientID) == false)
             {
                 return;
@@ -905,6 +1165,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             {
                 doneModules.clear();
                 doneModules.put(name, "installed just now");
+                doneLibrary.put(name, "installed just now");
                 modules = null;
                 sayAfterRead = new String[] { said, color };
                 readNow();
@@ -925,6 +1186,16 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             }
             button.setDisabled(booleansTicked == 0 || busy.isBusy());
         }
+        if (installHere.getText().toString().startsWith("Really") == false && busy.isBusy() == false)
+        {
+            installHere.setText("Install here (" + checkedLibrary.size() + ")");
+        }
+        installHere.setDisabled(checkedLibrary.isEmpty() || busy.isBusy());
+        if (deleteFromLibrary.getText().toString().startsWith("Really") == false && busy.isBusy() == false)
+        {
+            deleteFromLibrary.setText("Delete from library (" + checkedLibrary.size() + ")");
+        }
+        deleteFromLibrary.setDisabled(checkedLibrary.isEmpty() || busy.isBusy());
         int modulesTicked = checkedModules.size();
         for (WPushButton button : List.of(enableModules, disableModules, removeModules))
         {
