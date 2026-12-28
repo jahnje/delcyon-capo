@@ -56,7 +56,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
     /** the denials ticked, to allow: by key */
     private final java.util.Map<String, SelinuxService.Denial> ticked = new java.util.LinkedHashMap<String, SelinuxService.Denial>();
     /** the change to a module: rules from what's ticked, labels, start domains */
-    private final WSelinuxModuleChange change = new WSelinuxModuleChange(this::trace);
+    private final WSelinuxModuleChange change = new WSelinuxModuleChange(this::installed);
     private final SelinuxTrace tracer = new SelinuxTrace();
 
     public WSelinuxTrace(Consumer<String> showDenials)
@@ -393,6 +393,14 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         WText leaf = new WText("", TextFormat.Plain);
         leaf.setAttributeValue("style", "display: inline-block; width: 16px;");
         return leaf;
+    }
+
+    /** a module installed: what was ticked is in it now - unticked, and traced again */
+    private void installed()
+    {
+        ticked.clear();
+        updateRules();
+        trace();
     }
 
     /** +/- opening a row to its denials (asking audit2why about them the first time) */

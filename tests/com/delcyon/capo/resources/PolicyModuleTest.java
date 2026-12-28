@@ -169,4 +169,23 @@ public class PolicyModuleTest
         denial.permissions = "read";
         Assert.assertTrue(new SelinuxTrace().caution(denial).startsWith("var_t is every file under /var"));
     }
+
+    @Test
+    public void diffShowsWhatChanges()
+    {
+        PolicyModule module = new PolicyModule("x", "policy_module(x, 1.0.0)\n", "");
+        List<String> diff = module.diff("a\nb\nc\nd\ne\nf\ng\n", "a\nb\nc\nd\nE\nf\ng\nh\n", 1);
+        Assert.assertEquals(List.of("\u2026", " d", "-e", "+E", " f", " g", "+h"), diff);
+    }
+
+    @Test
+    public void aLaterChangeGoesOnTheEndOfCaposSection() throws Exception
+    {
+        PolicyModule module = new PolicyModule("x", "policy_module(x, 1.0.1)\ntype x_t;\n\n########################################\n#\n# Added from capo (denials, labels, domains)\n#\nallow x_t etc_t:file { read };\n", "");
+        PolicyModule.Change change = new PolicyModule.Change();
+        change.rules.add(new PolicyModule.Allow("x_t", "etc_t", "file", List.of("write")));
+        String te = module.apply(change).te;
+        Assert.assertEquals(1, te.split("Added from capo", -1).length - 1);
+        Assert.assertTrue(te, te.endsWith("allow x_t etc_t:file { read };\ngen_require(`\n\ttype etc_t;\n')\nallow x_t etc_t:file { write };\n"));
+    }
 }

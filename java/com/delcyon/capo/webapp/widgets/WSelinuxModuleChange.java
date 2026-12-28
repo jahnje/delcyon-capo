@@ -41,7 +41,7 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
     private final WLineEdit startExec = new WLineEdit();
     private final WLineEdit startedBy = new WLineEdit();
     private final WCheckBox startNew = new WCheckBox("a new domain (the module declares it; it starts permissive)");
-    private final WText preview = new WText("", TextFormat.Plain);
+    private final WText preview = new WText("", TextFormat.XHTML);
     private final WText message = new WText("", TextFormat.Plain);
     private final WPushButton check = new WPushButton("Check it builds");
     private final WPushButton save = new WPushButton("Save to library");
@@ -319,6 +319,7 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
         if (name == null)
         {
             preview.setText(modules.isEmpty() ? "The library has no modules: Library, Import from the machine (or + New module) first." : "");
+            preview.setTextFormat(TextFormat.Plain);
             return change.isEmpty();
         }
         if (change.isEmpty())
@@ -328,24 +329,17 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
         }
         try
         {
-            changed = selinux().policyModule(name).apply(change);
+            PolicyModule module = selinux().policyModule(name);
+            changed = module.apply(change);
+            //the module's own sources, as a diff of the library's version and what it would be
             StringBuilder text = new StringBuilder();
-            if (changed.removedTe.isEmpty() == false)
-            {
-                text.append(name).append(".te loses:\n");
-                changed.removedTe.forEach(line -> text.append("- ").append(line).append('\n'));
-                text.append('\n');
-            }
-            text.append(name).append(".te gains:\n");
-            changed.addedTe.forEach(line -> text.append("+ ").append(line).append('\n'));
-            if (changed.addedFc.isEmpty() == false)
-            {
-                text.append('\n').append(name).append(".fc gains:\n");
-                changed.addedFc.forEach(line -> text.append("+ ").append(line).append('\n'));
-            }
-            changed.moved.forEach(moved -> text.append("\n(").append(moved).append(": the path is labeled so)"));
-            changed.notes.forEach(note -> text.append("\n(left out: ").append(note).append(")"));
-            preview.setText(changed.addedTe.isEmpty() && changed.addedFc.isEmpty() && changed.removedTe.isEmpty() ? "Nothing to add: " + String.join("; ", changed.notes) : text.toString());
+            diffOf(text, module, name + ".te", module.te, changed.te);
+            diffOf(text, module, name + ".fc", module.fc, changed.fc);
+            changed.moved.forEach(moved -> text.append("<div style=\"color: #6c757d;\">(").append(escaped(moved)).append(": the path is labeled so)</div>"));
+            changed.notes.forEach(note -> text.append("<div style=\"color: #6c757d;\">(left out: ").append(escaped(note)).append(")</div>"));
+            boolean nothing = changed.addedTe.isEmpty() && changed.addedFc.isEmpty() && changed.removedTe.isEmpty();
+            preview.setTextFormat(nothing ? TextFormat.Plain : TextFormat.XHTML);
+            preview.setText(nothing ? "Nothing to add: " + String.join("; ", changed.notes) : text.toString());
             if (changed.addedTe.isEmpty() && changed.addedFc.isEmpty() && changed.removedTe.isEmpty())
             {
                 changed = null;
@@ -361,6 +355,26 @@ public class WSelinuxModuleChange extends WContainerWidget implements ClientName
             say(exception.getMessage(), "#a94442");
             return false;
         }
+    }
+
+    /** one source's diff: its name, then each line - added green, taken out red, around them a little of what's unchanged */
+    private void diffOf(StringBuilder text, PolicyModule module, String file, String before, String after)
+    {
+        if (before.equals(after))
+        {
+            return;
+        }
+        text.append("<div style=\"font-weight: bold; margin-top: 4px;\">").append(escaped(file)).append(" (the library's, and as it would be)</div>");
+        for (String line : module.diff(before, after, 2))
+        {
+            String style = line.startsWith("+") ? "background: #dff0d8; color: #2b542c;" : line.startsWith("-") ? "background: #f2dede; color: #843534;" : "color: #6c757d;";
+            text.append("<div style=\"white-space: pre; ").append(style).append("\">").append(line.isEmpty() ? " " : escaped(line.startsWith("\u2026") ? line : line.charAt(0) + " " + line.substring(1))).append("</div>");
+        }
+    }
+
+    private String escaped(String text)
+    {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("`", "&#96;");
     }
 
     private WContainerWidget item(String text, Runnable remove)

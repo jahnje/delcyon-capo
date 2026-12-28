@@ -392,9 +392,67 @@ public class PolicyModule
         changed.addedTe.addAll(declarations);
         changed.addedTe.addAll(rules);
         te = te.replaceAll("\n[ \t]*\n([ \t]*\n)+", "\n\n");
-        changed.te = changed.addedTe.isEmpty() && changed.removedTe.isEmpty() ? te : bumped(te).replaceAll("\\s+$", "") + "\n\n########################################\n#\n# Added from capo (denials, labels, domains)\n#\n" + String.join("\n", changed.addedTe) + "\n";
-        changed.fc = changed.addedFc.isEmpty() ? fc : (fc.isBlank() ? "" : fc.replaceAll("\\s+$", "") + "\n\n") + "# added from capo\n" + String.join("\n", changed.addedFc) + "\n";
+        //one section of what capo added: a later change goes on the end of it
+        String section = "\n\n########################################\n#\n# Added from capo (denials, labels, domains)\n#\n";
+        String body = bumped(te).replaceAll("\\s+$", "");
+        changed.te = changed.addedTe.isEmpty() && changed.removedTe.isEmpty() ? te : body + (te.contains("# Added from capo") ? "\n" : section) + String.join("\n", changed.addedTe) + "\n";
+        changed.fc = changed.addedFc.isEmpty() ? fc : (fc.isBlank() ? "# added from capo\n" : fc.replaceAll("\\s+$", "") + (fc.contains("# added from capo") ? "\n" : "\n\n# added from capo\n")) + String.join("\n", changed.addedFc) + "\n";
         return changed;
+    }
+
+    /** a line diff of before and after: each line marked " ", "-" or "+", unchanged runs cut to context lines either side ("\u2026" where cut) */
+    public List<String> diff(String before, String after, int context)
+    {
+        String[] a = before.replaceAll("\\s+$", "").split("\n", -1);
+        String[] b = after.replaceAll("\\s+$", "").split("\n", -1);
+        int[][] common = new int[a.length + 1][b.length + 1];
+        for (int i = a.length - 1; i >= 0; i--)
+        {
+            for (int j = b.length - 1; j >= 0; j--)
+            {
+                common[i][j] = a[i].equals(b[j]) ? common[i + 1][j + 1] + 1 : Math.max(common[i + 1][j], common[i][j + 1]);
+            }
+        }
+        List<String> all = new ArrayList<String>();
+        int i = 0;
+        int j = 0;
+        while (i < a.length || j < b.length)
+        {
+            if (i < a.length && j < b.length && a[i].equals(b[j]))
+            {
+                all.add(" " + a[i++]);
+                j++;
+            }
+            else if (i < a.length && (j == b.length || common[i + 1][j] >= common[i][j + 1]))
+            {
+                all.add("-" + a[i++]);
+            }
+            else
+            {
+                all.add("+" + b[j++]);
+            }
+        }
+        List<String> shown = new ArrayList<String>();
+        boolean cut = false;
+        for (int at = 0; at < all.size(); at++)
+        {
+            boolean near = false;
+            for (int k = Math.max(0, at - context); k <= Math.min(all.size() - 1, at + context) && near == false; k++)
+            {
+                near = all.get(k).startsWith(" ") == false;
+            }
+            if (near)
+            {
+                shown.add(all.get(at));
+                cut = false;
+            }
+            else if (cut == false)
+            {
+                shown.add("\u2026");
+                cut = true;
+            }
+        }
+        return shown;
     }
 
     /** its version's last number one higher: 1.0.0 -> 1.0.1, so what's installed says it's the new one */
