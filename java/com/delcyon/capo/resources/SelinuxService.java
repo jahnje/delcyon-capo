@@ -1188,6 +1188,62 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
         return new Changed(answer, content(answer));
     }
 
+    // ===================================== tracing =====================================
+
+    /** what builds traces from what the client says */
+    private final SelinuxTrace tracer = new SelinuxTrace();
+
+    /** every process on it: pid, parent, SELinux context, cgroup, command; and its permissive domains */
+    public SelinuxTrace.Processes processes(String clientID) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        return tracer.parseProcesses(content(ask(clientID, "processes", Map.of(), null)));
+    }
+
+    /** a systemd unit: its start command, main pid, cgroup; each program it starts, with its label and what the policy says */
+    public SelinuxTrace.Unit unit(String clientID, String name) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        return tracer.parseUnit(content(ask(clientID, "unit", Map.of("name", name), null)));
+    }
+
+    /**
+     * how a service (unit) or the processes in a domain got the domain they run in, from systemd on, with each domain's
+     * denials since boot and the module said to be for it (wazuh_control for wazuh_control_t): installed here, in the
+     * library
+     */
+    public SelinuxTrace.Trace trace(String clientID, String unitName, String domain) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        boolean byUnit = unitName != null && unitName.isBlank() == false;
+        if (byUnit == false && (domain == null || domain.matches("[A-Za-z0-9_]+") == false))
+        {
+            throw new IllegalArgumentException("Say a service, or a domain (letters, digits and _: wazuh_control_t)");
+        }
+        SelinuxTrace.Unit unit = byUnit ? unit(clientID, unitName.trim()) : null;
+        SelinuxTrace.Trace trace = tracer.trace(unit, byUnit ? null : domain, processes(clientID), denials(clientID, "boot"));
+        List<Module> installed = modules(clientID);
+        java.util.Set<String> inLibrary = new java.util.HashSet<String>();
+        library().forEach(one -> inLibrary.add(one.name));
+        for (String one : trace.domains)
+        {
+            String name = one.endsWith("_t") ? one.substring(0, one.length() - 2) : one;
+            Module module = installed.stream().filter(it -> it.name.equals(name)).reduce((first, second) -> second).orElse(null);
+            if (module == null && inLibrary.contains(name) == false)
+            {
+                continue;
+            }
+            trace.modules.put(one, "module " + name + ": " + (module == null ? "not installed here" : "installed here (priority " + module.priority + ", " + (module.enabled ? "enabled" : "disabled") + ")") + "; " + (inLibrary.contains(name) ? "in the library" : "not in the library"));
+        }
+        return trace;
+    }
+
+    /** puts a file's label back as the policy says (restorecon -v) */
+    public Changed restorecon(String clientID, String path) throws Exception
+    {
+        return change(clientID, "restorecon", Map.of("name", path), null);
+    }
+
     // ===================================== asking =====================================
 
     private Element ask(String clientID, String action, Map<String, String> attributes, String input) throws Exception

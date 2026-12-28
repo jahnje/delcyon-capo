@@ -98,7 +98,8 @@
         <xsd:attribute name="name" type="xsd:string" use="required"><xsd:annotation><xsd:appinfo><ui:attribute order="1" placeholder="sshd"/></xsd:appinfo></xsd:annotation></xsd:attribute>
         <xsd:attribute name="enabled" type="xsd:boolean"><xsd:annotation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation></xsd:attribute>
         <xsd:attribute name="active" type="xsd:boolean"><xsd:annotation><xsd:documentation>Running now.</xsd:documentation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation></xsd:attribute>
-        <xsd:assert test="@enabled or @active"><xsd:annotation><xsd:documentation>Say enabled, active, or both.</xsd:documentation></xsd:annotation></xsd:assert>
+        <xsd:attribute name="domain" type="selinuxName"><xsd:annotation><xsd:documentation>The SELinux domain (type) it runs in - its main process, or for one that forks the processes in its cgroup - e.g. sshd_t; systemd only. A capo extension.</xsd:documentation><xsd:appinfo><ui:attribute order="4" placeholder="sshd_t"/></xsd:appinfo></xsd:annotation></xsd:attribute>
+        <xsd:assert test="@enabled or @active or @domain"><xsd:annotation><xsd:documentation>Say enabled, active or domain - or several.</xsd:documentation></xsd:annotation></xsd:assert>
     </xsd:complexType>
 
     <xsd:simpleType name="selinuxMode">

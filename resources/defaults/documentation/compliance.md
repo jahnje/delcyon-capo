@@ -41,8 +41,9 @@ Three checks look at SELinux. Like services, they need the client's policy to al
 - `<selinux mode="enforcing" boot="enforcing"/>`: its mode now (`enforcing` or `permissive`, `disabled` when it's off) and at boot (`SELINUX=` in /etc/selinux/config). Say either or both.
 - `<boolean name="httpd_can_network_connect" value="on" boot="on"/>`: a boolean on or off now, and at boot (what `setsebool -P` made it). At boot is read with `semanage boolean -l`, which needs policycoreutils-python-utils and capo's client running as root; it isn't asked when `boot` is left out.
 - `<module name="wazuh_control" enabled="true"/>`: a policy module is installed (`installed="false"`: it mustn't be), and enabled or disabled.
+- `<service name="wazuh-agent" domain="wazuh_control_t"/>`: the domain a service runs in: its main process's, or for one that forks without saying its main process the processes in its cgroup (systemd only; client release 0.1.18.52 or later). Seen as its domain (several, comma-separated, when they differ), or "not running".
 
-The shipped `selinux-boolean-on`, `selinux-boolean-off` (parameter `BOOLEAN`) and `selinux-module-installed` (parameter `MODULE`) tests use them. `selinux-enforcing` reads the files instead, so it works on any client release. To put a failure right, use the client's SELinux tab, or have a configuration policy say it (see [Configuration](page:configuration), *SELinux*): compliance looks, configuration puts it so.
+The shipped `selinux-boolean-on`, `selinux-boolean-off` (parameter `BOOLEAN`) `selinux-module-installed` (parameter `MODULE`) and `selinux-service-domain` (parameters `SERVICE`, `DOMAIN`) tests use them. `selinux-enforcing` reads the files instead, so it works on any client release. To put a failure right, use the client's SELinux tab, or have a configuration policy say it (see [Configuration](page:configuration), *SELinux*): compliance looks, configuration puts it so.
 
 ## A client's Compliance tab
 

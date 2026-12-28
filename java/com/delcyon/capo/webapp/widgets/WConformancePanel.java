@@ -685,6 +685,10 @@ public class WConformancePanel extends WContainerWidget implements ClientNames, 
                 int colon = part.trim().indexOf(": ");
                 html.append(field(part.trim().substring(0, colon), escape(part.trim().substring(colon + 2)), false));
             }
+            else if (check.kind.equals("service") && part.trim().startsWith("domain: "))
+            {
+                html.append(field("domain", escape(part.trim().substring("domain: ".length())), false));
+            }
             else if (check.kind.equals("service") && part.trim().equals("init.d"))
             {
                 html.append(field("started by", "SysV init (init.d)", false));

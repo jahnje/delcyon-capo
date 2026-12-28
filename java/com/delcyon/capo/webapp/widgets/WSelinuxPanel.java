@@ -32,7 +32,9 @@ import eu.webtoolkit.jwt.WText;
  */
 public class WSelinuxPanel extends WContainerWidget implements ClientNames, HeadedTables, NavLinks, Located
 {
-    private static final String[] VIEWS = { "Status", "Booleans", "Denials", "Modules", "Library" };
+    private static final String[] VIEWS = { "Status", "Booleans", "Denials", "Modules", "Library", "Trace" };
+    /** Trace's index: it has its own widget, not the shared body */
+    private static final int TRACE = 5;
     private static final String[] BOOLEAN_SHOWS = { "Everything", "Changed from default", "On", "Off" };
     private static final String[] MODULE_SHOWS = { "Added here", "Everything", "Disabled" };
     private static final String[] SINCE_LABELS = { "since boot", "in the last 10 minutes", "today", "since yesterday", "this week", "this month" };
@@ -117,6 +119,8 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     /** command output: sestatus, audit2allow, audit2why */
     private final WContainerWidget detail = new WContainerWidget();
     private final WTable table = headed();
+    /** Trace: how a service or domain got the domain it runs in */
+    private final WSelinuxTrace trace = new WSelinuxTrace(this::denialsFor);
     private final BusyButtons busy = new BusyButtons(text -> {
         message.setText(text);
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; color: #8a6d3b;");
@@ -129,7 +133,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         title.setInline(false);
         title.setAttributeValue("style", "font-size: 17px; font-weight: bold;");
         addWidget(title);
-        addWidget(new WText("The machine's SELinux: whether it's enforcing now and at boot, its booleans, what it has denied (and audit2allow / audit2why on those), and its policy modules.", TextFormat.Plain));
+        addWidget(new WText("The machine's SELinux: whether it's enforcing now and at boot, its booleans, what it has denied (and audit2allow / audit2why on those), its policy modules, and - Trace - how a service got the domain it runs in.", TextFormat.Plain));
         views.setMargin(8, Side.Top);
         views.addStyleClass("capo-subtabs");
         for (String name : VIEWS)
@@ -139,6 +143,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             views.addTab(box, name, eu.webtoolkit.jwt.ContentLoading.Eager);
         }
         viewBoxes.get(0).addWidget(body);
+        viewBoxes.get(TRACE).addWidget(trace);
         views.currentChanged().addListener(this, (Integer index) -> {
             if (index != view)
             {
@@ -345,6 +350,14 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             message.setText("");
         }
         this.clientID = clientID;
+        trace.setClient(clientID);
+    }
+
+    /** Denials, filtered to a domain (from Trace) */
+    private void denialsFor(String domain)
+    {
+        filters.put(2, domain);
+        switchTo(2);
     }
 
     /** the view asked for (or Status), read from the machine */
@@ -371,6 +384,15 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         if (views.getCurrentIndex() != view)
         {
             views.setCurrentIndex(view);
+        }
+        if (view == TRACE)
+        {
+            //Trace has its own widget
+            if (body.getParent() instanceof WContainerWidget old)
+            {
+                old.removeWidget(body);
+            }
+            return;
         }
         //the body into the tab showing
         if (body.getParent() != viewBoxes.get(view))
@@ -478,7 +500,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     private void showView()
     {
         table.clear();
-        if (clientID != null && view != 2)
+        if (clientID != null && view != 2 && view != TRACE)
         {
             //beside what was just read or changed
             readPolicy();
@@ -489,6 +511,8 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             case 1 -> showBooleans();
             case 2 -> showDenials();
             case 3 -> showModules();
+            case TRACE -> {
+            }
             default -> showLibrary();
         }
     }
@@ -670,7 +694,13 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             table.getElementAt(row, 1).addWidget(colored(one.last > 0 ? format.format(new Date(one.last)) : "", "#333"));
             table.getElementAt(row, 2).addWidget(colored(one.count + "", "#333"));
             table.getElementAt(row, 3).addWidget(colored(one.command, "#333"));
-            table.getElementAt(row, 4).addWidget(colored(one.source + " \u2192 " + one.target, "#333"));
+            //the source domain traces where it came from
+            String domain = one.source;
+            table.getElementAt(row, 4).addWidget(navLink(domain, "Trace " + domain + ": how its processes got it, from systemd on", () -> {
+                switchTo(TRACE);
+                trace.traceDomain(domain);
+            }));
+            table.getElementAt(row, 4).addWidget(colored(" \u2192 " + one.target, "#333"));
             table.getElementAt(row, 5).addWidget(colored(one.targetClass, "#333"));
             WText permissions = colored(one.permissions + (one.permissive ? " (logged)" : ""), one.permissive ? "#8a6d3b" : "#a94442");
             permissions.setToolTip(one.permissive ? "Only logged, not blocked: its domain (or the machine) is permissive" : "Blocked");

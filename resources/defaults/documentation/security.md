@@ -81,7 +81,7 @@ The server checks every action, not just the page's buttons:
   - writing a file needs Configuration > Push files; writing the capo client's own `config/policy.xml` needs Capo client > Its policy;
   - installing, removing or updating packages and answering their questions need Packages > Install, remove and update; rebooting needs Packages > Reboot;
   - starting, stopping, restarting or reloading a service, and enabling or disabling one as its configuration policies say, need Services > Start, stop and restart (listing services and a service's status need View);
-  - setting SELinux enforcing or permissive (now or at boot), its booleans, and installing, removing, enabling or disabling its modules need SELinux > Change SELinux (reading its status, booleans, denials and modules, and audit2allow / audit2why, need View); the client's own policy has a `selinux` switch too, on when left out;
+  - setting SELinux enforcing or permissive (now or at boot), its booleans, installing, removing, enabling or disabling its modules, and putting a program's label right from Trace (restorecon) need SELinux > Change SELinux (reading its status, booleans, denials, modules and a trace, and audit2allow / audit2why, need View); the client's own policy has a `selinux` switch too, on when left out;
   - restarting the capo client needs Capo client > Release, update and restart;
   - starting or stopping a task needs that task: its leaf, or its kind's branch.
 - **On the server:**

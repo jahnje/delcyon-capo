@@ -44,6 +44,13 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * (selinux-policy-devel) - to see that it builds, nothing's installed. module-install builds it and installs it
  * (semodule -i, priority 400), then restorecon on the paths its .fc labels.</li>
  * <li>module-remove, module-enable, module-disable (name): semodule -r, -e, -d.</li>
+ * <li>restorecon (name: an absolute path): puts its label back as the policy says (restorecon -v).</li>
+ * </ul>
+ * Reads for tracing: processes (every process from /proc: pid, parent, SELinux context, cgroup, command, arguments - and
+ * the permissive domains, semanage permissive -l) and unit (name: systemctl show's start command, main pid and cgroup;
+ * each program it starts: its label, the one the policy says - restorecon -n -v - and, when sesearch is installed, the
+ * rules that take a process from init_t into a domain by running it).
+ * <ul>
  * </ul>
  */
 @ControlElementProvider(name="selinux")
@@ -57,9 +64,9 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
     }
 
     /** what only reads */
-    public static final List<String> READS = List.of("status", "booleans", "denials", "modules", "audit2allow", "audit2why");
+    public static final List<String> READS = List.of("status", "booleans", "denials", "modules", "audit2allow", "audit2why", "processes", "unit");
     /** what changes it: needs the selinux permission */
-    public static final List<String> CHANGES = List.of("enforce", "boot", "boolean", "module-build", "module-install", "module-remove", "module-enable", "module-disable");
+    public static final List<String> CHANGES = List.of("enforce", "boot", "boolean", "module-build", "module-install", "module-remove", "module-enable", "module-disable", "restorecon");
     /** how long building and installing a module may take */
     private static final long MODULE_SECONDS = 300;
     /** how far back denials can be looked for: ausearch's -ts keywords */
@@ -107,6 +114,8 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
                 case "booleans" -> content.setTextContent(encode(booleans()));
                 case "denials" -> content.setTextContent(encode(denials(getAttributeValue(Attributes.since))));
                 case "modules" -> content.setTextContent(encode(modules()));
+                case "processes" -> content.setTextContent(encode(processes()));
+                case "unit" -> content.setTextContent(encode(unit(getAttributeValue(Attributes.name))));
                 case "audit2allow" -> {
                     String name = getAttributeValue(Attributes.name);
                     List<String> command = new ArrayList<String>(List.of(tool("audit2allow")));
@@ -259,7 +268,8 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
         {
             throw new IllegalArgumentException("Denials can be looked for since " + String.join(", ", SINCE) + ", not " + from);
         }
-        Ran ran = run(List.of(tool("ausearch"), "-m", "AVC,USER_AVC,SELINUX_ERR,USER_SELINUX_ERR", "-ts", from), SECONDS * 2);
+        //only the denials' own lines (not each event's SYSCALL, PATH, PROCTITLE...), the newest when there are too many
+        Ran ran = lines(List.of(tool("ausearch"), "-m", "AVC,USER_AVC,SELINUX_ERR,USER_SELINUX_ERR", "-ts", from), SECONDS * 2, line -> line.startsWith("type=AVC") || line.startsWith("type=USER_AVC") || line.startsWith("type=SELINUX_ERR") || line.startsWith("type=USER_SELINUX_ERR") || line.contains("<no matches>") || line.startsWith("Error") || line.contains("rror opening"), 2 * 1024 * 1024);
         //ausearch exits 1 with "<no matches>" when there are none
         if (ran.exit != 0 && ran.output.contains("<no matches>") == false)
         {
@@ -302,6 +312,137 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
         return lines.toString();
     }
 
+    // ===================================== tracing =====================================
+
+    /** P, pid, parent, context, cgroup, command, arguments - one process a line, tab-separated; then permissive, type lines */
+    private String processes() throws Exception
+    {
+        StringBuilder lines = new StringBuilder();
+        File[] all = new File("/proc").listFiles((directory, name) -> name.matches("\\d+"));
+        for (File process : all == null ? new File[0] : all)
+        {
+            try
+            {
+                String stat = Files.readString(new File(process, "stat").toPath());
+                //pid (comm) state ppid ...: the command can hold spaces and brackets
+                String[] after = stat.substring(stat.lastIndexOf(')') + 2).split(" ");
+                String context = readOr(new File(process, "attr/current"), "").replace("\0", "").trim();
+                String cgroup = "";
+                for (String line : readOr(new File(process, "cgroup"), "").split("\n"))
+                {
+                    if (line.startsWith("0::") || cgroup.isEmpty() && line.contains(":name=systemd:"))
+                    {
+                        cgroup = line.substring(line.lastIndexOf(':') + 1);
+                    }
+                }
+                String command = readOr(new File(process, "comm"), "").trim();
+                String arguments = readOr(new File(process, "cmdline"), "").replace('\0', ' ').trim();
+                lines.append(String.join("\t", "P", process.getName(), after.length > 1 ? after[1] : "", clean(context), clean(cgroup), clean(command), clean(arguments.length() > 400 ? arguments.substring(0, 400) : arguments))).append('\n');
+            }
+            catch (java.io.IOException | RuntimeException exception)
+            {
+                //gone while it was read
+            }
+        }
+        String semanage = find("semanage");
+        if (semanage == null)
+        {
+            lines.append("permissive?\tsemanage isn't installed (policycoreutils-python-utils)\n");
+        }
+        else
+        {
+            Ran ran = run(List.of(semanage, "permissive", "-l", "-n"), SECONDS);
+            if (ran.exit != 0)
+            {
+                lines.append("permissive?\t").append(clean(ran.output.trim())).append('\n');
+            }
+            for (String line : ran.exit == 0 ? ran.output.split("\n") : new String[0])
+            {
+                if (line.trim().matches("[A-Za-z0-9_]+"))
+                {
+                    lines.append("permissive\t").append(line.trim()).append('\n');
+                }
+            }
+        }
+        return lines.toString();
+    }
+
+    /** [show], then systemctl show's lines; for each program it starts [program path], label=, should=, rule= lines */
+    private String unit(String name) throws Exception
+    {
+        if (name == null || name.matches("[A-Za-z0-9@._:\\\\-]+") == false)
+        {
+            throw new IllegalArgumentException("Not a unit's name: " + name);
+        }
+        String systemctl = find("systemctl");
+        if (systemctl == null || new File("/run/systemd/system").isDirectory() == false)
+        {
+            throw new IllegalStateException("systemd isn't running here");
+        }
+        Ran shown = run(List.of(systemctl, "show", name, "--no-pager", "-p", "Id", "-p", "LoadState", "-p", "ActiveState", "-p", "MainPID", "-p", "ControlGroup", "-p", "SELinuxContext", "-p", "FragmentPath", "-p", "ExecStart", "-p", "User"), SECONDS);
+        StringBuilder lines = new StringBuilder("[show]\n").append(shown.output.trim()).append('\n');
+        String sesearch = find("sesearch");
+        java.util.Set<String> programs = new java.util.LinkedHashSet<String>();
+        java.util.regex.Matcher path = Pattern.compile("path=(/\\S+)").matcher(shown.output);
+        while (path.find())
+        {
+            programs.add(path.group(1));
+        }
+        for (String program : programs)
+        {
+            lines.append("[program ").append(program).append("]\n");
+            Ran label = run(List.of("/usr/bin/stat", "-L", "-c", "%C", program), SECONDS);
+            lines.append("label=").append(label.exit == 0 ? label.output.trim() : "").append('\n');
+            Ran should = run(List.of(tool("restorecon"), "-n", "-v", program), SECONDS);
+            lines.append("should=").append(clean(should.output.trim())).append('\n');
+            String type = label.output.trim().split(":").length >= 3 ? label.output.trim().split(":")[2] : "";
+            if (sesearch == null)
+            {
+                lines.append("rule?=sesearch isn't installed (setools-console)\n");
+            }
+            else if (type.matches("[A-Za-z0-9_]+"))
+            {
+                Ran rules = run(List.of(sesearch, "-T", "-s", "init_t", "-t", type, "-c", "process"), SECONDS);
+                for (String line : rules.output.split("\n"))
+                {
+                    if (line.contains("type_transition"))
+                    {
+                        lines.append("rule=").append(line.trim()).append('\n');
+                    }
+                }
+            }
+        }
+        return lines.toString();
+    }
+
+    private String readOr(File file, String otherwise)
+    {
+        try
+        {
+            return Files.readString(file.toPath(), StandardCharsets.ISO_8859_1);
+        }
+        catch (Exception exception)
+        {
+            return otherwise;
+        }
+    }
+
+    /** one field of a tab-separated line */
+    private String clean(String text)
+    {
+        return text.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
+    }
+
+    /** an absolute path, without .. */
+    private String absolute(String path)
+    {
+        if (path == null || path.startsWith("/") == false || java.util.Arrays.asList(path.split("/")).contains(".."))
+        {
+            throw new IllegalArgumentException("Not an absolute path: " + path);
+        }
+        return path;
+    }
+
     // ===================================== changing =====================================
 
     private Ran change(String action, String given) throws Exception
@@ -326,6 +467,19 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
                 yield ran;
             }
             case "boot" -> boot(getAttributeValue(Attributes.mode));
+            case "restorecon" -> {
+                File file = new File(absolute(getAttributeValue(Attributes.name)));
+                if (file.exists() == false)
+                {
+                    throw new IllegalArgumentException(file + " isn't there");
+                }
+                Ran ran = run(List.of(tool("restorecon"), "-v", file.getPath()), SECONDS);
+                if (ran.exit == 0 && ran.output.isBlank())
+                {
+                    ran.output = file + " was already labeled as the policy says.\n";
+                }
+                yield ran;
+            }
             case "boolean" -> {
                 String name = getAttributeValue(Attributes.name);
                 String value = getAttributeValue(Attributes.value);

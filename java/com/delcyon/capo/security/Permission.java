@@ -14,7 +14,7 @@ public enum Permission
     PACKAGES_CHANGE("servers/packages/change", "Install, remove and update", "Change its packages, and answer their questions (keys to trust)", "change packages on %s"),
     PACKAGES_REBOOT("servers/packages/reboot", "Reboot", "Reboot it", "reboot %s"),
     SERVICES_CONTROL("servers/services/control", "Start, stop and restart", "Start, stop, restart and reload its services, and enable or disable them as its configuration policies say", "start, stop or restart services on %s"),
-    SELINUX_CHANGE("servers/selinux/change", "Change SELinux", "Set whether it's enforcing (now and at boot), its booleans, and install, remove, enable or disable its policy modules", "change SELinux on %s"),
+    SELINUX_CHANGE("servers/selinux/change", "Change SELinux", "Set whether it's enforcing (now and at boot), its booleans, install, remove, enable or disable its policy modules, and put a program's label right (restorecon)", "change SELinux on %s"),
     CONFIGURATION_RULES("servers/configuration/rules", "Copy rules", "Make and change the copy rules that apply to it", "change copy rules for %s"),
     CONFIGURATION_PUSH("servers/configuration/push", "Push files", "Write files to it (pushes, putting a file back), and its managed files", "write files to %s"),
     COMPLIANCE_ASSIGN("servers/compliance/assign", "Assign policies and tests", "Give it compliance policies and tests, and take them away", "assign compliance policies and tests to %s"),

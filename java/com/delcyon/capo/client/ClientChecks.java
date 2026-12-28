@@ -379,7 +379,61 @@ public class ClientChecks
                 wrong.add(isActive ? "it's running" : "it isn't running (" + active + ")");
             }
         }
-        result(check, wrong.isEmpty(), enabled + ", " + active + (sysv ? "; init.d" : ""), String.join("; ", wrong));
+        //the SELinux domain its main process runs in
+        String domain = "";
+        if (check.getAttribute("domain").isEmpty() == false)
+        {
+            domain = systemd ? mainDomain(systemctl, name) : "can't say (init.d)";
+            if (domain.equals(check.getAttribute("domain")) == false)
+            {
+                wrong.add(domain.equals("not running") ? "it isn't running: its domain can't be seen" : domain.startsWith("can't") ? "its domain " + domain : "it runs as " + domain + ", not " + check.getAttribute("domain"));
+            }
+        }
+        result(check, wrong.isEmpty(), enabled + ", " + active + (sysv ? "; init.d" : "") + (domain.isEmpty() ? "" : "; domain: " + domain), String.join("; ", wrong));
+    }
+
+    /**
+     * the SELinux type its main process runs as (wazuh_control_t); one that forks without saying its main process: the
+     * types of the processes in its cgroup ("a, b" when they differ); "not running"; or "can't say (why)"
+     */
+    private String mainDomain(String systemctl, String name) throws Exception
+    {
+        List<String> pids = new ArrayList<String>();
+        String pid = lastLine(probe(List.of(systemctl, "show", name, "-p", "MainPID", "--value"), PROBE_SECONDS).output).trim();
+        if (pid.matches("\\d+") && pid.equals("0") == false)
+        {
+            pids.add(pid);
+        }
+        else
+        {
+            String cgroup = lastLine(probe(List.of(systemctl, "show", name, "-p", "ControlGroup", "--value"), PROBE_SECONDS).output).trim();
+            File procs = new File("/sys/fs/cgroup" + cgroup, "cgroup.procs");
+            if (cgroup.startsWith("/") && cgroup.contains("..") == false && procs.canRead())
+            {
+                for (String line : Files.readAllLines(procs.toPath(), StandardCharsets.ISO_8859_1))
+                {
+                    if (line.trim().matches("\\d+"))
+                    {
+                        pids.add(line.trim());
+                    }
+                }
+            }
+        }
+        if (pids.isEmpty())
+        {
+            return "not running";
+        }
+        java.util.Set<String> domains = new java.util.LinkedHashSet<String>();
+        for (String one : pids)
+        {
+            File current = new File("/proc/" + one + "/attr/current");
+            if (current.canRead())
+            {
+                String[] context = Files.readString(current.toPath(), StandardCharsets.ISO_8859_1).replace("\0", "").trim().split(":");
+                domains.add(context.length >= 3 ? context[2] : String.join(":", context));
+            }
+        }
+        return domains.isEmpty() ? "can't say (no SELinux context to read)" : String.join(", ", domains);
     }
 
     // ===================================== SELinux =====================================

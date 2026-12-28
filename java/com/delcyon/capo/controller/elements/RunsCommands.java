@@ -28,6 +28,66 @@ public interface RunsCommands
         return run(command, seconds, null);
     }
 
+    /**
+     * runs a command and keeps only the lines wanted - the newest, up to maximum characters, when there are more (a
+     * search through a long log: the older are let go); stopped after seconds. Its output ends with "(N older lines
+     * left out)" when some were
+     */
+    default Ran lines(List<String> command, long seconds, java.util.function.Predicate<String> wanted, int maximum) throws Exception
+    {
+        ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true).redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));
+        builder.environment().put("LC_ALL", "C");
+        Process process = builder.start();
+        java.util.ArrayDeque<String> kept = new java.util.ArrayDeque<String>();
+        long[] size = new long[2];
+        Thread reader = new Thread(() -> {
+            try (java.io.BufferedReader input = new java.io.BufferedReader(new java.io.InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8)))
+            {
+                String line;
+                while ((line = input.readLine()) != null)
+                {
+                    if (wanted.test(line) == false)
+                    {
+                        continue;
+                    }
+                    synchronized (kept)
+                    {
+                        kept.addLast(line);
+                        size[0] += line.length() + 1;
+                        while (size[0] > maximum && kept.size() > 1)
+                        {
+                            size[0] -= kept.removeFirst().length() + 1;
+                            size[1]++;
+                        }
+                    }
+                }
+            }
+            catch (java.io.IOException exception)
+            {
+                //it ended
+            }
+        }, "command lines");
+        reader.setDaemon(true);
+        reader.start();
+        Ran ran = new Ran();
+        if (process.waitFor(seconds, TimeUnit.SECONDS) == false)
+        {
+            process.destroyForcibly();
+            ran.timedOut = true;
+            ran.exit = -1;
+        }
+        else
+        {
+            ran.exit = process.exitValue();
+        }
+        reader.join(5000);
+        synchronized (kept)
+        {
+            ran.output = String.join("\n", kept) + (kept.isEmpty() ? "" : "\n") + (size[1] > 0 ? "(" + size[1] + " older lines left out)\n" : "") + (ran.timedOut ? "(stopped: it took longer than " + seconds + " seconds)\n" : "");
+        }
+        return ran;
+    }
+
     /** runs a command with input on its stdin (null: nothing - it can't wait on a question); stopped after seconds */
     default Ran run(List<String> command, long seconds, String input) throws Exception
     {

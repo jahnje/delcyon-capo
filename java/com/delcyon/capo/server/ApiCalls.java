@@ -359,6 +359,11 @@ public class ApiCalls implements Secured
             configuration.saveServices(request.path.get("policy"), java.util.List.of(wanted));
             return policyMap(configuration.getPolicy(request.path.get("policy")));
         });
+        add("GET", "/api/clients/{client}/selinux/trace", Permission.VIEW.getPath(), "a client's SELinux tab > Trace", "How a service (unit=wazuh-agent) or the processes in a domain (domain=wazuh_control_t) got the domain they run in, from systemd on: steps (each process, its domain, how it got there, its denials since boot, what's wrong), the commands its domains' denials show, problems, permissive domains, and the modules said to be for them", request -> server.getSelinuxService().trace(request.client(), request.text("unit", ""), request.text("domain", "")));
+        add("POST", "/api/clients/{client}/selinux/restorecon", Permission.SELINUX_CHANGE.getPath(), "a client's SELinux tab > Trace > Put the label right", "Puts the label of the file at path back as the policy says (restorecon -v): exit and output", request -> {
+            com.delcyon.capo.resources.SelinuxService.Changed changed = server.getSelinuxService().restorecon(request.client(), request.text("path", ""));
+            return Map.of("exit", changed.exit, "output", changed.output);
+        });
         add("GET", "/api/clients/{client}/configuration/left-behind", Permission.VIEW.getPath(), "Configuration > Files > Left behind", "Files capo put on it that no policy manages there any more: path, how capo first had it (origin: made, replaced - with the backup kept of what was there -, found, imported), its old rule and after task, and what cleaning it up does (suggested: restore, remove, keep, or \"\" to choose)", request -> {
             List<Map<String, Object>> shown = new java.util.ArrayList<Map<String, Object>>();
             for (ConfigurationService.LeftBehind left : server.getConfigurationService().leftBehind(request.client()))

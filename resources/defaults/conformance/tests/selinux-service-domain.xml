@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="selinux-service-domain" title="A service runs in its own SELinux domain" severity="high">
+    <description>A service's main process runs in the SELinux domain written for it (wazuh-agent in wazuh_control_t, say), not unconfined or in its parent's. systemd puts it there when the program it starts is labeled with the domain's entry type. When it doesn't: the client's SELinux tab, Trace, shows how it got where it is - a label to put right (restorecon), or a module that gives the program its label (.fc) to install from the library.</description>
+    <parameter name="SERVICE" description="The service (systemd unit), e.g. wazuh-agent"/>
+    <parameter name="DOMAIN" description="The domain its main process has to run as, e.g. wazuh_control_t"/>
+    <service name="@@SERVICE@@" domain="@@DOMAIN@@"/>
+</test>
