@@ -94,6 +94,13 @@ public class OnDemandElement extends AbstractControl
                 case "reboot" -> security.require("check".equals(action) ? Permission.VIEW : Permission.PACKAGES_REBOOT, clientID);
                 case "packages" -> security.require("change".equals(action) || "answer".equals(action) ? Permission.PACKAGES_CHANGE : Permission.VIEW, clientID);
                 case "services" -> security.require(ServicesElement.CHANGES.contains(action) ? Permission.SERVICES_CONTROL : Permission.VIEW, clientID);
+                case "selinux" -> {
+                    if (SelinuxElement.READS.contains(action) == false)
+                    {
+                        security.requireAdmin("change SELinux on " + clientID);
+                    }
+                    security.require(Permission.VIEW, clientID);
+                }
                 case "runTask" -> {
                     if ("start".equals(action))
                     {
@@ -500,6 +507,47 @@ public class OnDemandElement extends AbstractControl
         if (answer == null)
         {
             throw new IllegalStateException("its release doesn't list services yet - update it");
+        }
+        if (answer.hasAttribute("refused"))
+        {
+            throw new SecurityException(answer.getAttribute("refused"));
+        }
+        if (answer.hasAttribute("error"))
+        {
+            throw new IllegalArgumentException(answer.getAttribute("error"));
+        }
+        return answer;
+    }
+
+    /**
+     * the machine's SELinux (client:selinux): status, booleans, denials, modules, or audit2allow / audit2why of the audit
+     * lines given (input, sent as its content). attributes: its others (since, name).
+     */
+    public Element selinux(String action, java.util.Map<String, String> attributes, String input) throws Exception
+    {
+        Element selinuxElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:selinux");
+        selinuxElement.setAttribute("action", action);
+        for (java.util.Map.Entry<String, String> attribute : attributes.entrySet())
+        {
+            if (attribute.getValue() != null)
+            {
+                selinuxElement.setAttribute(attribute.getKey(), attribute.getValue());
+            }
+        }
+        if (input != null)
+        {
+            Element content = selinuxElement.getOwnerDocument().createElement("content");
+            content.setTextContent(java.util.Base64.getEncoder().encodeToString(input.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            selinuxElement.appendChild(content);
+        }
+        Element answer = send(selinuxElement);
+        if (answer != null && "selinux".equals(answer.getLocalName()) == false)
+        {
+            answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "selinux").item(0);
+        }
+        if (answer == null)
+        {
+            throw new IllegalStateException("its release doesn't do SELinux yet - update it");
         }
         if (answer.hasAttribute("refused"))
         {

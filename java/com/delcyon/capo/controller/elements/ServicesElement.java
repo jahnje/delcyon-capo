@@ -8,7 +8,6 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 import org.w3c.dom.Element;
 
@@ -30,7 +29,7 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * Listing and status only read, and are always allowed.
  */
 @ControlElementProvider(name="services")
-public class ServicesElement extends AbstractClientSideControl implements ClientSideControl
+public class ServicesElement extends AbstractClientSideControl implements ClientSideControl, RunsCommands
 {
     public enum Attributes
     {
@@ -44,8 +43,6 @@ public class ServicesElement extends AbstractClientSideControl implements Client
     private static final long STATUS_SECONDS = 10;
     /** how long a start, stop or restart may take, seconds (systemd's own default stop timeout is 90) */
     private static final long CHANGE_SECONDS = 180;
-    /** the most of a command's output kept */
-    private static final int MAXIMUM_OUTPUT = 256 * 1024;
     /** where SysV init keeps its scripts: Debian's and others', then Red Hat's */
     private static final List<String> INIT_DIRECTORIES = List.of("/etc/init.d", "/etc/rc.d/init.d");
     /** what's in an init directory that isn't a service */
@@ -468,63 +465,6 @@ public class ServicesElement extends AbstractClientSideControl implements Client
     }
 
     // ===================================== running things =====================================
-
-    private static class Ran
-    {
-        String output = "";
-        int exit;
-        boolean timedOut;
-    }
-
-    /** runs a command, nothing on its stdin (it can't wait on a question), its output in plain English; stopped after seconds */
-    private Ran run(List<String> command, long seconds) throws Exception
-    {
-        ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true).redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));
-        builder.environment().put("LC_ALL", "C");
-        builder.environment().put("SYSTEMD_PAGER", "");
-        Process process = builder.start();
-        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
-        Thread reader = new Thread(() -> {
-            try (java.io.InputStream inputStream = process.getInputStream())
-            {
-                byte[] buffer = new byte[8192];
-                int read;
-                while ((read = inputStream.read(buffer)) >= 0)
-                {
-                    synchronized (output)
-                    {
-                        if (output.size() < MAXIMUM_OUTPUT)
-                        {
-                            output.write(buffer, 0, Math.min(read, MAXIMUM_OUTPUT - output.size()));
-                        }
-                    }
-                }
-            }
-            catch (java.io.IOException exception)
-            {
-                //it ended
-            }
-        }, "services output");
-        reader.setDaemon(true);
-        reader.start();
-        Ran ran = new Ran();
-        if (process.waitFor(seconds, TimeUnit.SECONDS) == false)
-        {
-            process.destroyForcibly();
-            ran.timedOut = true;
-            ran.exit = -1;
-        }
-        else
-        {
-            ran.exit = process.exitValue();
-        }
-        reader.join(2000);
-        synchronized (output)
-        {
-            ran.output = output.toString(StandardCharsets.UTF_8) + (ran.timedOut ? "\n(stopped: it took longer than " + seconds + " seconds)\n" : "");
-        }
-        return ran;
-    }
 
     private String lastLine(String output)
     {

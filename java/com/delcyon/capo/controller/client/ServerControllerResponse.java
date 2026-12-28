@@ -175,6 +175,8 @@ public class ServerControllerResponse implements XMLServerResponseProcessor
 				return null; //asking whether it's needed only reads; rebooting checks the reboot permission itself
 			case "services":
 				return null; //listing and status only read; changing one checks the services permission itself
+			case "selinux":
+				return null; //reading only, and generating rules (audit2allow) as text; a change checks the selinux permission itself
 			case "facts":
 				return null; //it only reads what the machine is and how it's doing
 			case "check":

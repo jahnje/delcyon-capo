@@ -34,6 +34,7 @@ The point of Capo is to **capture configuration states**: when something is fixe
 - **Integrity** - Tripwire/AIDE style baselines of a client's files under a policy; scans on a schedule (a day, unless a policy says); changes approved (or not) by a person; a client compared with another.
 - **Configuration** - library files (with `@@NAME@@` values) pushed to every client, tags or one client, and checked for being in place.
 - **Packages** - installed packages read, compared between clients, updated, removed and made to match.
+- **SELinux** - a client's SELinux: whether it's enforcing now and at boot, its booleans (and which are changed from default), what it has denied - grouped, with audit2allow (the rules that would allow them, as a module's .te when named) and audit2why on ticked ones, only shown, nothing installed - and its policy modules (those added on the machine, or all).
 - **Compliance** - a library of tests (files, packages, services, processes, tasks' results) chosen into policies, XCCDF/OVAL style.
 - **Tasks** - a library of named steps (restart a service, reload a database) run on a client from its page or on a schedule; the only way commands run on a client, allowed or denied by name in its policy.
 - **Releases** - the client software itself published, pinned per client or tag, and updated on demand.

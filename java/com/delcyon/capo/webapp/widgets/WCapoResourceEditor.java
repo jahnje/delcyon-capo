@@ -108,6 +108,7 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
     private final WComparePanel comparePanel = new WComparePanel();
     private final WPackagesPanel packagesPanel = new WPackagesPanel();
     private final WServicesPanel servicesPanel = new WServicesPanel();
+    private final WSelinuxPanel selinuxPanel = new WSelinuxPanel();
     private final WConfigurationPanel configurationPanel = new WConfigurationPanel();
     /** tests and policies (/conformance), or a client's results */
     private final WConformancePanel conformancePanel = new WConformancePanel();
@@ -305,6 +306,7 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
         boolean isPackagesNode = packagesNode != null && packagesNode.matches();
         setTabHidden(getIndexOf(packagesPanel), clientID == null && isPackagesNode == false);
         setTabHidden(getIndexOf(servicesPanel), clientID == null);
+        setTabHidden(getIndexOf(selinuxPanel), clientID == null);
         boolean isConfigurationNode = this.model instanceof ResourceDescriptor && CONFIGURATION_NODE.matcher(((ResourceDescriptor) this.model).getResourceURI().getResourceURIString()).matches();
         setTabHidden(getIndexOf(configurationPanel), clientID == null && isConfigurationNode == false);
         if (isConfigurationNode)
@@ -342,6 +344,7 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
             comparePanel.setClient(clientID);
             packagesPanel.setClient(clientID);
             servicesPanel.setClient(clientID);
+            selinuxPanel.setClient(clientID);
             configurationPanel.setClient(clientID);
             remoteFileBrowser.setCompareWith(path -> {
                 setCurrentIndex(getIndexOf(comparePanel));
@@ -449,7 +452,7 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
             showFirstTab();
         }
         //a panel that's already the current tab gets no tab change to load it
-        else if (getCurrentIndex() == getIndexOf(releasesPanel) || getCurrentIndex() == getIndexOf(publicFilesPanel) || getCurrentIndex() == getIndexOf(integrityPanel) || getCurrentIndex() == getIndexOf(clientIntegrityPanel) || getCurrentIndex() == getIndexOf(clientReleasePanel) || getCurrentIndex() == getIndexOf(packagesPanel) || getCurrentIndex() == getIndexOf(servicesPanel) || getCurrentIndex() == getIndexOf(configurationPanel) || getCurrentIndex() == getIndexOf(conformancePanel) || getCurrentIndex() == getIndexOf(tasksPanel) || getCurrentIndex() == getIndexOf(taskWorkbench))
+        else if (getCurrentIndex() == getIndexOf(releasesPanel) || getCurrentIndex() == getIndexOf(publicFilesPanel) || getCurrentIndex() == getIndexOf(integrityPanel) || getCurrentIndex() == getIndexOf(clientIntegrityPanel) || getCurrentIndex() == getIndexOf(clientReleasePanel) || getCurrentIndex() == getIndexOf(packagesPanel) || getCurrentIndex() == getIndexOf(servicesPanel) || getCurrentIndex() == getIndexOf(selinuxPanel) || getCurrentIndex() == getIndexOf(configurationPanel) || getCurrentIndex() == getIndexOf(conformancePanel) || getCurrentIndex() == getIndexOf(tasksPanel) || getCurrentIndex() == getIndexOf(taskWorkbench))
         {
             showPendingWidget(getCurrentIndex());
         }
@@ -505,6 +508,7 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
         this.addTab(packagesPanel, "Packages");
         //its services: started, stopped, restarted here; enabled only by its configuration policies
         this.addTab(servicesPanel, "Services");
+        this.addTab(selinuxPanel, "SELinux");
         this.addTab(configurationPanel, "Configuration");
         //its policies' tests, or on /conformance the library
         this.addTab(conformancePanel, "Compliance");
@@ -600,6 +604,10 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
         else if (index == getIndexOf(servicesPanel))
         {
             servicesPanel.load();
+        }
+        else if (index == getIndexOf(selinuxPanel))
+        {
+            selinuxPanel.load();
         }
         else if (index == getIndexOf(conformancePanel))
         {

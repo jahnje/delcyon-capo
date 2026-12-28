@@ -209,6 +209,7 @@ public class CapoServer extends CapoApplication
 	private final com.delcyon.capo.resources.PackageService packageService = new com.delcyon.capo.resources.PackageService(onDemandService);
 	/** clients' services: listed, kept, started and stopped (enabled only by configuration policies) */
 	private final com.delcyon.capo.resources.ServicesService servicesService = new com.delcyon.capo.resources.ServicesService(onDemandService);
+	private final com.delcyon.capo.resources.SelinuxService selinuxService = new com.delcyon.capo.resources.SelinuxService(onDemandService);
 	private final com.delcyon.capo.configuration.ConfigurationService configurationService = new com.delcyon.capo.configuration.ConfigurationService(onDemandService, releaseService, integrityService, compareService);
 	private CapoJcrServer capoJcrServer;
 
@@ -325,6 +326,11 @@ public class CapoServer extends CapoApplication
 	public com.delcyon.capo.resources.ServicesService getServicesService()
 	{
 		return servicesService;
+	}
+
+	public com.delcyon.capo.resources.SelinuxService getSelinuxService()
+	{
+		return selinuxService;
 	}
 
 	/** the file library and the copy rules that put its files on clients */
