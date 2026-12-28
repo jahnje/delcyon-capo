@@ -249,24 +249,24 @@ public class WConfigurationLeftBehind extends WContainerWidget implements Client
         }
         button.removeStyleClass("btn-danger");
         button.setText(ACTIONS.get(action) + " (0)");
+        //as they are now: the list may reload while they're cleaned up (an after task's run starting)
+        Map<String, LeftBehind> doing = new LinkedHashMap<String, LeftBehind>();
+        keys.forEach(key -> doing.put(key, shown.get(key)));
         busy.run(button, ACTIONS.get(action) + " " + keys.size(), () -> {
-            Map<String, String> said = new LinkedHashMap<String, String>();
+            //one batch per client, so each after task runs once there, when its files are done
+            Map<String, Map<String, String>> byClient = new LinkedHashMap<String, Map<String, String>>();
             for (String key : keys)
             {
-                String client = key.substring(0, key.indexOf('|'));
-                String path = key.substring(key.indexOf('|') + 1);
-                try
-                {
-                    said.put(key, service().cleanUp(client, path, action));
-                }
-                catch (Exception exception)
-                {
-                    said.put(key, "couldn't: " + exception.getMessage());
-                }
+                byClient.computeIfAbsent(key.substring(0, key.indexOf('|')), client -> new LinkedHashMap<String, String>()).put(key.substring(key.indexOf('|') + 1), action);
+            }
+            Map<String, String> said = new LinkedHashMap<String, String>();
+            for (Map.Entry<String, Map<String, String>> client : byClient.entrySet())
+            {
+                service().cleanUp(client.getKey(), client.getValue()).forEach((path, text) -> said.put(client.getKey() + "|" + path, text));
             }
             return said;
         }, (Map<String, String> said) -> {
-            said.keySet().forEach(key -> cleaned.put(key, shown.get(key)));
+            cleaned.putAll(doing);
             done.putAll(said);
             ticked.removeAll(said.keySet());
             long failed = said.values().stream().filter(text -> text.startsWith("couldn't")).count();

@@ -3517,6 +3517,51 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
      */
     public String cleanUp(String clientID, String path, String action) throws Exception
     {
+        String[] done = cleanUpOne(clientID, path, action);
+        String after = runAfter(clientID, path, done[1]);
+        return done[0] + (after.isEmpty() ? "" : "; " + after) + ".";
+    }
+
+    /**
+     * Cleans up several files left behind on a client (path -> action, as cleanUp); each after task runs once, when
+     * they're all done (one systemd-reload for two units). What each said, "couldn't: why" for one that failed.
+     */
+    public Map<String, String> cleanUp(String clientID, Map<String, String> actions)
+    {
+        Map<String, String> said = new LinkedHashMap<String, String>();
+        Map<String, List<String>> afters = new LinkedHashMap<String, List<String>>();
+        for (Map.Entry<String, String> one : actions.entrySet())
+        {
+            try
+            {
+                String[] done = cleanUpOne(clientID, one.getKey(), one.getValue());
+                said.put(one.getKey(), done[0]);
+                if (done[1].isEmpty() == false)
+                {
+                    afters.computeIfAbsent(done[1], task -> new ArrayList<String>()).add(one.getKey());
+                }
+            }
+            catch (Exception exception)
+            {
+                said.put(one.getKey(), "couldn't: " + exception.getMessage());
+            }
+        }
+        said.replaceAll((path, text) -> text.startsWith("couldn't: ") || text.endsWith(".") ? text : text + ".");
+        for (Map.Entry<String, List<String>> task : afters.entrySet())
+        {
+            String after = runAfter(clientID, String.join(", ", task.getValue()), task.getKey());
+            for (String path : task.getValue())
+            {
+                String text = said.get(path);
+                said.put(path, text.substring(0, text.length() - 1) + (after.isEmpty() ? "" : "; " + after) + ".");
+            }
+        }
+        return said;
+    }
+
+    /** cleans up one: what it said (no full stop), and the after task still to run ("" none) */
+    private String[] cleanUpOne(String clientID, String path, String action) throws Exception
+    {
         require(com.delcyon.capo.security.Permission.CONFIGURATION_PUSH, clientID);
         LeftBehind left = leftBehind(clientID).stream().filter(one -> one.synced.path.equals(path)).findFirst().orElse(null);
         if (left == null)
@@ -3529,7 +3574,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         {
             case "keep" -> {
                 forgetSynced(clientID, path);
-                return path + " stays as it is on " + clientID + "; capo no longer tracks it.";
+                return new String[] { path + " stays as it is on " + clientID + "; capo no longer tracks it", "" };
             }
             case "remove", "restore" -> {
                 if (doing.equals("restore") && record.backup.isEmpty())
@@ -3540,12 +3585,11 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
                 forgetSynced(clientID, path);
                 if ("true".equals(answer.getAttribute("missing")))
                 {
-                    return path + " was already gone from " + clientID + "; capo no longer tracks it.";
+                    return new String[] { path + " was already gone from " + clientID + "; capo no longer tracks it", "" };
                 }
                 String baselined = doing.equals("remove") ? integrityService.recordRemoval(clientID, path) : integrityService.recordPush(clientID, new ScanEntry(answer.getAttribute("entry")), null);
-                String after = runAfter(clientID, path, record.after);
-                return (doing.equals("remove") ? "Removed " + path + " from " + clientID + " (it's kept in the client's backups: " + answer.getAttribute("backup") + ")" : "Put back what was at " + path + " on " + clientID + " before capo (capo's copy is kept in its backups: " + answer.getAttribute("backup") + ")")
-                        + (baselined.isEmpty() ? "" : "; " + baselined) + (after.isEmpty() ? "" : "; " + after) + ".";
+                return new String[] { (doing.equals("remove") ? "Removed " + path + " from " + clientID + " (it's kept in the client's backups: " + answer.getAttribute("backup") + ")" : "Put back what was at " + path + " on " + clientID + " before capo (capo's copy is kept in its backups: " + answer.getAttribute("backup") + ")")
+                        + (baselined.isEmpty() ? "" : "; " + baselined), record.after == null ? "" : record.after };
             }
             default -> throw new IllegalArgumentException(doing.isEmpty() ? "say what to do with " + path + ": remove it, or keep it (what was there before capo isn't known)" : "not a clean-up: " + doing + " (restore, remove or keep)");
         }
@@ -3560,21 +3604,25 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         List<String> done = new ArrayList<String>();
         try
         {
+            Map<String, String> actions = new LinkedHashMap<String, String>();
             for (LeftBehind left : leftBehind(clientID))
             {
-                if (left.suggested.isEmpty() || cleanUpMode(left.synced) == Update.manual)
+                if (left.suggested.isEmpty() == false && cleanUpMode(left.synced) != Update.manual)
                 {
-                    continue;
+                    actions.put(left.synced.path, left.suggested);
                 }
-                try
+            }
+            if (actions.isEmpty() == false)
+            {
+                for (Map.Entry<String, String> said : asServer(() -> cleanUp(clientID, actions)).entrySet())
                 {
-                    String said = asServer(() -> cleanUp(clientID, left.synced.path, left.suggested));
-                    CapoApplication.logger.log(java.util.logging.Level.INFO, "Auto-update clean-up on " + clientID + ": " + said);
-                    done.add(said);
-                }
-                catch (Exception exception)
-                {
-                    CapoApplication.logger.log(java.util.logging.Level.WARNING, "Auto-update couldn't clean up " + left.synced.path + " on " + clientID + ": " + exception.getMessage());
+                    if (said.getValue().startsWith("couldn't: "))
+                    {
+                        CapoApplication.logger.log(java.util.logging.Level.WARNING, "Auto-update couldn't clean up " + said.getKey() + " on " + clientID + ": " + said.getValue().substring(10));
+                        continue;
+                    }
+                    CapoApplication.logger.log(java.util.logging.Level.INFO, "Auto-update clean-up on " + clientID + ": " + said.getValue());
+                    done.add(said.getValue());
                 }
             }
         }
