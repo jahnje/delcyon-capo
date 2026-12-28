@@ -204,7 +204,7 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
         //one client's figures open its tabs
         String client = count == 1 ? summaries.get(0).clientID : null;
         tiles.clear();
-        tileWidget("Packages: updates waiting", updatesKnown == 0 ? "\u2014" : String.format("%,d", updates), updatesKnown == 0 ? "not checked yet" : "on " + updatesKnown + " of " + plural(count, "client") + " checked" + (lastChecked > 0 ? ", last " + ago(lastChecked) : ""), null, client, "Packages");
+        tileWidget("Packages: updates waiting", updatesKnown == 0 ? "\u2014" : String.format("%,d", updates), (updatesKnown == 0 ? "not checked yet" : "on " + updatesKnown + " of " + plural(count, "client") + " checked" + (lastChecked > 0 ? ", last " + ago(lastChecked) : "")) + (service().getCheckHours() <= 0 ? " - AUTOMATIC CHECKS ARE OFF (STATUS_CHECK_HOURS is 0)" : ""), null, client, "Packages");
         tileWidget("Integrity: changes to approve", tracked == 0 ? "\u2014" : String.format("%,d", changes), tracked == 0 ? "none tracked for integrity" : "since the baselines of " + tracked + " of " + plural(count, "client"), null, client, "Integrity");
         int percent = checked == 0 ? -1 : (int) Math.floor(inPlace * 100.0 / checked);
         tileWidget("Configuration: files in place", percent < 0 ? "\u2014" : percent + "%", rules == 0 ? "no configuration files" : checked == 0 ? plural(rules, "file") + ", not checked yet" : inPlace + " of " + plural(checked, "file") + " checked" + (checked < rules ? " (" + (rules - checked) + " not yet)" : ""), percent < 0 ? null : meter(percent, 200), client, "Configuration");
@@ -292,7 +292,7 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
             }
             table.getElementAt(0, column).addWidget(header);
         }
-        table.getElementAt(0, 0).setAttributeValue("style", FROZEN);
+        table.getElementAt(0, 0).setAttributeValue("style", frozen(0));
         int maximumUpdates = 1, maximumChanges = 1;
         for (Summary summary : summaries)
         {
@@ -304,7 +304,7 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
         {
             //the hostname first, its id after; a dot for connected or not
             String tip = summary.clientID + (summary.standingBy ? ", connected" : ", not connected") + addressesTip(summary.facts) + "\n" + summary.describe();
-            table.getElementAt(row, 0).setAttributeValue("style", FROZEN);
+            table.getElementAt(row, 0).setAttributeValue("style", frozen(row));
             table.getElementAt(row, 0).addWidget(html("<span title='" + escape(summary.standingBy ? "connected" : "not connected") + "'>" + (summary.standingBy ? dot(GOOD) : dot("#c2c2c2")) + "</span> "));
             WText name = new WText(summary.name(), TextFormat.Plain);
             name.setToolTip(tip);
@@ -335,7 +335,7 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
             table.getElementAt(row, 5).addWidget(oneLine(fullest == null ? muted("\u2014", "") : usage(fullest.percent(), 50, fullest.mount + " (" + fullest.device + "): " + bytes(fullest.used) + " of " + bytes(fullest.used + fullest.available) + " used, " + bytes(fullest.available) + " free, " + factsAge) + " " + muted(fullest.mount, "")));
             table.getElementAt(row, 6).addWidget(toTab(summary.updates < 0
                     ? muted(summary.updatesProblem.isEmpty() ? "not checked" : "couldn't check", summary.updatesProblem)
-                    : bar(summary.updates, maximumUpdates, plural(summary.updates, "update") + " waiting, checked " + ago(summary.updatesChecked)) + " " + muted(ago(summary.updatesChecked), ""), summary.clientID, "Packages"));
+                    : bar(summary.updates, maximumUpdates, plural(summary.updates, "update") + " waiting, checked " + ago(summary.updatesChecked)) + overdue(summary.updatesChecked), summary.clientID, "Packages"));
             table.getElementAt(row, 7).addWidget(toTab(summary.tracked == false
                     ? muted("not tracked", "")
                     : bar(summary.changes, maximumChanges, plural(summary.changes, "change") + " since the baseline to approve" + (summary.taskChanges > 0 ? " (" + summary.taskChanges + " in task results)" : "") + (summary.lastScan > 0 ? ", last scanned " + ago(summary.lastScan) : "")) + (summary.lastScan > 0 ? " " + muted("scanned " + ago(summary.lastScan), "") : "")
@@ -361,8 +361,25 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
         }
     }
 
+    /** when updates were last checked, in red - only when the daily check is overdue (it's checked automatically, so otherwise it's recent) */
+    private String overdue(long checked)
+    {
+        int hours = service().getCheckHours();
+        if (hours <= 0 || System.currentTimeMillis() - checked < hours * 60 * 60000L)
+        {
+            return "";
+        }
+        return "<br/><span style='color: " + CRITICAL + "; font-weight: 600;' title='" + escape("Updates are checked every " + hours + " hours; this was last checked " + ago(checked)) + "'>checked " + escape(ago(checked)) + "</span>";
+    }
+
     /** the client column stays put as the table scrolls sideways: its cells keep their row's background */
-    private static final String FROZEN = "position: sticky; left: 0; z-index: 1; background: inherit; box-shadow: 1px 0 0 rgba(11,11,11,0.10);";
+    private static final String FROZEN = "position: sticky; left: 0; z-index: 5; box-shadow: 1px 0 0 rgba(11,11,11,0.10); background: ";
+
+    /** a frozen cell's own solid background (the table's colours are its cells', so it can't inherit one): the header's, or its stripe's */
+    private String frozen(int row)
+    {
+        return FROZEN + (row == 0 ? "#e3eaf1;" : row % 2 == 1 ? "#f9f9f9;" : "#f5f7f9;");
+    }
 
     /** a client's services as they should be, as the configuration column; those that failed under it, named in its tip */
     private String services(Summary summary)
