@@ -7,6 +7,12 @@
 <xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:ui="http://www.delcyon.com/capo/ui"
     xmlns:vc="http://www.w3.org/2007/XMLSchema-versioning" vc:minVersion="1.1" elementFormDefault="unqualified">
 
+    <xsd:simpleType name="heldPath">
+        <xsd:annotation><xsd:documentation>A managed file's absolute path, or service: and a service's name.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:pattern value="/[^*?]*[^/*?]|service:[^\s/*?]+"/>
+        </xsd:restriction>
+    </xsd:simpleType>
     <xsd:simpleType name="absolutePath">
         <xsd:annotation><xsd:documentation>An absolute path on the client, e.g. /etc/ssh/sshd_config.</xsd:documentation></xsd:annotation>
         <xsd:restriction base="xsd:string">
@@ -147,7 +153,7 @@
                                 </xsd:complexType>
                             </xsd:element>
                             <xsd:element name="service" minOccurs="0" maxOccurs="unbounded">
-                                <xsd:annotation><xsd:appinfo><ui:element label="{@name} {@enabled}"/></xsd:appinfo><xsd:documentation>A service the policy's clients should have enabled (started at boot) or disabled. Starting and stopping one is done from its client's Services tab; whether it's enabled only from here.</xsd:documentation></xsd:annotation>
+                                <xsd:annotation><xsd:appinfo><ui:element label="{@name} {@enabled}"/></xsd:appinfo><xsd:documentation>A service the policy's clients should have enabled (started at boot) or disabled - and, where it says, running or stopped. A client's Services tab changes the machine only (a hand change it holds until Apply policy); a policy says what it should be: Put in a policy, Import services, or here.</xsd:documentation></xsd:annotation>
                                 <xsd:complexType>
                                     <xsd:attribute name="name" type="serviceName" use="required">
                                         <xsd:annotation><xsd:documentation>The service: sshd, httpd (a systemd unit without .service, or an init script).</xsd:documentation><xsd:appinfo><ui:attribute order="1"/></xsd:appinfo></xsd:annotation>
@@ -155,8 +161,11 @@
                                     <xsd:attribute name="enabled" type="xsd:boolean" default="true">
                                         <xsd:annotation><xsd:documentation>Enabled (true), or disabled (false).</xsd:documentation><xsd:appinfo><ui:attribute order="2"/></xsd:appinfo></xsd:annotation>
                                     </xsd:attribute>
+                                    <xsd:attribute name="running" type="xsd:boolean">
+                                        <xsd:annotation><xsd:documentation>Running (true: started when it isn't), or stopped (false). Left out: not said.</xsd:documentation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation>
+                                    </xsd:attribute>
                                     <xsd:attribute name="update" type="update">
-                                        <xsd:annotation><xsd:documentation>What's done when it isn't so: manual, shown (enabled or disabled by hand, Apply); otherwise done at the next configuration check. Left out: its policy's, else the configuration's.</xsd:documentation><xsd:appinfo><ui:attribute order="3"/></xsd:appinfo></xsd:annotation>
+                                        <xsd:annotation><xsd:documentation>What's done when it isn't so: manual, shown (Apply); otherwise done at the next configuration check - unless it's held on that client (changed by hand). Left out: its policy's, else the configuration's.</xsd:documentation><xsd:appinfo><ui:attribute order="4"/></xsd:appinfo></xsd:annotation>
                                     </xsd:attribute>
                                 </xsd:complexType>
                             </xsd:element>
@@ -292,10 +301,10 @@
                     </xsd:complexType>
                 </xsd:element>
                 <xsd:element name="hold" minOccurs="0" maxOccurs="unbounded">
-                    <xsd:annotation><xsd:appinfo><ui:element label="{@client}:{@path}"/></xsd:appinfo><xsd:documentation>A managed file on one client left alone by auto-update: a local override, until the day given (or until it's lifted).</xsd:documentation></xsd:annotation>
+                    <xsd:annotation><xsd:appinfo><ui:element label="{@client}:{@path}"/></xsd:appinfo><xsd:documentation>A managed file - or a service, path service:name - on one client left alone by auto-update: a local override, until the day given (or until it's lifted). A service changed by hand from its client's Services tab, so it isn't as its policy says, is held until Apply policy.</xsd:documentation></xsd:annotation>
                     <xsd:complexType>
                         <xsd:attribute name="client" type="name" use="required"/>
-                        <xsd:attribute name="path" type="absolutePath" use="required"/>
+                        <xsd:attribute name="path" type="heldPath" use="required"/>
                         <xsd:attribute name="until" type="xsd:date"/>
                         <xsd:attribute name="note" type="xsd:string"/>
                         <xsd:attribute name="by" type="xsd:string"/>

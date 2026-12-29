@@ -28,9 +28,10 @@ import eu.webtoolkit.jwt.WText;
 
 /**
  * A client's services, in one table: whether each is enabled, what its configuration policies say about that, whether
- * it's running and since when. Ticked ones are started, stopped, restarted or reloaded here; whether one is enabled is
- * changed only through a policy - Apply puts ticked ones as their policy says, Enable / Disable in policy changes what
- * its own policy says, and Import services takes in how they all are now.
+ * it's running and since when. Ticked ones are started, stopped, restarted, reloaded, enabled or disabled here - on the
+ * machine only: a change that leaves one not as its policy says holds it (auto-update leaves it alone, Status says so)
+ * until Apply policy puts it back. What a policy says is set only on purpose, as with files: Put in a policy (this
+ * client, tagged clients, every client), Take out of policy, Import services (all of them into its own).
  */
 public class WServicesPanel extends WContainerWidget implements ClientNames, QuietRefresh, HeadedTables, NavLinks, Located
 {
@@ -60,6 +61,7 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
     private final WPushButton enable = new WPushButton("Enable");
     private final WPushButton disable = new WPushButton("Disable");
     private final WPushButton apply = new WPushButton("Apply policy");
+    private final WPushButton put = new WPushButton("Put in a policy\u2026");
     private final WComboBox show = new WComboBox();
     private final WLineEdit filter = new WLineEdit();
     /** the status of the one clicked */
@@ -78,7 +80,7 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         title.setInline(false);
         title.setAttributeValue("style", "font-size: 17px; font-weight: bold;");
         addWidget(title);
-        addWidget(new WText("The machine's services (systemd units, or init scripts): start, stop, restart and reload them here. Whether each is enabled - started at boot - is said only by its configuration policies: Enable / Disable says so in its own policy and does it now; Apply puts it as its policies say.", TextFormat.Plain));
+        addWidget(new WText("The machine's services (systemd units, or init scripts). Start, Stop, Restart, Reload, Enable and Disable change the machine only - one left not as its policy says is held (\u23f8: auto-update leaves it alone, Status says so) until Apply policy puts it back. What a policy says - enabled or disabled, running or stopped - is set on purpose: Put in a policy (this client, tagged clients or every client, as Add to library does for a file), Take out of policy, or Import services (all of them, as they are, into its own).", TextFormat.Plain));
         WContainerWidget statusBar = new WContainerWidget();
         statusBar.setMargin(8, Side.Top);
         status.setMargin(8, Side.Right);
@@ -87,7 +89,7 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         listNow.clicked().addListener(this, this::listNow);
         statusBar.addWidget(listNow);
         importServices.setMargin(6, Side.Left);
-        importServices.setToolTip("Into its own configuration policy: whether each service is enabled now - those a policy already says, or a shared policy says otherwise, left as they are");
+        importServices.setToolTip("All of them into its own configuration policy (this client only), as Import does for a file: whether each is enabled now - those a policy already says, or a shared policy says otherwise, left as they are. Put in a policy does chosen ones, for this client, tagged clients or every client");
         importServices.clicked().addListener(this, this::importNow);
         statusBar.addWidget(importServices);
         addWidget(statusBar);
@@ -102,11 +104,13 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         addWidget(policyNote);
         //what acts on the checked rows: each says how many
         listBar.setMargin(4, Side.Bottom);
-        for (WPushButton button : List.of(start, stop, restart, reload, enable, disable, apply))
+        for (WPushButton button : List.of(start, stop, restart, reload, enable, disable, apply, put))
         {
             button.setMargin(6, Side.Right);
             listBar.addWidget(button);
         }
+        put.setToolTip("Say in a configuration policy - this client's own, tagged clients' or every client's - whether the checked services are enabled and running (as they are now, at first)");
+        put.clicked().addListener(this, () -> openPut(new ArrayList<String>(checked)));
         start.addStyleClass("btn-primary");
         start.setToolTip("Start the checked services");
         start.clicked().addListener(this, () -> change("start", start, new ArrayList<String>(checked)));
@@ -116,11 +120,11 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         restart.clicked().addListener(this, () -> change("restart", restart, new ArrayList<String>(checked)));
         reload.setToolTip("Have the checked services read their configuration again, without stopping");
         reload.clicked().addListener(this, () -> change("reload", reload, new ArrayList<String>(checked)));
-        enable.setToolTip("Enable the checked services (started at boot): said in its own policy, and done now");
-        enable.clicked().addListener(this, () -> setEnabled(true, enable, new ArrayList<String>(checked)));
-        disable.setToolTip("Disable the checked services (not started at boot): said in its own policy, and done now - press it twice");
-        disable.clicked().addListener(this, () -> setEnabled(false, disable, new ArrayList<String>(checked)));
-        apply.setToolTip("Enable or disable the checked services as their configuration policies say");
+        enable.setToolTip("Enable the checked services (started at boot) on the machine - not in any policy: one its policy says otherwise is held until Apply policy");
+        enable.clicked().addListener(this, () -> change("enable", enable, new ArrayList<String>(checked)));
+        disable.setToolTip("Disable the checked services (not started at boot) on the machine - not in any policy: one its policy says otherwise is held until Apply policy - press it twice");
+        disable.clicked().addListener(this, () -> change("disable", disable, new ArrayList<String>(checked)));
+        apply.setToolTip("Put the checked services as their configuration policies say - enabled or disabled, started or stopped - and lift their holds");
         apply.clicked().addListener(this, this::applyPolicy);
         addWidget(listBar);
         WContainerWidget filterBar = new WContainerWidget();
@@ -414,14 +418,14 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         if (said != null)
         {
             String from = said.applied.wanted.policy.equals(own) ? "its own" : said.applied.wanted.policy;
-            WText text = colored((said.inPlace ? "\u2713 " : "\u2260 ") + said.applied.wanted.describe() + " (" + from + ")", said.inPlace ? "#3c763d" : "#a94442");
-            text.setToolTip(said.applied.wanted.describe() + " in " + said.applied.wanted.policy + ", " + said.update.label + (said.inPlace ? " - and it is" : " - it isn't: Apply policy, or its configuration check (by its mode)"));
+            WText text = colored((said.inPlace ? "\u2713 " : said.hold != null ? "\u23f8 " : "\u2260 ") + said.applied.wanted.describe() + " (" + from + ")", said.inPlace ? "#3c763d" : said.hold != null ? "#8a6d3b" : "#a94442");
+            text.setToolTip(said.applied.wanted.describe() + " in " + said.applied.wanted.policy + ", " + said.update.label + (said.inPlace ? " - and it is" : said.hold != null ? " - it isn't, and it's " + said.hold.describe() + ": auto-update leaves it alone; Apply policy puts it back" : " - it isn't: Apply policy, or its configuration check (by its mode)"));
             box.addWidget(text);
         }
         else if (one.isSwitchable())
         {
             WText none = colored("none", "#6c757d");
-            none.setToolTip("No configuration policy says whether it's enabled - Import services, or Enable / Disable, puts it in its own");
+            none.setToolTip("No configuration policy says whether it's enabled - Put in a policy, or Import services (all of them into its own)");
             box.addWidget(none);
         }
         return box;
@@ -446,8 +450,11 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
             }
             button.setDisabled(checked.isEmpty());
         }
-        apply.setText("Apply policy (" + notSo + ")");
-        apply.setDisabled(notSo == 0);
+        int held = (int) checked.stream().filter(name -> policy.containsKey(name) && policy.get(name).hold != null).count();
+        apply.setText("Apply policy (" + Math.max(notSo, held) + ")");
+        apply.setDisabled(notSo == 0 && held == 0);
+        put.setText("Put in a policy\u2026 (" + checked.size() + ")");
+        put.setDisabled(checked.isEmpty());
     }
 
     private String label(WPushButton button)
@@ -566,6 +573,26 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
             {
                 log.append("    couldn't: " + exception.getMessage() + "\n");
             }
+            //a hand change: the machine only - one left not as its policy says is held (until Apply policy), one back as it says is let go
+            if (List.of("start", "stop", "enable", "disable").contains(action))
+            {
+                for (String name : names)
+                {
+                    try
+                    {
+                        String holding = configuration().heldAfterHandChange(client, name, action);
+                        if (holding.isEmpty() == false)
+                        {
+                            said.put(name, said.get(name) + " - " + holding);
+                            log.append("    " + name + ": " + holding + "\n");
+                        }
+                    }
+                    catch (Exception exception)
+                    {
+                        log.append("    " + name + ": couldn't hold it - " + exception.getMessage() + "\n");
+                    }
+                }
+            }
             return said;
         }, (Map<String, String> said) -> {
             output.setText(log.toString());
@@ -595,66 +622,10 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         }, exception -> fail("Couldn't " + action, exception), ticking);
     }
 
-    /** enabled (or disabled) in its own policy, then done now - each one's result on its row; disable is pressed twice */
-    private void setEnabled(boolean on, WPushButton button, List<String> names)
-    {
-        String action = on ? "enable" : "disable";
-        if (names.isEmpty() || confirmed(button, action, names) == false)
-        {
-            return;
-        }
-        String client = clientID;
-        String own = configuration().clientPolicyName(client);
-        String which = names.size() == 1 ? names.get(0) : names.size() + " services";
-        busy.run(button, (on ? "Enabling " : "Disabling ") + which + " on " + nameOf(client), () -> {
-            List<ConfigurationService.ServiceWanted> wanted = new ArrayList<ConfigurationService.ServiceWanted>();
-            for (String name : names)
-            {
-                wanted.add(new ConfigurationService.ServiceWanted(name, on));
-            }
-            configuration().saveServices(own, wanted);
-            return configuration().applyServices(client, names);
-        }, (List<String> said) -> {
-            done.clear();
-            for (String line : said)
-            {
-                int colon = line.indexOf(": ");
-                if (colon > 0)
-                {
-                    done.put(line.substring(0, colon), line.substring(colon + 2));
-                }
-            }
-            for (String name : names)
-            {
-                done.putIfAbsent(name, (on ? "enabled" : "disabled") + " already");
-            }
-            boolean failed = said.stream().anyMatch(line -> line.contains("couldn't"));
-            String summary = which + (on ? " enabled" : " disabled") + " in " + own + (said.isEmpty() ? " - already so." : "; " + String.join("; ", said));
-            say(summary, failed ? "#a94442" : "#3c763d");
-            try
-            {
-                services = service().latest(client);
-                readPolicy();
-            }
-            catch (Exception exception)
-            {
-                //the rows say what was done
-            }
-            if (detailOf != null && names.contains(detailOf))
-            {
-                showStatus(detailOf, summary, failed ? "#a94442" : "#3c763d");
-            }
-            else
-            {
-                showServices();
-            }
-        }, exception -> fail("Couldn't " + action + " " + which, exception));
-    }
-
     /** enable or disable the checked services that aren't as their policies say */
     private void applyPolicy()
     {
-        List<String> names = checked.stream().filter(name -> policy.containsKey(name) && policy.get(name).inPlace == false).toList();
+        List<String> names = checked.stream().filter(name -> policy.containsKey(name) && (policy.get(name).inPlace == false || policy.get(name).hold != null)).toList();
         String client = clientID;
         busy.run(apply, "Putting " + names.size() + " services as their policies say", () -> configuration().applyServices(client, names), (List<String> said) -> {
             done.clear();
@@ -678,6 +649,229 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
             }
             showServices();
         }, exception -> fail("Couldn't apply its policies", exception));
+    }
+
+    /** in its status box: what its policy says (Take out of policy), and its hold (Lift the hold, or Hold it) - as a file's */
+    private void policyRows(String name)
+    {
+        ConfigurationService.ServiceStatus said = policy.get(name);
+        String client = clientID;
+        WContainerWidget policyRow = new WContainerWidget();
+        policyRow.setMargin(4, Side.Top);
+        if (said == null)
+        {
+            policyRow.addWidget(new WText("No configuration policy says anything about " + name + ". ", TextFormat.Plain));
+        }
+        else
+        {
+            String where = said.applied.wanted.policy;
+            policyRow.addWidget(new WText(where + " says " + said.applied.wanted.describe() + " (" + said.update.label + ")" + (said.inPlace ? " - and it is. " : " - it isn't. "), TextFormat.Plain));
+            WPushButton takeOut = new WPushButton("Take out of " + where);
+            takeOut.setToolTip("Stop saying anything about " + name + " in " + where + " (nothing on the machine changes" + (said.applied.overridden.isEmpty() ? "" : "; " + said.applied.overridden.get(0).policy + " then says " + said.applied.overridden.get(0).describe()) + ")");
+            policyRow.addWidget(takeOut);
+            takeOut.clicked().addListener(this, () -> {
+                try
+                {
+                    configuration().removeService(where, name);
+                    configuration().releaseService(client, name);
+                    readPolicy();
+                    say("Took " + name + " out of " + where + ".", "#3c763d");
+                    showStatus(name);
+                }
+                catch (Exception exception)
+                {
+                    fail("Couldn't take " + name + " out of " + where, exception);
+                }
+            });
+        }
+        detail.addWidget(policyRow);
+        if (said == null)
+        {
+            return;
+        }
+        WContainerWidget holdRow = new WContainerWidget();
+        holdRow.setMargin(4, Side.Top);
+        if (said.hold != null)
+        {
+            holdRow.addWidget(new WText("\u23f8 " + said.hold.describe().substring(0, 1).toUpperCase() + said.hold.describe().substring(1) + " on " + nameOf(client) + " - a local override auto-update leaves alone. ", TextFormat.Plain));
+            WPushButton lift = new WPushButton("Lift the hold");
+            lift.setToolTip("Auto-update puts it as its policy says again (by its mode); Apply policy does it now");
+            lift.clicked().addListener(this, () -> holdChanged(name, () -> configuration().releaseService(client, name), "Lifted the hold on " + name + "."));
+            holdRow.addWidget(lift);
+        }
+        else
+        {
+            WCheckBox holdIt = new WCheckBox("Hold on " + nameOf(client) + " (a local override: auto-update leaves it alone)");
+            WContainerWidget form = new WContainerWidget();
+            form.setHidden(true);
+            form.setMargin(20, Side.Left);
+            WLineEdit until = new WLineEdit();
+            until.setPlaceholderText("yyyy-mm-dd, or empty");
+            until.setWidth(new eu.webtoolkit.jwt.WLength(130));
+            WLineEdit note = new WLineEdit();
+            note.setPlaceholderText("why (optional)");
+            note.setWidth(new eu.webtoolkit.jwt.WLength(300));
+            WPushButton save = new WPushButton("Hold it");
+            save.setMargin(6, Side.Left);
+            form.addWidget(new WText("Until ", TextFormat.Plain));
+            form.addWidget(until);
+            form.addWidget(new WText(" (the last day; empty: until lifted) ", TextFormat.Plain));
+            form.addWidget(note);
+            form.addWidget(save);
+            holdIt.checked().addListener(this, () -> form.setHidden(false));
+            holdIt.unChecked().addListener(this, () -> form.setHidden(true));
+            save.clicked().addListener(this, () -> {
+                java.time.LocalDate day;
+                try
+                {
+                    day = until.getText().isBlank() ? null : java.time.LocalDate.parse(until.getText().trim());
+                }
+                catch (java.time.format.DateTimeParseException exception)
+                {
+                    fail("Not a day", new IllegalArgumentException(until.getText() + " - write it as yyyy-mm-dd"));
+                    return;
+                }
+                holdChanged(name, () -> configuration().holdService(client, name, day, note.getText()), "Holding " + name + " on " + nameOf(client) + (day == null ? " until it's lifted." : " until " + day + "."));
+            });
+            holdRow.addWidget(holdIt);
+            holdRow.addWidget(form);
+        }
+        detail.addWidget(holdRow);
+    }
+
+    private interface HoldChange
+    {
+        void make() throws Exception;
+    }
+
+    private void holdChanged(String name, HoldChange change, String said)
+    {
+        try
+        {
+            change.make();
+            readPolicy();
+            say(said, "#3c763d");
+            showStatus(name);
+        }
+        catch (Exception exception)
+        {
+            fail("Couldn't change its hold", exception);
+        }
+    }
+
+    /** Put in a policy: whom (this client, tagged clients, every client - as Add to library), what (enabled, running), what it would mean here; then said in that policy */
+    private void openPut(List<String> names)
+    {
+        if (names.isEmpty())
+        {
+            return;
+        }
+        detailOf = null;
+        detail.clear();
+        detail.setHidden(false);
+        String client = clientID;
+        WContainerWidget bar = new WContainerWidget();
+        bar.addWidget(closeLink("Close", () -> {
+            detail.clear();
+            detail.setHidden(true);
+        }));
+        WText title = new WText("Put " + (names.size() == 1 ? names.get(0) : names.size() + " services") + " in a configuration policy", TextFormat.Plain);
+        title.setAttributeValue("style", "font-weight: bold;");
+        bar.addWidget(title);
+        detail.addWidget(bar);
+        java.util.Collection<String> tags = List.of();
+        java.util.Collection<String> clientTags = List.of();
+        try
+        {
+            tags = ((CapoServer) CapoApplication.getApplication()).getReleaseService().listTags();
+            clientTags = ((CapoServer) CapoApplication.getApplication()).getReleaseService().getTags(client);
+        }
+        catch (Exception exception)
+        {
+            //for this client, or every client
+        }
+        WContainerWidget whoRow = new WContainerWidget();
+        whoRow.setMargin(4, Side.Top);
+        whoRow.addWidget(new WText("For ", TextFormat.Plain));
+        WAudienceChooser who = new WAudienceChooser(List.of(client), tags, clientTags);
+        whoRow.addWidget(who);
+        detail.addWidget(whoRow);
+        WContainerWidget whatRow = new WContainerWidget();
+        whatRow.setMargin(4, Side.Top);
+        WComboBox enabledChoice = new WComboBox();
+        for (String one : List.of("enabled or disabled, as each is now", "enabled", "disabled"))
+        {
+            enabledChoice.addItem(one);
+        }
+        WComboBox runningChoice = new WComboBox();
+        for (String one : List.of("running or stopped, as each is now", "running", "stopped", "running or not: not said"))
+        {
+            runningChoice.addItem(one);
+        }
+        for (WComboBox box : List.of(enabledChoice, runningChoice))
+        {
+            box.setAttributeValue("style", "width: auto; display: inline-block; margin-right: 8px;");
+        }
+        whatRow.addWidget(new WText("Say ", TextFormat.Plain));
+        whatRow.addWidget(enabledChoice);
+        whatRow.addWidget(new WText(" and ", TextFormat.Plain));
+        whatRow.addWidget(runningChoice);
+        detail.addWidget(whatRow);
+        WText plan = new WText("", TextFormat.Plain);
+        plan.setInline(false);
+        plan.setAttributeValue("style", "white-space: pre-wrap; font-size: 12px; margin-top: 6px; max-height: 200px; overflow: auto;");
+        detail.addWidget(plan);
+        WPushButton save = new WPushButton("Put in the policy");
+        save.addStyleClass("btn-primary");
+        save.setMargin(6, Side.Top);
+        detail.addWidget(save);
+        java.util.function.Supplier<List<ConfigurationService.ServiceWanted>> wanted = () -> {
+            List<ConfigurationService.ServiceWanted> list = new ArrayList<ConfigurationService.ServiceWanted>();
+            for (String name : names)
+            {
+                ServiceState state = services == null ? null : services.services.stream().filter(one -> one.name.equals(name)).findFirst().orElse(null);
+                boolean enabledNow = state != null && state.isEnabled();
+                boolean runningNow = state != null && state.isRunning();
+                boolean enabledSaid = enabledChoice.getCurrentIndex() == 0 ? enabledNow : enabledChoice.getCurrentIndex() == 1;
+                Boolean runningSaid = runningChoice.getCurrentIndex() == 0 ? Boolean.valueOf(runningNow) : runningChoice.getCurrentIndex() == 1 ? Boolean.TRUE : runningChoice.getCurrentIndex() == 2 ? Boolean.FALSE : null;
+                list.add(new ConfigurationService.ServiceWanted(name, enabledSaid, runningSaid));
+            }
+            return list;
+        };
+        Runnable replan = () -> {
+            try
+            {
+                List<String> lines = configuration().putServicesPlan(client, who.isEveryClient(), new LinkedHashSet<String>(who.getTags()), who.getClient() == null ? new LinkedHashSet<String>() : new LinkedHashSet<String>(List.of(who.getClient())), wanted.get());
+                plan.setText(String.join("\n", lines));
+                plan.setAttributeValue("style", "white-space: pre-wrap; font-size: 12px; margin-top: 6px; max-height: 200px; overflow: auto; color: #333;");
+                save.setDisabled(who.isEveryClient() == false && who.getClient() == null && who.getTags().isEmpty());
+            }
+            catch (Exception exception)
+            {
+                plan.setText("Couldn't work out what it means: " + exception.getMessage());
+                save.setDisabled(true);
+            }
+        };
+        who.onChange(replan);
+        enabledChoice.changed().addListener(this, replan::run);
+        runningChoice.changed().addListener(this, replan::run);
+        replan.run();
+        save.clicked().addListener(this, () -> {
+            try
+            {
+                String into = configuration().putServices(who.isEveryClient(), new LinkedHashSet<String>(who.getTags()), who.getClient() == null ? new LinkedHashSet<String>() : new LinkedHashSet<String>(List.of(who.getClient())), wanted.get());
+                readPolicy();
+                detail.clear();
+                detail.setHidden(true);
+                say("Put " + (names.size() == 1 ? names.get(0) : names.size() + " services") + " in " + into + ". Nothing on the machine changed: one not as it says now shows \u2260 (Apply policy, or auto-update by its mode).", "#3c763d");
+                showServices();
+            }
+            catch (Exception exception)
+            {
+                fail("Couldn't put them in a policy", exception);
+            }
+        });
+        showServices();
     }
 
     /** a service's status, above the table */
@@ -708,6 +902,7 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         output.setInline(false);
         output.setAttributeValue("style", "white-space: pre-wrap; overflow-wrap: anywhere; font-family: monospace; font-size: 12px; max-height: 300px; overflow: auto; margin-top: 4px;");
         detail.addWidget(output);
+        policyRows(name);
         showServices();
         String client = clientID;
         WPushButton refresh = new WPushButton("Refresh");
@@ -728,10 +923,14 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         {
             boolean enabledNow = state != null && state.isEnabled();
             WPushButton switchIt = new WPushButton(enabledNow ? "Disable" : "Enable");
-            switchIt.setToolTip((enabledNow ? "Disable " : "Enable ") + name + ": said in its own policy, and done now" + (enabledNow ? " - press it twice" : ""));
-            switchIt.clicked().addListener(this, () -> setEnabled(enabledNow == false, switchIt, only));
+            switchIt.setToolTip((enabledNow ? "Disable " : "Enable ") + name + " on the machine - not in any policy" + (enabledNow ? " - press it twice" : ""));
+            switchIt.clicked().addListener(this, () -> change(enabledNow ? "disable" : "enable", switchIt, only));
             bar.addWidget(switchIt);
         }
+        WPushButton putIt = new WPushButton("Put in a policy\u2026");
+        putIt.setToolTip("Say in a configuration policy whether " + name + " is enabled and running");
+        putIt.clicked().addListener(this, () -> openPut(only));
+        bar.addWidget(putIt);
         for (int index = 0; index < bar.getCount(); index++)
         {
             if (bar.getWidget(index) instanceof WPushButton button)

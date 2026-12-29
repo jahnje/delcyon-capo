@@ -217,7 +217,7 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
     /** services as they should be (as their policies say, and not failed), with those that failed: as the configuration and compliance tiles */
     private void servicesTile(List<Summary> summaries, String client)
     {
-        int listed = 0, failed = 0, counted = 0, ok = 0;
+        int listed = 0, failed = 0, counted = 0, ok = 0, held = 0;
         List<String> names = new ArrayList<String>();
         for (Summary summary : summaries)
         {
@@ -226,6 +226,7 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
                 continue;
             }
             listed++;
+            held += summary.servicesHeld.size();
             failed += summary.servicesFailed.size();
             counted += summary.servicesCounted;
             ok += summary.servicesOk;
@@ -238,6 +239,10 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
         //one client: which failed; several: on how many (each row says)
         String which = names.isEmpty() ? "" : summaries.size() == 1 ? ": " + String.join(", ", names) : " on " + plural(names.size(), "client");
         String note = listed == 0 ? "not listed yet" : counted == 0 ? "none named by a policy, none failed" : ok + " of " + plural(counted, "service") + " as they should be; " + failed + " failed" + which;
+        if (held > 0)
+        {
+            note += "; " + held + " held (changed by hand" + (summaries.size() == 1 ? ": " + String.join(", ", summaries.get(0).servicesHeld) : "") + " - Apply policy puts them back)";
+        }
         tileWidget("Services: as they should be", percent < 0 ? "\u2014" : percent + "%", note, percent < 0 ? null : meter(percent, 200), client, "Services");
     }
 
@@ -394,6 +399,10 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
         if (summary.servicesFailed.isEmpty() == false)
         {
             shown += "<br/><span style='color: " + CRITICAL + "; font-weight: 600;' title='" + escape("failed: " + String.join(", ", summary.servicesFailed)) + "'>" + summary.servicesFailed.size() + " failed</span>";
+        }
+        if (summary.servicesHeld.isEmpty() == false)
+        {
+            shown += "<br/><span style='color: #8a6d3b;' title='" + escape("held - changed by hand, not as its policy says (Apply policy on its Services tab puts them back): " + String.join(", ", summary.servicesHeld)) + "'>\u23f8 " + summary.servicesHeld.size() + " held</span>";
         }
         return shown;
     }

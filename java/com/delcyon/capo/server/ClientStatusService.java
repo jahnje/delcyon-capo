@@ -90,6 +90,8 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
         /** the services that count - those its policies name, and any that failed - and of them those as they should be (as the policy says, and not failed) */
         public int servicesCounted;
         public int servicesOk;
+        /** services held (changed by hand, not as their policy says: a reminder to put them back), by name */
+        public final List<String> servicesHeld = new ArrayList<String>();
 
         /** services as they should be, as a percentage; -1 when none count (or never listed) */
         public int servicesConformance()
@@ -333,6 +335,7 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
             all.servicesAsPolicy += one.servicesAsPolicy;
             all.servicesCounted += one.servicesCounted;
             all.servicesOk += one.servicesOk;
+            one.servicesHeld.forEach(held -> all.servicesHeld.add(one.clientID + ": " + held));
         }
         return all;
     }
@@ -808,8 +811,7 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
                 }
                 //its policies' packages, where their mode says (as the server: whoever asked for the check needn't change packages)
                 configurationService.asServer(() -> configurationService.autoUpdatePackages(clientID));
-                //its services: imported into its own policy the first time (a new client), then enabled or disabled as its policies say
-                configurationService.asServer(() -> configurationService.importServicesIfNew(clientID));
+                //its services: as its policies say, where their mode says - what's held left alone; a policy says them only when it's told (Import services, Put in a policy)
                 configurationService.asServer(() -> configurationService.autoUpdateServices(clientID));
                 //its SELinux: read (where its policies say something about it), and put as they say where their mode says
                 configurationService.asServer(() -> ((CapoServer) CapoApplication.getApplication()).getSelinuxService().autoUpdate(clientID));
@@ -954,6 +956,10 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
                 }
                 summary.servicesWanted++;
                 summary.servicesAsPolicy += status.inPlace ? 1 : 0;
+                if (status.hold != null && status.inPlace == false)
+                {
+                    summary.servicesHeld.add(name);
+                }
                 summary.servicesOk += status.inPlace && summary.servicesFailed.contains(name) == false ? 1 : 0;
             }
             for (String failed : summary.servicesFailed)

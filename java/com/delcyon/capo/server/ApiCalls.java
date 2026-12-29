@@ -241,13 +241,49 @@ public class ApiCalls implements Secured
         add("POST", "/api/clients/{client}/packages/update", Permission.PACKAGES_CHANGE.getPath(), "Packages > Run updates", "Updates the packages named (packages), or all of them; follow it with GET .../packages/job", request -> server.getPackageService().apply(server.getPackageService().planUpdates(request.client(), request.list("packages")), request.flag("preview", false)));
         add("POST", "/api/clients/{client}/packages/change", Permission.PACKAGES_CHANGE.getPath(), "Packages > Install / Remove", "Installs (install) and removes (remove) packages; follow it with GET .../packages/job", request -> server.getPackageService().apply(server.getPackageService().planFor(request.client(), request.list("install"), request.list("remove")), request.flag("preview", false)));
         //---- servers/services
-        add("POST", "/api/clients/{client}/services/{service}/{action}", Permission.SERVICES_CONTROL.getPath(), "Services > Start / Stop / Restart / Reload", "start, stop, restart or reload a service: its exit, output, and its enabled and active states after (whether it's enabled is changed only by configuration policies)", request -> {
+        add("POST", "/api/clients/{client}/services/{service}/{action}", Permission.SERVICES_CONTROL.getPath(), "Services > Start / Stop / Restart / Reload / Enable / Disable", "start, stop, restart, reload, enable or disable a service on the machine only (no policy changes): its exit, output, and its enabled and active states after; held is what that did to its hold (one left not as its policy says is held until Apply policy)", request -> {
             String action = request.path.get("action");
-            if (java.util.List.of("start", "stop", "restart", "reload").contains(action) == false)
+            if (java.util.List.of("start", "stop", "restart", "reload", "enable", "disable").contains(action) == false)
             {
-                throw new IllegalArgumentException("A service is started, stopped, restarted or reloaded here; whether it's enabled is said by its configuration policies");
+                throw new IllegalArgumentException("A service is started, stopped, restarted, reloaded, enabled or disabled here");
             }
-            return server.getServicesService().change(request.client(), request.path.get("service"), action);
+            com.delcyon.capo.resources.ServicesService.Result result = server.getServicesService().change(request.client(), request.path.get("service"), action);
+            java.util.Map<String, Object> answer = new java.util.LinkedHashMap<String, Object>();
+            answer.put("result", result);
+            if (result.exit == 0 && java.util.List.of("start", "stop", "enable", "disable").contains(action))
+            {
+                server.getServicesService().list(request.client());
+                answer.put("held", server.getConfigurationService().heldAfterHandChange(request.client(), request.path.get("service"), action));
+            }
+            return answer;
+        });
+        add("POST", "/api/clients/{client}/configuration/services/put", ANY_USER, "Services > Put in a policy", "Says in the policy for exactly these clients - this client alone (for=client, the default), tags=el6,el9, or for=every - whether the services named (services=a,b) are enabled (enabled=true|false|now, default now) and running (running=true|false|now|unsaid, default now); the policy's made if there's none. preview=true says only what it would mean on this client. Nothing on the machine changes", request -> {
+            String audience = request.text("for", "client");
+            boolean all = audience.equals("every");
+            java.util.Set<String> tags = new java.util.LinkedHashSet<String>(request.list("tags"));
+            java.util.Set<String> clients = all || tags.isEmpty() == false ? new java.util.LinkedHashSet<String>() : new java.util.LinkedHashSet<String>(java.util.List.of(request.client()));
+            com.delcyon.capo.resources.ServicesService.ServiceList list = server.getServicesService().latestOrList(request.client());
+            java.util.Map<String, com.delcyon.capo.resources.ServicesService.ServiceState> byName = list.byName();
+            java.util.List<com.delcyon.capo.configuration.ConfigurationService.ServiceWanted> wanted = new java.util.ArrayList<com.delcyon.capo.configuration.ConfigurationService.ServiceWanted>();
+            for (String name : request.list("services"))
+            {
+                com.delcyon.capo.resources.ServicesService.ServiceState state = byName.get(name);
+                String enabled = request.text("enabled", "now");
+                String running = request.text("running", "now");
+                boolean enabledSaid = enabled.equals("now") ? state != null && state.isEnabled() : Boolean.parseBoolean(enabled);
+                Boolean runningSaid = running.equals("unsaid") ? null : running.equals("now") ? Boolean.valueOf(state != null && state.isRunning()) : Boolean.valueOf(Boolean.parseBoolean(running));
+                wanted.add(new com.delcyon.capo.configuration.ConfigurationService.ServiceWanted(name, enabledSaid, runningSaid));
+            }
+            if (wanted.isEmpty())
+            {
+                throw new IllegalArgumentException("Name the services: services=a,b");
+            }
+            java.util.List<String> plan = server.getConfigurationService().putServicesPlan(request.client(), all, tags, clients, wanted);
+            if (request.flag("preview", false))
+            {
+                return java.util.Map.of("plan", plan);
+            }
+            return java.util.Map.of("policy", server.getConfigurationService().putServices(all, tags, clients, wanted), "plan", plan);
         });
         add("POST", "/api/clients/{client}/reboot", Permission.PACKAGES_REBOOT.getPath(), "Packages > Reboot", "Reboots it, and waits for it to come back: what still needs a reboot after", request -> server.getPackageService().rebootAndWait(request.client()));
 
@@ -264,7 +300,7 @@ public class ApiCalls implements Secured
             }
             return server.getConfigurationService().push(request.client(), rule);
         });
-        add("POST", "/api/clients/{client}/configuration/hold", Permission.CONFIGURATION_PUSH.getPath(), "Configuration > Hold", "Holds the file at path on it - auto-update leaves it alone (until: a day, yyyy-mm-dd; note); hold=false lifts it", request -> {
+        add("POST", "/api/clients/{client}/configuration/hold", Permission.CONFIGURATION_PUSH.getPath(), "Configuration > Hold", "Holds the file at path on it - auto-update leaves it alone (until: a day, yyyy-mm-dd; note); hold=false lifts it. A service: path=service:<name>", request -> {
             String path = request.text("path", "");
             if (request.flag("hold", true))
             {
@@ -347,7 +383,7 @@ public class ApiCalls implements Secured
             configuration.savePackage(request.path.get("policy"), wanted);
             return policyMap(configuration.getPolicy(request.path.get("policy")));
         });
-        add("POST", "/api/configuration/policies/{policy}/services/{service}", ANY_USER, "Configuration > Policies > a service", "Says in the policy whether a service is enabled (needs Copy rules on each client it applies to): enabled (true or false, default true), update (its own mode; empty for the policy's). A client's own policy, client-<id>, is made if need be. remove=true takes it out", request -> {
+        add("POST", "/api/configuration/policies/{policy}/services/{service}", ANY_USER, "Configuration > Policies > a service", "Says in the policy whether a service is enabled (needs Copy rules on each client it applies to): enabled (true or false, default true), running (true or false; left out: not said), update (its own mode; empty for the policy's). A client's own policy, client-<id>, is made if need be. remove=true takes it out", request -> {
             com.delcyon.capo.configuration.ConfigurationService configuration = server.getConfigurationService();
             if (request.flag("remove", false))
             {
@@ -355,6 +391,7 @@ public class ApiCalls implements Secured
                 return "took " + request.path.get("service") + " out of " + request.path.get("policy");
             }
             com.delcyon.capo.configuration.ConfigurationService.ServiceWanted wanted = new com.delcyon.capo.configuration.ConfigurationService.ServiceWanted(request.path.get("service"), request.flag("enabled", true));
+            wanted.running = request.text("running", "").isBlank() ? null : Boolean.valueOf(request.flag("running", true));
             wanted.update = request.text("update", "").trim();
             configuration.saveServices(request.path.get("policy"), java.util.List.of(wanted));
             return policyMap(configuration.getPolicy(request.path.get("policy")));
@@ -426,7 +463,9 @@ public class ApiCalls implements Secured
                 one.put("wanted", status.applied.wanted.describe());
                 one.put("policy", status.applied.wanted.policy);
                 one.put("now", status.now);
+                one.put("active", status.active);
                 one.put("inPlace", status.inPlace);
+                one.put("held", status.hold == null ? "" : status.hold.describe());
                 one.put("update", status.update.value);
                 one.put("overrides", status.applied.overridden.stream().map(other -> other.describe() + " (policy " + other.policy + ")").toList());
                 one.put("conflicts", status.applied.tied.stream().map(other -> other.describe() + " (policy " + other.policy + ")").toList());

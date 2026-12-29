@@ -391,6 +391,45 @@ public class ConfigurationServiceTest
         Assert.assertFalse("wanted enabled, and not there", service.inPlace(on, null));
     }
 
+    /** a policy can say running (or stopped) too: as it says only when both are so; not said is either */
+    @Test
+    public void aPolicyCanSayRunning()
+    {
+        ConfigurationService.ServiceWanted onAndRunning = new ConfigurationService.ServiceWanted("postfix", true, Boolean.TRUE);
+        ConfigurationService.ServiceWanted offAndStopped = new ConfigurationService.ServiceWanted("ovirt-guest-agent", false, Boolean.FALSE);
+        Assert.assertEquals("enabled and running", onAndRunning.describe());
+        Assert.assertTrue(service.inPlace(onAndRunning, state("postfix", "enabled", "active")));
+        Assert.assertFalse("enabled, but stopped", service.inPlace(onAndRunning, state("postfix", "enabled", "inactive")));
+        Assert.assertFalse("running wanted, and not there", service.inPlace(onAndRunning, null));
+        Assert.assertTrue(service.inPlace(offAndStopped, state("ovirt-guest-agent", "disabled", "inactive")));
+        Assert.assertTrue("failed isn't running", service.inPlace(offAndStopped, state("ovirt-guest-agent", "disabled", "failed")));
+        Assert.assertFalse(service.inPlace(offAndStopped, state("ovirt-guest-agent", "disabled", "active")));
+        Assert.assertTrue("not there is stopped", service.inPlace(offAndStopped, null));
+        //running not said: either
+        Assert.assertTrue(service.inPlace(new ConfigurationService.ServiceWanted("postfix", true), state("postfix", "enabled", "inactive")));
+    }
+
+    /** a tagged policy says el6's x is enabled and running; a client's own says its y is enabled too - both apply there, and its own beats the tag's for the same service */
+    @Test
+    public void aTagsPolicyAndAClientsOwnAddUp()
+    {
+        ConfigurationService.ServiceWanted el6Ntpd = wantedService("ntpd", true, "tag-el6", 0, false, List.of("el6"), List.of());
+        el6Ntpd.running = Boolean.TRUE;
+        ConfigurationService.ServiceWanted ownPostfix = wantedService("postfix", true, "client-capo.client.10", 0, false, List.of(), List.of("capo.client.10"));
+        ownPostfix.running = Boolean.TRUE;
+        ConfigurationService.ServiceWanted ownNtpdOff = wantedService("ntpd", false, "client-capo.client.10", 0, false, List.of(), List.of("capo.client.10"));
+        List<ConfigurationService.AppliedService> applied = service.servicesAppliedFor("capo.client.10", List.of("el6"), List.of(el6Ntpd, ownPostfix));
+        Assert.assertEquals(List.of("ntpd", "postfix"), applied.stream().map(one -> one.wanted.name).toList());
+        //another el6 client gets the tag's alone
+        Assert.assertEquals(List.of("ntpd"), service.servicesAppliedFor("capo.client.11", List.of("el6"), List.of(el6Ntpd, ownPostfix)).stream().map(one -> one.wanted.name).toList());
+        //its own saying otherwise beats the tag's
+        ConfigurationService.AppliedService ntpd = service.servicesAppliedFor("capo.client.10", List.of("el6"), List.of(el6Ntpd, ownNtpdOff)).get(0);
+        Assert.assertSame(ownNtpdOff, ntpd.wanted);
+        //the same enabled, but one says running and one doesn't: at one level and priority, that's a conflict
+        ConfigurationService.ServiceWanted webNtpd = wantedService("ntpd", true, "tag-web", 0, false, List.of("web"), List.of());
+        Assert.assertEquals(1, service.servicesAppliedFor("capo.client.3", List.of("el6", "web"), List.of(el6Ntpd, webNtpd)).get(0).tied.size());
+    }
+
     /**
      * Import services: each that can be enabled or disabled goes into its own policy as it is - unless a policy already
      * says the same, or a shared policy says otherwise (left to win); static, masked and templates aren't for a policy

@@ -460,11 +460,15 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         }
     }
 
-    /** a service a policy wants enabled (started at boot), or disabled */
+    /** a service a policy wants enabled (started at boot), or disabled - and running, or stopped, where it says */
     public static class ServiceWanted
     {
+        /** a service's hold: its path among a client's holds (a file's is its path) */
+        public static final String HOLD_PREFIX = "service:";
         public String name = "";
         public boolean enabled = true;
+        /** running (true), stopped (false), or not said (null) */
+        public Boolean running;
         /** its own update mode; "" for its policy's, else the configuration's */
         public String update = "";
         public String policy = "";
@@ -484,10 +488,22 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             this.enabled = enabled;
         }
 
-        /** "enabled" or "disabled" */
+        public ServiceWanted(String name, boolean enabled, Boolean running)
+        {
+            this(name, enabled);
+            this.running = running;
+        }
+
+        /** "enabled", "enabled and running", "disabled and stopped" */
         public String describe()
         {
-            return enabled ? "enabled" : "disabled";
+            return (enabled ? "enabled" : "disabled") + (running == null ? "" : running ? " and running" : " and stopped");
+        }
+
+        /** the same as another says: enabled, and running (or not said) alike */
+        public boolean saysSame(ServiceWanted other)
+        {
+            return enabled == other.enabled && java.util.Objects.equals(running, other.running);
         }
     }
 
@@ -726,6 +742,8 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
                 ServiceWanted wanted = new ServiceWanted();
                 wanted.name = child.getAttribute("name");
                 wanted.enabled = child.getAttribute("enabled").isEmpty() || Boolean.parseBoolean(child.getAttribute("enabled").trim()) || child.getAttribute("enabled").trim().equals("1");
+                String running = child.getAttribute("running").trim();
+                wanted.running = running.isEmpty() ? null : Boolean.valueOf(running.equals("true") || running.equals("1"));
                 wanted.update = child.getAttribute("update").trim();
                 wanted.policy = policy.name;
                 wanted.priority = policy.priority;
@@ -1194,12 +1212,109 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
                 }
             }
             element.removeAttribute("update");
+            element.removeAttribute("running");
             element.setAttributeNS(null, "name", wanted.name);
             element.setAttributeNS(null, "enabled", wanted.enabled + "");
+            if (wanted.running != null)
+            {
+                element.setAttributeNS(null, "running", wanted.running + "");
+            }
             setIfThere(element, "update", wanted.update);
         }
         saveDocument(document);
         sayTies();
+    }
+
+    /**
+     * Put in a policy: these services, as wanted, in the policy for exactly these clients (all, tags, clients - one's
+     * made, named for them, when there's none), as Add to library does for a file. Returns the policy's name. Nothing
+     * on any client changes; Apply (or auto-update, by its mode) does.
+     */
+    public synchronized String putServices(boolean all, Set<String> tags, Set<String> clients, List<ServiceWanted> services) throws Exception
+    {
+        requireAudience(all, tags, clients);
+        Document document = getDocument();
+        String name = policyElementFor(document, all, tags, clients).getAttribute("name");
+        saveDocument(document);
+        saveServices(name, services);
+        return name;
+    }
+
+    /**
+     * What putting these services in the policy for these clients would mean on one client, a line each: whether it
+     * applies there, and if so whether it wins (what it beats) or loses (to what, more closely aimed or higher
+     * priority) or ties (a conflict, applied nowhere until one changes).
+     */
+    public List<String> putServicesPlan(String clientID, boolean all, Set<String> tags, Set<String> clients, List<ServiceWanted> services) throws Exception
+    {
+        Policy existing = null;
+        for (Policy policy : getPolicies())
+        {
+            if (policy.sameAudience(all, tags, clients))
+            {
+                existing = policy;
+            }
+        }
+        String policyName = existing != null ? existing.name : "a new policy for " + (all ? "every client" : clients.isEmpty() ? "tag " + String.join(", ", tags) : String.join(", ", clients));
+        List<String> lines = new ArrayList<String>();
+        List<String> clientTags = releaseService.getTags(clientID);
+        for (ServiceWanted one : services)
+        {
+            ServiceWanted put = new ServiceWanted(one.name, one.enabled, one.running);
+            put.policy = existing != null ? existing.name : policyName;
+            put.priority = existing != null ? existing.priority : 0;
+            put.all = all;
+            put.tags.addAll(tags);
+            put.clients.addAll(clients);
+            List<ServiceWanted> everything = new ArrayList<ServiceWanted>();
+            for (Policy policy : getPolicies())
+            {
+                for (ServiceWanted said : policy.services)
+                {
+                    //what that policy says now is replaced
+                    if (said.name.equals(one.name) && said.policy.equals(put.policy))
+                    {
+                        continue;
+                    }
+                    everything.add(said);
+                }
+            }
+            everything.add(put);
+            String line = one.name + ": " + put.describe() + " in " + policyName;
+            if (level(put, clientID, clientTags) == 0)
+            {
+                lines.add(line + " - which isn't for " + clientID + " (nothing changes there)");
+                continue;
+            }
+            AppliedService applied = servicesAppliedFor(clientID, clientTags, everything).stream().filter(service -> service.wanted.name.equals(one.name)).findFirst().orElse(null);
+            if (applied == null)
+            {
+                lines.add(line);
+            }
+            else if (applied.tied.contains(put) || (applied.wanted == put && applied.tied.isEmpty() == false))
+            {
+                List<String> others = new ArrayList<String>();
+                for (ServiceWanted tie : applied.wanted == put ? applied.tied : List.of(applied.wanted))
+                {
+                    others.add(tie.policy + " (" + tie.describe() + ")");
+                }
+                lines.add(line + " - conflicts with " + String.join(", ", others) + ": as closely aimed, the same priority - neither applies until one changes");
+            }
+            else if (applied.wanted == put)
+            {
+                List<String> beaten = new ArrayList<String>();
+                for (ServiceWanted other : applied.overridden)
+                {
+                    beaten.add(other.policy + " (" + other.describe() + ")");
+                }
+                lines.add(line + (beaten.isEmpty() ? "" : " - beats " + String.join(", ", beaten)));
+            }
+            else
+            {
+                lines.add(line + " - but " + applied.wanted.policy + " wins on " + clientID + " (" + applied.wanted.describe() + ": more closely aimed, or a higher priority)");
+            }
+        }
+        return lines;
     }
 
     /** takes a service out of a policy (nothing on any client changes) */
@@ -1484,7 +1599,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
                 }
                 boolean tie = level(variant, clientID, tags) == level(winner, clientID, tags) && variant.priority == winner.priority;
                 //two saying the same thing don't fight
-                (tie && variant.enabled != winner.enabled ? one.tied : one.overridden).add(variant);
+                (tie && variant.saysSame(winner) == false ? one.tied : one.overridden).add(variant);
             }
             applied.add(one);
         }
@@ -1512,6 +1627,10 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         public long listed;
         public Update update = Update.manual;
         public String problem = "";
+        /** running or not, as listed: active, inactive, failed; "" when there's no such service */
+        public String active = "";
+        /** a hold on it there: auto-update leaves it alone (changed by hand, say) */
+        public Hold hold;
 
         ServiceStatus(AppliedService applied)
         {
@@ -1525,7 +1644,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             {
                 return problem;
             }
-            String state = now.isEmpty() ? "no such service" : now;
+            String state = now.isEmpty() ? "no such service" : now + (applied.wanted.running == null || active.isEmpty() ? "" : ", " + active);
             return inPlace ? state : state + " - wants " + applied.wanted.describe();
         }
     }
@@ -1574,10 +1693,15 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
     {
         List<ServiceStatus> statuses = new ArrayList<ServiceStatus>();
         Map<String, com.delcyon.capo.resources.ServicesService.ServiceState> byName = list == null ? Map.of() : list.byName();
+        Map<String, Hold> holds = list == null || applied.isEmpty() ? Map.of() : activeHolds();
         for (AppliedService one : applied)
         {
             ServiceStatus status = new ServiceStatus(one);
             status.update = updateFor(one.wanted);
+            if (list != null)
+            {
+                status.hold = holds.get(list.clientID + "|" + ServiceWanted.HOLD_PREFIX + one.wanted.name);
+            }
             if (list == null)
             {
                 status.problem = problem;
@@ -1587,10 +1711,11 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             status.listed = list.time();
             com.delcyon.capo.resources.ServicesService.ServiceState state = byName.get(one.wanted.name);
             status.now = state == null ? "" : state.enabled;
+            status.active = state == null ? "" : state.active;
             status.inPlace = inPlace(one.wanted, state);
-            if (state == null && one.wanted.enabled)
+            if (state == null && (one.wanted.enabled || Boolean.TRUE.equals(one.wanted.running)))
             {
-                status.problem = "no such service - install its package";
+                status.problem = "not installed - no such service: install its package";
             }
             statuses.add(status);
         }
@@ -1599,6 +1724,12 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
 
     /** whether a service is as a policy says: wanted disabled and not there is so; static (and the like) starts when needed, so counts as enabled */
     boolean inPlace(ServiceWanted wanted, com.delcyon.capo.resources.ServicesService.ServiceState state)
+    {
+        return enabledAsWanted(wanted, state) && (wanted.running == null || (state == null ? wanted.running == false : state.isRunning() == wanted.running));
+    }
+
+    /** whether a service is enabled as a policy says (running aside) */
+    boolean enabledAsWanted(ServiceWanted wanted, com.delcyon.capo.resources.ServicesService.ServiceState state)
     {
         if (state == null)
         {
@@ -1614,24 +1745,94 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
     public List<String> applyServices(String clientID, java.util.Collection<String> names) throws Exception
     {
         List<String> done = new ArrayList<String>();
+        com.delcyon.capo.resources.ServicesService.ServiceList list = servicesService().latest(clientID);
+        Map<String, com.delcyon.capo.resources.ServicesService.ServiceState> byName = list == null ? Map.of() : list.byName();
         for (ServiceStatus status : serviceStatus(clientID))
         {
             ServiceWanted wanted = status.applied.wanted;
-            if (status.inPlace || status.problem.isEmpty() == false || status.applied.tied.isEmpty() == false || (names != null && names.contains(wanted.name) == false))
+            if (status.problem.isEmpty() == false || status.applied.tied.isEmpty() == false || (names != null && names.contains(wanted.name) == false))
             {
                 continue;
             }
-            try
+            //putting it as policy says ends a hand change
+            if (status.hold != null)
             {
-                com.delcyon.capo.resources.ServicesService.Result result = servicesService().change(clientID, wanted.name, wanted.enabled ? "enable" : "disable");
-                done.add(wanted.name + ": " + (result.exit == 0 ? wanted.describe() : "couldn't be " + wanted.describe() + " (exit " + result.exit + "): " + result.output.trim()));
+                releaseService(clientID, wanted.name);
             }
-            catch (Exception exception)
+            if (status.inPlace)
             {
-                done.add(wanted.name + ": couldn't be " + wanted.describe() + " - " + exception.getMessage());
+                continue;
             }
+            com.delcyon.capo.resources.ServicesService.ServiceState state = byName.get(wanted.name);
+            List<String> actions = new ArrayList<String>();
+            if (enabledAsWanted(wanted, state) == false)
+            {
+                actions.add(wanted.enabled ? "enable" : "disable");
+            }
+            if (wanted.running != null && (state == null || state.isRunning() != wanted.running))
+            {
+                actions.add(wanted.running ? "start" : "stop");
+            }
+            List<String> said = new ArrayList<String>();
+            boolean failed = false;
+            for (String action : actions)
+            {
+                try
+                {
+                    com.delcyon.capo.resources.ServicesService.Result result = servicesService().change(clientID, wanted.name, action);
+                    failed |= result.exit != 0;
+                    said.add(result.exit == 0 ? PAST.getOrDefault(action, action) : "couldn't " + action + " (exit " + result.exit + "): " + result.output.trim());
+                }
+                catch (Exception exception)
+                {
+                    failed = true;
+                    said.add("couldn't " + action + " - " + exception.getMessage());
+                }
+            }
+            done.add(wanted.name + ": " + (failed ? "couldn't be " + wanted.describe() + " - " : "") + String.join(", ", said) + (failed ? "" : " - " + wanted.describe()));
         }
         return done;
+    }
+
+    private static final Map<String, String> PAST = Map.of("enable", "enabled", "disable", "disabled", "start", "started", "stop", "stopped");
+
+    /** holds a service on a client: auto-update leaves it as it is (changed by hand), until a day (null: until it's lifted or policy's applied) */
+    public void holdService(String clientID, String name, java.time.LocalDate until, String note) throws Exception
+    {
+        hold(clientID, ServiceWanted.HOLD_PREFIX + name, until, note);
+    }
+
+    public void releaseService(String clientID, String name) throws Exception
+    {
+        release(clientID, ServiceWanted.HOLD_PREFIX + name);
+    }
+
+    /**
+     * A service changed by hand (enabled, disabled, started or stopped on the machine, not in policy): held while it
+     * isn't as its policy says - so auto-update doesn't put it back, and Status keeps saying so - and the hold's lifted
+     * once it is again. Says what it did ("" nothing).
+     */
+    public String heldAfterHandChange(String clientID, String name, String action) throws Exception
+    {
+        ServiceStatus status = serviceStatus(clientID).stream().filter(one -> one.applied.wanted.name.equals(name)).findFirst().orElse(null);
+        if (status == null)
+        {
+            return "";
+        }
+        if (status.inPlace)
+        {
+            if (status.hold != null)
+            {
+                releaseService(clientID, name);
+                return "as " + status.applied.wanted.policy + " says again: its hold's lifted";
+            }
+            return "";
+        }
+        if (status.hold == null)
+        {
+            holdService(clientID, name, null, PAST.getOrDefault(action, action) + " by hand - " + status.applied.wanted.policy + " says " + status.applied.wanted.describe());
+        }
+        return "held: " + status.applied.wanted.policy + " says " + status.applied.wanted.describe() + " - Apply policy puts it back";
     }
 
     /** Auto-update's services: those whose mode isn't manual and aren't so, enabled or disabled. Says what it did. */
@@ -1642,7 +1843,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             List<String> names = new ArrayList<String>();
             for (ServiceStatus status : serviceStatus(clientID))
             {
-                if (status.inPlace == false && status.update != Update.manual && status.problem.isEmpty() && status.applied.tied.isEmpty())
+                if (status.inPlace == false && status.update != Update.manual && status.problem.isEmpty() && status.applied.tied.isEmpty() && status.hold == null)
                 {
                     names.add(status.applied.wanted.name);
                 }
@@ -1718,7 +1919,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
                 continue;
             }
             AppliedService said = applied.get(state.name);
-            if (said != null && said.wanted.enabled == state.isEnabled())
+            if (said != null && said.wanted.enabled == state.isEnabled() && said.wanted.running == null)
             {
                 result.alreadySo.add(state.name);
             }

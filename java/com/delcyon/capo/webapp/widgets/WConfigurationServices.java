@@ -134,8 +134,13 @@ public class WConfigurationServices extends WContainerWidget implements ClientNa
                     table.getElementAt(row, 1).addWidget(new WText(nameOf(client), TextFormat.Plain));
                     table.getElementAt(row, 2).addWidget(new WText(status.applied.wanted.name, TextFormat.Plain));
                     table.getElementAt(row, 3).addWidget(new WText(status.applied.wanted.describe(), TextFormat.Plain));
-                    WText nowText = new WText(status.problem.isEmpty() ? (status.now.isEmpty() ? "no such service" : status.now) : status.problem, TextFormat.Plain);
-                    nowText.setAttributeValue("style", "color: " + (status.inPlace ? "#3c763d" : "#a94442") + ";");
+                    String now = status.problem.isEmpty() ? (status.now.isEmpty() ? "no such service" : status.now + (status.applied.wanted.running == null || status.active.isEmpty() ? "" : ", " + status.active)) : status.problem;
+                    WText nowText = new WText((status.hold != null && status.inPlace == false ? "\u23f8 " : "") + now, TextFormat.Plain);
+                    if (status.hold != null)
+                    {
+                        nowText.setToolTip(status.hold.describe() + " - auto-update leaves it alone; Apply puts it as its policy says and lifts the hold");
+                    }
+                    nowText.setAttributeValue("style", "color: " + (status.inPlace ? "#3c763d" : status.hold != null ? "#8a6d3b" : "#a94442") + ";");
                     table.getElementAt(row, 4).addWidget(nowText);
                     StringBuilder from = new StringBuilder(status.applied.wanted.policy);
                     for (ConfigurationService.ServiceWanted other : status.applied.overridden)
