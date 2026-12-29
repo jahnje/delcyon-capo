@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="reload-postfix" kind="functional" title="Reload Postfix's configuration">
+    <description>Checks Postfix's configuration, then has Postfix read it again - after a pushed /etc/postfix/main.cf or master.cf - without a restart: postfix check, then postfix reload. Works the same with systemd or SysV init (EL6).</description>
+    <step title="Check the configuration" exec="/usr/sbin/postfix check"/>
+    <step title="Reload" exec="/usr/sbin/postfix reload"/>
+</task>

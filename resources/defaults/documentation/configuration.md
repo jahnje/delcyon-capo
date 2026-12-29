@@ -80,7 +80,7 @@ Auto-update looks at a client's files whose mode isn't manual: at its regular st
 
 A file sometimes does nothing until something's run: /etc/aliases needs `newaliases`, pg_hba.conf a reload. Each rule, and each imported file, can name a task from the task library to run on the client after the file's written there - **After it's written, run** in the file's details on the Configuration tab, or `after` on the rule (or on `<imported>`). It runs after every push of the file: by hand, from Compare, or by auto-update. The push's message says it started (the run is on the client's Run tab) or why it didn't.
 
-The task runs as whoever pushed - the server, for auto-update - and the client's task policy has to allow it. Only someone who may run the task on the rule's clients can set it; on a rule for tags or every client, only an admin, since the server runs it there by itself. The shipped `newaliases`, `reload-postgresql` and `systemd-reload` (systemctl daemon-reload, after a unit file) are for this.
+The task runs as whoever pushed - the server, for auto-update - and the client's task policy has to allow it. Only someone who may run the task on the rule's clients can set it; on a rule for tags or every client, only an admin, since the server runs it there by itself. The shipped `newaliases`, `reload-postgresql`, `reload-postfix` and `systemd-reload` (systemctl daemon-reload, after a unit file) are for this.
 
 Compare's **Push** offers the same: **then** a task, the one the receiving client's rule for the file names (else the sending side's), or nothing.
 
