@@ -221,6 +221,21 @@ public class ServicesService implements RepositoryDocuments, com.delcyon.capo.se
     }
 
     /**
+     * A service's journal (systemd): its last lines entries from since to until (journalctl's forms: "3 hours ago",
+     * "2026-12-29 05:00"; empty: not said), only those matching grep when it's said. Read-only.
+     */
+    public Result journal(String clientID, String name, String since, String until, int lines, String grep) throws Exception
+    {
+        java.util.Map<String, String> more = new java.util.LinkedHashMap<String, String>();
+        more.put("since", since == null ? "" : since.trim());
+        more.put("until", until == null ? "" : until.trim());
+        more.put("lines", Math.max(1, Math.min(com.delcyon.capo.controller.elements.ServicesElement.MOST_JOURNAL_LINES, lines)) + "");
+        more.put("grep", grep == null ? "" : grep);
+        Element answer = onDemandService.ask(clientID, session -> session.services("journal", name, more), CHANGE_TIMEOUT);
+        return new Result(exit(answer), content(answer), "", "");
+    }
+
+    /**
      * start, stop, restart or reload a service - or enable or disable it, which only its configuration policies do.
      * Its list is read again after, so what's kept is how it is now.
      */

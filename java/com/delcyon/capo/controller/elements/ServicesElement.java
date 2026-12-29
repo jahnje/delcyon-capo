@@ -24,6 +24,9 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * service - name, enabled (enabled, disabled, static, masked, indirect...), active (active, inactive, failed...), sub
  * (running, exited, dead...), since (ms, 0 when it isn't running or can't say) and description, tab separated.
  * <pre>&lt;client:services action="status" name="sshd"/&gt;</pre> answers exit and its status output as content.
+ * <pre>&lt;client:services action="journal" name="graylog-server" since="3 hours ago" until="" lines="500" grep="leader"/&gt;</pre>
+ * answers its journal (journalctl -u, systemd only): the last lines entries, from since to until, those matching grep.
+ * Read-only, as status is.
  * start, stop, restart, reload, enable and disable (name) change it - only with the policy's services permission (on
  * when the policy leaves it out) - and answer exit, the output as content, and its enabled and active states after.
  * Listing and status only read, and are always allowed.
@@ -33,12 +36,14 @@ public class ServicesElement extends AbstractClientSideControl implements Client
 {
     public enum Attributes
     {
-        action, name, manager, exit, enabled, active, refused, error
+        action, name, manager, exit, enabled, active, refused, error, since, until, lines, grep
     }
 
     /** what changes a service: needs the services permission */
     public static final List<String> CHANGES = List.of("start", "stop", "restart", "reload", "enable", "disable");
 
+    /** the most journal lines one look brings back */
+    public static final int MOST_JOURNAL_LINES = 5000;
     /** how long one probe of a SysV script's status may take, seconds */
     private static final long STATUS_SECONDS = 10;
     /** how long a start, stop or restart may take, seconds (systemd's own default stop timeout is 90) */
@@ -88,7 +93,7 @@ public class ServicesElement extends AbstractClientSideControl implements Client
                 {
                     throw new IllegalArgumentException("Not a service's name: " + name);
                 }
-                if ("status".equals(action) == false && CHANGES.contains(action) == false)
+                if ("status".equals(action) == false && "journal".equals(action) == false && CHANGES.contains(action) == false)
                 {
                     throw new IllegalArgumentException("No such action on a service: " + action);
                 }
@@ -125,6 +130,34 @@ public class ServicesElement extends AbstractClientSideControl implements Client
     public Object processServerSideElement() throws Exception
     {
         throw new UnsupportedOperationException("client:services is used through OnDemandService, not in scripts");
+    }
+
+    /** journalctl for one unit: since, until (journalctl's own forms - "3 hours ago", "2026-12-29 05:00"), the last lines, grep */
+    private List<String> journalCommand(String name)
+    {
+        String journalctl = new File("/usr/bin/journalctl").canExecute() ? "/usr/bin/journalctl" : "/bin/journalctl";
+        List<String> command = new ArrayList<String>(List.of(journalctl, "-u", name, "--no-pager", "-o", "short-iso"));
+        String lines = getAttributeValue(Attributes.lines);
+        int count = lines == null || lines.isBlank() ? 200 : Math.max(1, Math.min(MOST_JOURNAL_LINES, Integer.parseInt(lines.trim())));
+        command.add("--lines=" + count);
+        for (Attributes when : List.of(Attributes.since, Attributes.until))
+        {
+            String value = getAttributeValue(when);
+            if (value != null && value.isBlank() == false)
+            {
+                if (value.matches("[A-Za-z0-9 :.+\\-]+") == false)
+                {
+                    throw new IllegalArgumentException("Not a time journalctl takes: " + value);
+                }
+                command.add("--" + when + "=" + value.trim());
+            }
+        }
+        String grep = getAttributeValue(Attributes.grep);
+        if (grep != null && grep.isBlank() == false)
+        {
+            command.add("--grep=" + grep);
+        }
+        return command;
     }
 
     // ===================================== systemd =====================================
@@ -236,6 +269,10 @@ public class ServicesElement extends AbstractClientSideControl implements Client
 
     private Ran actSystemd(String action, String name) throws Exception
     {
+        if ("journal".equals(action))
+        {
+            return run(journalCommand(name), CHANGE_SECONDS);
+        }
         if ("status".equals(action))
         {
             return run(List.of(systemctl(), "status", "--no-pager", "--full", "--lines=40", name), STATUS_SECONDS);
@@ -400,6 +437,10 @@ public class ServicesElement extends AbstractClientSideControl implements Client
 
     private Ran actSysv(String action, String name) throws Exception
     {
+        if ("journal".equals(action))
+        {
+            throw new IllegalStateException("no journal without systemd: its logs are files under /var/log (the Files tab tails and searches them)");
+        }
         File script = null;
         for (String directory : INIT_DIRECTORIES)
         {

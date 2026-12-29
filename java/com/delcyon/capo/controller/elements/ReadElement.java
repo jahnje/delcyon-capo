@@ -20,15 +20,19 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * on-demand read needs no second connection. The client checks its policy first: a never-read file, a missing one, a
  * directory or one bigger than maximumBytes is refused without being read.
  * <pre>&lt;client:read path="/etc/hostname" maximumBytes="1048576"/&gt;</pre>
+ * Part of a file of any size: tail (its last bytes), or offset and length - at most maximumBytes. A search: pattern
+ * (a regular expression; ignoreCase), context lines, maxMatches - in the file, or a directory's files matching files
+ * (a glob), newest first, .gz read through; the matching lines as grep -n -C gives them, at most maximumBytes. The
+ * answer says mode (part or search) and size, offset, matches, searched, truncated, skipped.
  */
 @ControlElementProvider(name="read")
-public class ReadElement extends AbstractClientSideControl implements ClientSideControl
+public class ReadElement extends AbstractClientSideControl implements ClientSideControl, FileSearch
 {
     public static final String CONTENT = "content";
 
     public enum Attributes
     {
-        path, maximumBytes, size, refused, error
+        path, maximumBytes, size, refused, error, tail, offset, length, pattern, ignoreCase, context, maxMatches, files, mode, matches, searched, truncated, skipped
     }
 
     private static final String[] supportedNamespaces = {CapoApplication.CLIENT_NAMESPACE_URI};
@@ -84,6 +88,35 @@ public class ReadElement extends AbstractClientSideControl implements ClientSide
         {
             throw new java.io.FileNotFoundException(file + " doesn't exist on the client");
         }
+        String pattern = getAttributeValue(Attributes.pattern);
+        if (pattern != null && pattern.isEmpty() == false)
+        {
+            java.util.regex.Pattern compiled = java.util.regex.Pattern.compile(pattern, "true".equals(getAttributeValue(Attributes.ignoreCase)) ? java.util.regex.Pattern.CASE_INSENSITIVE : 0);
+            Found found = search(filesToSearch(path, getAttributeValue(Attributes.files)), compiled, (int) number(Attributes.context, 0), (int) Math.max(1, number(Attributes.maxMatches, 200)), maximumBytes, one -> policy.canRead(one.toFile()));
+            readElement.setAttribute(Attributes.mode.toString(), "search");
+            readElement.setAttribute(Attributes.matches.toString(), found.matches + "");
+            readElement.setAttribute(Attributes.searched.toString(), found.filesSearched + "");
+            readElement.setAttribute(Attributes.truncated.toString(), found.truncated + "");
+            readElement.setAttribute(Attributes.skipped.toString(), String.join(" | ", found.skipped));
+            contentElement.setTextContent(Base64.getEncoder().encodeToString(found.text.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            return contentElement;
+        }
+        long tail = number(Attributes.tail, 0);
+        String offset = getAttributeValue(Attributes.offset);
+        if (tail > 0 || (offset != null && offset.isEmpty() == false))
+        {
+            if (Files.isRegularFile(path) == false)
+            {
+                throw new IllegalArgumentException(file + " isn't a file");
+            }
+            Found found = part(path, number(Attributes.offset, 0), Math.min(maximumBytes, number(Attributes.length, maximumBytes)), Math.min(tail, maximumBytes));
+            readElement.setAttribute(Attributes.mode.toString(), "part");
+            readElement.setAttribute(Attributes.size.toString(), found.size + "");
+            readElement.setAttribute(Attributes.offset.toString(), found.offset + "");
+            readElement.setAttribute(Attributes.truncated.toString(), found.truncated + "");
+            contentElement.setTextContent(Base64.getEncoder().encodeToString(found.text.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            return contentElement;
+        }
         if (Files.isRegularFile(path) == false)
         {
             throw new IllegalArgumentException(file + " isn't a file");
@@ -106,6 +139,12 @@ public class ReadElement extends AbstractClientSideControl implements ClientSide
         readElement.setAttribute(Attributes.size.toString(), bytes.length + "");
         contentElement.setTextContent(Base64.getEncoder().encodeToString(bytes));
         return contentElement;
+    }
+
+    private long number(Attributes attribute, long otherwise)
+    {
+        String value = getAttributeValue(attribute);
+        return value == null || value.isBlank() ? otherwise : Long.parseLong(value.trim());
     }
 
     @Override

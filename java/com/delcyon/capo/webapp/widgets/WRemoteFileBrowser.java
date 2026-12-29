@@ -52,6 +52,8 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
     private eu.webtoolkit.jwt.WTimer lookTimer;
     private final WTable table = new WTable();
     private final WContainerWidget previewContainer = new WContainerWidget();
+    /** a directory's search (its files, for a pattern) */
+    private final WContainerWidget lookBar = new WContainerWidget();
     /** how the client's integrity policy treats the path being looked at, and what to do about it */
     private final WContainerWidget integrityBar = new WContainerWidget();
     /** opens a path in the client's Integrity tab (set by the editor holding both) */
@@ -111,6 +113,7 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
         integrityBar.setAttributeValue("style", "margin: 0 5px 8px 5px; padding: 6px 8px; background: #f8f9fa; border: 1px solid #e3e3e3;");
         integrityBar.setHidden(true);
         addWidget(integrityBar);
+        addWidget(lookBar);
         //what acts on the ticked files, right above the list
         bulkBar.setAttributeValue("style", "display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 5px 6px 5px;");
         importChecked.addStyleClass("btn-primary");
@@ -238,6 +241,7 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
         table.clear();
         stateRows.clear();
         previewContainer.clear();
+        lookBar.clear();
         packageNote.clear();
         bulkBar.setHidden(true);
         backBar.clear();
@@ -280,6 +284,7 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
             step(path);
             tableBox.setHidden(false);
             showIntegrity(path, true);
+            lookBar.addWidget(new WFileLook(clientID, path, true));
             NodeList entries = listing.getElementsByTagName(ListElement.ENTRY);
             statusText.setText(nameOf(clientID) + ": " + path + " - " + entries.getLength() + " entries" + ("true".equals(listing.getAttribute(ListElement.Attributes.truncated.toString())) ? " (only the first " + ListElement.MAXIMUM_ENTRIES + ")" : ""));
             String[] headers = {"", "Name", "Type", "Size", "Modified", "Readable", "Managed", "Package", "Configuration", "Integrity", "Compliance"};
@@ -507,6 +512,7 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
     private void preview(String path)
     {
         previewContainer.clear();
+        lookBar.clear();
         pathEdit.setText(path);
         shownPath = path;
         located("item", path);
@@ -567,8 +573,11 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
         }
         catch (Exception exception)
         {
-            previewContainer.addWidget(new WText("Couldn't read " + path + ": " + exception.getMessage(), TextFormat.Plain));
+            boolean tooBig = exception.getMessage() != null && exception.getMessage().contains("allowed");
+            previewContainer.addWidget(new WText(tooBig ? exception.getMessage().replace("allowed", "shown whole") + " - Tail or Search it:" : "Couldn't read " + path + ": " + exception.getMessage(), TextFormat.Plain));
         }
+        //any size: its tail, or a search
+        previewContainer.addWidget(new WFileLook(clientID, path, false));
     }
 
     // ===================================== integrity =====================================

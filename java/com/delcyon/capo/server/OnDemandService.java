@@ -97,6 +97,29 @@ public class OnDemandService implements com.delcyon.capo.security.Secured
         return ask(clientID, session -> session.read(path, maximumBytes), timeoutMillis);
     }
 
+    /** the last tail bytes of a file of any size on the client (from a line's start) */
+    public com.delcyon.capo.controller.elements.FileSearch.Found tail(String clientID, String path, long tail, long timeoutMillis) throws Exception
+    {
+        return ask(clientID, session -> session.readMore(path, tail, tail, 0, 0, null, false, 0, 0, null), timeoutMillis);
+    }
+
+    /** length bytes of a file of any size on the client, from offset (at most maximumBytes) */
+    public com.delcyon.capo.controller.elements.FileSearch.Found part(String clientID, String path, long offset, long length, long timeoutMillis) throws Exception
+    {
+        return ask(clientID, session -> session.readMore(path, length, 0, offset, length, null, false, 0, 0, null), timeoutMillis);
+    }
+
+    /**
+     * The lines matching pattern (a regular expression) in a file on the client, or in a directory's files matching
+     * files (a glob; empty: all), newest first, .gz read through - with context lines, at most maxMatches matches and
+     * maximumBytes of text
+     */
+    public com.delcyon.capo.controller.elements.FileSearch.Found search(String clientID, String path, String files, String pattern, boolean ignoreCase, int context, int maxMatches, long maximumBytes, long timeoutMillis) throws Exception
+    {
+        java.util.regex.Pattern.compile(pattern);
+        return ask(clientID, session -> session.readMore(path, maximumBytes, 0, 0, 0, pattern, ignoreCase, context, maxMatches, files), timeoutMillis);
+    }
+
     /** restarts a client: it comes back on the same release (through its launcher or service) and checks in again */
     public void restart(String clientID, long timeoutMillis) throws Exception
     {

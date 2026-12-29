@@ -191,6 +191,67 @@ public class ApiCalls implements Secured
         add("GET", "/api/clients/{client}/packages/updates", Permission.VIEW.getPath(), "Packages > Check for updates", "The updates available to it", request -> server.getPackageService().updates(request.client()));
         add("GET", "/api/clients/{client}/services", Permission.VIEW.getPath(), "a client's Services tab", "Its services: each one's name, enabled (enabled, disabled, static...), active, sub, since (ms) and description - listed now when it's connected, else as last listed", request -> server.getServicesService().latestOrList(request.client()));
         add("GET", "/api/clients/{client}/services/{service}", Permission.VIEW.getPath(), "Services > a service's status", "What systemctl status (or its init script's status) says about it", request -> server.getServicesService().status(request.client(), request.path.get("service")));
+        add("GET", "/api/clients/{client}/services/{service}/journal", Permission.VIEW.getPath(), "Services > a service's status > Journal", "Its journal (journalctl -u, systemd only; read-only): since and until (journalctl's forms: 3 hours ago, 2026-12-29 05:00), lines (the last; default 200, at most 5000), grep (only entries matching)", request -> server.getServicesService().journal(request.client(), request.path.get("service"), request.text("since", ""), request.text("until", ""), Integer.parseInt(request.text("lines", "200")), request.text("grep", "")));
+        add("GET", "/api/clients/{client}/files", Permission.VIEW.getPath(), "Files (browse)", "A path on it, live: its details, and an entry per child for a directory (name, type, size, modified, readable) - its policy decides what can be seen", request -> {
+            org.w3c.dom.Element listing = server.getOnDemandService().list(request.client(), request.text("path", "/"), 20000);
+            Map<String, Object> shown = new LinkedHashMap<String, Object>();
+            for (int index = 0; index < listing.getAttributes().getLength(); index++)
+            {
+                shown.put(listing.getAttributes().item(index).getNodeName(), listing.getAttributes().item(index).getNodeValue());
+            }
+            List<Object> entries = new ArrayList<Object>();
+            org.w3c.dom.NodeList children = listing.getElementsByTagName(com.delcyon.capo.controller.elements.ListElement.ENTRY);
+            for (int index = 0; index < children.getLength(); index++)
+            {
+                org.w3c.dom.Element child = (org.w3c.dom.Element) children.item(index);
+                Map<String, Object> entry = new LinkedHashMap<String, Object>();
+                for (int attribute = 0; attribute < child.getAttributes().getLength(); attribute++)
+                {
+                    entry.put(child.getAttributes().item(attribute).getNodeName(), child.getAttributes().item(attribute).getNodeValue());
+                }
+                entries.add(entry);
+            }
+            shown.put("entries", entries);
+            return shown;
+        });
+        add("GET", "/api/clients/{client}/files/read", Permission.VIEW.getPath(), "Files > a file", "A file on it, live and read-only: whole (up to 1 MB), or of any size its tail (bytes, from a line's start) or length bytes from offset (at most 1 MB): text, size, offset, truncated", request -> {
+            String path = request.text("path", "");
+            long tail = Long.parseLong(request.text("tail", "0"));
+            String offset = request.text("offset", "");
+            com.delcyon.capo.controller.elements.FileSearch.Found found;
+            if (tail > 0)
+            {
+                found = server.getOnDemandService().tail(request.client(), path, Math.min(tail, 1024 * 1024), 60000);
+            }
+            else if (offset.isBlank() == false)
+            {
+                found = server.getOnDemandService().part(request.client(), path, Long.parseLong(offset), Math.min(Long.parseLong(request.text("length", "65536")), 1024 * 1024), 60000);
+            }
+            else
+            {
+                byte[] content = server.getOnDemandService().read(request.client(), path, 1024 * 1024, 20000);
+                found = new com.delcyon.capo.controller.elements.FileSearch.Found();
+                found.size = content.length;
+                found.text.append(new String(content, java.nio.charset.StandardCharsets.UTF_8));
+            }
+            Map<String, Object> shown = new LinkedHashMap<String, Object>();
+            shown.put("path", path);
+            shown.put("size", found.size);
+            shown.put("offset", found.offset);
+            shown.put("truncated", found.truncated);
+            shown.put("text", found.text.toString());
+            return shown;
+        });
+        add("GET", "/api/clients/{client}/files/search", Permission.VIEW.getPath(), "Files > Search", "The lines matching pattern (a regular expression; ignoreCase) in a file on it, or in a directory's files matching files (a glob, e.g. server.log*; newest first, .gz read through), as grep -n -C: context lines (default 2), at most max matches (default 500) or 1 MB - matches, searched, truncated, skipped, text", request -> {
+            com.delcyon.capo.controller.elements.FileSearch.Found found = server.getOnDemandService().search(request.client(), request.text("path", ""), request.text("files", ""), request.text("pattern", ""), request.flag("ignoreCase", false), Integer.parseInt(request.text("context", "2")), Integer.parseInt(request.text("max", "500")), 1024 * 1024, 120000);
+            Map<String, Object> shown = new LinkedHashMap<String, Object>();
+            shown.put("matches", found.matches);
+            shown.put("searched", found.filesSearched);
+            shown.put("truncated", found.truncated);
+            shown.put("skipped", found.skipped);
+            shown.put("text", found.text.toString());
+            return shown;
+        });
         add("GET", "/api/clients/{client}/packages/job", Permission.VIEW.getPath(), "Packages > a change's output", "The package change running or last run on it", request -> server.getPackageService().getJob(request.client()));
         add("GET", "/api/clients/{client}/configuration", Permission.VIEW.getPath(), "a client's Configuration tab", "Each file managed on it (a copy rule, or imported for it alone), whether it's in place, which side changed it, its update mode and any hold", request -> {
             List<Object> rules = new ArrayList<Object>();
@@ -610,6 +671,27 @@ public class ApiCalls implements Secured
     /** checks the call's node for whoever's acting, then does it */
     public Object call(Call call, Request request) throws Exception
     {
+        //{client} may be its hostname (graylog.admin): one of the clients this caller may see, and only one
+        String asked = request.path.get("client");
+        if (asked != null && asked.startsWith("capo.client.") == false)
+        {
+            List<String> named = new ArrayList<String>();
+            for (String clientID : server.getReleaseService().listVisibleClients())
+            {
+                if (asked.equalsIgnoreCase(server.getReleaseService().getHostname(clientID)))
+                {
+                    named.add(clientID);
+                }
+            }
+            if (named.size() == 1)
+            {
+                request.path.put("client", named.get(0));
+            }
+            else if (named.size() > 1)
+            {
+                throw new IllegalArgumentException(asked + " is the hostname of " + String.join(", ", named) + " - say which by its client ID");
+            }
+        }
         if (call.node.equals(ADMIN))
         {
             requireAdmin("do that");

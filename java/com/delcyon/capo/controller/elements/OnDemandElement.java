@@ -165,6 +165,69 @@ public class OnDemandElement extends AbstractControl
     }
 
     /**
+     * Part of a file of any size (tail: its last bytes; else length from offset), or a search (pattern set: the
+     * matching lines, with context, in the file or a directory's files matching files) - client:read's newer kinds, at
+     * most maximumBytes back. A client too old for them says so.
+     */
+    public FileSearch.Found readMore(String path, long maximumBytes, long tail, long offset, long length, String pattern, boolean ignoreCase, int context, int maxMatches, String files) throws Exception
+    {
+        Element readElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:read");
+        readElement.setAttribute("path", path);
+        readElement.setAttribute("maximumBytes", maximumBytes + "");
+        if (pattern != null && pattern.isEmpty() == false)
+        {
+            readElement.setAttribute("pattern", pattern);
+            readElement.setAttribute("ignoreCase", ignoreCase + "");
+            readElement.setAttribute("context", context + "");
+            readElement.setAttribute("maxMatches", maxMatches + "");
+            readElement.setAttribute("files", files == null ? "" : files);
+        }
+        else if (tail > 0)
+        {
+            readElement.setAttribute("tail", tail + "");
+        }
+        else
+        {
+            readElement.setAttribute("offset", offset + "");
+            readElement.setAttribute("length", length + "");
+        }
+        Element answer = send(readElement);
+        if (answer != null && "read".equals(answer.getLocalName()) == false)
+        {
+            answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "read").item(0);
+        }
+        if (answer == null)
+        {
+            throw new Exception("The client didn't answer the read of " + path);
+        }
+        if (answer.hasAttribute("refused"))
+        {
+            throw new SecurityException(answer.getAttribute("refused"));
+        }
+        if (answer.hasAttribute("error"))
+        {
+            throw new IllegalArgumentException(answer.getAttribute("error"));
+        }
+        if (answer.hasAttribute("mode") == false)
+        {
+            throw new UnsupportedOperationException("This client's release reads whole files only - a newer one reads part of a file, or searches it");
+        }
+        FileSearch.Found found = new FileSearch.Found();
+        Element content = (Element) answer.getElementsByTagName("content").item(0);
+        found.text.append(new String(Base64.getDecoder().decode(content == null ? "" : content.getTextContent().trim()), java.nio.charset.StandardCharsets.UTF_8));
+        found.size = answer.hasAttribute("size") ? Long.parseLong(answer.getAttribute("size")) : 0;
+        found.offset = answer.hasAttribute("offset") ? Long.parseLong(answer.getAttribute("offset")) : 0;
+        found.matches = answer.hasAttribute("matches") ? Integer.parseInt(answer.getAttribute("matches")) : 0;
+        found.filesSearched = answer.hasAttribute("searched") ? Integer.parseInt(answer.getAttribute("searched")) : 0;
+        found.truncated = "true".equals(answer.getAttribute("truncated"));
+        if (answer.getAttribute("skipped").isEmpty() == false)
+        {
+            found.skipped.addAll(java.util.List.of(answer.getAttribute("skipped").split(" \\| ")));
+        }
+        return found;
+    }
+
+    /**
      * An integrity scan on the client (client:scan): action start (with the policy), status, fetch (offset, length) or
      * keep. Returns the client's answer: status, entries, size, sha256, error, and a content child (base64) for a fetch.
      */
@@ -528,12 +591,24 @@ public class OnDemandElement extends AbstractControl
     /** the machine's services (client:services): "list" them, or a service's "status", or start, stop, restart, reload, enable or disable it */
     public Element services(String action, String name) throws Exception
     {
+        return services(action, name, java.util.Map.of());
+    }
+
+    /** a services action with more said (a journal's since, until, lines, grep) */
+    public Element services(String action, String name, java.util.Map<String, String> more) throws Exception
+    {
         Element servicesElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:services");
         servicesElement.setAttribute("action", action);
         if (name != null)
         {
             servicesElement.setAttribute("name", name);
         }
+        more.forEach((key, value) -> {
+            if (value != null && value.isEmpty() == false)
+            {
+                servicesElement.setAttribute(key, value);
+            }
+        });
         Element answer = send(servicesElement);
         if (answer != null && "services".equals(answer.getLocalName()) == false)
         {

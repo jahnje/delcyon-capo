@@ -651,6 +651,65 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         }, exception -> fail("Couldn't apply its policies", exception));
     }
 
+    /** in its status box: its journal (systemd) - since, until, how many lines, only those matching - read-only */
+    private void journalRow(String name)
+    {
+        String client = clientID;
+        WContainerWidget row = new WContainerWidget();
+        row.setMargin(4, Side.Top);
+        WLineEdit since = new WLineEdit("1 hour ago");
+        since.setWidth(new eu.webtoolkit.jwt.WLength(150));
+        since.setToolTip("journalctl's forms: 3 hours ago, today, 2026-12-29 05:00; empty: from its start");
+        WLineEdit until = new WLineEdit();
+        until.setPlaceholderText("now");
+        until.setWidth(new eu.webtoolkit.jwt.WLength(150));
+        WLineEdit lines = new WLineEdit("200");
+        lines.setWidth(new eu.webtoolkit.jwt.WLength(60));
+        lines.setToolTip("The last this many (at most " + com.delcyon.capo.controller.elements.ServicesElement.MOST_JOURNAL_LINES + ")");
+        WLineEdit grep = new WLineEdit();
+        grep.setPlaceholderText("only lines matching (a regular expression)");
+        grep.setWidth(new eu.webtoolkit.jwt.WLength(240));
+        WPushButton look = new WPushButton("Journal");
+        look.setToolTip("Its journal (journalctl -u " + name + ") - read-only");
+        WText shown = new WText("", TextFormat.Plain);
+        shown.setInline(false);
+        shown.setHidden(true);
+        shown.setAttributeValue("style", "white-space: pre; font-family: monospace; font-size: 12px; overflow: auto; max-height: 400px; border: 1px solid #ddd; padding: 5px; margin-top: 4px;");
+        row.addWidget(look);
+        row.addWidget(new WText(" since ", TextFormat.Plain));
+        row.addWidget(since);
+        row.addWidget(new WText(" until ", TextFormat.Plain));
+        row.addWidget(until);
+        row.addWidget(new WText(" the last ", TextFormat.Plain));
+        row.addWidget(lines);
+        row.addWidget(new WText(" lines ", TextFormat.Plain));
+        row.addWidget(grep);
+        row.addWidget(shown);
+        look.clicked().addListener(this, () -> {
+            int count;
+            try
+            {
+                count = Integer.parseInt(lines.getText().trim());
+            }
+            catch (NumberFormatException exception)
+            {
+                count = 200;
+            }
+            try
+            {
+                ServicesService.Result result = service().journal(client, name, since.getText(), until.getText(), count, grep.getText());
+                shown.setText(result.output.isBlank() ? "(nothing in its journal then)" : result.output);
+            }
+            catch (Exception exception)
+            {
+                shown.setText("Couldn't read its journal: " + exception.getMessage());
+            }
+            shown.setHidden(false);
+            shown.doJavaScript(shown.getJsRef() + ".scrollTop = " + shown.getJsRef() + ".scrollHeight;");
+        });
+        detail.addWidget(row);
+    }
+
     /** in its status box: what its policy says (Take out of policy), and its hold (Lift the hold, or Hold it) - as a file's */
     private void policyRows(String name)
     {
@@ -902,6 +961,7 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         output.setInline(false);
         output.setAttributeValue("style", "white-space: pre-wrap; overflow-wrap: anywhere; font-family: monospace; font-size: 12px; max-height: 300px; overflow: auto; margin-top: 4px;");
         detail.addWidget(output);
+        journalRow(name);
         policyRows(name);
         showServices();
         String client = clientID;
