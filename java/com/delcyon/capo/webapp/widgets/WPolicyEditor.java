@@ -316,8 +316,30 @@ public class WPolicyEditor extends WContainerWidget implements NavLinks, ClientN
 
     // ===================================== changing it =====================================
 
-    /** the change made to the module's text, and shown */
-    private void apply(PolicyModule.Change change)
+    /** the rules the library's module has that the one being written hasn't (by permission): what's been taken out */
+    public List<PolicyModule.Allow> removedAllows()
+    {
+        String[] inLibrary = library.get();
+        if (inLibrary[0] == null)
+        {
+            return List.of();
+        }
+        PolicyModule now = new PolicyModule("", te.get(), fc.get());
+        List<PolicyModule.Allow> removed = new java.util.ArrayList<PolicyModule.Allow>();
+        for (PolicyModule.Allow was : new PolicyModule("", inLibrary[0], inLibrary[1]).allows)
+        {
+            Set<String> gone = new java.util.TreeSet<String>(was.permissions);
+            gone.removeAll(now.allowed(was.source, was.target, was.targetClass));
+            if (gone.isEmpty() == false)
+            {
+                removed.add(new PolicyModule.Allow(was.source, was.target, was.targetClass, gone));
+            }
+        }
+        return removed;
+    }
+
+    /** the change made to the module's text, and shown; refused (thrown) when it can't be made or changes nothing */
+    public PolicyModule.Changed apply(PolicyModule.Change change)
     {
         if (module == null)
         {
@@ -333,6 +355,7 @@ public class WPolicyEditor extends WContainerWidget implements NavLinks, ClientN
         buildErrors.clear();
         refresh();
         say(changed.notes.isEmpty() ? "" : String.join("; ", changed.notes), "#8a6d3b");
+        return changed;
     }
 
     /** a × pressed: what can't go (a type still used) is said, not thrown */

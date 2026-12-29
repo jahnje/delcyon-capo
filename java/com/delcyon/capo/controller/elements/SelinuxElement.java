@@ -66,7 +66,7 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
     }
 
     /** what only reads */
-    public static final List<String> READS = List.of("status", "booleans", "denials", "modules", "audit2allow", "audit2why", "processes", "unit", "macros", "interfaces", "vocabulary");
+    public static final List<String> READS = List.of("status", "booleans", "denials", "modules", "audit2allow", "audit2why", "processes", "unit", "macros", "interfaces", "vocabulary", "module-compare");
     /** what changes it: needs the selinux permission */
     public static final List<String> CHANGES = List.of("enforce", "boot", "boolean", "module-build", "module-install", "module-remove", "module-enable", "module-disable", "restorecon");
     /** how long building and installing a module may take */
@@ -136,6 +136,11 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
                 }
                 case "vocabulary" -> {
                     Ran ran = run(List.of(python(), "-Es", "-c", VOCABULARY), SECONDS * 3);
+                    selinuxElement.setAttribute(Attributes.exit.toString(), ran.exit + "");
+                    content.setTextContent(encode(ran.output));
+                }
+                case "module-compare" -> {
+                    Ran ran = compareModule(getAttributeValue(Attributes.name), given, decoded(Attributes.interfaceSource), decoded(Attributes.fileContexts));
                     selinuxElement.setAttribute(Attributes.exit.toString(), ran.exit + "");
                     content.setTextContent(encode(ran.output));
                 }
@@ -863,6 +868,88 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
      */
     private Ran buildModule(String name, String source, String interfaceSource, String fileContexts, boolean install) throws Exception
     {
+        return buildModule(name, source, interfaceSource, fileContexts, install, null);
+    }
+
+    /** what's compared: SAME, DIFFERENT (then -installed / +given CIL lines), NOT-INSTALLED or BUILD-FAILED first */
+    private static final String HLL_PP = "/usr/libexec/selinux/hll/pp";
+
+    /**
+     * the module built from this source (nothing installed), turned into CIL as semodule -i would, beside the CIL of
+     * the one installed (semodule -E): the same, or the lines each has that the other hasn't
+     */
+    private Ran compareModule(String name, String source, String interfaceSource, String fileContexts) throws Exception
+    {
+        Ran[] compared = new Ran[1];
+        Ran built = buildModule(name, source, interfaceSource, fileContexts, false, (directory, pp) -> {
+            compared[0] = compareBuilt(name, directory, pp);
+        });
+        if (built.exit != 0 || compared[0] == null)
+        {
+            built.output = "BUILD-FAILED\n" + built.output;
+            return built;
+        }
+        return compared[0];
+    }
+
+    private Ran compareBuilt(String name, java.nio.file.Path directory, java.nio.file.Path pp) throws Exception
+    {
+        Ran result = new Ran();
+        if (new File(HLL_PP).canExecute() == false)
+        {
+            throw new IllegalStateException(HLL_PP + " isn't here: it turns a module into CIL to compare it (policycoreutils)");
+        }
+        java.nio.file.Path given = directory.resolve("given.cil");
+        Ran converted = run(List.of(HLL_PP, pp.toString(), given.toString()), MODULE_SECONDS);
+        if (converted.exit != 0)
+        {
+            result.exit = converted.exit;
+            result.output = "BUILD-FAILED\n$ " + HLL_PP + "\n" + converted.output;
+            return result;
+        }
+        java.nio.file.Path extracted = Files.createDirectory(directory.resolve("installed"));
+        Ran extract = run(List.of("/bin/sh", "-c", "cd '" + extracted + "' && " + tool("semodule") + " --cil -E " + moduleName(name)), MODULE_SECONDS);
+        java.nio.file.Path installed = extracted.resolve(name + ".cil");
+        if (extract.exit != 0 || Files.exists(installed) == false)
+        {
+            result.output = "NOT-INSTALLED\n" + extract.output;
+            return result;
+        }
+        List<String> mine = cilLines(given);
+        List<String> theirs = cilLines(installed);
+        List<String> onlyInstalled = new ArrayList<String>(theirs);
+        mine.forEach(onlyInstalled::remove);
+        List<String> onlyGiven = new ArrayList<String>(mine);
+        theirs.forEach(onlyGiven::remove);
+        StringBuilder output = new StringBuilder(onlyInstalled.isEmpty() && onlyGiven.isEmpty() ? "SAME\n" : "DIFFERENT\n");
+        onlyInstalled.forEach(line -> output.append('-').append(line).append('\n'));
+        onlyGiven.forEach(line -> output.append('+').append(line).append('\n'));
+        result.output = output.toString();
+        return result;
+    }
+
+    /** a CIL file's statements, blank lines and comments left out */
+    private List<String> cilLines(java.nio.file.Path cil) throws Exception
+    {
+        List<String> lines = new ArrayList<String>();
+        for (String line : Files.readAllLines(cil, StandardCharsets.UTF_8))
+        {
+            if (line.isBlank() == false && line.trim().startsWith(";") == false)
+            {
+                lines.add(line.trim());
+            }
+        }
+        return lines;
+    }
+
+    /** what's done with a module just built, before its directory goes */
+    private interface Built
+    {
+        void with(java.nio.file.Path directory, java.nio.file.Path pp) throws Exception;
+    }
+
+    private Ran buildModule(String name, String source, String interfaceSource, String fileContexts, boolean install, Built then) throws Exception
+    {
         moduleName(name);
         if (source == null || source.isBlank())
         {
@@ -909,6 +996,10 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
                     ran = run(List.of(tool("semodule_package"), "-o", pp.toString(), "-m", mod.toString()), MODULE_SECONDS);
                     output.append("$ semodule_package -o ").append(name).append(".pp -m ").append(name).append(".mod\n").append(ran.output);
                 }
+            }
+            if (ran.exit == 0 && then != null)
+            {
+                then.with(directory, pp);
             }
             if (ran.exit == 0 && install)
             {

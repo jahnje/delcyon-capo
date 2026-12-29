@@ -30,7 +30,7 @@ import eu.webtoolkit.jwt.WText;
  * ticked ones put through audit2allow (the rules that would allow them) or audit2why (why, and whether a boolean would)
  * - and its policy modules. Each view is read from the machine when it's shown.
  */
-public class WSelinuxPanel extends WContainerWidget implements ClientNames, HeadedTables, NavLinks, Located
+public class WSelinuxPanel extends WContainerWidget implements ClientNames, HeadedTables, NavLinks, Located, PressTwice
 {
     private static final String[] VIEWS = { "Status", "Booleans", "Denials", "Modules", "Library", "Trace" };
     /** Trace's index: it has its own widget, not the shared body */
@@ -51,13 +51,6 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     private final WPushButton importSelinux = new WPushButton("Import SELinux");
     /** what each view was filtered by */
     private final java.util.Map<Integer, String> filters = new java.util.HashMap<Integer, String>();
-    /** the new module editor is showing (Modules) */
-    private boolean editorOpen;
-    /** the module as what it says - the text areas stay its source; Edit as text shows them */
-    private WPolicyEditor policyEditor;
-    private final WContainerWidget textView = new WContainerWidget();
-    private final WText viewToggle = new WText("", TextFormat.Plain);
-    private boolean asText;
     private SelinuxService.Status status;
     private List<SeBoolean> booleans;
     private List<Denial> denials;
@@ -105,17 +98,6 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     private final WPushButton disableModules = new WPushButton("Disable");
     private final WPushButton removeModules = new WPushButton("Remove");
     private final WContainerWidget newModuleLink = new WContainerWidget();
-    private final WContainerWidget moduleEditor = new WContainerWidget();
-    private final WLineEdit newModuleName = new WLineEdit();
-    /** New module, or which one's being changed */
-    private final WText editorTitle = new WText("New module");
-    private final eu.webtoolkit.jwt.WTextArea newModuleSource = new eu.webtoolkit.jwt.WTextArea();
-    /** in the reference policy's style: its interfaces (.if) and file contexts (.fc) - optional */
-    private final eu.webtoolkit.jwt.WTextArea newModuleInterface = new eu.webtoolkit.jwt.WTextArea();
-    private final eu.webtoolkit.jwt.WTextArea newModuleContexts = new eu.webtoolkit.jwt.WTextArea();
-    private final WPushButton checkBuild = new WPushButton("Check it builds");
-    private final WPushButton install = new WPushButton("Install");
-    private final WPushButton saveToLibrary = new WPushButton("Save to library");
     /** Library: the ticked ones installed here; .te files taken in from the machine */
     private final WPushButton installHere = new WPushButton("Install here");
     private final WPushButton deleteFromLibrary = new WPushButton("Delete from library");
@@ -126,6 +108,10 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     private final WTable table = headed();
     /** Trace: how a service or domain got the domain it runs in */
     private final WSelinuxTrace trace = new WSelinuxTrace(this::denialsFor);
+    /** the module being worked on: shared by Library and Trace */
+    private final WModuleWorkspace workspace = new WModuleWorkspace(this::moduleChanged, this::traceService, this::showView);
+    /** where Library shows it */
+    private final WContainerWidget workspaceSlot = new WContainerWidget();
     private final BusyButtons busy = new BusyButtons(text -> {
         message.setText(text);
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; color: #8a6d3b;");
@@ -274,62 +260,8 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         //Modules: a new one, from its .te
         newModuleLink.setMargin(4, Side.Bottom);
         body.addWidget(newModuleLink);
-        moduleEditor.setHidden(true);
-        moduleEditor.setAttributeValue("style", "border: 1px solid #ddd; padding: 6px 10px; margin-bottom: 6px; background: #fafbfc;");
-        WContainerWidget editorBar = new WContainerWidget();
-        editorTitle.setTextFormat(TextFormat.Plain);
-        editorTitle.setAttributeValue("style", "font-weight: bold; margin-right: 8px;");
-        editorBar.addWidget(closeLink("Close (what's written stays for next time)", () -> {
-            editorOpen = false;
-            moduleEditor.setHidden(true);
-            showView();
-        }));
-        editorBar.addWidget(editorTitle);
-        editorBar.setMargin(4, Side.Bottom);
-        moduleEditor.addWidget(editorBar);
-        newModuleName.setPlaceholderText("module name");
-        newModuleName.setAttributeValue("style", "width: 220px; display: inline-block; margin-right: 6px;");
-        moduleEditor.addWidget(newModuleName);
-        checkBuild.setToolTip("Build it on the machine (checkmodule, semodule_package) - nothing's installed");
-        checkBuild.setMargin(6, Side.Right);
-        checkBuild.clicked().addListener(this, () -> buildModule(false));
-        moduleEditor.addWidget(checkBuild);
-        install.addStyleClass("btn-primary");
-        install.setToolTip("Build it on the machine and install it (semodule -i) - press it twice");
-        install.clicked().addListener(this, () -> buildModule(true));
-        moduleEditor.addWidget(install);
-        saveToLibrary.setToolTip("Keep it in the server's library (a new version if it's changed) - then Install here puts it on any machine");
-        saveToLibrary.setMargin(6, Side.Left);
-        saveToLibrary.clicked().addListener(this, this::saveToLibrary);
-        moduleEditor.addWidget(saveToLibrary);
-        viewToggle.setAttributeValue("style", "color: #337ab7; cursor: pointer; margin-left: 14px; font-size: 13px;");
-        viewToggle.clicked().addListener(this, () -> {
-            asText = asText == false;
-            showEditorView();
-        });
-        moduleEditor.addWidget(viewToggle);
-        policyEditor = new WPolicyEditor(newModuleSource::getText, newModuleContexts::getText, (te, fc) -> {
-            newModuleSource.setText(te);
-            newModuleContexts.setText(fc);
-        }, () -> clientID, this::libraryVersion);
-        moduleEditor.addWidget(policyEditor);
-        moduleEditor.addWidget(textView);
-        newModuleSource.setPlaceholderText("module mymodule 1.0;\n\nrequire {\n\ttype ...;\n}\n\nallow ...;");
-        newModuleSource.setAttributeValue("style", "width: 100%; height: 220px; font-family: monospace; font-size: 12px; margin-top: 6px;");
-        textView.addWidget(newModuleSource);
-        //a module in the reference policy's style (policy_module, as sepolicy generate makes) has these too
-        for (Object[] part : new Object[][] { { ".if - its interfaces (optional)", newModuleInterface, "For a module in the reference policy's style (policy_module(...)): built with the devel Makefile (selinux-policy-devel)" }, { ".fc - its file contexts (optional)", newModuleContexts, "What it labels: installing it runs restorecon on those paths" } })
-        {
-            WText label = new WText((String) part[0], TextFormat.Plain);
-            label.setInline(false);
-            label.setToolTip((String) part[2]);
-            label.setAttributeValue("style", "font-weight: bold; margin-top: 6px;");
-            textView.addWidget(label);
-            eu.webtoolkit.jwt.WTextArea area = (eu.webtoolkit.jwt.WTextArea) part[1];
-            area.setAttributeValue("style", "width: 100%; height: 90px; font-family: monospace; font-size: 12px;");
-            textView.addWidget(area);
-        }
-        body.addWidget(moduleEditor);
+        workspaceSlot.addWidget(workspace);
+        body.addWidget(workspaceSlot);
         detail.setHidden(true);
         detail.setAttributeValue("style", "border: 1px solid #ddd; padding: 6px 10px; margin-bottom: 6px; background: #fafbfc;");
         body.addWidget(detail);
@@ -361,13 +293,13 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             policy.clear();
             doneBooleans.clear();
             doneModules.clear();
-            editorOpen = false;
             detail.clear();
             detail.setHidden(true);
             message.setText("");
         }
         this.clientID = clientID;
         trace.setClient(clientID);
+        workspace.setClient(clientID);
     }
 
     /** Denials, filtered to a domain (from Trace) */
@@ -409,6 +341,8 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             {
                 old.removeWidget(body);
             }
+            //the module worked on shows under the trace
+            trace.host(workspace);
             return;
         }
         //the body into the tab showing
@@ -448,7 +382,13 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         importPath.setHidden(view != 4);
         importModules.setHidden(view != 4);
         newModuleLink.setHidden(view != 4);
-        moduleEditor.setHidden(view != 4 || editorOpen == false);
+        //Library and Trace share it: it's here unless Trace is showing
+        if (workspace.getParent() != workspaceSlot)
+        {
+            workspace.removeFromParent();
+            workspaceSlot.addWidget(workspace);
+        }
+        workspace.setHidden(view != 4 || workspace.isOpen() == false);
         filter.setHidden(view == 0);
         filter.setPlaceholderText(view == 1 ? "filter: name or description" : view == 2 ? "filter: command, type, class, permission or path" : "filter: name");
         readNow.setText(view == 0 ? "Read now" : view == 1 ? "List booleans" : view == 2 ? "Search the audit log" : view == 3 ? "List modules" : "List the library");
@@ -497,9 +437,9 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
                 default -> {
                     List<Object> both = castList(read);
                     library = castList(both.get(0));
-                    if (editorOpen && asText == false)
+                    if (workspace.isOpen())
                     {
-                        policyEditor.refresh();
+                        workspace.refresh();
                     }
                     modules = castList(both.get(1));
                     checkedLibrary.retainAll(library.stream().map(one -> one.name).toList());
@@ -859,7 +799,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     private void showLibrary()
     {
         newModuleLink.clear();
-        if (editorOpen == false)
+        if (workspace.isOpen() == false)
         {
             newModuleLink.addWidget(navLink("+ New module", "Write or paste a module's .te: check it builds, install it here, save it in the library", () -> openEditor("", "", "", "")));
         }
@@ -909,30 +849,6 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             style(1, 7);
         }
         updateChangeButtons();
-    }
-
-    /** the editor's module kept in the library */
-    private void saveToLibrary()
-    {
-        String name = newModuleName.getText().trim();
-        String source = newModuleSource.getText();
-        try
-        {
-            SelinuxService.LibraryModule saved = service().saveToLibrary(name, source, newModuleInterface.getText(), newModuleContexts.getText());
-            newModuleName.setText(saved.name);
-            //as it was saved: its version raised when it changed
-            newModuleSource.setText(saved.source);
-            newModuleContexts.setText(saved.fileContexts == null ? "" : saved.fileContexts);
-            library = null;
-            doneLibrary.clear();
-            doneLibrary.put(saved.name, "saved just now");
-            sayAfterRead = new String[] { saved.name + " " + saved.version + " is in the library (" + saved.file() + ").", "#3c763d" };
-            readNow();
-        }
-        catch (Exception exception)
-        {
-            fail("Couldn't save it", exception);
-        }
     }
 
     /** the ticked library modules built and installed here, one after another; pressed twice */
@@ -1170,31 +1086,6 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
 
     // ===================================== changing =====================================
 
-    /** a button that changes things asks first: its text becomes "Really ...?" for a few seconds; true on the second press */
-    private boolean confirmed(WPushButton button, String really)
-    {
-        if (button.getText().toString().startsWith("Really"))
-        {
-            button.removeStyleClass("btn-danger");
-            return true;
-        }
-        String was = button.getText().toString();
-        button.setText(really);
-        button.addStyleClass("btn-danger");
-        eu.webtoolkit.jwt.WTimer timer = new eu.webtoolkit.jwt.WTimer();
-        timer.setSingleShot(true);
-        timer.setInterval(java.time.Duration.ofSeconds(8));
-        timer.timeout().addListener(this, () -> {
-            if (button.getText().toString().startsWith("Really"))
-            {
-                button.setText(was);
-                button.removeStyleClass("btn-danger");
-            }
-        });
-        timer.start();
-        return false;
-    }
-
     private void setNow()
     {
         String mode = nowMode.getCurrentText().toString();
@@ -1343,96 +1234,28 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     /** the new module editor, filled */
     private void openEditor(String name, String source, String interfaceSource, String fileContexts)
     {
-        editorOpen = true;
-        newModuleName.setText(name);
-        newModuleSource.setText(source);
-        newModuleInterface.setText(interfaceSource == null ? "" : interfaceSource);
-        newModuleContexts.setText(fileContexts == null ? "" : fileContexts);
-        boolean inLibrary = library != null && library.stream().anyMatch(one -> one.name.equals(name));
-        editorTitle.setText(name.isEmpty() ? "New module" : inLibrary ? "Module " + name + " (from the library: Save to library keeps your changes as a new version)" : "Module " + name);
-        //a new one starts as text: there's nothing yet to show by what it says
-        asText = source.isBlank();
-        moduleEditor.setHidden(false);
-        showEditorView();
+        workspace.open(name, source, interfaceSource, fileContexts);
         showView();
     }
 
-    /** the editor by what the module says, or as its text */
-    private void showEditorView()
+    /** a module installed or saved in the workspace: the lists read again */
+    private void moduleChanged()
     {
-        textView.setHidden(asText == false);
-        policyEditor.setHidden(asText);
-        viewToggle.setText(asText ? "Edit by what it says" : "Edit as text");
-        viewToggle.setToolTip(asText ? "Its types, rules, calls and labels, each taken out with × and added by picking from the machine's policy" : "Its .te, .if and .fc as they're written");
-        if (asText == false)
+        library = null;
+        modules = null;
+        doneLibrary.clear();
+        doneModules.clear();
+        if (view == 4 || view == 3)
         {
-            if (newModuleSource.getText().isBlank())
-            {
-                asText = true;
-                showEditorView();
-                say("Write or paste its .te first (a module line at least): then it can be edited by what it says.", "#8a6d3b");
-                return;
-            }
-            policyEditor.refresh();
+            readNow();
         }
     }
 
-    /** the library's .te and .fc of the module in the editor ({null, null}: it isn't there) */
-    private String[] libraryVersion()
+    /** a module's service traced: on Trace */
+    private void traceService(String unit)
     {
-        String name = newModuleName.getText().trim();
-        if (library != null)
-        {
-            for (SelinuxService.LibraryModule one : library)
-            {
-                if (one.name.equals(name))
-                {
-                    return new String[] { one.source, one.fileContexts };
-                }
-            }
-        }
-        return new String[] { null, null };
-    }
-
-    /** the editor's module built on the machine (install: and installed, pressed twice) */
-    private void buildModule(boolean installIt)
-    {
-        String name = newModuleName.getText().trim();
-        String source = newModuleSource.getText();
-        String interfaceSource = newModuleInterface.getText();
-        String fileContexts = newModuleContexts.getText();
-        if (name.isEmpty() || source.isBlank())
-        {
-            say("Give the module a name and its source (.te).", "#a94442");
-            return;
-        }
-        if (installIt && confirmed(install, "Really install " + name + " on " + nameOf(clientID) + "?") == false)
-        {
-            return;
-        }
-        install.setText("Install");
-        String client = clientID;
-        WPushButton button = installIt ? install : checkBuild;
-        busy.run(button, (installIt ? "Building and installing " : "Building ") + name + " on " + nameOf(client), () -> service().buildModule(client, name, source, interfaceSource, fileContexts, installIt), (SelinuxService.Changed changed) -> {
-            if (client.equals(clientID) == false)
-            {
-                return;
-            }
-            String said = changed.worked() ? (installIt ? name + " is installed." : name + " builds - nothing's installed.") : (installIt ? "Couldn't install " : "Couldn't build ") + name + " (exit " + changed.exit + ").";
-            String color = changed.worked() ? "#3c763d" : "#a94442";
-            say(said, color);
-            if (installIt && changed.worked())
-            {
-                doneModules.clear();
-                doneModules.put(name, "installed just now");
-                doneLibrary.put(name, "installed just now");
-                modules = null;
-                sayAfterRead = new String[] { said, color };
-                readNow();
-            }
-            output((installIt ? "Installing " : "Building ") + name).setText(changed.output);
-            policyEditor.showBuild(changed.output, changed.worked());
-        }, exception -> fail("Couldn't", exception));
+        switchTo(TRACE);
+        trace.traceService(unit);
     }
 
     /** the turn on/off, enable/disable/remove buttons: how many are ticked */

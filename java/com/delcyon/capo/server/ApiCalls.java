@@ -628,6 +628,32 @@ public class ApiCalls implements Secured
             }
             return shown;
         });
+        add("GET", "/api/clients/{client}/selinux/modules/{module}/compare", Permission.VIEW.getPath(), "a module's workspace > Compare with installed", "The library's module built on the client (nothing installed) and turned into CIL as semodule -i would, compared with what's installed there (semodule -E): state (same, different, not-installed, build-failed, not-in-library), version, onlyInstalled and onlyLibrary (CIL lines), output (a failed build's). Kept as its last comparison", request -> server.getSelinuxService().compare(request.client(), request.path.get("module")));
+        add("GET", "/api/clients/{client}/selinux/modules/{module}/installs", Permission.VIEW.getPath(), "a module's workspace > History", "Its installs and removals on the client through capo, newest first: what, version, hash, at, by", request -> server.getSelinuxService().installs(request.client(), request.path.get("module")));
+        add("POST", "/api/clients/{client}/selinux/modules/{module}/install", Permission.SELINUX_CHANGE.getPath(), "a module's workspace > Install", "Builds the library's module on the client and installs it (semodule -i, then restorecon on what its .fc labels): exit and output. Logged in its installs", request -> {
+            com.delcyon.capo.resources.SelinuxService.Changed changed = server.getSelinuxService().installFromLibrary(request.client(), request.path.get("module"));
+            return Map.of("exit", changed.exit, "output", changed.output);
+        });
+        add("POST", "/api/clients/{client}/selinux/modules/{module}/restart", Permission.VIEW.getPath(), "a module's workspace > Restart its services", "Restarts each service the library's module is for (its Runs as) on the client, one by one (needs the services' permission there): each one's result. Then trace them (selinux/trace?unit=) for what's denied since they started", request -> server.getSelinuxService().restartServices(request.client(), request.path.get("module"), server.getServicesService()));
+        add("GET", "/api/selinux/library/{module}/services", ANY_USER, "a module's workspace > Runs as", "The services the library's module is for", request -> server.getSelinuxService().moduleServices(request.path.get("module")));
+        add("POST", "/api/selinux/library/{module}/services", ANY_USER, "a module's workspace > Runs as", "Says which services the library's module is for (services: a list; needs the library's Configuration permission) - saved beside it as a new version; the module isn't changed", request -> {
+            server.getSelinuxService().setModuleServices(request.path.get("module"), request.list("services"));
+            return server.getSelinuxService().moduleServices(request.path.get("module"));
+        });
+        add("GET", "/api/selinux/library/{module}/history", ANY_USER, "a module's workspace > History", "The library module's versions, newest first: version (its module line's), repositoryVersion (give it as version= for that one), at, by (where capo logged the save), what (current). With version=, that version: its te, if and fc as they were then", request -> {
+            if (request.text("version", "").isBlank())
+            {
+                return server.getSelinuxService().history(request.path.get("module"));
+            }
+            com.delcyon.capo.resources.SelinuxService.LibraryModule then = server.getSelinuxService().libraryModuleAt(request.path.get("module"), request.text("version", ""));
+            Map<String, Object> shown = new java.util.LinkedHashMap<String, Object>();
+            shown.put("version", then.version);
+            shown.put("te", then.source);
+            shown.put("if", then.interfaceSource);
+            shown.put("fc", then.fileContexts);
+            return shown;
+        });
+        add("GET", "/api/selinux/library/{module}/where", ANY_USER, "a module's workspace > Where it's installed", "The clients you may see it's on: installed (as their modules were last listed), installedAt, libraryVersion (capo installed the library's version), comparison (its last compare there)", request -> server.getSelinuxService().placements(request.path.get("module"), server.getReleaseService().listVisibleClients()));
         add("POST", "/api/clients/{client}/selinux/restorecon", Permission.SELINUX_CHANGE.getPath(), "a client's SELinux tab > Trace > Put the label right", "Puts the label of the file at path back as the policy says (restorecon -v): exit and output", request -> {
             com.delcyon.capo.resources.SelinuxService.Changed changed = server.getSelinuxService().restorecon(request.client(), request.text("path", ""));
             return Map.of("exit", changed.exit, "output", changed.output);

@@ -55,8 +55,13 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
     private final java.util.Map<String, SelinuxService.Why> whys = new java.util.HashMap<String, SelinuxService.Why>();
     /** the denials ticked, to allow: by key */
     private final java.util.Map<String, SelinuxService.Denial> ticked = new java.util.LinkedHashMap<String, SelinuxService.Denial>();
-    /** the change to a module: rules from what's ticked, labels, start domains */
-    private final WSelinuxModuleChange change = new WSelinuxModuleChange(this::installed);
+    /** the module being worked on (shared with Library): what's ticked is added to it */
+    private WModuleWorkspace workspace;
+    private final WContainerWidget workspaceSlot = new WContainerWidget();
+    /** what's ticked, as rules and macro calls, to add to the module */
+    private final List<com.delcyon.capo.resources.PolicyModule.Allow> pendingRules = new ArrayList<com.delcyon.capo.resources.PolicyModule.Allow>();
+    private final List<String> pendingCalls = new ArrayList<String>();
+    private final WPushButton addTicked = new WPushButton("Add the ticked to the module");
     private final SelinuxTrace tracer = new SelinuxTrace();
     /** the macros (reference policy interfaces) that would allow each denial, by its key: the closest first */
     private final java.util.Map<String, List<SelinuxService.Macro>> macros = new java.util.HashMap<String, List<SelinuxService.Macro>>();
@@ -94,7 +99,6 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
     public WSelinuxTrace(Consumer<String> showDenials)
     {
         this.showDenials = showDenials;
-        change.onHandEdit(this::draw);
         WText about = new WText("How a service got the SELinux domain it runs in: systemd (init_t) runs the program its unit starts; that program's label (and the policy's rule for it) decides the domain; each process it starts keeps that domain unless what it runs has one of its own. Beside each step, what looks wrong and its denials - since the service last started, by default: install a module, restart the service, and trace it again to see what's still denied. Or trace a domain: the processes running in it.", TextFormat.Plain);
         about.setInline(false);
         about.setAttributeValue("style", "font-size: 12px; color: #6c757d; margin: 2px 0 6px 0;");
@@ -145,7 +149,10 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         addWidget(problems);
         fixes.setMargin(6, Side.Top);
         addWidget(fixes);
-        addWidget(change);
+        addTicked.addStyleClass("btn-primary");
+        addTicked.setMargin(8, Side.Top);
+        addTicked.setToolTip("The ticked denials (as rules) and macros put in the module below: then build it, install it, restart the service and trace it again");
+        addTicked.clicked().addListener(this, this::addTickedToModule);
         stepsTitle.setInline(false);
         stepsTitle.setAttributeValue("style", "font-weight: 600; margin-top: 12px;");
         addWidget(stepsTitle);
@@ -153,6 +160,9 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         steps.setAttributeValue("style", "width: 100%; border-collapse: collapse; font-size: 13px;");
         stepsBox.addWidget(steps);
         addWidget(stepsBox);
+        //what's ticked in the tree goes into the module under it
+        addWidget(addTicked);
+        addWidget(workspaceSlot);
         seenTitle.setAttributeValue("style", "font-weight: 600; margin-top: 12px;");
         addWidget(seenTitle);
         seenBox.setAttributeValue("style", "max-height: max(200px, calc(50vh - 200px)); overflow: auto; border: 1px solid #ddd;");
@@ -185,8 +195,8 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             attributes.clear();
             attributeSizes.clear();
             interfaces.clear();
-            change.setClient(clientID);
-            change.setRules(List.of());
+            pendingRules.clear();
+            pendingCalls.clear();
             domain.setText("");
             message.setText("");
             this.clientID = clientID;
@@ -251,7 +261,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             read.seen.forEach(one -> one.denials.forEach(denial -> keys.add(denial.key())));
             ticked.keySet().retainAll(keys);
             whys.clear();
-            change.loadModules(read.domains.isEmpty() ? null : read.domains.iterator().next());
+            openModuleFor(unit, read.domains.isEmpty() ? null : read.domains.iterator().next());
             updateRules();
             draw();
             //what was open is asked about again: an install may have allowed some
@@ -341,7 +351,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             if (step.depth == 1)
             {
                 SelinuxTrace.Step program = step;
-                WText domainLink = navLink("start it in a domain\u2026", "The domain " + step.what + " starts in: its entry type and the way in", () -> change.openStart(program.what, trace.domains.isEmpty() ? "" : trace.domains.iterator().next(), program.domain.endsWith("_exec_t") ? program.domain : "", "", false, program.domain));
+                WText domainLink = navLink("start it in a domain\u2026", "The domain " + step.what + " starts in: its entry type and the way in", () -> workspace.openStart(program.what, trace.domains.isEmpty() ? "" : trace.domains.iterator().next(), program.domain.endsWith("_exec_t") ? program.domain : "", "", false, program.domain));
                 domainLink.setMargin(8, Side.Left);
                 domainLink.setAttributeValue("style", "font-size: 12px;");
                 name.addWidget(domainLink);
@@ -595,7 +605,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
                 carefulText.setAttributeValue("style", "color: #a94442; margin-right: 8px;");
                 table.getElementAt(row, 5).addWidget(carefulText);
             }
-            table.getElementAt(row, 5).addWidget(action("what it grants\u2026", "The interface as it's written: its comment and its body", () -> change.showDefinition(macro.name())));
+            table.getElementAt(row, 5).addWidget(action("what it grants\u2026", "The interface as it's written: its comment and its body", () -> workspace.showDefinition(macro.name())));
             cells(table, row, 6);
             nowrap(table, row, 4);
             indent(table, row, depth);
@@ -743,7 +753,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
                 table.getElementAt(row, 5).addWidget(carefulText);
                 if (chosen.startsWith("macro:"))
                 {
-                    table.getElementAt(row, 5).addWidget(action("what it grants\u2026", "The interface as it's written", () -> change.showDefinition(chosen.substring("macro:".length()).replaceAll("\\(.*", ""))));
+                    table.getElementAt(row, 5).addWidget(action("what it grants\u2026", "The interface as it's written", () -> workspace.showDefinition(chosen.substring("macro:".length()).replaceAll("\\(.*", ""))));
                 }
             }
             cells(table, row, 6);
@@ -799,16 +809,6 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             since.setCurrentIndex(0);
             trace();
         }, exception -> say("Couldn't restart " + unit + ": " + exception.getMessage(), "#a94442"));
-    }
-
-    /** a module installed: what was ticked is in it now - unticked, and traced again */
-    private void installed()
-    {
-        ticked.clear();
-        tickedCalls.clear();
-        tickedGroups.clear();
-        updateRules();
-        trace();
     }
 
     /** +/- opening a row to its denials (asking audit2why about them the first time) */
@@ -897,7 +897,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             default -> why.said;
         };
         List<SelinuxService.Macro> found = macros.get(denial.key());
-        boolean reopened = why != null && why.state.equals("allowed") && change.removedAllows().stream().anyMatch(allow -> allow.source.equals(denial.source) && allow.target.equals(denial.target) && allow.targetClass.equals(denial.targetClass) && List.of(denial.permissions.split("\\s+")).stream().anyMatch(allow.permissions::contains));
+        boolean reopened = why != null && why.state.equals("allowed") && (workspace == null ? List.<com.delcyon.capo.resources.PolicyModule.Allow>of() : workspace.removedAllows()).stream().anyMatch(allow -> allow.source.equals(denial.source) && allow.target.equals(denial.target) && allow.targetClass.equals(denial.targetClass) && List.of(denial.permissions.split("\\s+")).stream().anyMatch(allow.permissions::contains));
         if (reopened)
         {
             now += " \u2013 a rule taken out allowed it";
@@ -930,7 +930,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             boolean existing = denial.target.endsWith("_exec_t") && denial.target.equals("bin_t") == false;
             String base = denial.path.substring(denial.path.lastIndexOf('/') + 1).replaceAll("[^A-Za-z0-9]+", "_").toLowerCase();
             String suggested = existing ? denial.target.substring(0, denial.target.length() - "_exec_t".length()) + "_t" : denial.source.replaceAll("_t$", "") + "_" + base + "_t";
-            table.getElementAt(row, 5).addWidget(action("give it a domain\u2026", "Start " + denial.path + " in a domain of its own when " + denial.source + " runs it", () -> change.openStart(denial.path, suggested, existing ? denial.target : "", denial.source, existing == false, denial.target)));
+            table.getElementAt(row, 5).addWidget(action("give it a domain\u2026", "Start " + denial.path + " in a domain of its own when " + denial.source + " runs it", () -> workspace.openStart(denial.path, suggested, existing ? denial.target : "", denial.source, existing == false, denial.target)));
         }
         if (SelinuxTrace.CATCH_ALL.containsKey(denial.target) && denial.permissions.contains("execute_no_trans") == false)
         {
@@ -938,7 +938,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             String[] parts = denial.path.split("/");
             String pattern = denial.path.startsWith("/") ? (parts.length > 3 ? "/" + parts[1] + "/" + parts[2] + "(/.*)?" : denial.path) : "";
             String type = denial.source.replaceAll("_.*$", "") + "_" + denial.target;
-            table.getElementAt(row, 5).addWidget(action("label it\u2026", "Give " + (pattern.isEmpty() ? "its path" : pattern) + " a type of its own (an .fc line) in place of " + denial.target + ": rules on " + denial.target + " move to it", () -> change.openLabel(pattern, "", type, denial.target)));
+            table.getElementAt(row, 5).addWidget(action("label it\u2026", "Give " + (pattern.isEmpty() ? "its path" : pattern) + " a type of its own (an .fc line) in place of " + denial.target + ": rules on " + denial.target + " move to it", () -> workspace.openLabel(pattern, "", type, denial.target)));
         }
         cells(table, row, 6);
         nowrap(table, row, 4);
@@ -1000,8 +1000,91 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             }
             rules.add(new com.delcyon.capo.resources.PolicyModule.Allow(denial.source, denial.target, denial.targetClass, List.of(denial.permissions.split("\\s+"))));
         }
-        change.setRules(rules);
-        change.setCalls(new ArrayList<String>(calls));
+        pendingRules.clear();
+        pendingRules.addAll(rules);
+        pendingCalls.clear();
+        pendingCalls.addAll(calls);
+        int count = rules.size() + calls.size();
+        String module = workspace == null ? "" : workspace.moduleName();
+        addTicked.setText("Add the ticked (" + count + ") to " + (module.isEmpty() ? "the module" : module));
+        addTicked.setDisabled(count == 0 || module.isEmpty());
+        addTicked.setHidden(trace == null);
+    }
+
+    /** the module below given what's ticked; the ticks cleared */
+    private void addTickedToModule()
+    {
+        if (workspace == null || workspace.isOpen() == false)
+        {
+            say("Open a module first (Library, or + New module there)", "#a94442");
+            return;
+        }
+        com.delcyon.capo.resources.PolicyModule.Change added = new com.delcyon.capo.resources.PolicyModule.Change();
+        added.rules.addAll(pendingRules);
+        added.calls.addAll(pendingCalls);
+        try
+        {
+            com.delcyon.capo.resources.PolicyModule.Changed changed = workspace.apply(added);
+            say("Added to " + workspace.moduleName() + ": " + pendingRules.size() + " rule" + (pendingRules.size() == 1 ? "" : "s") + ", " + pendingCalls.size() + " macro call" + (pendingCalls.size() == 1 ? "" : "s") + (changed.notes.isEmpty() ? "" : " (" + String.join("; ", changed.notes) + ")") + ". Check it builds, install it, restart the service and trace again.", "#3c763d");
+            ticked.clear();
+            tickedCalls.clear();
+            tickedGroups.clear();
+            updateRules();
+            draw();
+        }
+        catch (Exception exception)
+        {
+            say("Couldn't add them: " + exception.getMessage(), "#a94442");
+        }
+    }
+
+    /** the module worked on, shown under the trace (Library shows it otherwise) */
+    public void host(WModuleWorkspace workspace)
+    {
+        this.workspace = workspace;
+        if (workspace.getParent() != workspaceSlot)
+        {
+            workspace.removeFromParent();
+            workspaceSlot.addWidget(workspace);
+        }
+        workspace.setHidden(workspace.isOpen() == false);
+        updateRules();
+    }
+
+    /** the library's module for what's traced opened below, unless one is open: the one for the service, or named for the domain */
+    private void openModuleFor(String unit, String domain)
+    {
+        if (workspace == null || workspace.isOpen())
+        {
+            return;
+        }
+        try
+        {
+            String module = selinux().moduleFor(unit, domain);
+            if (module != null)
+            {
+                workspace.openFromLibrary(module);
+            }
+        }
+        catch (Exception exception)
+        {
+            say("Couldn't open its module: " + exception.getMessage(), "#a94442");
+        }
+    }
+
+    /** a service traced: picked, then traced (one not running is added to the list) */
+    public void traceService(String unit)
+    {
+        int at = services.indexOf(unit);
+        if (at < 0)
+        {
+            services.add(unit);
+            service.addItem(unit);
+            at = services.size() - 1;
+        }
+        domain.setText("");
+        service.setCurrentIndex(at + 1);
+        trace();
     }
 
     /** restorecon on a program: pressed twice */

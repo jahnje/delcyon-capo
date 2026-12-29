@@ -441,10 +441,21 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
         {
             source = new PolicyModule(declared, source, fileContexts).bumpedTe();
         }
+        boolean changed = existing == null || existing.source.equals(source) == false || java.util.Objects.equals(blankAsNull(existing.interfaceSource), blankAsNull(interfaceSource)) == false || java.util.Objects.equals(blankAsNull(existing.fileContexts), blankAsNull(fileContexts)) == false;
         saveIfChanged(declared + ".te", existing == null ? null : existing.source, source);
         saveIfChanged(declared + ".if", existing == null ? null : existing.interfaceSource, interfaceSource);
         saveIfChanged(declared + ".fc", existing == null ? null : existing.fileContexts, fileContexts);
-        return libraryModule(declared);
+        LibraryModule saved = libraryModule(declared);
+        if (changed)
+        {
+            logSave(saved, existing == null ? "made" : "saved");
+        }
+        return saved;
+    }
+
+    private String blankAsNull(String text)
+    {
+        return text == null || text.isBlank() ? null : text;
     }
 
     private void saveIfChanged(String file, String was, String now) throws Exception
@@ -561,7 +572,7 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
             throw new IllegalArgumentException("There's no module " + name + " in the library");
         }
         configurationService.deleteLibraryFile(LIBRARY_FOLDER + name + ".te");
-        for (String file : List.of(name + ".if", name + ".fc"))
+        for (String file : List.of(name + ".if", name + ".fc", name + ".xml"))
         {
             if (configurationService.getLibraryFile(LIBRARY_FOLDER + file) != null)
             {
@@ -588,6 +599,413 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
             throw new IllegalArgumentException("Not a module's name: " + name + " (letters, digits and _)");
         }
         return name;
+    }
+
+    // ===================================== a module's workspace =====================================
+
+    /** a library module beside the one installed on a client: built here as semodule -i would, compared as CIL */
+    public static class Comparison
+    {
+        /** same, different, not-installed, build-failed, not-in-library */
+        public String state = "";
+        /** the library's version compared */
+        public String version = "";
+        public long at;
+        /** CIL lines only the installed one has, and only the library's */
+        public final List<String> onlyInstalled = new ArrayList<String>();
+        public final List<String> onlyLibrary = new ArrayList<String>();
+        /** what building it said, when it didn't build */
+        public String output = "";
+
+        public String describe()
+        {
+            return switch (state)
+            {
+                case "same" -> "installed, the same as the library's " + version;
+                case "different" -> "installed, but not the library's " + version + " (" + onlyInstalled.size() + " lines only installed, " + onlyLibrary.size() + " only in the library's)";
+                case "not-installed" -> "not installed";
+                case "build-failed" -> "the library's " + version + " doesn't build there";
+                default -> "not in the library";
+            };
+        }
+    }
+
+    /**
+     * The library's module compared with the one installed on the client: built there (nothing installed), turned into
+     * CIL, beside what semodule -E gives - so a module installed or changed by hand shows. Kept as its last comparison.
+     */
+    public Comparison compare(String clientID, String name) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        Comparison comparison = new Comparison();
+        comparison.at = System.currentTimeMillis();
+        LibraryModule module = libraryModule(moduleName(name));
+        if (module == null)
+        {
+            comparison.state = "not-in-library";
+            return comparison;
+        }
+        comparison.version = module.version;
+        Map<String, String> attributes = new LinkedHashMap<String, String>();
+        attributes.put("name", module.name);
+        if (module.interfaceSource != null && module.interfaceSource.isBlank() == false)
+        {
+            attributes.put("interfaceSource", Base64.getEncoder().encodeToString(module.interfaceSource.getBytes(StandardCharsets.UTF_8)));
+        }
+        if (module.fileContexts != null && module.fileContexts.isBlank() == false)
+        {
+            attributes.put("fileContexts", Base64.getEncoder().encodeToString(module.fileContexts.getBytes(StandardCharsets.UTF_8)));
+        }
+        Element answer = onDemandService.ask(clientID, session -> session.selinux("module-compare", attributes, module.source), CHANGE_TIMEOUT);
+        if (answer.getAttribute("error").isEmpty() == false)
+        {
+            throw new IllegalStateException(answer.getAttribute("error"));
+        }
+        parseComparison(content(answer), comparison);
+        keepComparison(clientID, module.name, comparison);
+        return comparison;
+    }
+
+    /** what the client's compare said: its first line the state, then -installed / +library lines */
+    public void parseComparison(String said, Comparison comparison)
+    {
+        String[] lines = said.split("\n", -1);
+        String first = lines.length == 0 ? "" : lines[0].trim();
+        comparison.state = switch (first)
+        {
+            case "SAME" -> "same";
+            case "DIFFERENT" -> "different";
+            case "NOT-INSTALLED" -> "not-installed";
+            default -> "build-failed";
+        };
+        for (int index = 1; index < lines.length; index++)
+        {
+            if (comparison.state.equals("different") && lines[index].startsWith("-"))
+            {
+                comparison.onlyInstalled.add(lines[index].substring(1));
+            }
+            else if (comparison.state.equals("different") && lines[index].startsWith("+"))
+            {
+                comparison.onlyLibrary.add(lines[index].substring(1));
+            }
+        }
+        if (comparison.state.equals("build-failed"))
+        {
+            comparison.output = said.substring(Math.min(said.length(), first.length())).trim();
+        }
+    }
+
+    private synchronized void keepComparison(String clientID, String name, Comparison comparison) throws Exception
+    {
+        org.w3c.dom.Document document = keptDocument(clientID);
+        Element root = document.getDocumentElement();
+        org.w3c.dom.NodeList compared = root.getElementsByTagName("compared");
+        for (int index = compared.getLength() - 1; index >= 0; index--)
+        {
+            if (((Element) compared.item(index)).getAttribute("name").equals(name))
+            {
+                root.removeChild(compared.item(index));
+            }
+        }
+        Element one = document.createElement("compared");
+        one.setAttribute("name", name);
+        one.setAttribute("state", comparison.state);
+        one.setAttribute("version", comparison.version);
+        one.setAttribute("at", comparison.at + "");
+        one.setAttribute("differences", comparison.onlyInstalled.size() + comparison.onlyLibrary.size() + "");
+        root.appendChild(one);
+        writeDocument(keptURI(clientID), document);
+    }
+
+    /** a module's last comparison on a client, as kept (null: never compared) - asks the client nothing */
+    public Comparison lastComparison(String clientID, String name) throws Exception
+    {
+        org.w3c.dom.NodeList compared = keptDocument(clientID).getDocumentElement().getElementsByTagName("compared");
+        for (int index = 0; index < compared.getLength(); index++)
+        {
+            Element one = (Element) compared.item(index);
+            if (one.getAttribute("name").equals(name))
+            {
+                Comparison comparison = new Comparison();
+                comparison.state = one.getAttribute("state");
+                comparison.version = one.getAttribute("version");
+                comparison.at = Long.parseLong(one.getAttribute("at"));
+                return comparison;
+            }
+        }
+        return null;
+    }
+
+    /** an install or removal of a module on a client, through capo */
+    public static class Install
+    {
+        public String what = "";
+        public String version = "";
+        public String hash = "";
+        public long at;
+        public String by = "";
+    }
+
+    /** a module's installs and removals on a client through capo, newest first */
+    public List<Install> installs(String clientID, String name) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        List<Install> installs = new ArrayList<Install>();
+        org.w3c.dom.NodeList logged = keptDocument(clientID).getDocumentElement().getElementsByTagName("install");
+        for (int index = logged.getLength() - 1; index >= 0; index--)
+        {
+            Element one = (Element) logged.item(index);
+            if (one.getAttribute("name").equals(name))
+            {
+                Install install = new Install();
+                install.what = one.getAttribute("what");
+                install.version = one.getAttribute("version");
+                install.hash = one.getAttribute("hash");
+                install.at = Long.parseLong(one.getAttribute("at"));
+                install.by = one.getAttribute("by");
+                installs.add(install);
+            }
+        }
+        return installs;
+    }
+
+    /** where a module is on each client this user may see: installed (as last read) and how it last compared */
+    public static class Placement
+    {
+        public String clientID = "";
+        public boolean installed;
+        public long installedAt;
+        /** the source capo installed it from is the library's now */
+        public boolean libraryVersion;
+        public Comparison comparison;
+    }
+
+    /** the clients a module is installed on (as last read), or capo installed it on, or it was compared on */
+    public List<Placement> placements(String name, List<String> clientIDs) throws Exception
+    {
+        List<Placement> placements = new ArrayList<Placement>();
+        LibraryModule library = libraryModule(name);
+        String libraryHash = library == null ? null : sourceHash(library.source, library.interfaceSource, library.fileContexts);
+        for (String clientID : clientIDs)
+        {
+            Kept kept = kept(clientID);
+            Placement placement = new Placement();
+            placement.clientID = clientID;
+            if (kept.modules != null)
+            {
+                for (Module module : kept.modules)
+                {
+                    if (module.name.equals(name))
+                    {
+                        placement.installed = true;
+                        placement.installedAt = module.installed;
+                    }
+                }
+            }
+            String from = kept.installed.get(name);
+            placement.libraryVersion = from != null && from.equals(libraryHash);
+            placement.comparison = lastComparison(clientID, name);
+            if (placement.installed || from != null || placement.comparison != null)
+            {
+                placements.add(placement);
+            }
+        }
+        return placements;
+    }
+
+    // ----- the services a module is for
+
+    /** the services a library module is for (selinux/<name>.xml): those its domain is what they start in */
+    public List<String> moduleServices(String name) throws Exception
+    {
+        List<String> services = new ArrayList<String>();
+        byte[] content = configurationService.getLibraryFile(LIBRARY_FOLDER + moduleName(name) + ".xml");
+        if (content == null)
+        {
+            return services;
+        }
+        org.w3c.dom.NodeList listed = com.delcyon.capo.CapoApplication.getDocumentBuilder().parse(new java.io.ByteArrayInputStream(content)).getElementsByTagName("service");
+        for (int index = 0; index < listed.getLength(); index++)
+        {
+            services.add(((Element) listed.item(index)).getAttribute("name"));
+        }
+        return services;
+    }
+
+    /** the library module for a service (one that says it's for it) or a domain (wazuh_control for wazuh_control_t); null if none */
+    public String moduleFor(String unit, String domain) throws Exception
+    {
+        List<LibraryModule> modules = library();
+        if (unit != null && unit.isEmpty() == false)
+        {
+            for (LibraryModule module : modules)
+            {
+                if (moduleServices(module.name).contains(unit))
+                {
+                    return module.name;
+                }
+            }
+        }
+        String named = domain != null && domain.endsWith("_t") ? domain.substring(0, domain.length() - 2) : null;
+        return modules.stream().map(module -> module.name).filter(name -> name.equals(named)).findFirst().orElse(null);
+    }
+
+    /** the services a library module is for, saved beside it (a new version) */
+    public void setModuleServices(String name, List<String> services) throws Exception
+    {
+        if (libraryModule(moduleName(name)) == null)
+        {
+            throw new IllegalArgumentException("There's no " + name + " in the library");
+        }
+        StringBuilder xml = new StringBuilder("<module name=\"" + name + "\">\n");
+        for (String service : new java.util.LinkedHashSet<String>(services))
+        {
+            if (service.matches("[A-Za-z0-9@._:-]+") == false)
+            {
+                throw new IllegalArgumentException("Not a service's name: " + service);
+            }
+            xml.append("\t<service name=\"").append(service).append("\"/>\n");
+        }
+        xml.append("</module>\n");
+        configurationService.saveLibraryFile(LIBRARY_FOLDER + name + ".xml", xml.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** a library module's services restarted on a client, one by one: each one's result */
+    public List<String> restartServices(String clientID, String name, ServicesService services) throws Exception
+    {
+        List<String> said = new ArrayList<String>();
+        for (String service : moduleServices(name))
+        {
+            ServicesService.Result result = services.change(clientID, service, "restart");
+            said.add(service + ": " + (result.exit == 0 ? "restarted" : "couldn't restart - " + result.output.trim()));
+        }
+        if (said.isEmpty())
+        {
+            throw new IllegalArgumentException(name + " isn't for any service yet: say which (Runs as)");
+        }
+        return said;
+    }
+
+    // ----- its history in the library
+
+    /** a save of a library module: its version (what its module line says), the repository's version, when, by whom */
+    public static class Saved
+    {
+        public String version = "";
+        public String repositoryVersion = "";
+        public long at;
+        public String by = "";
+        public String what = "";
+    }
+
+    private static final String SAVES = "repo:/configuration/selinux-saves.xml";
+
+    private synchronized void logSave(LibraryModule module, String what) throws Exception
+    {
+        org.w3c.dom.Document document = readDocument(SAVES);
+        if (document == null)
+        {
+            document = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument();
+            document.appendChild(document.createElement("saves"));
+        }
+        Element one = document.createElement("saved");
+        one.setAttribute("name", module.name);
+        one.setAttribute("version", module.version);
+        one.setAttribute("what", what);
+        one.setAttribute("at", System.currentTimeMillis() + "");
+        one.setAttribute("by", actor());
+        document.getDocumentElement().appendChild(one);
+        writeDocument(SAVES, document);
+    }
+
+    /**
+     * A library module's versions, newest first: each .te version, the version its module line says, when, and who saved
+     * it through capo (where that was logged)
+     */
+    public List<Saved> history(String name) throws Exception
+    {
+        List<Saved> history = new ArrayList<Saved>();
+        List<Element> logged = new ArrayList<Element>();
+        org.w3c.dom.Document saves = readDocument(SAVES);
+        if (saves != null)
+        {
+            org.w3c.dom.NodeList all = saves.getElementsByTagName("saved");
+            for (int index = 0; index < all.getLength(); index++)
+            {
+                if (((Element) all.item(index)).getAttribute("name").equals(name))
+                {
+                    logged.add((Element) all.item(index));
+                }
+            }
+        }
+        for (Map<String, String> version : configurationService.libraryVersions(LIBRARY_FOLDER + moduleName(name) + ".te"))
+        {
+            Saved saved = new Saved();
+            saved.repositoryVersion = version.get("version");
+            saved.at = parseVersionTime(version.get("when"));
+            saved.what = "true".equals(version.get("current")) ? "current" : "";
+            byte[] text = configurationService.getLibraryFileVersion(LIBRARY_FOLDER + name + ".te", saved.repositoryVersion);
+            saved.version = text == null ? "" : new LibraryModule(name, new String(text, StandardCharsets.UTF_8)).version;
+            //the log's save nearest after it was written (a few seconds)
+            for (Element one : logged)
+            {
+                long at = Long.parseLong(one.getAttribute("at"));
+                if (saved.at > 0 && Math.abs(at - saved.at) < 15000)
+                {
+                    saved.by = one.getAttribute("by");
+                }
+            }
+            history.add(0, saved);
+        }
+        return history;
+    }
+
+    private long parseVersionTime(String when)
+    {
+        try
+        {
+            return new java.text.SimpleDateFormat("EEE MMM dd HH:mm:ss zzz yyyy", java.util.Locale.US).parse(when).getTime();
+        }
+        catch (Exception exception)
+        {
+            return 0;
+        }
+    }
+
+    /**
+     * a library module as it was at one of its .te versions: that .te, with the .if and .fc as they were then (the
+     * newest version of each saved no later than it)
+     */
+    public LibraryModule libraryModuleAt(String name, String repositoryVersion) throws Exception
+    {
+        byte[] te = configurationService.getLibraryFileVersion(LIBRARY_FOLDER + moduleName(name) + ".te", repositoryVersion);
+        if (te == null)
+        {
+            throw new IllegalArgumentException("No version " + repositoryVersion + " of " + name + ".te");
+        }
+        long at = 0;
+        for (Map<String, String> version : configurationService.libraryVersions(LIBRARY_FOLDER + name + ".te"))
+        {
+            if (version.get("version").equals(repositoryVersion))
+            {
+                at = parseVersionTime(version.get("when"));
+            }
+        }
+        return new LibraryModule(name, new String(te, StandardCharsets.UTF_8), textAt(name + ".if", at), textAt(name + ".fc", at));
+    }
+
+    private String textAt(String file, long at) throws Exception
+    {
+        String found = null;
+        for (Map<String, String> version : configurationService.libraryVersions(LIBRARY_FOLDER + file))
+        {
+            if (parseVersionTime(version.get("when")) <= at + 1000)
+            {
+                byte[] text = configurationService.getLibraryFileVersion(LIBRARY_FOLDER + file, version.get("version"));
+                found = text == null ? null : new String(text, StandardCharsets.UTF_8);
+            }
+        }
+        return found;
     }
 
     // ===================================== kept: the last read of each, per client =====================================
@@ -724,7 +1142,16 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
     }
 
     /** which source capo installed a module from (null: it's been removed) */
-    private synchronized void installed(String clientID, String name, String hash) throws Exception
+    private void installed(String clientID, String name, String hash) throws Exception
+    {
+        installed(clientID, name, hash, "");
+    }
+
+    /** the most installs and removals of one module kept for a client */
+    private static final int INSTALLS_KEPT = 40;
+
+    /** which source capo installed a module from (null: it's been removed), and its version; logged with who did it */
+    private synchronized void installed(String clientID, String name, String hash, String version) throws Exception
     {
         org.w3c.dom.Document document = keptDocument(clientID);
         Element root = document.getDocumentElement();
@@ -744,7 +1171,37 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
             one.setAttribute("at", System.currentTimeMillis() + "");
             root.appendChild(one);
         }
+        Element logged = document.createElement("install");
+        logged.setAttribute("name", name);
+        logged.setAttribute("what", hash == null ? "removed" : "installed");
+        logged.setAttribute("version", version == null ? "" : version);
+        logged.setAttribute("hash", hash == null ? "" : hash);
+        logged.setAttribute("at", System.currentTimeMillis() + "");
+        logged.setAttribute("by", actor());
+        root.appendChild(logged);
+        //only the newest of each module's
+        List<Element> mine = new ArrayList<Element>();
+        org.w3c.dom.NodeList installs = root.getElementsByTagName("install");
+        for (int index = 0; index < installs.getLength(); index++)
+        {
+            if (((Element) installs.item(index)).getAttribute("name").equals(name))
+            {
+                mine.add((Element) installs.item(index));
+            }
+        }
+        for (int index = 0; index < mine.size() - INSTALLS_KEPT; index++)
+        {
+            root.removeChild(mine.get(index));
+        }
         writeDocument(keptURI(clientID), document);
+    }
+
+    /** who's acting, for a log: "capo" for the server itself */
+    private String actor()
+    {
+        com.delcyon.capo.security.SecurityService security = security();
+        String actor = security == null ? null : security.getActor();
+        return actor == null || actor.isEmpty() ? "capo" : actor;
     }
 
     private org.w3c.dom.Document keptDocument(String clientID) throws Exception
@@ -1188,7 +1645,7 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
         if (install && changed.worked())
         {
             //which source it was, so it's known whether it's the library's
-            installed(clientID, name, sourceHash(source, interfaceSource, fileContexts));
+            installed(clientID, name, sourceHash(source, interfaceSource, fileContexts), new LibraryModule(name, source).version);
         }
         return changed;
     }

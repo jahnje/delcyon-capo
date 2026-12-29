@@ -164,4 +164,28 @@ public class SelinuxServiceTest
         Assert.assertTrue(compared(kept, module, "gone", "removed", null).inPlace);
         Assert.assertFalse("not in the library: can't be applied", compared(kept, module, "gone", "installed", null).isApplicable());
     }
+
+    /** what the client's compare says, as a comparison */
+    @Test
+    public void comparisonsAreRead()
+    {
+        SelinuxService service = new SelinuxService(null, null);
+        SelinuxService.Comparison same = new SelinuxService.Comparison();
+        service.parseComparison("SAME\n", same);
+        Assert.assertEquals("same", same.state);
+        SelinuxService.Comparison different = new SelinuxService.Comparison();
+        different.version = "1.0.11";
+        service.parseComparison("DIFFERENT\n-(allow wazuh_control_t self (capability (kill)))\n+(typeattributeset cil_gen_require var_t)\n", different);
+        Assert.assertEquals("different", different.state);
+        Assert.assertEquals(List.of("(allow wazuh_control_t self (capability (kill)))"), different.onlyInstalled);
+        Assert.assertEquals(List.of("(typeattributeset cil_gen_require var_t)"), different.onlyLibrary);
+        Assert.assertEquals("installed, but not the library's 1.0.11 (1 lines only installed, 1 only in the library's)", different.describe());
+        SelinuxService.Comparison none = new SelinuxService.Comparison();
+        service.parseComparison("NOT-INSTALLED\nlibsemanage: module not found\n", none);
+        Assert.assertEquals("not installed", none.describe());
+        SelinuxService.Comparison failed = new SelinuxService.Comparison();
+        service.parseComparison("BUILD-FAILED\nwazuh_control.te:3:ERROR 'x'", failed);
+        Assert.assertEquals("build-failed", failed.state);
+        Assert.assertTrue(failed.output.startsWith("wazuh_control.te:3"));
+    }
 }
