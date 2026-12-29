@@ -136,6 +136,53 @@ public interface RepositoryDocuments
         }
     }
 
+    /** a versioned file's versions, oldest first: each one's version (its name), when (ms), size, md5, and whether it's the current one - none when it isn't versioned or isn't there */
+    default List<java.util.Map<String, String>> versions(String uri) throws Exception
+    {
+        List<java.util.Map<String, String>> versions = new ArrayList<java.util.Map<String, String>>();
+        ResourceDescriptor resourceDescriptor = CapoApplication.getDataManager().getResourceDescriptor(null, uri);
+        if (resourceDescriptor.getResourceMetaData(null).exists() == false || resourceDescriptor instanceof com.delcyon.capo.resourcemanager.types.Versionable == false)
+        {
+            return versions;
+        }
+        for (com.delcyon.capo.resourcemanager.types.ContentMetaData version : ((com.delcyon.capo.resourcemanager.types.Versionable) resourceDescriptor).getVersionHistory())
+        {
+            //the root version is the empty one before the first check in
+            if ("jcr:rootVersion".equals(version.getValue("versionName")))
+            {
+                continue;
+            }
+            java.util.Map<String, String> one = new java.util.LinkedHashMap<String, String>();
+            one.put("version", version.getValue("versionName"));
+            one.put("when", version.getValue("versionTimeStamp"));
+            one.put("size", version.getValue("size"));
+            one.put("md5", version.getValue("MD5"));
+            one.put("current", version.getValue("isBaseVersion"));
+            versions.add(one);
+        }
+        return versions;
+    }
+
+    /** one version of a versioned file (its name, from versions), or null if there's no such version */
+    default byte[] readVersion(String uri, String versionName) throws Exception
+    {
+        ResourceDescriptor resourceDescriptor = CapoApplication.getDataManager().getResourceDescriptor(null, uri);
+        if (resourceDescriptor.getResourceMetaData(null).exists() == false || resourceDescriptor instanceof com.delcyon.capo.resourcemanager.types.Versionable == false)
+        {
+            return null;
+        }
+        com.delcyon.capo.resourcemanager.types.Versionable versionable = (com.delcyon.capo.resourcemanager.types.Versionable) resourceDescriptor;
+        for (com.delcyon.capo.resourcemanager.types.ContentMetaData version : versionable.getVersionHistory())
+        {
+            if (versionName.equals(version.getValue("versionName")))
+            {
+                String versionURI = versionable.getVersion(version.getResourceURI().getResourceURIString());
+                return versionURI == null ? null : readBytes(versionURI);
+            }
+        }
+        return null;
+    }
+
     /** where the library files capo has shipped are listed, so each is put in once: one deleted on purpose stays deleted */
     String SHIPPED = "repo:/configuration/shipped.xml";
 

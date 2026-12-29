@@ -36,7 +36,10 @@ public class PolicyModuleTest
         change.rules.add(new PolicyModule.Allow("wazuh_control_t", "wazuh_control_t", "capability", List.of("dac_override")));
         change.rules.add(new PolicyModule.Allow("wazuh_control_t", "var_log_t", "file", List.of("open")));
         PolicyModule.Changed changed = module.apply(change);
-        Assert.assertEquals(List.of("gen_require(`", "\ttype var_t;", "\ttype var_log_t;", "')", "allow wazuh_control_t var_t:file { getattr open read };", "allow wazuh_control_t var_log_t:file { getattr };", "allow wazuh_control_t self:capability { dac_override };"), changed.addedTe);
+        Assert.assertEquals(List.of("gen_require(`", "\ttype var_t;", "\ttype var_log_t;", "')", "allow wazuh_control_t var_t:file { getattr open read };", "allow wazuh_control_t self:capability { dac_override };"), changed.addedTe);
+        //its own var_log_t:file rule takes getattr and open in its line
+        Assert.assertEquals(List.of("allow wazuh_control_t var_log_t:file { getattr open read };"), changed.grown);
+        Assert.assertTrue(changed.te.contains("allow wazuh_control_t var_log_t:file { getattr open read };"));
         Assert.assertTrue(changed.te.startsWith("policy_module(wazuh_control, 1.0.1)"));
         Assert.assertTrue("what was there stays", changed.te.contains("files_read_etc_files(wazuh_control_t)\n"));
         Assert.assertEquals(WAZUH_FC, changed.fc);
@@ -183,10 +186,10 @@ public class PolicyModuleTest
     {
         PolicyModule module = new PolicyModule("x", "policy_module(x, 1.0.1)\ntype x_t;\n\n########################################\n#\n# Added from capo (denials, labels, domains)\n#\nallow x_t etc_t:file { read };\n", "");
         PolicyModule.Change change = new PolicyModule.Change();
-        change.rules.add(new PolicyModule.Allow("x_t", "etc_t", "file", List.of("write")));
+        change.rules.add(new PolicyModule.Allow("x_t", "etc_t", "dir", List.of("search")));
         String te = module.apply(change).te;
         Assert.assertEquals(1, te.split("Added from capo", -1).length - 1);
-        Assert.assertTrue(te, te.endsWith("allow x_t etc_t:file { read };\ngen_require(`\n\ttype etc_t;\n')\nallow x_t etc_t:file { write };\n"));
+        Assert.assertTrue(te, te.endsWith("allow x_t etc_t:file { read };\ngen_require(`\n\ttype etc_t;\n')\nallow x_t etc_t:dir { search };\n"));
     }
 
     @Test
@@ -366,5 +369,94 @@ public class PolicyModuleTest
         Assert.assertTrue(changed.te, changed.te.contains("type tmp_t;"));
         Assert.assertTrue(changed.te, changed.te.contains("policy_module(wazuh_control, 1.0.6)"));
         Assert.assertFalse(changed.te.contains("tmp_t:file"));
+    }
+
+    /** the structured editor's types: each kind with its macro (the reference policy's style) or attributes (a plain module) */
+    @Test
+    public void typesAreDeclaredByKind()
+    {
+        PolicyModule reference = new PolicyModule("x", "policy_module(x, 1.0.0)\n\ntype x_t;\n", "");
+        PolicyModule.Change change = new PolicyModule.Change();
+        change.bump = false;
+        change.types.add(new PolicyModule.TypeDeclaration("x_log_t", "log"));
+        change.types.add(new PolicyModule.TypeDeclaration("x_exec_t", "exec"));
+        change.types.add(new PolicyModule.TypeDeclaration("x_t", "domain"));
+        change.permissive.add("x_t");
+        PolicyModule.Changed changed = reference.apply(change);
+        Assert.assertEquals(List.of("type x_log_t;", "logging_log_file(x_log_t)", "type x_exec_t;", "corecmd_executable_file(x_exec_t)", "permissive x_t;"), changed.addedTe);
+        Assert.assertEquals(List.of("x_t - it's declared already"), changed.notes);
+        Assert.assertTrue("the working copy keeps its version", changed.te.startsWith("policy_module(x, 1.0.0)"));
+        PolicyModule plain = new PolicyModule("y", "module y 1.0;\n\ntype y_t;\n", "");
+        PolicyModule.Change port = new PolicyModule.Change();
+        port.types.add(new PolicyModule.TypeDeclaration("y_port_t", "port"));
+        Assert.assertEquals(List.of("require {", "\tattribute port_type;", "}", "type y_port_t;", "typeattribute y_port_t port_type;"), plain.apply(port).addedTe);
+        PolicyModule.Change nonsense = new PolicyModule.Change();
+        nonsense.types.add(new PolicyModule.TypeDeclaration("z_t", "sandwich"));
+        try
+        {
+            plain.apply(nonsense);
+            Assert.fail("no such kind");
+        }
+        catch (IllegalArgumentException expected)
+        {
+            //refused
+        }
+    }
+
+    /** a permission for a rule it has goes in that rule's line, and what it needs into its require block */
+    @Test
+    public void aRuleGrowsInItsLine()
+    {
+        PolicyModule module = new PolicyModule("x", "policy_module(x, 1.0.0)\n\ngen_require(`\n\ttype etc_t;\n')\n\ntype x_t;\nallow x_t etc_t:file { read };\n", "");
+        PolicyModule.Change change = new PolicyModule.Change();
+        change.bump = false;
+        change.rules.add(new PolicyModule.Allow("x_t", "etc_t", "file", List.of("open", "getattr")));
+        PolicyModule.Changed changed = module.apply(change);
+        Assert.assertEquals("policy_module(x, 1.0.0)\n\ngen_require(`\n\ttype etc_t;\n')\n\ntype x_t;\nallow x_t etc_t:file { getattr open read };\n", changed.te);
+        Assert.assertTrue(changed.addedTe.isEmpty());
+        //a type it didn't require goes in its block
+        PolicyModule.Change more = new PolicyModule.Change();
+        more.bump = false;
+        more.rules.add(new PolicyModule.Allow("x_t", "x_t", "process", List.of("signal")));
+        PolicyModule grown = new PolicyModule("x", changed.te + "allow x_t var_t:dir { search };\n", "");
+        PolicyModule.Change var = new PolicyModule.Change();
+        var.bump = false;
+        var.rules.add(new PolicyModule.Allow("x_t", "var_t", "dir", List.of("getattr")));
+        String te = grown.apply(var).te;
+        Assert.assertTrue(te, te.contains("gen_require(`\n\ttype etc_t;\n\ttype var_t;\n')"));
+        Assert.assertTrue(te.contains("allow x_t var_t:dir { getattr search };"));
+    }
+
+    /** what the editor lists: each statement, its kind and line; and what doesn't fit the policy */
+    @Test
+    public void statementsAndWhatDoesntFit()
+    {
+        PolicyModule module = new PolicyModule("wazuh_control", WAZUH, "/var/ossec(/.*)?\t\tgen_context(system_u:object_r:wazuh_var_t,s0)\n/opt/x\t\tgen_context(system_u:object_r:nowhere_t,s0)\n");
+        List<PolicyModule.Statement> statements = module.statements();
+        Assert.assertEquals(List.of("type", "type", "call", "allow", "allow", "allow", "call"), statements.stream().map(statement -> statement.kind).toList());
+        Assert.assertEquals("files_type", statements.get(2).called);
+        Assert.assertEquals("tmp_t", statements.get(3).allow.target);
+        PolicyVocabulary vocabulary = new PolicyVocabulary("capo.client.4", String.join("\n", "TYPE\ttmp_t", "TYPE\tnet_conf_t", "ATTR\tdomain\t892", "CLASS\tfile\tcreate,getattr,open,read,rename,unlink,write", "CLASS\tdir\tgetattr,read,search"), 1);
+        List<String> problems = module.check(vocabulary, java.util.Set.of("files_type"));
+        Assert.assertEquals(List.of("line 15: domain_read_all_domains_state - the reference policy here has no such interface", "wazuh_control.fc: /opt/x is labeled nowhere_t, which isn't declared here or in the policy"), problems);
+        PolicyVocabulary narrower = new PolicyVocabulary("capo.client.4", String.join("\n", "TYPE\ttmp_t", "TYPE\tnet_conf_t", "CLASS\tfile\tgetattr,open,read"), 1);
+        List<String> more = module.check(narrower, null);
+        Assert.assertTrue(more.toString(), more.contains("line 12: file has no create, rename, unlink, write"));
+        Assert.assertTrue(more.toString(), more.contains("line 14: no class dir in the policy"));
+    }
+
+    /** a build's errors on the module's own lines: checkmodule's by the text it shows, m4's by the line it names */
+    @Test
+    public void buildErrorsAreOnItsLines()
+    {
+        PolicyModule plain = new PolicyModule("y", "module y 1.0;\n\nrequire {\n\ttype etc_t;\n}\n\nallow y_t etc_t:file { read };\n", "");
+        Assert.assertEquals(List.of("line 7: unknown type y_t - in allow y_t etc_t:file { read };"), plain.buildErrors("checking...\nERROR 'unknown type y_t' at token ';' on line 7:\nallow y_t etc_t:file { read };\nchecking failed\n"));
+        PolicyModule reference = new PolicyModule("wazuh_control", WAZUH, "");
+        Assert.assertEquals(List.of("line 12: permission nope is not defined - in allow wazuh_control_t tmp_t:file { create rename unlink write };"), reference.buildErrors("ERROR 'permission nope is not defined' at token ';' on line 3012:\nallow wazuh_control_t tmp_t:file { create rename unlink write };\n"));
+        Assert.assertEquals(List.of("unknown type x_t - in #line 40\tsomething expanded"), reference.buildErrors("ERROR 'unknown type x_t' at token ';' on line 3990:\n#line 40\tsomething expanded\n"));
+        Assert.assertEquals(List.of("line 15: m4: undefined macro - in domain_read_all_domains_state(wazuh_control_t)"), reference.buildErrors("wazuh_control.te:15: m4: undefined macro\n"));
+        //as the devel Makefile says it: the .te's line before checkmodule's
+        Assert.assertEquals(List.of("line 13: permission fly is not defined for class file - in allow wazuh_control_t net_conf_t:file { open read };"), reference.buildErrors("Compiling targeted wazuh_control module\nwazuh_control.te:13:ERROR 'permission fly is not defined for class file' at token ';' on line 6302:\nallow wazuh_control_t net_conf_t:file { fly read };\n\n/usr/bin/checkmodule:  error(s) encountered\n"));
+        Assert.assertTrue(reference.buildErrors("").isEmpty());
     }
 }

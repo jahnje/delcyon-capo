@@ -28,6 +28,8 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * <li>denials (since: boot, recent, today, yesterday, this-week, this-month): what ausearch finds of AVC and SELinux
  * errors, as the audit log has them (what audit2allow reads).</li>
  * <li>modules: a line a module - priority, name, kind (pp, cil) and state (enabled/disabled), tab separated.</li>
+ * <li>vocabulary: the loaded policy's words for writing a module (setools) - TYPE, ATTR (how many types), CLASS (every
+ * permission), BOOL, ROLE lines.</li>
  * <li>audit2allow (name: the module's, optional) and audit2why: the audit lines given as content, and what they make of
  * them - the rules that would allow them, or why each was denied. Only text: nothing's installed.</li>
  * </ul>
@@ -64,7 +66,7 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
     }
 
     /** what only reads */
-    public static final List<String> READS = List.of("status", "booleans", "denials", "modules", "audit2allow", "audit2why", "processes", "unit", "macros", "interfaces");
+    public static final List<String> READS = List.of("status", "booleans", "denials", "modules", "audit2allow", "audit2why", "processes", "unit", "macros", "interfaces", "vocabulary");
     /** what changes it: needs the selinux permission */
     public static final List<String> CHANGES = List.of("enforce", "boot", "boolean", "module-build", "module-install", "module-remove", "module-enable", "module-disable", "restorecon");
     /** how long building and installing a module may take */
@@ -129,6 +131,11 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
                 }
                 case "macros" -> {
                     Ran ran = macros(given);
+                    selinuxElement.setAttribute(Attributes.exit.toString(), ran.exit + "");
+                    content.setTextContent(encode(ran.output));
+                }
+                case "vocabulary" -> {
+                    Ran ran = run(List.of(python(), "-Es", "-c", VOCABULARY), SECONDS * 3);
                     selinuxElement.setAttribute(Attributes.exit.toString(), ran.exit + "");
                     content.setTextContent(encode(ran.output));
                 }
@@ -426,13 +433,49 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
 
     private Ran macros(String given) throws Exception
     {
-        //the python audit2allow runs with, from its first line
-        String audit2allow = tool("audit2allow");
-        String first = readOr(new File(audit2allow), "").split("\n", 2)[0];
-        java.util.regex.Matcher interpreter = Pattern.compile("^#!\\s*(\\S*python\\S*)").matcher(first);
-        String python = interpreter.find() ? interpreter.group(1) : find("python3") != null ? find("python3") : "python";
-        return run(List.of(python, "-Es", "-c", MACROS), SECONDS * 3, given == null ? "" : given);
+        return run(List.of(python(), "-Es", "-c", MACROS), SECONDS * 3, given == null ? "" : given);
     }
+
+    /** the python audit2allow runs with (its first line), where setools and sepolgen are; else python3 */
+    private String python() throws Exception
+    {
+        String audit2allow = find("audit2allow");
+        String first = audit2allow == null ? "" : readOr(new File(audit2allow), "").split("\n", 2)[0];
+        java.util.regex.Matcher interpreter = Pattern.compile("^#!\\s*(\\S*python\\S*)").matcher(first);
+        return interpreter.find() ? interpreter.group(1) : find("python3") != null ? find("python3") : "python";
+    }
+
+    /**
+     * The loaded policy's words, for writing a module: TYPE name; ATTR name, how many types; CLASS name, every
+     * permission (its common's too); BOOL name, state; ROLE name - a line each, tab separated (setools)
+     */
+    private static final String VOCABULARY = String.join("\n",
+            "import sys",
+            "try:",
+            "    import setools",
+            "except Exception as e:",
+            "    print('ERROR\\tsetools isn\\'t here (python3-setools): %s' % e)",
+            "    sys.exit(1)",
+            "policy = setools.SELinuxPolicy()",
+            "for t in policy.types():",
+            "    print('TYPE\\t%s' % t)",
+            "for a in policy.typeattributes():",
+            "    try:",
+            "        n = len(list(a.expand()))",
+            "    except Exception:",
+            "        n = -1",
+            "    print('ATTR\\t%s\\t%s' % (a, n))",
+            "for c in policy.classes():",
+            "    perms = set(str(p) for p in c.perms)",
+            "    try:",
+            "        perms |= set(str(p) for p in c.common.perms)",
+            "    except Exception:",
+            "        pass",
+            "    print('CLASS\\t%s\\t%s' % (c, ','.join(sorted(perms))))",
+            "for b in policy.bools():",
+            "    print('BOOL\\t%s\\t%s' % (b, 'on' if b.state else 'off'))",
+            "for r in policy.roles():",
+            "    print('ROLE\\t%s' % r)");
 
     /** where the reference policy's interfaces are (selinux-policy-devel) */
     private static final File INTERFACES = new File("/usr/share/selinux/devel/include");

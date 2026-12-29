@@ -53,6 +53,11 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     private final java.util.Map<Integer, String> filters = new java.util.HashMap<Integer, String>();
     /** the new module editor is showing (Modules) */
     private boolean editorOpen;
+    /** the module as what it says - the text areas stay its source; Edit as text shows them */
+    private WPolicyEditor policyEditor;
+    private final WContainerWidget textView = new WContainerWidget();
+    private final WText viewToggle = new WText("", TextFormat.Plain);
+    private boolean asText;
     private SelinuxService.Status status;
     private List<SeBoolean> booleans;
     private List<Denial> denials;
@@ -297,9 +302,21 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         saveToLibrary.setMargin(6, Side.Left);
         saveToLibrary.clicked().addListener(this, this::saveToLibrary);
         moduleEditor.addWidget(saveToLibrary);
+        viewToggle.setAttributeValue("style", "color: #337ab7; cursor: pointer; margin-left: 14px; font-size: 13px;");
+        viewToggle.clicked().addListener(this, () -> {
+            asText = asText == false;
+            showEditorView();
+        });
+        moduleEditor.addWidget(viewToggle);
+        policyEditor = new WPolicyEditor(newModuleSource::getText, newModuleContexts::getText, (te, fc) -> {
+            newModuleSource.setText(te);
+            newModuleContexts.setText(fc);
+        }, () -> clientID, this::libraryVersion);
+        moduleEditor.addWidget(policyEditor);
+        moduleEditor.addWidget(textView);
         newModuleSource.setPlaceholderText("module mymodule 1.0;\n\nrequire {\n\ttype ...;\n}\n\nallow ...;");
         newModuleSource.setAttributeValue("style", "width: 100%; height: 220px; font-family: monospace; font-size: 12px; margin-top: 6px;");
-        moduleEditor.addWidget(newModuleSource);
+        textView.addWidget(newModuleSource);
         //a module in the reference policy's style (policy_module, as sepolicy generate makes) has these too
         for (Object[] part : new Object[][] { { ".if - its interfaces (optional)", newModuleInterface, "For a module in the reference policy's style (policy_module(...)): built with the devel Makefile (selinux-policy-devel)" }, { ".fc - its file contexts (optional)", newModuleContexts, "What it labels: installing it runs restorecon on those paths" } })
         {
@@ -307,10 +324,10 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             label.setInline(false);
             label.setToolTip((String) part[2]);
             label.setAttributeValue("style", "font-weight: bold; margin-top: 6px;");
-            moduleEditor.addWidget(label);
+            textView.addWidget(label);
             eu.webtoolkit.jwt.WTextArea area = (eu.webtoolkit.jwt.WTextArea) part[1];
             area.setAttributeValue("style", "width: 100%; height: 90px; font-family: monospace; font-size: 12px;");
-            moduleEditor.addWidget(area);
+            textView.addWidget(area);
         }
         body.addWidget(moduleEditor);
         detail.setHidden(true);
@@ -480,6 +497,10 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
                 default -> {
                     List<Object> both = castList(read);
                     library = castList(both.get(0));
+                    if (editorOpen && asText == false)
+                    {
+                        policyEditor.refresh();
+                    }
                     modules = castList(both.get(1));
                     checkedLibrary.retainAll(library.stream().map(one -> one.name).toList());
                 }
@@ -899,6 +920,9 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         {
             SelinuxService.LibraryModule saved = service().saveToLibrary(name, source, newModuleInterface.getText(), newModuleContexts.getText());
             newModuleName.setText(saved.name);
+            //as it was saved: its version raised when it changed
+            newModuleSource.setText(saved.source);
+            newModuleContexts.setText(saved.fileContexts == null ? "" : saved.fileContexts);
             library = null;
             doneLibrary.clear();
             doneLibrary.put(saved.name, "saved just now");
@@ -1326,8 +1350,48 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         newModuleContexts.setText(fileContexts == null ? "" : fileContexts);
         boolean inLibrary = library != null && library.stream().anyMatch(one -> one.name.equals(name));
         editorTitle.setText(name.isEmpty() ? "New module" : inLibrary ? "Module " + name + " (from the library: Save to library keeps your changes as a new version)" : "Module " + name);
+        //a new one starts as text: there's nothing yet to show by what it says
+        asText = source.isBlank();
         moduleEditor.setHidden(false);
+        showEditorView();
         showView();
+    }
+
+    /** the editor by what the module says, or as its text */
+    private void showEditorView()
+    {
+        textView.setHidden(asText == false);
+        policyEditor.setHidden(asText);
+        viewToggle.setText(asText ? "Edit by what it says" : "Edit as text");
+        viewToggle.setToolTip(asText ? "Its types, rules, calls and labels, each taken out with × and added by picking from the machine's policy" : "Its .te, .if and .fc as they're written");
+        if (asText == false)
+        {
+            if (newModuleSource.getText().isBlank())
+            {
+                asText = true;
+                showEditorView();
+                say("Write or paste its .te first (a module line at least): then it can be edited by what it says.", "#8a6d3b");
+                return;
+            }
+            policyEditor.refresh();
+        }
+    }
+
+    /** the library's .te and .fc of the module in the editor ({null, null}: it isn't there) */
+    private String[] libraryVersion()
+    {
+        String name = newModuleName.getText().trim();
+        if (library != null)
+        {
+            for (SelinuxService.LibraryModule one : library)
+            {
+                if (one.name.equals(name))
+                {
+                    return new String[] { one.source, one.fileContexts };
+                }
+            }
+        }
+        return new String[] { null, null };
     }
 
     /** the editor's module built on the machine (install: and installed, pressed twice) */
@@ -1367,6 +1431,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
                 readNow();
             }
             output((installIt ? "Installing " : "Building ") + name).setText(changed.output);
+            policyEditor.showBuild(changed.output, changed.worked());
         }, exception -> fail("Couldn't", exception));
     }
 

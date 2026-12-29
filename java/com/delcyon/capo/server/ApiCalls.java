@@ -435,11 +435,13 @@ public class ApiCalls implements Secured
             configuration.saveImportedFile(request.client(), path, content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             return "Saved " + path + " for " + request.client() + " (" + content.length() + " characters) as a new version - push it to put it on the client";
         });
-        add("GET", "/api/configuration/library/file", ANY_USER, "Configuration > Library > a file", "A library file's text: name (e.g. etc/postfix/main.cf@el6)", request -> {
-            byte[] content = server.getConfigurationService().getLibraryFile(request.text("name", ""));
+        add("GET", "/api/configuration/library/versions", ANY_USER, "Configuration > Library > a file > History", "A library file's versions, oldest first: each one's version (pass it to configuration/library/file as version=), when, size, md5, and whether it's the current one: name (e.g. selinux/wazuh_control.te)", request -> server.getConfigurationService().libraryVersions(request.text("name", "")));
+        add("GET", "/api/configuration/library/file", ANY_USER, "Configuration > Library > a file", "A library file's text: name (e.g. etc/postfix/main.cf@el6); version= (from configuration/library/versions) for an earlier one", request -> {
+            String version = request.text("version", "");
+            byte[] content = version.isBlank() ? server.getConfigurationService().getLibraryFile(request.text("name", "")) : server.getConfigurationService().getLibraryFileVersion(request.text("name", ""), version);
             if (content == null)
             {
-                throw new IllegalArgumentException("No library file " + request.text("name", ""));
+                throw new IllegalArgumentException("No library file " + request.text("name", "") + (version.isBlank() ? "" : " version " + version));
             }
             return Map.of("name", request.text("name", ""), "text", new String(content, java.nio.charset.StandardCharsets.UTF_8));
         });
@@ -546,6 +548,86 @@ public class ApiCalls implements Secured
         });
         add("GET", "/api/clients/{client}/selinux/interfaces", Permission.VIEW.getPath(), "a client's SELinux tab > Trace > Find a macro", "The reference policy's interfaces (macros) on it (selinux-policy-devel) whose name or summary has every word asked (words=bind ports): each one's name, summary and params; with name=, that one as it's written (definition)", request -> request.text("name", "").isBlank() ? server.getSelinuxService().searchInterfaces(request.client(), request.text("words", "")) : Map.of("definition", server.getSelinuxService().interfaceDefinition(request.client(), request.text("name", ""))));
         add("GET", "/api/clients/{client}/selinux/trace", Permission.VIEW.getPath(), "a client's SELinux tab > Trace", "How a service (unit=wazuh-agent) or the processes in a domain (domain=wazuh_control_t) got the domain they run in, from systemd on: steps (each process, its domain, how it got there, its denials, what's wrong), the commands its domains' denials show, problems, permissive domains, and the modules said to be for them. since: started (the service's last start, the default), installed (its domain's module), today or boot; the trace's since says which it is, earlierKinds how many kinds before it aren't shown", request -> server.getSelinuxService().trace(request.client(), request.text("unit", ""), request.text("domain", ""), request.text("since", "started")));
+        add("GET", "/api/clients/{client}/selinux/vocabulary", Permission.VIEW.getPath(), "Library > a module > Read the machine's policy", "The words its loaded policy has for writing a module (setools on it; read once, again after a change through capo or with fresh=true): types, attributes (each with how many types it covers), classes (each with every permission, its common's included), booleans (on/off) and roles; with find=words, only the types and attributes with every word (attributes first), at most limit (default 50)", request -> {
+            com.delcyon.capo.resources.PolicyVocabulary vocabulary = server.getSelinuxService().vocabulary(request.client(), request.flag("fresh", false));
+            Map<String, Object> shown = new java.util.LinkedHashMap<String, Object>();
+            shown.put("read", vocabulary.read);
+            if (request.text("find", "").isBlank() == false)
+            {
+                List<Map<String, Object>> found = new java.util.ArrayList<Map<String, Object>>();
+                for (String name : vocabulary.find(request.text("find", ""), Integer.parseInt(request.text("limit", "50"))))
+                {
+                    Map<String, Object> one = new java.util.LinkedHashMap<String, Object>();
+                    one.put("name", name);
+                    one.put("attribute", vocabulary.attributes.containsKey(name));
+                    if (vocabulary.attributes.containsKey(name))
+                    {
+                        one.put("types", vocabulary.attributes.get(name));
+                    }
+                    found.add(one);
+                }
+                shown.put("found", found);
+                return shown;
+            }
+            shown.put("types", vocabulary.types);
+            shown.put("attributes", vocabulary.attributes);
+            shown.put("classes", vocabulary.classes);
+            shown.put("booleans", vocabulary.booleans);
+            shown.put("roles", vocabulary.roles);
+            return shown;
+        });
+        add("GET", "/api/selinux/library/{module}", ANY_USER, "a client's SELinux tab > Library > a module", "A library module by what it says: version, style, its .te/.if/.fc text, statements (each removable .te line: line from 0, kind - allow, type, typeattribute, attribute, permissive, role, call, other - text, and for a rule source/target/class/permissions), labels (each .fc line: line, pattern, kind, type), declared, required and permissive types. With client=, problems: what doesn't fit that client's policy (reads its policy words)", request -> {
+            com.delcyon.capo.resources.SelinuxService.LibraryModule library = server.getSelinuxService().libraryModule(request.path.get("module"));
+            if (library == null)
+            {
+                throw new IllegalArgumentException("There's no " + request.path.get("module") + " in the library");
+            }
+            com.delcyon.capo.resources.PolicyModule module = new com.delcyon.capo.resources.PolicyModule(library.name, library.source, library.fileContexts);
+            Map<String, Object> shown = describeModule(module);
+            shown.put("interfaceSource", library.interfaceSource);
+            if (request.text("client", "").isBlank() == false)
+            {
+                String client = clientNamed(request.text("client", ""));
+                List<com.delcyon.capo.resources.SelinuxService.Interface> interfaces = server.getSelinuxService().knownInterfaces(client);
+                shown.put("problems", module.check(server.getSelinuxService().vocabulary(client, false), interfaces == null ? null : new java.util.HashSet<String>(interfaces.stream().map(one -> one.name).toList())));
+            }
+            return shown;
+        });
+        add("POST", "/api/selinux/library/{module}/change", ANY_USER, "a client's SELinux tab > Library > a module (by what it says)", "Changes a library module by what it says, and shows it: types [{name, kind: plain|file|log|domain|exec|port}], rules [{source, target, class, permissions[], onAttribute}], calls [\"name(args)\"], labels [{pattern, kind: \"\"|--|-d, type, newType}], permissive [domains], removeTe [.te lines from 0], removeFc [.fc lines], dropPermissions {line: [permissions]}. Answers te, fc, diff (each file's), notes, and problems (with client=: what doesn't fit its policy). build=true (with client=) builds it there, nothing installed (needs Change SELinux there): exit, output, errors by line. save=true saves it in the library as a new version (needs the library's Configuration permission; the version goes up one). Nothing is installed", request -> {
+            com.delcyon.capo.resources.SelinuxService selinux = server.getSelinuxService();
+            com.delcyon.capo.resources.SelinuxService.LibraryModule library = selinux.libraryModule(request.path.get("module"));
+            if (library == null)
+            {
+                throw new IllegalArgumentException("There's no " + request.path.get("module") + " in the library");
+            }
+            com.delcyon.capo.resources.PolicyModule module = new com.delcyon.capo.resources.PolicyModule(library.name, library.source, library.fileContexts);
+            com.delcyon.capo.resources.PolicyModule.Change change = changeFrom(request.body);
+            change.bump = false;
+            com.delcyon.capo.resources.PolicyModule.Changed changed = module.apply(change);
+            com.delcyon.capo.resources.PolicyModule after = new com.delcyon.capo.resources.PolicyModule(library.name, changed.te, changed.fc);
+            Map<String, Object> shown = new java.util.LinkedHashMap<String, Object>();
+            shown.put("te", changed.te);
+            shown.put("fc", changed.fc);
+            shown.put("diff", Map.of("te", module.diff(library.source, changed.te, 2), "fc", module.diff(library.fileContexts == null ? "" : library.fileContexts, changed.fc, 2)));
+            shown.put("notes", changed.notes);
+            String client = request.text("client", "").isBlank() ? null : clientNamed(request.text("client", ""));
+            if (client != null)
+            {
+                List<com.delcyon.capo.resources.SelinuxService.Interface> interfaces = selinux.knownInterfaces(client);
+                shown.put("problems", after.check(selinux.vocabulary(client, false), interfaces == null ? null : new java.util.HashSet<String>(interfaces.stream().map(one -> one.name).toList())));
+                if (request.flag("build", false))
+                {
+                    com.delcyon.capo.resources.SelinuxService.Changed built = selinux.buildModule(client, library.name, changed.te, library.interfaceSource, changed.fc, false);
+                    shown.put("build", Map.of("exit", built.exit, "output", built.output, "errors", after.buildErrors(built.output)));
+                }
+            }
+            if (request.flag("save", false))
+            {
+                com.delcyon.capo.resources.SelinuxService.LibraryModule saved = selinux.saveToLibrary(library.name, changed.te, library.interfaceSource, changed.fc);
+                shown.put("saved", saved.name + " " + saved.version + " (" + saved.file() + ")");
+            }
+            return shown;
+        });
         add("POST", "/api/clients/{client}/selinux/restorecon", Permission.SELINUX_CHANGE.getPath(), "a client's SELinux tab > Trace > Put the label right", "Puts the label of the file at path back as the policy says (restorecon -v): exit and output", request -> {
             com.delcyon.capo.resources.SelinuxService.Changed changed = server.getSelinuxService().restorecon(request.client(), request.text("path", ""));
             return Map.of("exit", changed.exit, "output", changed.output);
@@ -755,29 +837,35 @@ public class ApiCalls implements Secured
         return null;
     }
 
+    /** a client by its ID, or by its hostname (graylog.admin): one of the clients this caller may see, and only one */
+    private String clientNamed(String asked) throws Exception
+    {
+        if (asked.startsWith("capo.client."))
+        {
+            return asked;
+        }
+        List<String> named = new ArrayList<String>();
+        for (String clientID : server.getReleaseService().listVisibleClients())
+        {
+            if (asked.equalsIgnoreCase(server.getReleaseService().getHostname(clientID)))
+            {
+                named.add(clientID);
+            }
+        }
+        if (named.size() > 1)
+        {
+            throw new IllegalArgumentException(asked + " is the hostname of " + String.join(", ", named) + " - say which by its client ID");
+        }
+        return named.isEmpty() ? asked : named.get(0);
+    }
+
     /** checks the call's node for whoever's acting, then does it */
     public Object call(Call call, Request request) throws Exception
     {
-        //{client} may be its hostname (graylog.admin): one of the clients this caller may see, and only one
-        String asked = request.path.get("client");
-        if (asked != null && asked.startsWith("capo.client.") == false)
+        //{client} may be its hostname (graylog.admin)
+        if (request.path.get("client") != null)
         {
-            List<String> named = new ArrayList<String>();
-            for (String clientID : server.getReleaseService().listVisibleClients())
-            {
-                if (asked.equalsIgnoreCase(server.getReleaseService().getHostname(clientID)))
-                {
-                    named.add(clientID);
-                }
-            }
-            if (named.size() == 1)
-            {
-                request.path.put("client", named.get(0));
-            }
-            else if (named.size() > 1)
-            {
-                throw new IllegalArgumentException(asked + " is the hostname of " + String.join(", ", named) + " - say which by its client ID");
-            }
+            request.path.put("client", clientNamed(request.path.get("client")));
         }
         if (call.node.equals(ADMIN))
         {
@@ -862,5 +950,109 @@ public class ApiCalls implements Secured
         Map<String, String> values = new LinkedHashMap<String, String>();
         request.body.getAsJsonObject("values").entrySet().forEach(entry -> values.put(entry.getKey(), entry.getValue().isJsonNull() ? "" : entry.getValue().getAsString()));
         return values;
+    }
+
+    /** a policy module by what it says, as the API shows it */
+    private Map<String, Object> describeModule(com.delcyon.capo.resources.PolicyModule module)
+    {
+        Map<String, Object> shown = new java.util.LinkedHashMap<String, Object>();
+        shown.put("name", module.name);
+        shown.put("version", module.version());
+        shown.put("referenceStyle", module.referenceStyle);
+        shown.put("te", module.te);
+        shown.put("fc", module.fc);
+        List<Map<String, Object>> statements = new java.util.ArrayList<Map<String, Object>>();
+        for (com.delcyon.capo.resources.PolicyModule.Statement statement : module.statements())
+        {
+            Map<String, Object> one = new java.util.LinkedHashMap<String, Object>();
+            one.put("line", statement.line);
+            one.put("kind", statement.kind);
+            one.put("text", statement.text);
+            if (statement.allow != null)
+            {
+                one.put("source", statement.allow.source);
+                one.put("target", statement.allow.target);
+                one.put("class", statement.allow.targetClass);
+                one.put("permissions", statement.allow.permissions);
+            }
+            if (statement.called != null)
+            {
+                one.put("called", statement.called);
+            }
+            statements.add(one);
+        }
+        shown.put("statements", statements);
+        List<Map<String, Object>> labels = new java.util.ArrayList<Map<String, Object>>();
+        String[] fcLines = module.fc.split("\n", -1);
+        for (int line : module.removableFc())
+        {
+            com.delcyon.capo.resources.PolicyModule one = new com.delcyon.capo.resources.PolicyModule(module.name, "", fcLines[line]);
+            if (one.contexts.isEmpty() == false)
+            {
+                labels.add(Map.of("line", line, "pattern", one.contexts.get(0).pattern, "kind", one.contexts.get(0).kind, "type", one.contexts.get(0).type));
+            }
+        }
+        shown.put("labels", labels);
+        shown.put("declared", module.declaredTypes);
+        shown.put("required", module.requiredTypes);
+        shown.put("permissive", module.permissive);
+        return shown;
+    }
+
+    /** a change to a module from a call's JSON */
+    private com.delcyon.capo.resources.PolicyModule.Change changeFrom(com.google.gson.JsonObject body)
+    {
+        com.delcyon.capo.resources.PolicyModule.Change change = new com.delcyon.capo.resources.PolicyModule.Change();
+        for (com.google.gson.JsonElement element : array(body, "types"))
+        {
+            com.google.gson.JsonObject one = element.getAsJsonObject();
+            change.types.add(new com.delcyon.capo.resources.PolicyModule.TypeDeclaration(field(one, "name"), one.has("kind") ? field(one, "kind") : "plain"));
+        }
+        for (com.google.gson.JsonElement element : array(body, "rules"))
+        {
+            com.google.gson.JsonObject one = element.getAsJsonObject();
+            List<String> permissions = new java.util.ArrayList<String>();
+            array(one, "permissions").forEach(permission -> permissions.add(permission.getAsString()));
+            com.delcyon.capo.resources.PolicyModule.Allow rule = new com.delcyon.capo.resources.PolicyModule.Allow(field(one, "source"), field(one, "target"), field(one, "class"), permissions);
+            rule.onAttribute = one.has("onAttribute") && one.get("onAttribute").getAsBoolean();
+            change.rules.add(rule);
+        }
+        array(body, "calls").forEach(call -> change.calls.add(call.getAsString()));
+        array(body, "permissive").forEach(domain -> change.permissive.add(domain.getAsString()));
+        for (com.google.gson.JsonElement element : array(body, "labels"))
+        {
+            com.google.gson.JsonObject one = element.getAsJsonObject();
+            change.labels.add(new com.delcyon.capo.resources.PolicyModule.FileContext(field(one, "pattern"), one.has("kind") ? field(one, "kind") : "", field(one, "type"), one.has("newType") && one.get("newType").getAsBoolean()));
+        }
+        array(body, "removeTe").forEach(line -> change.removeTe.add(line.getAsInt()));
+        array(body, "removeFc").forEach(line -> change.removeFc.add(line.getAsInt()));
+        if (body.has("dropPermissions") && body.get("dropPermissions").isJsonObject())
+        {
+            for (Map.Entry<String, com.google.gson.JsonElement> drop : body.getAsJsonObject("dropPermissions").entrySet())
+            {
+                java.util.Set<String> permissions = new java.util.TreeSet<String>();
+                drop.getValue().getAsJsonArray().forEach(permission -> permissions.add(permission.getAsString()));
+                change.dropPermissions.put(Integer.parseInt(drop.getKey()), permissions);
+            }
+        }
+        if (change.isEmpty())
+        {
+            throw new IllegalArgumentException("Nothing to change: give types, rules, calls, labels, permissive, removeTe, removeFc or dropPermissions");
+        }
+        return change;
+    }
+
+    private com.google.gson.JsonArray array(com.google.gson.JsonObject object, String name)
+    {
+        return object.has(name) && object.get(name).isJsonArray() ? object.getAsJsonArray(name) : new com.google.gson.JsonArray();
+    }
+
+    private String field(com.google.gson.JsonObject object, String name)
+    {
+        if (object.has(name) == false || object.get(name).isJsonNull())
+        {
+            throw new IllegalArgumentException("Missing " + name + " in " + object);
+        }
+        return object.get(name).getAsString();
     }
 }

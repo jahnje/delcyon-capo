@@ -90,9 +90,51 @@ public class PolicyModule
         public String labeledNow = "";
     }
 
+    /** a type the module declares, and what kind it is: the macro (or attribute) that says so goes with it */
+    public static class TypeDeclaration
+    {
+        /** plain: just the type; file, log, domain, exec (a program's), port */
+        public static final List<String> KINDS = List.of("plain", "file", "log", "domain", "exec", "port");
+        public String name = "";
+        public String kind = "plain";
+
+        public TypeDeclaration(String name, String kind)
+        {
+            this.name = name;
+            this.kind = kind;
+        }
+    }
+
+    /** a statement of the .te as the editor shows it: its line (from 0), what kind, its text, and the rule when it's one */
+    public static class Statement
+    {
+        /** allow, type, typeattribute, attribute, permissive, role, call, other */
+        public final String kind;
+        public final int line;
+        public final String text;
+        public final Allow allow;
+        /** the interface called, for a call */
+        public final String called;
+
+        public Statement(String kind, int line, String text, Allow allow, String called)
+        {
+            this.kind = kind;
+            this.line = line;
+            this.text = text;
+            this.allow = allow;
+            this.called = called;
+        }
+    }
+
     /** what's to be added to a module */
     public static class Change
     {
+        /** types declared, each with its kind's macro */
+        public final List<TypeDeclaration> types = new ArrayList<TypeDeclaration>();
+        /** domains made permissive */
+        public final Set<String> permissive = new TreeSet<String>();
+        /** the version goes up one (false: the editor's working copy, bumped once when it's saved) */
+        public boolean bump = true;
         public final List<Allow> rules = new ArrayList<Allow>();
         public final List<FileContext> labels = new ArrayList<FileContext>();
         public final List<StartDomain> domains = new ArrayList<StartDomain>();
@@ -106,7 +148,7 @@ public class PolicyModule
 
         public boolean isEmpty()
         {
-            return rules.isEmpty() && labels.isEmpty() && domains.isEmpty() && calls.isEmpty() && removes() == false;
+            return rules.isEmpty() && labels.isEmpty() && domains.isEmpty() && calls.isEmpty() && types.isEmpty() && permissive.isEmpty() && removes() == false;
         }
 
         public boolean removes()
@@ -151,6 +193,8 @@ public class PolicyModule
         public final List<String> tidied = new ArrayList<String>();
         /** lines were taken out on purpose */
         public boolean removes;
+        /** rules that took more permissions in their own line: as they're written now */
+        public final List<String> grown = new ArrayList<String>();
     }
 
     private static final Pattern ALLOW = Pattern.compile("(?m)^\\s*allow\\s+([A-Za-z0-9_]+)\\s+([A-Za-z0-9_]+)\\s*:\\s*([A-Za-z0-9_]+)\\s+(\\{[^}]*\\}|[A-Za-z0-9_]+)\\s*;");
@@ -465,7 +509,7 @@ public class PolicyModule
             }
         }
         Changed changed = new PolicyModule(name, teKept.toString(), fcKept.toString()).added(change);
-        if (changed.addedTe.isEmpty() && changed.removedTe.isEmpty())
+        if (changed.addedTe.isEmpty() && changed.removedTe.isEmpty() && changed.grown.isEmpty() && change.bump)
         {
             changed.te = bumped(changed.te);
         }
@@ -517,6 +561,77 @@ public class PolicyModule
                 used.add(label.type);
             }
             changed.addedFc.add(fcLine(label.pattern, label.kind, label.type));
+        }
+        //types declared, each with what says its kind
+        for (TypeDeclaration type : change.types)
+        {
+            name(type.name, "a type");
+            if (TypeDeclaration.KINDS.contains(type.kind) == false)
+            {
+                throw new IllegalArgumentException("Not a kind of type: " + type.kind + " (" + String.join(", ", TypeDeclaration.KINDS) + ")");
+            }
+            if (declared.add(type.name) == false)
+            {
+                changed.notes.add(type.name + " - it's declared already");
+                continue;
+            }
+            if (requiredTypes.contains(type.name))
+            {
+                throw new IllegalArgumentException(type.name + " is required from the policy here, not declared: it's another module's");
+            }
+            declarations.add("type " + type.name + ";");
+            if (referenceStyle)
+            {
+                switch (type.kind)
+                {
+                    case "file" -> declarations.add("files_type(" + type.name + ")");
+                    case "log" -> declarations.add("logging_log_file(" + type.name + ")");
+                    case "domain" -> {
+                        declarations.add("domain_type(" + type.name + ")");
+                        declarations.add("role system_r types " + type.name + ";");
+                    }
+                    case "exec" -> declarations.add("corecmd_executable_file(" + type.name + ")");
+                    case "port" -> declarations.add("corenet_port(" + type.name + ")");
+                    default -> {
+                        //just the type
+                    }
+                }
+            }
+            else
+            {
+                List<String> kindAttributes = switch (type.kind)
+                {
+                    case "file" -> List.of("file_type");
+                    case "log" -> List.of("file_type", "logfile");
+                    case "domain" -> List.of("domain");
+                    case "exec" -> List.of("file_type", "exec_type");
+                    case "port" -> List.of("port_type");
+                    default -> List.of();
+                };
+                if (kindAttributes.isEmpty() == false)
+                {
+                    declarations.add("typeattribute " + type.name + " " + String.join(", ", kindAttributes) + ";");
+                    attributes.addAll(kindAttributes);
+                }
+                if (type.kind.equals("domain"))
+                {
+                    declarations.add("role system_r types " + type.name + ";");
+                }
+            }
+        }
+        for (String domain : change.permissive)
+        {
+            name(domain, "a domain");
+            if (permissive.contains(domain))
+            {
+                changed.notes.add(domain + " - it's permissive already");
+                continue;
+            }
+            declarations.add("permissive " + domain + ";");
+            if (declared.contains(domain) == false)
+            {
+                used.add(domain);
+            }
         }
         //the domains programs start in
         for (StartDomain start : change.domains)
@@ -671,6 +786,23 @@ public class PolicyModule
                 changed.notes.add(rule.text() + " - its rules allow it already");
                 continue;
             }
+            //its own rule for the same source, target and class takes them, on its own line
+            String grown = grow(te, rule, adding, changed.grown);
+            if (grown != null)
+            {
+                te = grown;
+                used.add(rule.source);
+                if (rule.onAttribute)
+                {
+                    attributes.add(rule.target);
+                }
+                else
+                {
+                    used.add(rule.target);
+                }
+                classes.computeIfAbsent(rule.targetClass, key -> new TreeSet<String>()).addAll(adding);
+                continue;
+            }
             rules.add(new Allow(rule.source, rule.target, rule.targetClass, adding).text());
             used.add(rule.source);
             if (rule.onAttribute)
@@ -711,10 +843,239 @@ public class PolicyModule
         te = te.replaceAll("\n[ \t]*\n([ \t]*\n)+", "\n\n");
         //one section of what capo added: a later change goes on the end of it
         String section = "\n\n########################################\n#\n# Added from capo (denials, labels, domains)\n#\n";
-        String body = bumped(te).replaceAll("\\s+$", "");
-        changed.te = changed.addedTe.isEmpty() && changed.removedTe.isEmpty() ? te : body + (te.contains("# Added from capo") ? "\n" : section) + String.join("\n", changed.addedTe) + "\n";
+        if (requires.isEmpty() == false && changed.addedTe.size() == requires.size())
+        {
+            //only rules grown in their lines: what they now use goes in the module's own require block
+            te = required(te, requires);
+            changed.addedTe.clear();
+        }
+        String body = (change.bump ? bumped(te) : te).replaceAll("\\s+$", "");
+        changed.te = changed.addedTe.isEmpty() && changed.removedTe.isEmpty() ? (changed.grown.isEmpty() ? te : (change.bump ? bumped(te) : te)) : body + (te.contains("# Added from capo") ? "\n" : section) + String.join("\n", changed.addedTe) + "\n";
         changed.fc = changed.addedFc.isEmpty() ? fc : (fc.isBlank() ? "# added from capo\n" : fc.replaceAll("\\s+$", "") + (fc.contains("# added from capo") ? "\n" : "\n\n# added from capo\n")) + String.join("\n", changed.addedFc) + "\n";
         return changed;
+    }
+
+    /**
+     * te with the module's own single-line rule for this source, target and class (outside its require blocks) given
+     * these permissions too, written in its place; null when it has none
+     */
+    private String grow(String te, Allow rule, Set<String> adding, List<String> grownLines)
+    {
+        Set<Integer> required = new PolicyModule(name, te, fc).requireLines();
+        String[] lines = te.split("\n", -1);
+        for (int line = 0; line < lines.length; line++)
+        {
+            Matcher allow = ALLOW.matcher(lines[line]);
+            if (required.contains(line) || allow.find() == false)
+            {
+                continue;
+            }
+            String target = allow.group(2).equals("self") ? allow.group(1) : allow.group(2);
+            if (allow.group(1).equals(rule.source) && target.equals(rule.target) && allow.group(3).equals(rule.targetClass))
+            {
+                Set<String> permissions = new TreeSet<String>(List.of(allow.group(4).replaceAll("[{}]", " ").trim().split("\\s+")));
+                permissions.addAll(adding);
+                String indent = lines[line].replaceAll("^(\\s*).*$", "$1");
+                lines[line] = indent + "allow " + allow.group(1) + " " + allow.group(2) + ":" + allow.group(3) + " { " + String.join(" ", permissions) + " };";
+                grownLines.add(lines[line].trim());
+                return String.join("\n", lines);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * te with what a require (built for added lines) names put in its first require block - those it names already
+     * left out; a new block after its module line when it has none
+     */
+    private String required(String te, List<String> requires)
+    {
+        List<String> wanted = new ArrayList<String>();
+        for (String line : requires.subList(1, requires.size() - 1))
+        {
+            Matcher one = REQUIRED_LINE.matcher(line);
+            if (one.matches() == false || Pattern.compile("\\b(type|attribute)\\s+" + Pattern.quote(one.group(2)) + "\\s*;").matcher(te).find() == false)
+            {
+                //a class line is kept whole: the block's own may say fewer permissions
+                wanted.add(line);
+            }
+        }
+        if (wanted.isEmpty())
+        {
+            return te;
+        }
+        Matcher block = REQUIRE.matcher(te);
+        if (block.find())
+        {
+            String text = block.group();
+            int close = text.startsWith("require") ? text.lastIndexOf('}') : text.lastIndexOf("')");
+            String grown = text.substring(0, close).replaceAll("\\s+$", "") + "\n" + String.join("\n", wanted) + "\n" + text.substring(close);
+            return te.substring(0, block.start()) + grown + te.substring(block.end());
+        }
+        Matcher version = VERSION.matcher(te);
+        int after = version.find() ? te.indexOf('\n', version.end()) : -1;
+        String block2 = "\n\n" + String.join("\n", requires);
+        return after < 0 ? te + block2 + "\n" : te.substring(0, after) + block2 + te.substring(after);
+    }
+
+    /** every statement of its .te that can be taken out on its own, with its kind - what the editor lists */
+    public List<Statement> statements()
+    {
+        List<Statement> statements = new ArrayList<Statement>();
+        String[] lines = te.split("\n", -1);
+        for (int line : removableTe())
+        {
+            String text = lines[line].replaceAll("#.*$", "").trim();
+            Matcher allow = ALLOW.matcher(text);
+            if (allow.find())
+            {
+                String target = allow.group(2).equals("self") ? allow.group(1) : allow.group(2);
+                statements.add(new Statement("allow", line, text, new Allow(allow.group(1), target, allow.group(3), List.of(allow.group(4).replaceAll("[{}]", " ").trim().split("\\s+"))), null));
+                continue;
+            }
+            String first = text.split("[\\s(]", 2)[0];
+            Matcher call = CALL.matcher(text);
+            if (call.matches())
+            {
+                statements.add(new Statement("call", line, text, null, call.group(1)));
+            }
+            else if (List.of("type", "typeattribute", "attribute", "permissive", "role").contains(first))
+            {
+                statements.add(new Statement(first, line, text, null, null));
+            }
+            else
+            {
+                statements.add(new Statement("other", line, text, null, null));
+            }
+        }
+        return statements;
+    }
+
+    /**
+     * What doesn't fit the policy it's for: a type or attribute neither declared here nor in the policy, a class the
+     * policy hasn't, a permission its class hasn't, an interface (when they're known) the reference policy hasn't - a
+     * line each, with the .te line (from 1) it's on
+     */
+    public List<String> check(PolicyVocabulary vocabulary, Set<String> interfaces)
+    {
+        List<String> problems = new ArrayList<String>();
+        Set<String> own = new LinkedHashSet<String>(declaredTypes);
+        Matcher attribute = Pattern.compile("(?m)^\\s*attribute\\s+([A-Za-z0-9_]+)\\s*;").matcher(te.replaceAll("(?s)\\brequire\\s*\\{.*?\\}|\\bgen_require\\(\\s*`.*?'\\s*\\)", ""));
+        while (attribute.find())
+        {
+            own.add(attribute.group(1));
+        }
+        for (Statement statement : statements())
+        {
+            String at = "line " + (statement.line + 1) + ": ";
+            if (statement.allow != null)
+            {
+                for (String type : List.of(statement.allow.source, statement.allow.target))
+                {
+                    if (own.contains(type) == false && vocabulary.knows(type) == false)
+                    {
+                        problems.add(at + type + " - no such type or attribute in the policy, and it isn't declared here");
+                    }
+                }
+                if (vocabulary.classes.containsKey(statement.allow.targetClass) == false)
+                {
+                    problems.add(at + "no class " + statement.allow.targetClass + " in the policy");
+                }
+                else
+                {
+                    List<String> unknown = vocabulary.unknownPermissions(statement.allow.targetClass, statement.allow.permissions);
+                    if (unknown.isEmpty() == false)
+                    {
+                        problems.add(at + statement.allow.targetClass + " has no " + String.join(", ", unknown));
+                    }
+                }
+            }
+            else if ("call".equals(statement.kind) && interfaces != null && interfaces.isEmpty() == false && interfaces.contains(statement.called) == false && STRUCTURE.contains(statement.called) == false)
+            {
+                problems.add(at + statement.called + " - the reference policy here has no such interface");
+            }
+        }
+        for (String type : requiredTypes)
+        {
+            if (vocabulary.knows(type) == false)
+            {
+                problems.add(type + " is required, and the policy hasn't it");
+            }
+        }
+        for (FileContext context : contexts)
+        {
+            if (context.type.isEmpty() == false && own.contains(context.type) == false && vocabulary.knows(context.type) == false)
+            {
+                problems.add(name + ".fc: " + context.pattern + " is labeled " + context.type + ", which isn't declared here or in the policy");
+            }
+        }
+        return problems;
+    }
+
+    private static final Pattern CHECKMODULE_ERROR = Pattern.compile("(?m)^(?:([A-Za-z0-9_]+)\\.te:(\\d+):\\s*)?ERROR '([^']*)' at token '([^']*)' on line (\\d+):\\s*\\n(.*)$");
+    private static final Pattern TE_LINE = Pattern.compile("(?m)^([A-Za-z0-9_]+)\\.te:(\\d+):\\s*(.*)$");
+
+    /**
+     * What a build's output says is wrong, each on the .te line it's about: checkmodule names the line of the source
+     * it read (the reference policy's style: after its macros are expanded), and shows it - found in the .te by its
+     * text, or left as it said; m4 and make name the .te's own line
+     */
+    public List<String> buildErrors(String output)
+    {
+        List<String> errors = new ArrayList<String>();
+        if (output == null)
+        {
+            return errors;
+        }
+        String[] teLines = te.split("\n", -1);
+        Matcher error = CHECKMODULE_ERROR.matcher(output);
+        while (error.find())
+        {
+            String shown = error.group(6).trim();
+            int at = -1;
+            //the devel Makefile says the .te's own line
+            if (error.group(1) != null && error.group(1).equals(name))
+            {
+                int said = Integer.parseInt(error.group(2)) - 1;
+                at = said >= 0 && said < teLines.length ? said : -1;
+            }
+            for (int line = 0; line < teLines.length && at < 0 && shown.isEmpty() == false; line++)
+            {
+                if (teLines[line].trim().equals(shown) || teLines[line].replaceAll("\\s+", " ").trim().equals(shown.replaceAll("\\s+", " ")))
+                {
+                    at = line;
+                }
+            }
+            if (at < 0 && referenceStyle == false)
+            {
+                int said = Integer.parseInt(error.group(5)) - 1;
+                at = said >= 0 && said < teLines.length ? said : -1;
+            }
+            errors.add((at < 0 ? "" : "line " + (at + 1) + ": ") + error.group(3) + (shown.isEmpty() ? "" : " - in " + (at < 0 ? shown : teLines[at].trim())));
+        }
+        Matcher line = TE_LINE.matcher(output);
+        while (line.find())
+        {
+            if (line.group(1).equals(name) && line.group(3).startsWith("ERROR '") == false)
+            {
+                int at = Integer.parseInt(line.group(2)) - 1;
+                errors.add("line " + (at + 1) + ": " + line.group(3).trim() + (at >= 0 && at < teLines.length ? " - in " + teLines[at].trim() : ""));
+            }
+        }
+        return errors;
+    }
+
+    /** its version (1.0.3), or "" */
+    public String version()
+    {
+        Matcher version = VERSION.matcher(te);
+        return version.find() ? version.group(2) : "";
+    }
+
+    /** its .te with the version one higher */
+    public String bumpedTe()
+    {
+        return bumped(te);
     }
 
     /** a line diff of before and after: each line marked " ", "-" or "+", unchanged runs cut to context lines either side ("\u2026" where cut) */

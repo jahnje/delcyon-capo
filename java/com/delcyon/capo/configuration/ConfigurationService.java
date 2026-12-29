@@ -153,6 +153,18 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         return readBytes(libraryURI(name));
     }
 
+    /** a library file's versions, oldest first (what its history shows) */
+    public List<java.util.Map<String, String>> libraryVersions(String name) throws Exception
+    {
+        return versions(libraryURI(name));
+    }
+
+    /** one version of a library file, or null */
+    public byte[] getLibraryFileVersion(String name, String version) throws Exception
+    {
+        return readVersion(libraryURI(name), version);
+    }
+
     public String libraryURI(String name)
     {
         if (name == null || LIBRARY_NAME.matcher(name).matches() == false || ("/" + name + "/").contains("/../") || ("/" + name + "/").contains("/./"))

@@ -436,6 +436,11 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
             throw new IllegalArgumentException("Its source says module " + declared + ", not " + name);
         }
         LibraryModule existing = libraryModule(declared);
+        //a changed module says it's newer: what's installed then says which it is
+        if (existing != null && existing.source.equals(source) == false && existing.version.equals(new LibraryModule(declared, source).version))
+        {
+            source = new PolicyModule(declared, source, fileContexts).bumpedTe();
+        }
         saveIfChanged(declared + ".te", existing == null ? null : existing.source, source);
         saveIfChanged(declared + ".if", existing == null ? null : existing.interfaceSource, interfaceSource);
         saveIfChanged(declared + ".fc", existing == null ? null : existing.fileContexts, fileContexts);
@@ -1207,6 +1212,11 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
     {
         require(com.delcyon.capo.security.Permission.SELINUX_CHANGE, clientID);
         Element answer = onDemandService.ask(clientID, session -> session.selinux(action, attributes, input), CHANGE_TIMEOUT);
+        //a module or boolean changed: its policy's words may have too (only seeing a module builds changes nothing)
+        if (action.equals("module-build") == false)
+        {
+            vocabularies.remove(clientID);
+        }
         com.delcyon.capo.CapoApplication.logger.log(java.util.logging.Level.INFO, "SELinux on " + clientID + ": " + action + " " + attributes + ", exit " + answer.getAttribute("exit"));
         return new Changed(answer, content(answer));
     }
@@ -1585,6 +1595,37 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
             }
         }
         return macros;
+    }
+
+    /** each client's policy words, as last read; dropped when something on it changes its policy */
+    private final Map<String, PolicyVocabulary> vocabularies = new java.util.concurrent.ConcurrentHashMap<String, PolicyVocabulary>();
+
+    /**
+     * The client's loaded policy's words for writing a module - types, attributes, classes and their permissions,
+     * booleans, roles (setools on it). Read once, again after a change through capo or when fresh is asked.
+     */
+    public PolicyVocabulary vocabulary(String clientID, boolean fresh) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        PolicyVocabulary known = fresh ? null : vocabularies.get(clientID);
+        if (known == null)
+        {
+            known = new PolicyVocabulary(clientID, content(ask(clientID, "vocabulary", Map.of(), null)), System.currentTimeMillis());
+            vocabularies.put(clientID, known);
+        }
+        return known;
+    }
+
+    /** the client's policy words if they've been read (null: not yet) - asks the machine nothing */
+    public PolicyVocabulary knownVocabulary(String clientID)
+    {
+        return vocabularies.get(clientID);
+    }
+
+    /** the client's interfaces if they've been read (null: not yet) - asks the machine nothing */
+    public List<Interface> knownInterfaces(String clientID)
+    {
+        return interfaces.get(clientID);
     }
 
     /** the interfaces the client's reference policy has (selinux-policy-devel): read once */
