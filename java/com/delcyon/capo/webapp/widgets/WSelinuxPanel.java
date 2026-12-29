@@ -657,7 +657,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             table.getElementAt(row, 3).addWidget(colored(one.command, "#333"));
             //the source domain traces where it came from
             String domain = one.source;
-            table.getElementAt(row, 4).addWidget(navLink(domain, "Trace " + domain + ": how its processes got it, from systemd on", () -> {
+            table.getElementAt(row, 4).addWidget(navLink(domain, "Trace " + domain + ": how its processes got it, from systemd on, and narrower ways to allow what it was denied", () -> {
                 switchTo(TRACE);
                 trace.traceDomain(domain);
             }));

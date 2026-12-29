@@ -338,6 +338,16 @@ public class WPolicyEditor extends WContainerWidget implements NavLinks, ClientN
         return removed;
     }
 
+    /** the module as it's written now */
+    public PolicyModule module()
+    {
+        if (module == null)
+        {
+            refresh();
+        }
+        return module;
+    }
+
     /** the change made to the module's text, and shown; refused (thrown) when it can't be made or changes nothing */
     public PolicyModule.Changed apply(PolicyModule.Change change)
     {

@@ -62,6 +62,14 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
     private final List<com.delcyon.capo.resources.PolicyModule.Allow> pendingRules = new ArrayList<com.delcyon.capo.resources.PolicyModule.Allow>();
     private final List<String> pendingCalls = new ArrayList<String>();
     private final WPushButton addTicked = new WPushButton("Add the ticked to the module");
+    /** narrower ways than a rule each for what's traced */
+    private final WSelinuxAdvice advice = new WSelinuxAdvice(() -> {
+        updateRules();
+        draw();
+    });
+    /** what the ticked narrower ways take out of the module, as its lines say it */
+    private final List<String> pendingReplaced = new ArrayList<String>();
+    private final List<com.delcyon.capo.resources.PolicyModule.TypeDeclaration> pendingTypes = new ArrayList<com.delcyon.capo.resources.PolicyModule.TypeDeclaration>();
     private final SelinuxTrace tracer = new SelinuxTrace();
     /** the macros (reference policy interfaces) that would allow each denial, by its key: the closest first */
     private final java.util.Map<String, List<SelinuxService.Macro>> macros = new java.util.HashMap<String, List<SelinuxService.Macro>>();
@@ -160,7 +168,8 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         steps.setAttributeValue("style", "width: 100%; border-collapse: collapse; font-size: 13px;");
         stepsBox.addWidget(steps);
         addWidget(stepsBox);
-        //what's ticked in the tree goes into the module under it
+        //what's ticked in the tree, and the narrower ways ticked, go into the module under it
+        addWidget(advice);
         addWidget(addTicked);
         addWidget(workspaceSlot);
         seenTitle.setAttributeValue("style", "font-weight: 600; margin-top: 12px;");
@@ -197,6 +206,9 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             interfaces.clear();
             pendingRules.clear();
             pendingCalls.clear();
+            pendingReplaced.clear();
+            pendingTypes.clear();
+            advice.clear();
             domain.setText("");
             message.setText("");
             this.clientID = clientID;
@@ -264,6 +276,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             openModuleFor(unit, read.domains.isEmpty() ? null : read.domains.iterator().next());
             updateRules();
             draw();
+            advise(read);
             //what was open is asked about again: an install may have allowed some
             List<SelinuxService.Denial> reopen = new ArrayList<SelinuxService.Denial>();
             read.steps.stream().filter(step -> open.contains(stepKey(step))).forEach(step -> reopen.addAll(step.denials));
@@ -902,7 +915,12 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         {
             now += " \u2013 a rule taken out allowed it";
         }
-        if (coveredByMacro(denial))
+        String narrower = advice.coveredBy(denial);
+        if (narrower != null)
+        {
+            now += " \u2013 a ticked narrower way covers it: " + narrower;
+        }
+        else if (coveredByMacro(denial))
         {
             now += " \u2013 a ticked macro covers it";
         }
@@ -952,6 +970,30 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         return link;
     }
 
+    /** the narrower ways for what's traced: its domains' denials */
+    private void advise(SelinuxTrace.Trace read)
+    {
+        String client = clientID;
+        java.util.Map<String, SelinuxService.Denial> denials = new java.util.LinkedHashMap<String, SelinuxService.Denial>();
+        read.steps.forEach(step -> step.denials.forEach(denial -> denials.putIfAbsent(denial.key(), denial)));
+        read.seen.forEach(one -> one.denials.forEach(denial -> denials.putIfAbsent(denial.key(), denial)));
+        List<SelinuxService.Denial> theirs = denials.values().stream().filter(denial -> read.domains.contains(denial.source)).toList();
+        if (theirs.isEmpty())
+        {
+            advice.clear();
+            return;
+        }
+        com.delcyon.capo.resources.PolicyModule module = workspace == null ? null : workspace.module();
+        busy.run(traceButton, "Looking for narrower ways for " + theirs.size() + " kind" + (theirs.size() == 1 ? "" : "s") + " of denial", () -> selinux().advise(client, theirs, module), (com.delcyon.capo.resources.SelinuxAdvice.Advice found) -> {
+            if (client.equals(clientID) && trace == read)
+            {
+                advice.show(found, theirs.size());
+                updateRules();
+                draw();
+            }
+        }, exception -> advice.failed(exception.getMessage()));
+    }
+
     /** the rules the ticked denials become, into the module change */
     private void updateRules()
     {
@@ -992,9 +1034,19 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
                 }
             }
         }
+        //the narrower ways ticked
+        List<String> replaced = new ArrayList<String>();
+        List<com.delcyon.capo.resources.PolicyModule.TypeDeclaration> types = new ArrayList<com.delcyon.capo.resources.PolicyModule.TypeDeclaration>();
+        for (com.delcyon.capo.resources.SelinuxAdvice.Choice choice : advice.tickedChoices())
+        {
+            calls.addAll(choice.change.calls);
+            rules.addAll(choice.change.rules);
+            types.addAll(choice.change.types);
+            replaced.addAll(choice.replaced);
+        }
         for (SelinuxService.Denial denial : ticked.values())
         {
-            if (coveredByMacro(denial) || inGroups.contains(denial.key()))
+            if (coveredByMacro(denial) || inGroups.contains(denial.key()) || advice.coveredBy(denial) != null)
             {
                 continue;
             }
@@ -1004,7 +1056,11 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         pendingRules.addAll(rules);
         pendingCalls.clear();
         pendingCalls.addAll(calls);
-        int count = rules.size() + calls.size();
+        pendingTypes.clear();
+        pendingTypes.addAll(types);
+        pendingReplaced.clear();
+        pendingReplaced.addAll(replaced);
+        int count = rules.size() + calls.size() + types.size() + replaced.size();
         String module = workspace == null ? "" : workspace.moduleName();
         addTicked.setText("Add the ticked (" + count + ") to " + (module.isEmpty() ? "the module" : module));
         addTicked.setDisabled(count == 0 || module.isEmpty());
@@ -1022,13 +1078,21 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         com.delcyon.capo.resources.PolicyModule.Change added = new com.delcyon.capo.resources.PolicyModule.Change();
         added.rules.addAll(pendingRules);
         added.calls.addAll(pendingCalls);
+        added.types.addAll(pendingTypes);
+        //what a narrower way takes the place of: the module's lines as they are now
+        com.delcyon.capo.resources.PolicyModule module = workspace.module();
+        if (module != null)
+        {
+            module.statements().stream().filter(statement -> pendingReplaced.contains(statement.text.trim())).forEach(statement -> added.removeTe.add(statement.line));
+        }
         try
         {
             com.delcyon.capo.resources.PolicyModule.Changed changed = workspace.apply(added);
-            say("Added to " + workspace.moduleName() + ": " + pendingRules.size() + " rule" + (pendingRules.size() == 1 ? "" : "s") + ", " + pendingCalls.size() + " macro call" + (pendingCalls.size() == 1 ? "" : "s") + (changed.notes.isEmpty() ? "" : " (" + String.join("; ", changed.notes) + ")") + ". Check it builds, install it, restart the service and trace again.", "#3c763d");
+            say("Added to " + workspace.moduleName() + ": " + pendingRules.size() + " rule" + (pendingRules.size() == 1 ? "" : "s") + ", " + pendingCalls.size() + " macro call" + (pendingCalls.size() == 1 ? "" : "s") + (pendingTypes.isEmpty() ? "" : ", " + pendingTypes.size() + " type" + (pendingTypes.size() == 1 ? "" : "s")) + (added.removeTe.isEmpty() ? "" : "; " + added.removeTe.size() + " of its lines taken out") + (changed.notes.isEmpty() ? "" : " (" + String.join("; ", changed.notes) + ")") + ". Check it builds, install it, restart the service and trace again.", "#3c763d");
             ticked.clear();
             tickedCalls.clear();
             tickedGroups.clear();
+            advice.untick();
             updateRules();
             draw();
         }

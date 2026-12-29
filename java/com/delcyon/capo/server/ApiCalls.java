@@ -628,6 +628,77 @@ public class ApiCalls implements Secured
             }
             return shown;
         });
+        add("GET", "/api/clients/{client}/selinux/denials", Permission.VIEW.getPath(), "a client's SELinux tab > Denials", "What SELinux denied (ausearch), the same denial grouped, newest first: since (boot, recent, today - the default -, yesterday, this-week, this-month), after (ms: only what was denied then or later), domain (its source type) and command to narrow it. Each: command, source, target, targetClass, permissions, path, permissive, count, last", request -> {
+            String domain = request.text("domain", "");
+            String command = request.text("command", "");
+            List<Map<String, Object>> shown = new java.util.ArrayList<Map<String, Object>>();
+            for (com.delcyon.capo.resources.SelinuxService.Denial denial : server.getSelinuxService().denials(request.client(), request.text("since", "today"), Long.parseLong(request.text("after", "0"))))
+            {
+                if ((domain.isEmpty() || denial.source.equals(domain)) && (command.isEmpty() || denial.command.equals(command)))
+                {
+                    Map<String, Object> one = new java.util.LinkedHashMap<String, Object>();
+                    one.put("command", denial.command);
+                    one.put("source", denial.source);
+                    one.put("target", denial.target);
+                    one.put("targetClass", denial.targetClass);
+                    one.put("permissions", denial.permissions);
+                    one.put("path", denial.path);
+                    one.put("permissive", denial.permissive);
+                    one.put("count", denial.count);
+                    one.put("last", denial.last);
+                    shown.add(one);
+                }
+            }
+            return shown;
+        });
+        add("GET", "/api/clients/{client}/selinux/advice", Permission.VIEW.getPath(), "a client's SELinux tab > Trace, Narrower ways", "Narrower ways than an allow rule each for what a domain was denied: domain (required), since and after as for denials, module (a library module's name: what a choice would take out of it). From the library's advice (selinux/_advice.xml) and the machine (a program with a domain of its own). suggestions: id, title, why, from (advice or program), domain, commands, kinds, times, choices [{label, breadth - tighter, as-asked or wider -, grants, lines, replaced}], covers (the denials); uncovered: the denials none covers", request -> {
+            String domain = request.text("domain", "");
+            if (domain.matches("[A-Za-z0-9_]+") == false)
+            {
+                throw new IllegalArgumentException("Say the domain: domain=wazuh_control_t");
+            }
+            com.delcyon.capo.resources.SelinuxService selinux = server.getSelinuxService();
+            List<com.delcyon.capo.resources.SelinuxService.Denial> denials = selinux.denials(request.client(), request.text("since", "today"), Long.parseLong(request.text("after", "0"))).stream().filter(denial -> denial.source.equals(domain)).toList();
+            String moduleName = request.text("module", "");
+            com.delcyon.capo.resources.PolicyModule module = null;
+            if (moduleName.isEmpty() == false)
+            {
+                com.delcyon.capo.resources.SelinuxService.LibraryModule library = selinux.libraryModule(moduleName);
+                module = library == null ? null : new com.delcyon.capo.resources.PolicyModule(library.name, library.source, library.fileContexts == null ? "" : library.fileContexts);
+            }
+            com.delcyon.capo.resources.SelinuxAdvice.Advice advice = selinux.advise(request.client(), denials, module);
+            Map<String, Object> shown = new java.util.LinkedHashMap<String, Object>();
+            List<Map<String, Object>> suggestions = new java.util.ArrayList<Map<String, Object>>();
+            for (com.delcyon.capo.resources.SelinuxAdvice.Suggestion suggestion : advice.suggestions)
+            {
+                Map<String, Object> one = new java.util.LinkedHashMap<String, Object>();
+                one.put("id", suggestion.id);
+                one.put("title", suggestion.title);
+                one.put("why", suggestion.why);
+                one.put("from", suggestion.from);
+                one.put("domain", suggestion.domain);
+                one.put("commands", suggestion.commands());
+                one.put("kinds", suggestion.covers.size());
+                one.put("times", suggestion.times());
+                List<Map<String, Object>> choices = new java.util.ArrayList<Map<String, Object>>();
+                for (com.delcyon.capo.resources.SelinuxAdvice.Choice choice : suggestion.choices)
+                {
+                    Map<String, Object> written = new java.util.LinkedHashMap<String, Object>();
+                    written.put("label", choice.label);
+                    written.put("breadth", choice.breadth);
+                    written.put("grants", choice.grants);
+                    written.put("lines", choice.lines);
+                    written.put("replaced", choice.replaced);
+                    choices.add(written);
+                }
+                one.put("choices", choices);
+                one.put("covers", suggestion.covers.stream().map(denial -> denial.describe() + (denial.command.isEmpty() ? "" : " - " + denial.command) + (denial.path.isEmpty() ? "" : " " + denial.path)).toList());
+                suggestions.add(one);
+            }
+            shown.put("suggestions", suggestions);
+            shown.put("uncovered", advice.uncovered.stream().map(denial -> denial.describe() + (denial.command.isEmpty() ? "" : " - " + denial.command) + (denial.path.isEmpty() ? "" : " " + denial.path)).toList());
+            return shown;
+        });
         add("GET", "/api/clients/{client}/selinux/modules/{module}/compare", Permission.VIEW.getPath(), "a module's workspace > Compare with installed", "The library's module built on the client (nothing installed) and turned into CIL as semodule -i would, compared with what's installed there (semodule -E): state (same, different, not-installed, build-failed, not-in-library), version, onlyInstalled and onlyLibrary (CIL lines), output (a failed build's). Kept as its last comparison", request -> server.getSelinuxService().compare(request.client(), request.path.get("module")));
         add("GET", "/api/clients/{client}/selinux/modules/{module}/installs", Permission.VIEW.getPath(), "a module's workspace > History", "Its installs and removals on the client through capo, newest first: what, version, hash, at, by", request -> server.getSelinuxService().installs(request.client(), request.path.get("module")));
         add("POST", "/api/clients/{client}/selinux/modules/{module}/install", Permission.SELINUX_CHANGE.getPath(), "a module's workspace > Install", "Builds the library's module on the client and installs it (semodule -i, then restorecon on what its .fc labels): exit and output. Logged in its installs", request -> {

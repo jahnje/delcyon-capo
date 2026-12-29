@@ -29,6 +29,8 @@ public class PolicyModule
         public final Set<String> permissions = new TreeSet<String>();
         /** the target is an attribute (domain, port_type): every type with it */
         public boolean onAttribute;
+        /** dontaudit: not allowed, and not logged either - for what a program tries and does fine without */
+        public boolean dontaudit;
 
         public Allow()
         {
@@ -45,7 +47,7 @@ public class PolicyModule
         /** allow wazuh_control_t var_t:file { getattr open read }; - its own domain as self */
         public String text()
         {
-            return "allow " + source + " " + (target.equals(source) ? "self" : target) + ":" + targetClass + " { " + String.join(" ", permissions) + " };";
+            return (dontaudit ? "dontaudit " : "allow ") + source + " " + (target.equals(source) ? "self" : target) + ":" + targetClass + " { " + String.join(" ", permissions) + " };";
         }
     }
 
@@ -93,8 +95,8 @@ public class PolicyModule
     /** a type the module declares, and what kind it is: the macro (or attribute) that says so goes with it */
     public static class TypeDeclaration
     {
-        /** plain: just the type; file, log, domain, exec (a program's), port */
-        public static final List<String> KINDS = List.of("plain", "file", "log", "domain", "exec", "port");
+        /** plain: just the type; file, tmp (a file in /tmp), log, domain, exec (a program's), port */
+        public static final List<String> KINDS = List.of("plain", "file", "tmp", "log", "domain", "exec", "port");
         public String name = "";
         public String kind = "plain";
 
@@ -204,7 +206,8 @@ public class PolicyModule
     private static final Pattern OBJECT_TYPE = Pattern.compile(":object_r:([A-Za-z0-9_]+)");
     private static final Pattern VERSION = Pattern.compile("(policy_module\\(\\s*[A-Za-z0-9_]+\\s*,\\s*|module\\s+[A-Za-z0-9_]+\\s+)([0-9][0-9.]*)");
     private static final Pattern NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_]*");
-    private static final Pattern CALL = Pattern.compile("([A-Za-z][A-Za-z0-9_]*)\\(\\s*([A-Za-z0-9_]+(\\s*,\\s*[A-Za-z0-9_]+)*)?\\s*\\)");
+    /** an interface call: its arguments types, names, or a set of them ({ file dir }) */
+    private static final Pattern CALL = Pattern.compile("([A-Za-z][A-Za-z0-9_]*)\\(\\s*((?:[A-Za-z0-9_]+|\\{[A-Za-z0-9_\\s]+\\})(\\s*,\\s*(?:[A-Za-z0-9_]+|\\{[A-Za-z0-9_\\s]+\\}))*)?\\s*\\)");
     private static final Set<String> KINDS = Set.of("", "--", "-d", "-l", "-s", "-p", "-b", "-c");
     /** a statement on one line: a rule, a declaration, an interface call */
     private static final Pattern STATEMENT = Pattern.compile("^\\s*((allow|dontaudit|auditallow|allowxperm|type|typeattribute|typealias|attribute|permissive|role|type_transition|type_change|type_member)\\b[^;]*;|([a-z][a-z0-9_]*)\\([^()`']*\\))\\s*(#.*)?$");
@@ -585,6 +588,7 @@ public class PolicyModule
                 switch (type.kind)
                 {
                     case "file" -> declarations.add("files_type(" + type.name + ")");
+                    case "tmp" -> declarations.add("files_tmp_file(" + type.name + ")");
                     case "log" -> declarations.add("logging_log_file(" + type.name + ")");
                     case "domain" -> {
                         declarations.add("domain_type(" + type.name + ")");
@@ -602,6 +606,7 @@ public class PolicyModule
                 List<String> kindAttributes = switch (type.kind)
                 {
                     case "file" -> List.of("file_type");
+                    case "tmp" -> List.of("file_type", "tmpfile");
                     case "log" -> List.of("file_type", "logfile");
                     case "domain" -> List.of("domain");
                     case "exec" -> List.of("file_type", "exec_type");
@@ -771,12 +776,46 @@ public class PolicyModule
             name(rule.target, "a type");
             name(rule.targetClass, "a class");
             rule.permissions.forEach(permission -> name(permission, "a permission"));
-            Allow into = merged.computeIfAbsent(rule.source + " " + rule.target + ":" + rule.targetClass, key -> new Allow(rule.source, rule.target, rule.targetClass, List.of()));
+            Allow into = merged.computeIfAbsent((rule.dontaudit ? "dontaudit " : "") + rule.source + " " + rule.target + ":" + rule.targetClass, key -> new Allow(rule.source, rule.target, rule.targetClass, List.of()));
             into.permissions.addAll(rule.permissions);
             into.onAttribute |= rule.onAttribute;
+            into.dontaudit = rule.dontaudit;
         }
         for (Allow rule : merged.values())
         {
+            if (rule.dontaudit)
+            {
+                //not logged: what's allowed (by its rules, or one added now) needs no dontaudit
+                for (Allow allowing : merged.values())
+                {
+                    if (allowing.dontaudit == false && allowing.source.equals(rule.source) && allowing.target.equals(rule.target) && allowing.targetClass.equals(rule.targetClass))
+                    {
+                        rule.permissions.removeAll(allowing.permissions);
+                    }
+                }
+                keeping.stream().filter(allow -> allow.source.equals(rule.source) && allow.target.equals(rule.target) && allow.targetClass.equals(rule.targetClass)).forEach(allow -> rule.permissions.removeAll(allow.permissions));
+                if (rule.permissions.isEmpty())
+                {
+                    continue;
+                }
+                if (te.contains(rule.text()))
+                {
+                    changed.notes.add(rule.text() + " - it's there already");
+                    continue;
+                }
+                rules.add(rule.text());
+                used.add(rule.source);
+                if (rule.onAttribute)
+                {
+                    attributes.add(rule.target);
+                }
+                else
+                {
+                    used.add(rule.target);
+                }
+                classes.computeIfAbsent(rule.targetClass, key -> new TreeSet<String>()).addAll(rule.permissions);
+                continue;
+            }
             Set<String> already = new TreeSet<String>();
             keeping.stream().filter(allow -> allow.source.equals(rule.source) && allow.target.equals(rule.target) && allow.targetClass.equals(rule.targetClass)).forEach(allow -> already.addAll(allow.permissions));
             Set<String> adding = new TreeSet<String>(rule.permissions);

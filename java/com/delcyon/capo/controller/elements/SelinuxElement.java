@@ -6,6 +6,8 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -30,6 +32,9 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * <li>modules: a line a module - priority, name, kind (pp, cil) and state (enabled/disabled), tab separated.</li>
  * <li>vocabulary: the loaded policy's words for writing a module (setools) - TYPE, ATTR (how many types), CLASS (every
  * permission), BOOL, ROLE lines.</li>
+ * <li>programs: the commands given (a name a line, as a denial's comm has them) found where programs are - each one's
+ * path, its label's type, and the reference policy's interface that runs it in a domain of its own (and that domain),
+ * tab separated; "" where there's none.</li>
  * <li>audit2allow (name: the module's, optional) and audit2why: the audit lines given as content, and what they make of
  * them - the rules that would allow them, or why each was denied. Only text: nothing's installed.</li>
  * </ul>
@@ -66,7 +71,7 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
     }
 
     /** what only reads */
-    public static final List<String> READS = List.of("status", "booleans", "denials", "modules", "audit2allow", "audit2why", "processes", "unit", "macros", "interfaces", "vocabulary", "module-compare");
+    public static final List<String> READS = List.of("status", "booleans", "denials", "modules", "audit2allow", "audit2why", "processes", "unit", "macros", "interfaces", "vocabulary", "module-compare", "programs");
     /** what changes it: needs the selinux permission */
     public static final List<String> CHANGES = List.of("enforce", "boot", "boolean", "module-build", "module-install", "module-remove", "module-enable", "module-disable", "restorecon");
     /** how long building and installing a module may take */
@@ -144,6 +149,7 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
                     selinuxElement.setAttribute(Attributes.exit.toString(), ran.exit + "");
                     content.setTextContent(encode(ran.output));
                 }
+                case "programs" -> content.setTextContent(encode(programs(given)));
                 case "interfaces" -> content.setTextContent(encode("definition".equals(getAttributeValue(Attributes.mode)) ? definition(getAttributeValue(Attributes.name)) : interfaces()));
                 case "audit2why" -> {
                     Ran ran = run(List.of(tool("audit2why")), SECONDS, given);
@@ -525,6 +531,88 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
                 }
             }
         }
+        return lines.toString();
+    }
+
+    /** where a command's program is looked for */
+    private static final List<String> PROGRAM_DIRECTORIES = List.of("/usr/bin", "/usr/sbin", "/usr/libexec", "/bin", "/sbin");
+    private static final Pattern TRANSITION = Pattern.compile("\\b(?:domtrans_pattern|domain_auto_trans|domain_auto_transition_pattern)\\(\\s*\\$1\\s*,\\s*([A-Za-z0-9_]+)\\s*,\\s*([A-Za-z0-9_]+)\\s*\\)");
+
+    /** each command given: path, label type, the interface running it in its own domain, that domain - tab separated */
+    private String programs(String given) throws Exception
+    {
+        Map<String, String> paths = new java.util.LinkedHashMap<String, String>();
+        for (String name : given == null ? new String[0] : given.split("\n"))
+        {
+            name = name.trim();
+            if (name.matches("[A-Za-z0-9._+-]+") == false || paths.containsKey(name))
+            {
+                continue;
+            }
+            String found = "";
+            for (String directory : PROGRAM_DIRECTORIES)
+            {
+                File program = new File(directory, name);
+                if (program.isFile() && program.canExecute())
+                {
+                    found = program.getPath();
+                    break;
+                }
+            }
+            paths.put(name, found);
+        }
+        //each found program's label
+        Map<String, String> types = new java.util.LinkedHashMap<String, String>();
+        List<String> found = paths.values().stream().filter(path -> path.isEmpty() == false).distinct().toList();
+        if (found.isEmpty() == false)
+        {
+            List<String> command = new ArrayList<String>(List.of("/usr/bin/stat", "-L", "-c", "%n\t%C"));
+            command.addAll(found);
+            for (String line : run(command, SECONDS).output.split("\n"))
+            {
+                String[] parts = line.split("\t");
+                if (parts.length == 2 && parts[1].split(":").length >= 3)
+                {
+                    types.put(parts[0], parts[1].split(":")[2]);
+                }
+            }
+        }
+        //the interfaces that run a type in a domain: the shortest named *domtrans* for each
+        Map<String, String[]> transitions = new java.util.LinkedHashMap<String, String[]>();
+        if (types.isEmpty() == false && INTERFACES.isDirectory())
+        {
+            Set<String> wanted = new java.util.TreeSet<String>(types.values());
+            List<File> files = new ArrayList<File>();
+            java.nio.file.Files.walk(INTERFACES.toPath()).filter(path -> path.toString().endsWith(".if")).sorted().forEach(path -> files.add(path.toFile()));
+            for (File file : files)
+            {
+                String current = null;
+                for (String line : java.nio.file.Files.readAllLines(file.toPath(), java.nio.charset.StandardCharsets.UTF_8))
+                {
+                    java.util.regex.Matcher named = INTERFACE.matcher(line);
+                    if (named.find())
+                    {
+                        current = named.group(1).equals("interface") && named.group(2).contains("domtrans") ? named.group(2) : null;
+                        continue;
+                    }
+                    java.util.regex.Matcher transition = current == null ? null : TRANSITION.matcher(line);
+                    if (transition != null && transition.find() && wanted.contains(transition.group(1)))
+                    {
+                        String[] was = transitions.get(transition.group(1));
+                        if (was == null || current.length() < was[0].length())
+                        {
+                            transitions.put(transition.group(1), new String[] { current, transition.group(2) });
+                        }
+                    }
+                }
+            }
+        }
+        StringBuilder lines = new StringBuilder();
+        paths.forEach((name, path) -> {
+            String type = types.getOrDefault(path, "");
+            String[] transition = transitions.getOrDefault(type, new String[] { "", "" });
+            lines.append(name).append('\t').append(path).append('\t').append(type).append('\t').append(transition[0]).append('\t').append(transition[1]).append('\n');
+        });
         return lines.toString();
     }
 

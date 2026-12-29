@@ -172,6 +172,13 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
         return groupDenials(content(ask(clientID, "denials", Map.of("since", since), null)));
     }
 
+    /** the denials since (as denials), only what was denied at or after afterMs (0 all), grouped */
+    public List<Denial> denials(String clientID, String since, long afterMs) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        return groupDenials(content(ask(clientID, "denials", Map.of("since", since), null)), afterMs);
+    }
+
     /** ausearch's output as groups of the same denial */
     public List<Denial> groupDenials(String audit)
     {
@@ -830,6 +837,73 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
             services.add(((Element) listed.item(index)).getAttribute("name"));
         }
         return services;
+    }
+
+    /** what's known of narrower ways to allow denials, in the library (shipped once; edited, it's kept) */
+    public static final String ADVICE = LIBRARY_FOLDER + "_advice.xml";
+    private volatile boolean adviceShipped;
+
+    /** the library's advice: put in from this build's the first time it's asked for */
+    public SelinuxAdvice advice() throws Exception
+    {
+        if (adviceShipped == false)
+        {
+            String folder = configurationService.libraryURI(LIBRARY_FOLDER.replaceAll("/$", ""));
+            node(folder);
+            shipFiles(folder, "defaults/selinux", List.of("_advice.xml"));
+            adviceShipped = true;
+        }
+        byte[] content = configurationService.getLibraryFile(ADVICE);
+        if (content == null)
+        {
+            //deleted from the library: this build's
+            try (java.io.InputStream inputStream = SelinuxService.class.getClassLoader().getResourceAsStream("defaults/selinux/_advice.xml"))
+            {
+                content = inputStream.readAllBytes();
+            }
+        }
+        return new SelinuxAdvice(com.delcyon.capo.CapoApplication.getDocumentBuilder().parse(new java.io.ByteArrayInputStream(content)).getDocumentElement());
+    }
+
+    /** each client's programs found for commands (they change only with packages) */
+    private final Map<String, Map<String, SelinuxAdvice.Program>> programs = new java.util.concurrent.ConcurrentHashMap<String, Map<String, SelinuxAdvice.Program>>();
+
+    /** the programs for these commands on the client: path, label, the interface running each in its own domain - asked once a command */
+    public Map<String, SelinuxAdvice.Program> programs(String clientID, java.util.Collection<String> commands) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        Map<String, SelinuxAdvice.Program> known = programs.computeIfAbsent(clientID, key -> new java.util.concurrent.ConcurrentHashMap<String, SelinuxAdvice.Program>());
+        List<String> asking = commands.stream().filter(command -> command.matches("[A-Za-z0-9._+-]+") && known.containsKey(command) == false).distinct().toList();
+        if (asking.isEmpty() == false)
+        {
+            for (String line : content(ask(clientID, "programs", Map.of(), String.join("\n", asking) + "\n")).split("\n"))
+            {
+                if (line.isBlank() == false)
+                {
+                    SelinuxAdvice.Program program = new SelinuxAdvice.Program(line);
+                    known.put(program.command, program);
+                }
+            }
+            asking.forEach(command -> known.putIfAbsent(command, new SelinuxAdvice.Program(command)));
+        }
+        Map<String, SelinuxAdvice.Program> found = new LinkedHashMap<String, SelinuxAdvice.Program>();
+        commands.forEach(command -> {
+            if (known.containsKey(command))
+            {
+                found.put(command, known.get(command));
+            }
+        });
+        return found;
+    }
+
+    /** narrower ways than an allow rule each for these denials (module: the one they'd go in, or null) */
+    public SelinuxAdvice.Advice advise(String clientID, List<Denial> denials, PolicyModule module) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        java.util.Set<String> commands = new java.util.TreeSet<String>();
+        denials.forEach(denial -> commands.add(denial.command));
+        commands.remove("");
+        return advice().advise(denials, programs(clientID, commands), module);
     }
 
     /** the library module for a service (one that says it's for it) or a domain (wazuh_control for wazuh_control_t); null if none */

@@ -227,6 +227,12 @@ public class WModuleWorkspace extends WContainerWidget implements ClientNames, N
         return editor.apply(change);
     }
 
+    /** the module as it's written now, or null when none is open */
+    public PolicyModule module()
+    {
+        return open ? editor.module() : null;
+    }
+
     /** the rules the library's module has that the one being written hasn't: what's been taken out */
     public List<PolicyModule.Allow> removedAllows()
     {

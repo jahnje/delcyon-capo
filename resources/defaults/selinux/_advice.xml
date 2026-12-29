@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Narrower ways to allow what a domain is denied, shown in a client's SELinux > Trace (Narrower ways) and in Denials.
+  capo puts this file in once; edit it here like any library file (an edited one is never replaced).
+
+  <domain name="" note=""/>: a domain a program can be run in that's broad - running a program in it is marked wider.
+
+  <suggestion id="" title="">: one way, for the denials any of its <match>es covers.
+    <match command="" target="" class="" path="" permissions=""/>: every attribute given must hold. command, target,
+      class and path are whole regular expressions (target="$self": the domain itself); permissions: those it may ask
+      for (a denial asking for any other isn't covered). A suggestion whose matches all name a command is looked at
+      before a program's own domain is; the others after.
+    <why>: what the denials are, in plain words.
+    <choice label="" breadth="tighter|as-asked|wider" grants="">: a way to write it - more than one is a choice to make.
+      <call>macro($domain)</call>  <rule>allow|dontaudit $domain target:class { permissions }</rule>  <type>name, kind</type>
+      (kind: plain, file, tmp, log, domain, exec, port)  <replaces>a regular expression</replaces>: the module's own
+      lines it takes out.
+      Variables: $domain, $prefix (the domain without _t); for each denial covered: $target ("self" for its own),
+      $class, $permissions, $command, $path - a line with one of those is written for each denial.
+  dontaudit: not allowed and not logged - for what a program tries and does fine without. Once the domain is enforced
+  those don't show: semodule -DB shows them till semodule -B.
+-->
+<advice>
+    <domain name="rpm_t" note="the package manager's domain - nearly unconfined: it installs and runs anything"/>
+    <domain name="useradd_t" note="can add, change and remove users and their homes"/>
+    <domain name="passwd_t" note="can change passwords"/>
+    <domain name="sshd_t" note="sshd's: it logs users in"/>
+    <domain name="iptables_t" note="can change the firewall"/>
+    <domain name="unconfined_t" note="unconfined"/>
+    <domain name="unconfined_service_t" note="unconfined"/>
+
+    <!-- commands first -->
+    <suggestion id="package-queries" title="Asking the package database (dnf, yum, rpm)">
+        <match command="dnf.*|yum|rpm|microdnf"/>
+        <why>Listing packages or checking for updates: dnf and rpm write their cache, history and the database's lock and shared-memory files even to read.</why>
+        <choice label="Run them in the package manager's domain" breadth="wider" grants="rpm_t is nearly unconfined: whatever runs dnf or rpm can then install anything">
+            <call>rpm_domtrans($domain)</call>
+        </choice>
+        <choice label="Read the package database; what they write isn't allowed or logged" breadth="tighter" grants="reads the rpm database; dnf may fail to lock its cache - check under enforcing">
+            <call>rpm_read_db($domain)</call>
+            <rule>dontaudit $domain $target:$class $permissions</rule>
+        </choice>
+    </suggestion>
+    <suggestion id="configuration-checks" title="Configuration checks that start privileged programs (sshd -T, sudo, useradd -D)">
+        <match command="sshd|sudo|su|useradd|usermod|groupadd|passwd|chage"/>
+        <why>Reading a program's configuration by running it (sshd -T, sudo -l, useradd -D): it starts as if to do its work - changing ids, logging to audit - though only its configuration is wanted.</why>
+        <choice label="Not allowed, not logged" breadth="tighter" grants="none - check the checks still answer under enforcing">
+            <rule>dontaudit $domain $target:$class $permissions</rule>
+        </choice>
+        <choice label="Allow it, as asked" breadth="as-asked" grants="what it was denied">
+            <rule>allow $domain $target:$class $permissions</rule>
+        </choice>
+    </suggestion>
+    <suggestion id="gsettings-cache" title="gsettings writing its cache in root's home">
+        <match command="gsettings|dconf.*" target="cache_home_t|config_home_t|user_home_dir_t|admin_home_t"/>
+        <why>gsettings (reading a setting) opens dconf's cache in ~/.cache; without it, it reads from memory - and says so on stderr.</why>
+        <choice label="Not allowed, not logged" breadth="tighter" grants="none">
+            <rule>dontaudit $domain $target:$class $permissions</rule>
+        </choice>
+    </suggestion>
+    <suggestion id="ss" title="Listing sockets (ss)">
+        <match command="ss" target="$self" class="netlink_tcpdiag_socket|netlink_sock_diag_socket"/>
+        <why>ss asks the kernel for its sockets through its own netlink socket.</why>
+        <choice label="Its own netlink socket, as asked" breadth="as-asked" grants="only its own socket: nothing of another domain's">
+            <rule>allow $domain self:$class $permissions</rule>
+        </choice>
+    </suggestion>
+
+    <!-- general -->
+    <suggestion id="filesystem-sizes" title="Sizing every filesystem (df)">
+        <match class="filesystem" permissions="getattr"/>
+        <why>df, and anything that shows free space, asks each mounted filesystem for its size.</why>
+        <choice label="fs_getattr_all_fs" breadth="as-asked" grants="getattr on every filesystem - its size and free space, never what's in it">
+            <call>fs_getattr_all_fs($domain)</call>
+        </choice>
+    </suggestion>
+    <suggestion id="process-list" title="Listing processes (ps, netstat -p, top)">
+        <match class="process" permissions="getattr"/>
+        <why>Listing processes reads each one's /proc entry: that it's there, who owns it, its state.</why>
+        <choice label="domain_getattr_all_domains" breadth="wider" grants="getattr on every domain's processes, not just those seen - but only getattr: not their memory, files or signals">
+            <call>domain_getattr_all_domains($domain)</call>
+        </choice>
+        <choice label="Each domain seen, as asked" breadth="as-asked" grants="what it was denied">
+            <rule>allow $domain $target:process getattr</rule>
+        </choice>
+    </suggestion>
+    <suggestion id="ptrace" title="Reading other processes' details (sys_ptrace)">
+        <match target="$self" class="capability|cap_userns" permissions="sys_ptrace"/>
+        <why>ps and netstat reading another process's /proc/…/exe or fd: the kernel checks sys_ptrace. They list processes fine without it - a column may be blank.</why>
+        <choice label="Not allowed, not logged" breadth="tighter" grants="none">
+            <rule>dontaudit $domain self:$class sys_ptrace</rule>
+        </choice>
+        <choice label="Allow it" breadth="wider" grants="sys_ptrace: it may read any process's memory (its own domain's rules permitting)">
+            <rule>allow $domain self:$class sys_ptrace</rule>
+        </choice>
+    </suggestion>
+    <suggestion id="network-state" title="Reading the network's state (/proc/net)">
+        <match target="proc_net_t" class="lnk_file|file|dir" permissions="read open getattr search ioctl lock"/>
+        <why>netstat and inventories read /proc/net: the sockets and interfaces.</why>
+        <choice label="kernel_read_network_state" breadth="as-asked" grants="reads /proc/net, nothing else">
+            <call>kernel_read_network_state($domain)</call>
+            <call>kernel_read_network_state_symlinks($domain)</call>
+        </choice>
+    </suggestion>
+    <suggestion id="password-lock" title="Locking the password files (/etc/.pwd.lock)">
+        <match target="etc_t|passwd_file_t|shadow_t" class="file|dir" permissions="write create add_name lock setattr" path=".*\.pwd\.lock|etc|"/>
+        <why>lckpwdf() - locking the password files - creates /etc/.pwd.lock and writes it. Reading users and groups doesn't need the lock.</why>
+        <choice label="Not allowed, not logged" breadth="tighter" grants="none: it can't write /etc - check what read the users still works">
+            <rule>dontaudit $domain $target:$class $permissions</rule>
+        </choice>
+        <choice label="Allow it, as asked" breadth="wider" grants="writing in /etc (etc_t) and the password file: far more than a lock">
+            <rule>allow $domain $target:$class $permissions</rule>
+        </choice>
+    </suggestion>
+    <suggestion id="dac-override" title="Writing files whatever their owner and mode (dac_override)">
+        <match target="$self" class="capability" permissions="dac_override"/>
+        <why>dac_override lets root ignore a file's owner and mode for anything - writing included. Reading and searching what isn't its own needs only dac_read_search (the kernel tries that first), so a program that only reads asks for dac_override when it opens something to write, or by habit.</why>
+        <choice label="Not allowed, not logged" breadth="tighter" grants="none - if something fails under enforcing, find the file: give it the right owner or mode">
+            <rule>dontaudit $domain self:capability dac_override</rule>
+        </choice>
+        <choice label="Allow it" breadth="wider" grants="root's override of every file's owner and mode">
+            <rule>allow $domain self:capability dac_override</rule>
+        </choice>
+    </suggestion>
+    <suggestion id="read-everything" title="Reading files whatever their owner and mode (dac_read_search)">
+        <match target="$self" class="capability" permissions="dac_read_search"/>
+        <why>Reading and searching files and directories it doesn't own - a file integrity monitor or an inventory has to. Not writing them.</why>
+        <choice label="Allow it, as asked" breadth="as-asked" grants="reading past owner and mode; SELinux's rules on each file's type still apply">
+            <rule>allow $domain self:capability dac_read_search</rule>
+        </choice>
+    </suggestion>
+    <suggestion id="daemon-identity" title="A daemon taking its own user and group (setuid, setgid, chown)">
+        <match target="$self" class="capability" permissions="setuid setgid chown fowner fsetid kill setpcap"/>
+        <why>A daemon started as root changing to its own user and group, and making its files its own.</why>
+        <choice label="Allow it, as asked" breadth="as-asked" grants="only on itself (self)">
+            <rule>allow $domain self:capability $permissions</rule>
+        </choice>
+    </suggestion>
+    <suggestion id="user-lookups" title="Looking up users and groups (systemd-userdbd)">
+        <match target="systemd_userdbd_runtime_t|systemd_userdbd_t" class="sock_file|unix_stream_socket"/>
+        <why>Looking up a user or group asks systemd-userdbd through its socket (/run/systemd/userdb).</why>
+        <choice label="systemd_userdbd_stream_connect" breadth="as-asked" grants="connecting to userdbd only">
+            <call>systemd_userdbd_stream_connect($domain)</call>
+        </choice>
+        <choice label="auth_use_nsswitch: every name service" breadth="wider" grants="all of nsswitch: sssd, LDAP, Kerberos, DNS, and the network ports they use - replaces the module's own rules for sssd">
+            <call>auth_use_nsswitch($domain)</call>
+            <replaces>\bsssd_[a-z_]+_t:</replaces>
+        </choice>
+    </suggestion>
+    <suggestion id="dbus" title="Talking to the system bus (D-Bus)">
+        <match target="system_dbusd_var_run_t|system_dbusd_t|system_dbusd_var_lib_t" class="sock_file|unix_stream_socket|dbus|dir|file"/>
+        <why>Connecting to D-Bus's system bus - to ask systemd or another service something.</why>
+        <choice label="dbus_system_bus_client" breadth="as-asked" grants="connects and sends messages on the system bus: each service still decides what it answers">
+            <call>dbus_system_bus_client($domain)</call>
+        </choice>
+    </suggestion>
+    <suggestion id="journal-watch" title="Following the journal (/run/log/journal)">
+        <match target="syslogd_var_run_t" class="dir" permissions="watch watch_reads"/>
+        <why>Following the journal: watching its directory for new files.</why>
+        <choice label="logging_watch_journal_dir" breadth="as-asked" grants="watching the journal's directory">
+            <call>logging_watch_journal_dir($domain)</call>
+        </choice>
+    </suggestion>
+    <suggestion id="init-status" title="Asking systemd about the system (systemctl status)">
+        <match target="init_t" class="system|service" permissions="status"/>
+        <why>systemctl is-system-running, or status of the system itself.</why>
+        <choice label="init_status" breadth="as-asked" grants="systemd's status only">
+            <call>init_status($domain)</call>
+        </choice>
+    </suggestion>
+    <suggestion id="own-tmp" title="Its files in /tmp">
+        <match target="tmp_t" class="file|dir|sock_file|fifo_file"/>
+        <why>It makes, writes and removes its own files in /tmp. Allowed on tmp_t, it could do that to anyone's files there.</why>
+        <choice label="A type of its own for what it makes in /tmp" breadth="tighter" grants="only the files it makes from now on - not anyone else's in /tmp - and takes out the module's rules on tmp_t">
+            <type>$prefix_tmp_t, tmp</type>
+            <call>files_tmp_filetrans($domain, $prefix_tmp_t, { file dir })</call>
+            <call>manage_files_pattern($domain, $prefix_tmp_t, $prefix_tmp_t)</call>
+            <call>manage_dirs_pattern($domain, $prefix_tmp_t, $prefix_tmp_t)</call>
+            <replaces>\btmp_t:</replaces>
+        </choice>
+        <choice label="On tmp_t, as asked" breadth="as-asked" grants="every file in /tmp labeled tmp_t, anyone's">
+            <rule>allow $domain $target:$class $permissions</rule>
+        </choice>
+    </suggestion>
+</advice>
