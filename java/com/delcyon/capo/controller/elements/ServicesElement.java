@@ -29,7 +29,7 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * Listing and status only read, and are always allowed.
  */
 @ControlElementProvider(name="services")
-public class ServicesElement extends AbstractClientSideControl implements ClientSideControl, RunsCommands
+public class ServicesElement extends AbstractClientSideControl implements ClientSideControl, RunsCommands, SysvInit
 {
     public enum Attributes
     {
@@ -429,7 +429,20 @@ public class ServicesElement extends AbstractClientSideControl implements Client
             }
             throw new IllegalStateException("neither chkconfig nor update-rc.d here to " + action + " it with");
         }
-        return run(List.of(script.getPath(), action), "status".equals(action) ? STATUS_SECONDS : CHANGE_SECONDS);
+        return run(sysvCommand(action, name, serviceTool(), script), "status".equals(action) ? STATUS_SECONDS : CHANGE_SECONDS);
+    }
+
+    /** SysV's service command (Red Hat's /sbin/service, Debian's /usr/sbin/service), or null */
+    private String serviceTool()
+    {
+        for (String service : List.of("/sbin/service", "/usr/sbin/service"))
+        {
+            if (new File(service).canExecute())
+            {
+                return service;
+            }
+        }
+        return null;
     }
 
     /** a service's enabled and active states now */

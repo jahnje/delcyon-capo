@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <task name="restart-service" kind="functional" title="Restart a service">
-    <description>Restarts a systemd service and checks it came back.</description>
-    <parameter name="SERVICE" description="The service (its systemd unit's name)"/>
-    <step title="Restart it" exec="systemctl restart @@SERVICE@@" timeout="300"/>
-    <step title="Check it's running" exec="sleep 2; systemctl is-active @@SERVICE@@"/>
+    <description>Restarts a service and checks it came back: with systemctl where systemd runs, else SysV init's service command (EL6).</description>
+    <parameter name="SERVICE" description="The service: its systemd unit's name, or its init script's (a .service on the end is left off for SysV)"/>
+    <step title="Restart it" exec="S=@@SERVICE@@; if [ -d /run/systemd/system ]; then systemctl restart &quot;$S&quot;; else service &quot;${S%.service}&quot; restart; fi" timeout="300"/>
+    <step title="Check it's running" exec="S=@@SERVICE@@; sleep 2; if [ -d /run/systemd/system ]; then systemctl is-active &quot;$S&quot;; else service &quot;${S%.service}&quot; status; fi"/>
 </task>

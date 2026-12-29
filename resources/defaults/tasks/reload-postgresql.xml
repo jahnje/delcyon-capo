@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <task name="reload-postgresql" kind="functional" title="Reload PostgreSQL's configuration">
-    <description>Has PostgreSQL (PGDG's postgresql-VERSION service) read its configuration again - after a pushed postgresql.conf or pg_hba.conf - without a restart. Settings that need a restart wait for one.</description>
+    <description>Has PostgreSQL (PGDG's postgresql-VERSION service) read its configuration again - after a pushed postgresql.conf or pg_hba.conf - without a restart: with systemctl where systemd runs, else SysV init's service command (EL6). Settings that need a restart wait for one.</description>
     <parameter name="PG_VERSION" default="18" description="The PostgreSQL major version"/>
-    <step title="Reload" exec="systemctl reload postgresql-@@PG_VERSION@@"/>
-    <step title="Check it's running" exec="systemctl is-active postgresql-@@PG_VERSION@@"/>
+    <step title="Reload" exec="if [ -d /run/systemd/system ]; then systemctl reload postgresql-@@PG_VERSION@@; else service postgresql-@@PG_VERSION@@ reload; fi"/>
+    <step title="Check it's running" exec="if [ -d /run/systemd/system ]; then systemctl is-active postgresql-@@PG_VERSION@@; else service postgresql-@@PG_VERSION@@ status; fi"/>
 </task>

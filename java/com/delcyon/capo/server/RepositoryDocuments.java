@@ -158,7 +158,8 @@ public interface RepositoryDocuments
      * <li>still just as shipped, and this build's is different: replaced by this build's;</li>
      * <li>changed since (edited here), or deleted: left as it is.</li>
      * </ul>
-     * A file that was there before shipped.xml knew of it is left as it is, unless it's this build's already. Returns
+     * A file that was there before shipped.xml knew of it is left as it is, unless it's this build's already - from then on
+     * it's known as shipped (brought up to date by later builds). Returns
      * the files put in or brought up to date.
      */
     default List<String> shipFiles(String folderURI, String resourceFolder, List<String> files) throws Exception
@@ -213,6 +214,13 @@ public interface RepositoryDocuments
                     //there before this was kept: only known as shipped if it's this build's
                     entry.setAttribute("hash", hash(current).equals(buildHash) ? buildHash : "");
                 }
+                continue;
+            }
+            //not known as shipped (there before shipped.xml), but it's this build's now: known as shipped from here on, so later builds bring it up to date
+            if (current != null && entry.getAttribute("hash").isEmpty() && hash(current).equals(buildHash))
+            {
+                entry.setAttribute("hash", buildHash);
+                changed = true;
                 continue;
             }
             if (current != null && entry.getAttribute("hash").isEmpty() == false && hash(current).equals(entry.getAttribute("hash")) && buildHash.equals(entry.getAttribute("hash")) == false)

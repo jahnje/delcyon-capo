@@ -938,7 +938,8 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
             {
                 summary.services++;
                 summary.servicesRunning += state.isRunning() ? 1 : 0;
-                if (state.isFailed())
+                //a disabled one that's failed is left over (a pid file), not down
+                if (state.isDown())
                 {
                     summary.servicesFailed.add(state.name);
                 }

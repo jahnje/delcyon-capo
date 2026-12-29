@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <task name="enabled-services" kind="read-only" title="Services and whether they start at boot">
-    <description>Lists every systemd service unit and its state: enabled (starts at boot), disabled, static, masked. Only looks. Baselined, a service enabled, disabled or masked - or a new one installed - is a change.</description>
-    <step title="List the service units" exec="systemctl list-unit-files --type=service --no-legend --no-pager" timeout="60"/>
+    <description>Lists every systemd service unit and its state: enabled (starts at boot), disabled, static, masked. Without systemd (SysV init, EL6), each init script chkconfig knows, as name.service enabled (on in any of runlevels 2 to 5) or disabled. Only looks. Baselined, a service enabled, disabled or masked - or a new one installed - is a change.</description>
+    <step title="List the service units" exec="if [ -d /run/systemd/system ]; then systemctl list-unit-files --type=service --no-legend --no-pager; else LANG=C chkconfig --list 2&gt;/dev/null | awk 'NF &gt;= 8 { state = &quot;disabled&quot;; for (i = 2; i &lt;= NF; i++) if ($i ~ /^[2-5]:on$/) state = &quot;enabled&quot;; print $1 &quot;.service &quot; state }'; fi" timeout="60"/>
     <records key="unit" compare="state" severity="6000">
         <regex>^(?&lt;unit&gt;\S+\.service)\s+(?&lt;state&gt;\S+)</regex>
     </records>

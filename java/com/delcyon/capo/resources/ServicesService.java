@@ -95,6 +95,12 @@ public class ServicesService implements RepositoryDocuments, com.delcyon.capo.se
         {
             return active.equals("failed");
         }
+
+        /** failed, and meant to run: a disabled service that's failed (dead, a pid or lock file left - Stop clears it) isn't something down */
+        public boolean isDown()
+        {
+            return isFailed() && enabled.equals("disabled") == false && enabled.equals("masked") == false;
+        }
     }
 
     /** a client's services as listed at one time */

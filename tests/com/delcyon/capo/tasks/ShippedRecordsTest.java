@@ -116,6 +116,26 @@ public class ShippedRecordsTest
         Assert.assertEquals("enabled", services.get(0).fields.get("state"));
     }
 
+    /** without systemd (SysV init, EL6): the step's chkconfig branch, run on chkconfig --list's output, gives the same records - xinetd's left out */
+    @Test
+    public void enabledServicesWithSysvInit() throws Exception
+    {
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
+        Document document = factory.newDocumentBuilder().parse(new File("resources/defaults/tasks/enabled-services.xml"));
+        String exec = ((Element) document.getDocumentElement().getElementsByTagName("step").item(0)).getAttribute("exec");
+        Assert.assertTrue(exec, exec.contains("[ -d /run/systemd/system ]") && exec.contains("chkconfig --list"));
+        String sysv = exec.replace("[ -d /run/systemd/system ]", "false").replace("chkconfig --list", "cat " + new File("tests/com/delcyon/capo/tasks/samples/chkconfig-list.txt").getAbsolutePath());
+        Process process = new ProcessBuilder("/bin/sh", "-c", sysv).redirectErrorStream(true).start();
+        String output = new String(process.getInputStream().readAllBytes());
+        Assert.assertEquals(output, 0, process.waitFor());
+        List<Record> services = records("enabled-services").records(output);
+        Assert.assertEquals(output, 5, services.size());
+        Assert.assertEquals("auditd.service", services.get(0).key);
+        Assert.assertEquals("enabled", services.get(0).fields.get("state"));
+        Assert.assertEquals("disabled", services.get(2).fields.get("state"));
+    }
+
     @Test
     public void kernelModules() throws Exception
     {

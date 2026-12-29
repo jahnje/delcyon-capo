@@ -388,7 +388,12 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
             table.getElementAt(row, 2).addWidget(colored(one.enabled, one.isEnabled() ? "#3c763d" : "#6c757d"));
             table.getElementAt(row, 3).addWidget(policyCell(one));
             String active = one.active + (one.sub.isEmpty() || one.sub.equals(one.active) ? "" : " (" + one.sub + ")") + (done.containsKey(one.name) ? " - " + done.get(one.name) : "");
-            table.getElementAt(row, 4).addWidget(colored(active, one.isFailed() ? "#a94442" : one.isRunning() ? "#3c763d" : "#6c757d"));
+            WText activeText = colored(active + (one.isFailed() && one.isDown() == false ? " - disabled, so not counted as down; Stop clears it" : ""), one.isDown() ? "#a94442" : one.isFailed() ? "#8a6d3b" : one.isRunning() ? "#3c763d" : "#6c757d");
+            if (one.isFailed())
+            {
+                activeText.setToolTip("It stopped without cleaning up: systemd keeps it failed until it's reset; an init script says dead while its pid or lock file is left. Stop clears it (systemd: reset-failed).");
+            }
+            table.getElementAt(row, 4).addWidget(activeText);
             table.getElementAt(row, 5).addWidget(colored(one.since > 0 ? new SimpleDateFormat("yyyy-MM-dd HH:mm").format(new Date(one.since)) : "", "#333"));
             table.getElementAt(row, 6).addWidget(colored(one.description, "#333"));
             for (int column = 0; column < headers.length; column++)
