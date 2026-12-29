@@ -684,6 +684,21 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         row.addWidget(lines);
         row.addWidget(new WText(" lines ", TextFormat.Plain));
         row.addWidget(grep);
+        WPushButton java = new WPushButton("Java");
+        java.setMargin(10, Side.Left);
+        java.setToolTip("Its Java processes, read-only: heap and GC flags, memory and threads now, and jcmd GC.heap_info and jstat -gcutil where a JDK has them");
+        java.clicked().addListener(this, () -> {
+            try
+            {
+                shown.setText(service().jvm(client, name).output);
+            }
+            catch (Exception exception)
+            {
+                shown.setText("Couldn't look at its Java: " + exception.getMessage());
+            }
+            shown.setHidden(false);
+        });
+        row.addWidget(java);
         row.addWidget(shown);
         look.clicked().addListener(this, () -> {
             int count;

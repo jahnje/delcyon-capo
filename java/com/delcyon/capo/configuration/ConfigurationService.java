@@ -3214,6 +3214,44 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         return "repo:/clients/" + clientID + "/" + CapoApplication.getConfiguration().getValue(com.delcyon.capo.Configuration.PREFERENCE.RESOURCE_DIR) + (path.equals("/") ? "" : path);
     }
 
+    /** a client's imported (kept) copy of path, or null if it has none */
+    public byte[] getImportedFile(String clientID, String path) throws Exception
+    {
+        return readBytes(importedURI(clientID, path));
+    }
+
+    /**
+     * Saves new content for a client's imported (kept) copy of path, as a new version (its History has every one).
+     * Only a file already imported; nothing on the client changes until it's pushed (or auto-update does it).
+     */
+    public void saveImportedFile(String clientID, String path, byte[] content) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.CONFIGURATION_RULES, clientID);
+        if (exists(importedURI(clientID, path)) == false)
+        {
+            throw new IllegalArgumentException(path + " isn't imported for " + clientID + ": import it first");
+        }
+        writeVersioned(importedURI(clientID, path), content);
+    }
+
+    /**
+     * text with old replaced by replacement - old must be there exactly once (so an edit says where it goes); the
+     * shared way an API edit changes part of a file without sending all of it
+     */
+    public String replaceOnce(String text, String old, String replacement)
+    {
+        int at = text.indexOf(old);
+        if (old.isEmpty() || at < 0)
+        {
+            throw new IllegalArgumentException("Not in the file: " + old);
+        }
+        if (text.indexOf(old, at + 1) >= 0)
+        {
+            throw new IllegalArgumentException("In the file more than once - give more of it: " + old);
+        }
+        return text.substring(0, at) + replacement + text.substring(at + old.length());
+    }
+
     /** the files imported from a client, each a rule for it alone; their owner, group, mode and update mode as set */
     public List<Rule> importedFor(String clientID) throws Exception
     {

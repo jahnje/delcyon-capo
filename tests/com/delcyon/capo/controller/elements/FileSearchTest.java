@@ -101,4 +101,28 @@ public class FileSearchTest
         Assert.assertEquals(1, found.skipped.size());
         Assert.assertEquals(List.of(current), search.filesToSearch(current, "ignored"));
     }
+
+    /** the files under a directory written in or since a window (a log still written), newest first; older ones, and one its policy says no to, left out */
+    @Test
+    public void listsWhatWasWrittenThen() throws Exception
+    {
+        Path directory = Files.createTempDirectory("filesearch");
+        Files.createDirectories(directory.resolve("graylog-server"));
+        Path early = log(directory.resolve("graylog-server"), "server.log.1", 1, "a");
+        Path late = log(directory, "messages", 1, "b");
+        Path outside = log(directory, "old.log", 1, "c");
+        Path secret = log(directory, "secure", 1, "d");
+        long now = System.currentTimeMillis();
+        Files.setLastModifiedTime(early, FileTime.fromMillis(now - 60000));
+        Files.setLastModifiedTime(late, FileTime.fromMillis(now - 30000));
+        Files.setLastModifiedTime(secret, FileTime.fromMillis(now - 40000));
+        Files.setLastModifiedTime(outside, FileTime.fromMillis(now - 3600000));
+        FileSearch.Found found = search.changedBetween(directory, now - 120000, now + 1000, 4, 10, one -> one.equals(secret) == false);
+        Assert.assertEquals(2, found.matches);
+        String[] lines = found.text.toString().split("\n");
+        Assert.assertTrue(lines[0].endsWith("\t" + late));
+        Assert.assertTrue(lines[1].endsWith("\t" + early));
+        Assert.assertEquals(1, found.skipped.size());
+        Assert.assertTrue(search.changedBetween(directory, now - 120000, now, 4, 1, one -> true).truncated);
+    }
 }

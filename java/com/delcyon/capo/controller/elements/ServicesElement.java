@@ -26,17 +26,18 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * <pre>&lt;client:services action="status" name="sshd"/&gt;</pre> answers exit and its status output as content.
  * <pre>&lt;client:services action="journal" name="graylog-server" since="3 hours ago" until="" lines="500" grep="leader"/&gt;</pre>
  * answers its journal (journalctl -u, systemd only): the last lines entries, from since to until, those matching grep.
- * Read-only, as status is.
+ * Read-only, as status is. action="jvm": its java processes - heap and GC flags, memory and threads, and jcmd
+ * GC.heap_info and jstat -gcutil where a JDK has them - also read-only.
  * start, stop, restart, reload, enable and disable (name) change it - only with the policy's services permission (on
  * when the policy leaves it out) - and answer exit, the output as content, and its enabled and active states after.
  * Listing and status only read, and are always allowed.
  */
 @ControlElementProvider(name="services")
-public class ServicesElement extends AbstractClientSideControl implements ClientSideControl, RunsCommands, SysvInit
+public class ServicesElement extends AbstractClientSideControl implements ClientSideControl, RunsCommands, SysvInit, JvmLook
 {
     public enum Attributes
     {
-        action, name, manager, exit, enabled, active, refused, error, since, until, lines, grep
+        action, name, manager, exit, enabled, active, refused, error, since, until, lines, grep, priority
     }
 
     /** what changes a service: needs the services permission */
@@ -89,11 +90,13 @@ public class ServicesElement extends AbstractClientSideControl implements Client
             else
             {
                 String name = getAttributeValue(Attributes.name);
-                if (name == null || name.matches("[A-Za-z0-9@][A-Za-z0-9@._:\\\\-]*") == false)
+                //the whole system's journal: name *
+                boolean everything = "journal".equals(action) && "*".equals(name);
+                if (everything == false && name == null || everything == false && name.matches("[A-Za-z0-9@][A-Za-z0-9@._:\\\\-]*") == false)
                 {
                     throw new IllegalArgumentException("Not a service's name: " + name);
                 }
-                if ("status".equals(action) == false && "journal".equals(action) == false && CHANGES.contains(action) == false)
+                if ("status".equals(action) == false && "journal".equals(action) == false && "jvm".equals(action) == false && CHANGES.contains(action) == false)
                 {
                     throw new IllegalArgumentException("No such action on a service: " + action);
                 }
@@ -101,6 +104,11 @@ public class ServicesElement extends AbstractClientSideControl implements Client
                 if (CHANGES.contains(action) && policy.isAllowed(ClientPolicy.Permission.services) == false)
                 {
                     servicesElement.setAttribute(Attributes.refused.toString(), "this client's policy doesn't allow changing services - <services enabled=\"false\"/> in " + policy.getPolicyFile());
+                }
+                else if ("jvm".equals(action))
+                {
+                    servicesElement.setAttribute(Attributes.exit.toString(), "0");
+                    content.setTextContent(encode(report(java.nio.file.Path.of("/proc"), processesOf(name))));
                 }
                 else
                 {
@@ -136,7 +144,16 @@ public class ServicesElement extends AbstractClientSideControl implements Client
     private List<String> journalCommand(String name)
     {
         String journalctl = new File("/usr/bin/journalctl").canExecute() ? "/usr/bin/journalctl" : "/bin/journalctl";
-        List<String> command = new ArrayList<String>(List.of(journalctl, "-u", name, "--no-pager", "-o", "short-iso"));
+        List<String> command = new ArrayList<String>("*".equals(name) ? List.of(journalctl, "--no-pager", "-o", "short-iso") : List.of(journalctl, "-u", name, "--no-pager", "-o", "short-iso"));
+        String priority = getAttributeValue(Attributes.priority);
+        if (priority != null && priority.isBlank() == false)
+        {
+            if (priority.matches("emerg|alert|crit|err|warning|notice|info|debug|[0-7]") == false)
+            {
+                throw new IllegalArgumentException("Not a journal priority: " + priority);
+            }
+            command.add("--priority=" + priority);
+        }
         String lines = getAttributeValue(Attributes.lines);
         int count = lines == null || lines.isBlank() ? 200 : Math.max(1, Math.min(MOST_JOURNAL_LINES, Integer.parseInt(lines.trim())));
         command.add("--lines=" + count);
@@ -145,7 +162,7 @@ public class ServicesElement extends AbstractClientSideControl implements Client
             String value = getAttributeValue(when);
             if (value != null && value.isBlank() == false)
             {
-                if (value.matches("[A-Za-z0-9 :.+\\-]+") == false)
+                if (value.matches("[@A-Za-z0-9 :.+\\-]+") == false)
                 {
                     throw new IllegalArgumentException("Not a time journalctl takes: " + value);
                 }
@@ -158,6 +175,52 @@ public class ServicesElement extends AbstractClientSideControl implements Client
             command.add("--grep=" + grep);
         }
         return command;
+    }
+
+    /** a service's processes: its unit's cgroup (systemd), else its main pid; SysV: its pid file */
+    private List<Long> processesOf(String name) throws Exception
+    {
+        List<Long> pids = new ArrayList<Long>();
+        if (systemd())
+        {
+            String group = lastLine(run(List.of(systemctl(), "show", "-p", "ControlGroup", "--value", name), STATUS_SECONDS).output).trim();
+            java.nio.file.Path procs = java.nio.file.Path.of("/sys/fs/cgroup" + group, "cgroup.procs");
+            if (group.isEmpty() == false && java.nio.file.Files.isReadable(procs))
+            {
+                for (String line : java.nio.file.Files.readAllLines(procs))
+                {
+                    if (line.isBlank() == false)
+                    {
+                        pids.add(Long.parseLong(line.trim()));
+                    }
+                }
+            }
+            if (pids.isEmpty())
+            {
+                String main = lastLine(run(List.of(systemctl(), "show", "-p", "MainPID", "--value", name), STATUS_SECONDS).output).trim();
+                if (main.matches("[1-9][0-9]*"))
+                {
+                    pids.add(Long.parseLong(main));
+                }
+            }
+        }
+        else
+        {
+            for (String file : List.of("/var/run/" + name + ".pid", "/var/run/" + name + "/" + name + ".pid"))
+            {
+                java.nio.file.Path pidFile = java.nio.file.Path.of(file);
+                if (java.nio.file.Files.isReadable(pidFile))
+                {
+                    pids.add(Long.parseLong(java.nio.file.Files.readString(pidFile).trim()));
+                    break;
+                }
+            }
+        }
+        if (pids.isEmpty())
+        {
+            throw new IllegalStateException(name + " isn't running (no processes to look at)");
+        }
+        return pids;
     }
 
     // ===================================== systemd =====================================

@@ -80,6 +80,73 @@ public interface FileSearch
         return found;
     }
 
+    /**
+     * The files under directory (down to depth levels) written during or since from-to (ms): last written at from or
+     * later - a log still being written was written then too - and not made after to (where the file system says when
+     * it was made); newest first, at most most of them: each a line - when last written (ISO, the machine's zone),
+     * size, path. One readable says no to is left out.
+     */
+    default Found changedBetween(Path directory, long from, long to, int depth, int most, Predicate<Path> readable) throws IOException
+    {
+        Found found = new Found();
+        List<Path> files = new ArrayList<Path>();
+        java.util.Map<Path, Long> times = new java.util.HashMap<Path, Long>();
+        try (java.util.stream.Stream<Path> walk = Files.walk(directory, depth))
+        {
+            walk.forEach(file -> {
+                try
+                {
+                    if (Files.isRegularFile(file))
+                    {
+                        java.nio.file.attribute.BasicFileAttributes attributes = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class);
+                        long time = attributes.lastModifiedTime().toMillis();
+                        long made = attributes.creationTime().toMillis();
+                        //no birth time: it says its last write
+                        boolean madeAfter = made != time && made > to;
+                        if (time >= from && madeAfter == false)
+                        {
+                            if (readable.test(file))
+                            {
+                                files.add(file);
+                                times.put(file, time);
+                            }
+                            else
+                            {
+                                found.skipped.add(file + ": this client's policy never reads it");
+                            }
+                        }
+                    }
+                }
+                catch (IOException exception)
+                {
+                    found.skipped.add(file + ": " + exception.getMessage());
+                }
+            });
+        }
+        catch (java.io.UncheckedIOException exception)
+        {
+            //a directory it couldn't go into: what it found so far
+            found.skipped.add(exception.getMessage());
+        }
+        files.sort(Comparator.comparingLong((Path file) -> times.get(file)).reversed());
+        found.matches = files.size();
+        found.truncated = files.size() > most;
+        for (Path file : files.subList(0, Math.min(most, files.size())))
+        {
+            long size;
+            try
+            {
+                size = Files.size(file);
+            }
+            catch (IOException exception)
+            {
+                size = -1;
+            }
+            found.text.append(java.time.Instant.ofEpochMilli(times.get(file)).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime().withNano(0)).append('\t').append(size).append('\t').append(file).append('\n');
+        }
+        return found;
+    }
+
     /** the files to search: path itself, or a directory's regular files matching glob (all when empty), newest first */
     default List<Path> filesToSearch(Path path, String glob) throws IOException
     {

@@ -391,6 +391,26 @@ public class ConfigurationServiceTest
         Assert.assertFalse("wanted enabled, and not there", service.inPlace(on, null));
     }
 
+    /** an API edit replaces text that's there exactly once */
+    @Test
+    public void anEditReplacesOnce()
+    {
+        String text = "A=\"-Xms1g -Xmx1g\"\nB=1\n";
+        Assert.assertEquals("A=\"-Xms3g -Xmx3g\"\nB=1\n", service.replaceOnce(text, "-Xms1g -Xmx1g", "-Xms3g -Xmx3g"));
+        for (String old : List.of("nothing like it", "1", ""))
+        {
+            try
+            {
+                service.replaceOnce(text, old, "x");
+                Assert.fail(old);
+            }
+            catch (IllegalArgumentException expected)
+            {
+                //not there, more than once, or nothing
+            }
+        }
+    }
+
     /** a policy can say running (or stopped) too: as it says only when both are so; not said is either */
     @Test
     public void aPolicyCanSayRunning()

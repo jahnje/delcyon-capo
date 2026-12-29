@@ -192,6 +192,38 @@ public class ApiCalls implements Secured
         add("GET", "/api/clients/{client}/services", Permission.VIEW.getPath(), "a client's Services tab", "Its services: each one's name, enabled (enabled, disabled, static...), active, sub, since (ms) and description - listed now when it's connected, else as last listed", request -> server.getServicesService().latestOrList(request.client()));
         add("GET", "/api/clients/{client}/services/{service}", Permission.VIEW.getPath(), "Services > a service's status", "What systemctl status (or its init script's status) says about it", request -> server.getServicesService().status(request.client(), request.path.get("service")));
         add("GET", "/api/clients/{client}/services/{service}/journal", Permission.VIEW.getPath(), "Services > a service's status > Journal", "Its journal (journalctl -u, systemd only; read-only): since and until (journalctl's forms: 3 hours ago, 2026-12-29 05:00), lines (the last; default 200, at most 5000), grep (only entries matching)", request -> server.getServicesService().journal(request.client(), request.path.get("service"), request.text("since", ""), request.text("until", ""), Integer.parseInt(request.text("lines", "200")), request.text("grep", "")));
+        add("GET", "/api/clients/{client}/services/{service}/jvm", Permission.VIEW.getPath(), "Services > a service's status > Java", "Its Java processes, read-only: heap and GC flags, memory and threads (/proc), and jcmd GC.heap_info and jstat -gcutil where a JDK has them", request -> server.getServicesService().jvm(request.client(), request.path.get("service")));
+        add("GET", "/api/clients/{client}/around", Permission.VIEW.getPath(), "Files > What happened around a time", "Around a time (yyyy-mm-dd hh:mm, the server's zone) +/- minutes (default 15), read-only: the whole journal's warnings and worse (priority, default warning) then, and the files under directory (default /var/log, 4 levels) written then or since (a log still written counts), newest first (when, size, path)", request -> {
+            java.time.LocalDateTime time = java.time.LocalDateTime.parse(request.text("time", "").trim().replace(' ', 'T'));
+            long minutes = Math.max(1, Math.min(24 * 60, Long.parseLong(request.text("minutes", "15"))));
+            long from = time.minusMinutes(minutes).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+            long to = time.plusMinutes(minutes).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+            Map<String, Object> shown = new LinkedHashMap<String, Object>();
+            shown.put("from", time.minusMinutes(minutes).toString());
+            shown.put("to", time.plusMinutes(minutes).toString());
+            try
+            {
+                shown.put("journal", server.getServicesService().journal(request.client(), "*", "@" + from / 1000, "@" + to / 1000, Integer.parseInt(request.text("lines", "1000")), request.text("grep", ""), request.text("priority", "warning")).output);
+            }
+            catch (Exception exception)
+            {
+                shown.put("journal", "couldn't: " + exception.getMessage());
+            }
+            com.delcyon.capo.controller.elements.FileSearch.Found changed = server.getOnDemandService().changed(request.client(), request.text("directory", "/var/log"), from, to, 4, 500, 120000);
+            List<Object> files = new ArrayList<Object>();
+            for (String line : changed.text.toString().split("\n"))
+            {
+                String[] fields = line.split("\t", 3);
+                if (fields.length == 3)
+                {
+                    files.add(Map.of("modified", fields[0], "size", fields[1], "path", fields[2]));
+                }
+            }
+            shown.put("files", files);
+            shown.put("filesTruncated", changed.truncated);
+            shown.put("skipped", changed.skipped);
+            return shown;
+        });
         add("GET", "/api/clients/{client}/files", Permission.VIEW.getPath(), "Files (browse)", "A path on it, live: its details, and an entry per child for a directory (name, type, size, modified, readable) - its policy decides what can be seen", request -> {
             org.w3c.dom.Element listing = server.getOnDemandService().list(request.client(), request.text("path", "/"), 20000);
             Map<String, Object> shown = new LinkedHashMap<String, Object>();
@@ -208,6 +240,13 @@ public class ApiCalls implements Secured
                 for (int attribute = 0; attribute < child.getAttributes().getLength(); attribute++)
                 {
                     entry.put(child.getAttributes().item(attribute).getNodeName(), child.getAttributes().item(attribute).getNodeValue());
+                }
+                //a kernel file (/proc, /sys) says 0 and has content when it's read
+                String listed = request.text("path", "/");
+                if ("0".equals(entry.get("size")) && "file".equals(entry.get("type")) && (listed.equals("/proc") || listed.startsWith("/proc/") || listed.equals("/sys") || listed.startsWith("/sys/")))
+                {
+                    entry.put("size", "");
+                    entry.put("sizeUnknown", true);
                 }
                 entries.add(entry);
             }
@@ -371,6 +410,54 @@ public class ApiCalls implements Secured
             }
             server.getConfigurationService().release(request.client(), path);
             return "Lifted the hold on " + path + " on " + request.client();
+        });
+        add("GET", "/api/clients/{client}/configuration/file", Permission.VIEW.getPath(), "Configuration > a kept file", "The server's kept (imported) copy of the file at path for it: text", request -> {
+            byte[] content = server.getConfigurationService().getImportedFile(request.client(), request.text("path", ""));
+            if (content == null)
+            {
+                throw new IllegalArgumentException(request.text("path", "") + " isn't imported for " + request.client());
+            }
+            return Map.of("path", request.text("path", ""), "text", new String(content, java.nio.charset.StandardCharsets.UTF_8));
+        });
+        add("POST", "/api/clients/{client}/configuration/file", Permission.CONFIGURATION_RULES.getPath(), "Configuration > a kept file > Edit", "Saves the kept (imported) copy of the file at path as a new version (its History keeps each): content (all of it), or old and new (old there exactly once, replaced by new). Nothing on the client changes until it's pushed", request -> {
+            com.delcyon.capo.configuration.ConfigurationService configuration = server.getConfigurationService();
+            String path = request.text("path", "");
+            String content = request.text("content", null);
+            if (content == null)
+            {
+                byte[] now = configuration.getImportedFile(request.client(), path);
+                if (now == null)
+                {
+                    throw new IllegalArgumentException(path + " isn't imported for " + request.client() + ": import it first");
+                }
+                content = configuration.replaceOnce(new String(now, java.nio.charset.StandardCharsets.UTF_8), request.text("old", ""), request.text("new", ""));
+            }
+            configuration.saveImportedFile(request.client(), path, content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return "Saved " + path + " for " + request.client() + " (" + content.length() + " characters) as a new version - push it to put it on the client";
+        });
+        add("GET", "/api/configuration/library/file", ANY_USER, "Configuration > Library > a file", "A library file's text: name (e.g. etc/postfix/main.cf@el6)", request -> {
+            byte[] content = server.getConfigurationService().getLibraryFile(request.text("name", ""));
+            if (content == null)
+            {
+                throw new IllegalArgumentException("No library file " + request.text("name", ""));
+            }
+            return Map.of("name", request.text("name", ""), "text", new String(content, java.nio.charset.StandardCharsets.UTF_8));
+        });
+        add("POST", "/api/configuration/library/file", ANY_USER, "Configuration > Library > a file > Edit", "Saves a library file as a new version (needs the library permission): name, and content (all of it) or old and new (old there exactly once). Clients get it when their copy rules push it", request -> {
+            com.delcyon.capo.configuration.ConfigurationService configuration = server.getConfigurationService();
+            String name = request.text("name", "");
+            String content = request.text("content", null);
+            if (content == null)
+            {
+                byte[] now = configuration.getLibraryFile(name);
+                if (now == null)
+                {
+                    throw new IllegalArgumentException("No library file " + name + ": give its content to make it");
+                }
+                content = configuration.replaceOnce(new String(now, java.nio.charset.StandardCharsets.UTF_8), request.text("old", ""), request.text("new", ""));
+            }
+            configuration.saveLibraryFile(name, content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return "Saved library file " + name + " (" + content.length() + " characters) as a new version";
         });
         add("POST", "/api/clients/{client}/configuration/import", Permission.CONFIGURATION_RULES.getPath(), "Files > Import", "Imports the file at path from it: kept for it alone and managed there from then on", request -> {
             String path = request.text("path", "");

@@ -48,6 +48,11 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
     {
         public final String clientID;
         public String hostname = "";
+        /** the release it ran at its last check-in, the one it should run (and why), and when it last checked */
+        public String release = "";
+        public String releaseTarget = "";
+        public String releaseReason = "";
+        public long releaseChecked;
         public boolean standingBy;
         /** updates waiting, -1 when it's never been checked or couldn't be */
         public int updates = -1;
@@ -346,6 +351,22 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
         try
         {
             summary.hostname = releaseService.getHostname(clientID);
+            try
+            {
+                Element update = releaseService.getLastUpdate(clientID);
+                if (update != null)
+                {
+                    summary.release = update.getAttribute("running");
+                    summary.releaseChecked = Long.parseLong("0" + update.getAttribute("time"));
+                }
+                ReleaseService.Resolution resolution = releaseService.resolve(clientID);
+                summary.releaseTarget = resolution.release == null ? "" : resolution.release;
+                summary.releaseReason = resolution.reason;
+            }
+            catch (Exception exception)
+            {
+                summary.releaseReason = "couldn't say: " + exception.getMessage();
+            }
             Document updates = readDocument(healthURI(clientID) + "/" + UPDATES);
             if (updates != null)
             {

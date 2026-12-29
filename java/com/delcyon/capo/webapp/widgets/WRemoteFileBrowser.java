@@ -52,6 +52,9 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
     private eu.webtoolkit.jwt.WTimer lookTimer;
     private final WTable table = new WTable();
     private final WContainerWidget previewContainer = new WContainerWidget();
+    /** What happened around a time: shown when its + is clicked */
+    private final WContainerWidget aroundBox = new WContainerWidget();
+    private final WText aroundToggle = new WText("+ What happened around a time\u2026", TextFormat.Plain);
     /** a directory's search (its files, for a pattern) */
     private final WContainerWidget lookBar = new WContainerWidget();
     /** how the client's integrity policy treats the path being looked at, and what to do about it */
@@ -103,6 +106,21 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
         pathBar.addWidget(goButton);
         pathBar.addWidget(up);
         addWidget(pathBar);
+        aroundToggle.setAttributeValue("style", "margin: 0 5px; font-size: 13px; color: #337ab7; cursor: pointer;");
+        aroundToggle.setToolTip("The journal's warnings and worse, and the log files written, around a time - read-only");
+        aroundToggle.clicked().addListener(this, () -> {
+            boolean opening = aroundBox.isHidden();
+            if (opening && aroundBox.getCount() == 0 && clientID != null)
+            {
+                aroundBox.addWidget(new WAroundTime(clientID, this::browse));
+            }
+            aroundBox.setHidden(opening == false);
+            aroundToggle.setText((opening ? "\u2013" : "+") + " What happened around a time\u2026");
+        });
+        addWidget(aroundToggle);
+        aroundBox.setHidden(true);
+        aroundBox.setAttributeValue("style", "margin: 4px 5px 8px 5px; padding: 6px 8px; background: #f8f9fa; border: 1px solid #e3e3e3;");
+        addWidget(aroundBox);
         backBar.setAttributeValue("style", "margin: 0 5px 4px 5px; font-size: 13px;");
         backBar.setHidden(true);
         addWidget(backBar);
@@ -169,6 +187,9 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
     {
         if (clientID.equals(this.clientID) == false)
         {
+            aroundBox.clear();
+            aroundBox.setHidden(true);
+            aroundToggle.setText("+ What happened around a time\u2026");
             currentPath = "/";
             loaded = false;
             lastStep = null;
@@ -351,7 +372,14 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
                 }
                 table.getElementAt(row, 1).addWidget(nameText);
                 table.getElementAt(row, 2).addWidget(new WText(type, TextFormat.Plain));
-                table.getElementAt(row, 3).addWidget(new WText("directory".equals(type) ? "" : entry.getAttribute(ListElement.Attributes.size.toString()), TextFormat.Plain));
+                //a kernel file (/proc, /sys) says 0 and has content when it's read
+                boolean pseudo = "0".equals(entry.getAttribute(ListElement.Attributes.size.toString())) && (path.equals("/proc") || path.startsWith("/proc/") || path.equals("/sys") || path.startsWith("/sys/"));
+                WText sizeText = new WText("directory".equals(type) ? "" : pseudo ? "\u2013" : entry.getAttribute(ListElement.Attributes.size.toString()), TextFormat.Plain);
+                if (pseudo)
+                {
+                    sizeText.setToolTip("A kernel file: its size isn't known until it's read (open it)");
+                }
+                table.getElementAt(row, 3).addWidget(sizeText);
                 table.getElementAt(row, 4).addWidget(new WText(when(entry.getAttribute(ListElement.Attributes.lastModified.toString())), TextFormat.Plain));
                 String readable = entry.hasAttribute(ListElement.Attributes.refused.toString()) ? "never read" : entry.getAttribute(ListElement.Attributes.readable.toString());
                 table.getElementAt(row, 5).addWidget(new WText(readable, TextFormat.Plain));

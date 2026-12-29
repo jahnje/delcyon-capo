@@ -120,6 +120,12 @@ public class OnDemandService implements com.delcyon.capo.security.Secured
         return ask(clientID, session -> session.readMore(path, maximumBytes, 0, 0, 0, pattern, ignoreCase, context, maxMatches, files), timeoutMillis);
     }
 
+    /** the files under directory (depth levels down) last written from from to to (ms), newest first: when, size, path a line each */
+    public com.delcyon.capo.controller.elements.FileSearch.Found changed(String clientID, String directory, long from, long to, int depth, int most, long timeoutMillis) throws Exception
+    {
+        return ask(clientID, session -> session.readMore(directory, 1024 * 1024, 0, 0, 0, null, false, 0, most, null, from, to, depth), timeoutMillis);
+    }
+
     /** restarts a client: it comes back on the same release (through its launcher or service) and checks in again */
     public void restart(String clientID, long timeoutMillis) throws Exception
     {

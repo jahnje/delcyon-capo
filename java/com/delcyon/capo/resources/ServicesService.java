@@ -226,12 +226,29 @@ public class ServicesService implements RepositoryDocuments, com.delcyon.capo.se
      */
     public Result journal(String clientID, String name, String since, String until, int lines, String grep) throws Exception
     {
+        return journal(clientID, name, since, until, lines, grep, "");
+    }
+
+    /** a journal look with a priority (warning: warnings and worse); name * is the whole system's journal */
+    public Result journal(String clientID, String name, String since, String until, int lines, String grep, String priority) throws Exception
+    {
         java.util.Map<String, String> more = new java.util.LinkedHashMap<String, String>();
+        more.put("priority", priority == null ? "" : priority);
         more.put("since", since == null ? "" : since.trim());
         more.put("until", until == null ? "" : until.trim());
         more.put("lines", Math.max(1, Math.min(com.delcyon.capo.controller.elements.ServicesElement.MOST_JOURNAL_LINES, lines)) + "");
         more.put("grep", grep == null ? "" : grep);
         Element answer = onDemandService.ask(clientID, session -> session.services("journal", name, more), CHANGE_TIMEOUT);
+        return new Result(exit(answer), content(answer), "", "");
+    }
+
+    /**
+     * A look at a service's Java processes, read-only: heap and GC flags, memory and threads (/proc), and jcmd
+     * GC.heap_info and jstat -gcutil where a JDK has them
+     */
+    public Result jvm(String clientID, String name) throws Exception
+    {
+        Element answer = onDemandService.ask(clientID, session -> session.services("jvm", name), CHANGE_TIMEOUT);
         return new Result(exit(answer), content(answer), "", "");
     }
 

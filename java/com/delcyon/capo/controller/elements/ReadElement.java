@@ -23,7 +23,9 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * Part of a file of any size: tail (its last bytes), or offset and length - at most maximumBytes. A search: pattern
  * (a regular expression; ignoreCase), context lines, maxMatches - in the file, or a directory's files matching files
  * (a glob), newest first, .gz read through; the matching lines as grep -n -C gives them, at most maximumBytes. The
- * answer says mode (part or search) and size, offset, matches, searched, truncated, skipped.
+ * answer says mode (part or search) and size, offset, matches, searched, truncated, skipped. changedFrom and changedTo
+ * (ms) on a directory: the files under it (depth levels) last written then, newest first - when, size, path a line each
+ * (mode changed).
  */
 @ControlElementProvider(name="read")
 public class ReadElement extends AbstractClientSideControl implements ClientSideControl, FileSearch
@@ -32,7 +34,7 @@ public class ReadElement extends AbstractClientSideControl implements ClientSide
 
     public enum Attributes
     {
-        path, maximumBytes, size, refused, error, tail, offset, length, pattern, ignoreCase, context, maxMatches, files, mode, matches, searched, truncated, skipped
+        path, maximumBytes, size, refused, error, tail, offset, length, pattern, ignoreCase, context, maxMatches, files, mode, matches, searched, truncated, skipped, changedFrom, changedTo, depth
     }
 
     private static final String[] supportedNamespaces = {CapoApplication.CLIENT_NAMESPACE_URI};
@@ -87,6 +89,21 @@ public class ReadElement extends AbstractClientSideControl implements ClientSide
         if (Files.exists(path) == false)
         {
             throw new java.io.FileNotFoundException(file + " doesn't exist on the client");
+        }
+        String changedFrom = getAttributeValue(Attributes.changedFrom);
+        if (changedFrom != null && changedFrom.isEmpty() == false)
+        {
+            if (Files.isDirectory(path) == false)
+            {
+                throw new IllegalArgumentException(file + " isn't a directory");
+            }
+            Found found = changedBetween(path, Long.parseLong(changedFrom.trim()), number(Attributes.changedTo, Long.MAX_VALUE), (int) Math.max(1, Math.min(10, number(Attributes.depth, 4))), (int) Math.max(1, number(Attributes.maxMatches, 500)), one -> policy.canRead(one.toFile()));
+            readElement.setAttribute(Attributes.mode.toString(), "changed");
+            readElement.setAttribute(Attributes.matches.toString(), found.matches + "");
+            readElement.setAttribute(Attributes.truncated.toString(), found.truncated + "");
+            readElement.setAttribute(Attributes.skipped.toString(), String.join(" | ", found.skipped.subList(0, Math.min(20, found.skipped.size()))));
+            contentElement.setTextContent(Base64.getEncoder().encodeToString(found.text.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            return contentElement;
         }
         String pattern = getAttributeValue(Attributes.pattern);
         if (pattern != null && pattern.isEmpty() == false)

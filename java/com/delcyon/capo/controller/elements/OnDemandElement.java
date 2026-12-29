@@ -171,10 +171,23 @@ public class OnDemandElement extends AbstractControl
      */
     public FileSearch.Found readMore(String path, long maximumBytes, long tail, long offset, long length, String pattern, boolean ignoreCase, int context, int maxMatches, String files) throws Exception
     {
+        return readMore(path, maximumBytes, tail, offset, length, pattern, ignoreCase, context, maxMatches, files, 0, 0, 0);
+    }
+
+    /** changedFrom &gt; 0: the files under the directory path last written from changedFrom to changedTo (ms), depth levels down */
+    public FileSearch.Found readMore(String path, long maximumBytes, long tail, long offset, long length, String pattern, boolean ignoreCase, int context, int maxMatches, String files, long changedFrom, long changedTo, int depth) throws Exception
+    {
         Element readElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:read");
         readElement.setAttribute("path", path);
         readElement.setAttribute("maximumBytes", maximumBytes + "");
-        if (pattern != null && pattern.isEmpty() == false)
+        if (changedFrom > 0)
+        {
+            readElement.setAttribute("changedFrom", changedFrom + "");
+            readElement.setAttribute("changedTo", changedTo + "");
+            readElement.setAttribute("depth", depth + "");
+            readElement.setAttribute("maxMatches", maxMatches + "");
+        }
+        else if (pattern != null && pattern.isEmpty() == false)
         {
             readElement.setAttribute("pattern", pattern);
             readElement.setAttribute("ignoreCase", ignoreCase + "");

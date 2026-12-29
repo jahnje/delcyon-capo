@@ -17,3 +17,9 @@ A search: `pattern` (a regular expression; `ignoreCase`), `context` lines and `m
 ```
 
 A client on an older release reads whole files only; the server says to update it.
+
+The files written in a time window: `changedFrom` and `changedTo` (ms) on a directory - the files under it, `depth` levels down (default 4, at most 10), written then or since - last written at `changedFrom` or later, and not made after `changedTo` where the file system says when it was made - newest first, at most `maxMatches`: a line each with when (the client's zone), size and path (`mode="changed"`). Files its policy never reads are left out (`skipped`).
+
+```
+<client:read path="/var/log" changedFrom="1798543200000" changedTo="1798545000000" depth="4" maxMatches="200" maximumBytes="1048576"/>
+```
