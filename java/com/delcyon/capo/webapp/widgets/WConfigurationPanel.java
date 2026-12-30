@@ -1151,6 +1151,7 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
             WDiffWidget diff = new WDiffWidget();
             diff.setHeaders("On " + nameOf(pair.clientID), pair.rule.isImported() ? "The imported copy" : "The library's, filled in");
             diff.setDiff(new Diff(new ByteArrayInputStream(status.clientContent), new ByteArrayInputStream(status.filled.content), TokenList.NEW_LINE).getDifferences(), WDiffWidget.DiffFormat.CAPO);
+            diff.setPath(pair.rule.path);
             diff.setMargin(6, Side.Top);
             detail.addWidget(diff);
         }

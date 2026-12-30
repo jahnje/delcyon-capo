@@ -247,6 +247,16 @@ public class WDiffWidget extends WCompositeWidget
         return cell;
     }
 
+    /** the file both sides are: each side's lines colored for its kind, by Ace (js/capo-highlight.js) */
+    public void setPath(String path)
+    {
+        if (path != null && path.isEmpty() == false)
+        {
+            table.addStyleClass("capo-hl");
+            table.setAttributeValue("data-ace-path", path);
+        }
+    }
+
     public void setHeaders(String baseHeader, String modHeader)
     {
         this.baseHeader  = baseHeader+""; //insure not null

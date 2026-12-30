@@ -374,7 +374,8 @@ public class WTaskWorkbench extends WContainerWidget implements ClientNames
         drops.setAttributeValue("style", BOX);
         drops.setAttributeValue("spellcheck", "false");
         row = row(table, row, "Drop", drops);
-        transform = new WTextArea(parsed == null || parsed.stylesheet == null ? "" : parsed.stylesheet.replaceFirst("^<\\?xml[^>]*\\?>\\s*", ""));
+        //XSLT, colored as XML by Ace
+        transform = new WCodeArea(parsed == null || parsed.stylesheet == null ? "" : parsed.stylesheet.replaceFirst("^<\\?xml[^>]*\\?>\\s*", ""), "xml", 220);
         transform.setRows(parsed != null && parsed.stylesheet != null ? 10 : 2);
         transform.setPlaceholderText("An XSLT 2.0 stylesheet (<xsl:stylesheet ...>) run over the XML above it: its result's root's children are the records");
         transform.setAttributeValue("style", BOX);

@@ -43,6 +43,8 @@ The point of Capo is to **capture configuration states**: when something is fixe
 
 The address in the browser says where you are and what you're looking at, so it can be bookmarked, reopened, or sent with a problem report: the node's path, then `tab` (the tab showing), `view` (a view inside it - Compare's "Files with its packages", Integrity's "Changes to task output", Compliance's shown results as `fail,error`, Configuration's Policies), `item` (the file, task, policy or change picked) and `with` (what it's compared with, or Details/Content). For example `/clients/capo.client.10?tab=Compare&view=Files+with+its+packages&item=/etc/sysconfig/iptables`. Opening such an address shows the same thing again.
 
+A file's text is colored for its kind wherever it's shown - a client's file opened in Files, its tail, Compare's, Integrity's and Configuration's differences (each side), the task workbench's stylesheet - by Ace, the editor capo ships (`/wr/ace`, also FeatureBase's): Ace's own kinds by name (`.ini`, `.sh`, `.yaml`, `.xml`, `.json`, `.toml`, nginx, Apache...), systemd units and `.repo` files as ini, `/etc/sysconfig` and `/etc/default` as shell, and "Key value" files - sshd_config, postfix's `.cf`, fstab, hosts, sudoers, most `.conf` - as capo's own Ace mode for them. A kind it doesn't know, a log, and search results stay plain.
+
 Clients are named by hostname everywhere on the page. Their ids (capo.client.10) are shown only when asked for - User menu > Show client ids, remembered in this browser - or when two clients share a hostname, to tell them apart. The address still uses the id.
 
 ## Is Capo extensible?

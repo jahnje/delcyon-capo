@@ -90,6 +90,8 @@ public class WFileLook extends WContainerWidget implements ClientNames
         shown.setInline(false);
         shown.setHidden(true);
         shown.setAttributeValue("style", "white-space: pre; font-family: monospace; font-size: 12px; overflow: auto; max-height: 500px; border: 1px solid #ddd; padding: 5px; margin-top: 5px;");
+        shown.addStyleClass("capo-hl");
+        shown.setAttributeValue("data-ace-path", path);
         addWidget(shown);
     }
 
@@ -126,6 +128,8 @@ public class WFileLook extends WContainerWidget implements ClientNames
         long end = found.offset + found.text.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
         said.setText(path + ": bytes " + found.offset + " to " + end + " of " + found.size + (found.offset == 0 ? " (from its start)" : "") + (end >= found.size ? " (to its end)" : ""));
         said.setAttributeValue("style", "color: #333;");
+        //its tail is the file's own text: colored for its kind (js/capo-highlight.js)
+        shown.setAttributeValue("data-ace-mode", "");
         shown.setText(found.text.toString());
         shown.setHidden(false);
         shown.doJavaScript(shown.getJsRef() + ".scrollTop = " + shown.getJsRef() + ".scrollHeight;");
@@ -173,6 +177,8 @@ public class WFileLook extends WContainerWidget implements ClientNames
             said.setText(found.matches + (found.matches == 1 ? " line matches" : " lines match") + " /" + pattern + "/" + (found.filesSearched > 1 ? " in " + found.filesSearched + " files" : "") + (found.truncated ? " - only the first shown (500 matches or " + (MOST / 1024) + " KB): narrow it" : "")
                     + (found.skipped.isEmpty() ? "" : "; skipped " + String.join("; ", found.skipped)));
             said.setAttributeValue("style", found.matches == 0 ? "color: #6c757d;" : "color: #333;");
+            //grep -n's lines, numbered: left plain
+            shown.setAttributeValue("data-ace-mode", "text");
             shown.setText(found.text.toString());
             shown.setHidden(found.matches == 0);
         }

@@ -1427,6 +1427,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements UserActio
                 WDiffWidget diffWidget = new WDiffWidget();
                 diffWidget.setHeaders(beforeLabel, afterLabel);
                 diffWidget.setDiff(diff.getDifferences(), WDiffWidget.DiffFormat.CAPO);
+                diffWidget.setPath(path);
                 contents.addWidget(diffWidget);
             }
             catch (Exception exception)
@@ -1437,7 +1438,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements UserActio
         else if (detail.afterContent != null || detail.beforeContent != null)
         {
             contents.addWidget(line((detail.afterContent != null ? afterLabel : beforeLabel) + ":", "color: #6c757d;"));
-            contents.addWidget(text(new String(detail.afterContent != null ? detail.afterContent : detail.beforeContent, java.nio.charset.StandardCharsets.UTF_8)));
+            contents.addWidget(text(new String(detail.afterContent != null ? detail.afterContent : detail.beforeContent, java.nio.charset.StandardCharsets.UTF_8), path));
         }
         else
         {
@@ -1455,7 +1456,7 @@ public class WClientIntegrityPanel extends WContainerWidget implements UserActio
                     com.delcyon.capo.server.OnDemandService onDemand = ((CapoServer) CapoApplication.getApplication()).getOnDemandService();
                     byte[] content = onDemand.read(clientID, path, 1024 * 1024, 20000);
                     live.addWidget(line("On " + nameOf(clientID) + " now (" + content.length + " bytes):", "color: #6c757d;"));
-                    live.addWidget(onDemand.isText(content) ? text(new String(content, java.nio.charset.StandardCharsets.UTF_8)) : line("It isn't text.", "color: #6c757d;"));
+                    live.addWidget(onDemand.isText(content) ? text(new String(content, java.nio.charset.StandardCharsets.UTF_8), path) : line("It isn't text.", "color: #6c757d;"));
                 }
                 catch (Exception exception)
                 {
@@ -1468,10 +1469,13 @@ public class WClientIntegrityPanel extends WContainerWidget implements UserActio
         return contents;
     }
 
-    private WText text(String content)
+    /** a file's text, colored for its kind (js/capo-highlight.js) */
+    private WText text(String content, String path)
     {
         WText text = new WText(content, TextFormat.Plain);
         text.setInline(false);
+        text.addStyleClass("capo-hl");
+        text.setAttributeValue("data-ace-path", path == null ? "" : path);
         text.setAttributeValue("style", "white-space: pre; font-family: monospace; font-size: 12px; overflow: auto; max-height: 360px; border: 1px solid #ddd; padding: 5px; margin-top: 4px;");
         return text;
     }

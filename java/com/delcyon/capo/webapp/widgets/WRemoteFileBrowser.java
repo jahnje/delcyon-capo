@@ -592,6 +592,9 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
                 WText text = new WText(new String(content, StandardCharsets.UTF_8), TextFormat.Plain);
                 text.setInline(false);
                 text.setAttributeValue("style", "white-space: pre; font-family: monospace; overflow: auto; max-height: 500px; border: 1px solid #ddd; padding: 5px; margin-top: 5px;");
+                //colored for its kind of file (js/capo-highlight.js)
+                text.addStyleClass("capo-hl");
+                text.setAttributeValue("data-ace-path", path);
                 previewContainer.addWidget(text);
             }
             else

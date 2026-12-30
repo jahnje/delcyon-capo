@@ -485,3 +485,26 @@ table.capo-keyvalue > tbody > tr > td:first-child {
     margin-right: 2px;
     font-size: 12.5px;
 }
+
+/* a file's text highlighted by Ace's tokenizer (js/capo-highlight.js): its token classes, on white or a diff's colors */
+.capo-hl .ace_comment { color: #6e7781; font-style: italic; }
+.capo-hl .ace_keyword,
+.capo-hl .ace_storage,
+.capo-hl .ace_meta.ace_tag { color: #cf222e; }
+.capo-hl .ace_string { color: #0a3069; }
+.capo-hl .ace_constant.ace_numeric,
+.capo-hl .ace_constant.ace_language,
+.capo-hl .ace_constant.ace_buildin,
+.capo-hl .ace_constant.ace_library { color: #0550ae; }
+.capo-hl .ace_support.ace_function,
+.capo-hl .ace_entity.ace_name.ace_function { color: #8250df; }
+.capo-hl .ace_support.ace_type,
+.capo-hl .ace_support.ace_class,
+.capo-hl .ace_entity.ace_name.ace_tag,
+.capo-hl .ace_heading,
+.capo-hl .ace_section,
+.capo-hl .ace_punctuation.ace_definition.ace_entity { color: #116329; font-weight: 600; }
+.capo-hl .ace_entity.ace_other.ace_attribute-name,
+.capo-hl .ace_variable,
+.capo-hl .ace_keyword.ace_other { color: #953800; }
+.capo-hl .ace_invalid { color: #82071e; }

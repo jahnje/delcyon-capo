@@ -1,0 +1,1 @@
+Ace 1.45.2 (ace-builds, src-min-noconflict) from registry.npmjs.org/ace-builds/-/ace-builds-1.45.2.tgz, sha512-a0IADaETGBnBW5CIkniUJn7F+NyTuHWKqlv1A8FXaMmFflJsMGnU3TzkiyslInqIZ3odfcVKOdXBGIKBefzFDA==; BSD-3-Clause (LICENSE)

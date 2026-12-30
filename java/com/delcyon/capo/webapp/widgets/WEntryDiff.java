@@ -122,13 +122,14 @@ public class WEntryDiff extends WContainerWidget
             if (java.util.Arrays.equals(leftContent, rightContent))
             {
                 contents.addWidget(line("The same on both sides.", MUTED));
-                contents.addWidget(text(new String(leftContent, java.nio.charset.StandardCharsets.UTF_8)));
+                contents.addWidget(text(new String(leftContent, java.nio.charset.StandardCharsets.UTF_8), path(left, right)));
                 return contents;
             }
             try
             {
                 WDiffWidget diff = new WDiffWidget();
                 diff.setHeaders(leftName, rightName);
+                diff.setPath(path(left, right));
                 diff.setDiff(new Diff(new ByteArrayInputStream(leftContent), new ByteArrayInputStream(rightContent), TokenList.NEW_LINE).getDifferences(), WDiffWidget.DiffFormat.CAPO);
                 contents.addWidget(diff);
             }
@@ -140,7 +141,7 @@ public class WEntryDiff extends WContainerWidget
         else if (leftContent != null || rightContent != null)
         {
             contents.addWidget(line("Only " + (leftContent != null ? leftName : rightName) + "'s text was kept:", MUTED));
-            contents.addWidget(text(new String(leftContent != null ? leftContent : rightContent, java.nio.charset.StandardCharsets.UTF_8)));
+            contents.addWidget(text(new String(leftContent != null ? leftContent : rightContent, java.nio.charset.StandardCharsets.UTF_8), path(left, right)));
         }
         else if ((left != null && "file".equals(left.type)) || (right != null && "file".equals(right.type)))
         {
@@ -149,11 +150,20 @@ public class WEntryDiff extends WContainerWidget
         return contents;
     }
 
-    private WText text(String content)
+    /** the path a side is, for its kind of file */
+    private String path(ScanEntry left, ScanEntry right)
+    {
+        return left != null && left.path.isEmpty() == false ? left.path : right != null ? right.path : "";
+    }
+
+    /** a file's text, colored for its kind (js/capo-highlight.js) */
+    private WText text(String content, String path)
     {
         WText text = new WText(content, TextFormat.Plain);
         text.setInline(false);
         text.addStyleClass("capo-text-pane");
+        text.addStyleClass("capo-hl");
+        text.setAttributeValue("data-ace-path", path == null ? "" : path);
         text.setAttributeValue("style", "white-space: pre; font-family: monospace; font-size: 12px; overflow: auto; border: 1px solid #ddd; padding: 5px; margin-top: 4px;");
         return text;
     }
