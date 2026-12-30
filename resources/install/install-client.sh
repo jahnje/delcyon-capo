@@ -7,7 +7,7 @@
 #
 # Options:
 #   --otp <password>   the server's client verification password, used once to register this machine
-#   --dir <directory>  where to install (default /opt/capo/client)
+#   --dir <directory>  where to install (default /var/capo/client)
 #   --no-service       install only - no service set up or started (and root isn't needed if Java 21 is there)
 #   --wait <seconds>   how long to wait for the client to register and check in with the server (default 120)
 #
@@ -28,7 +28,7 @@ WEB_URL='@@WEB_URL@@'
 CLIENT_PORT='@@PORT@@'
 RELEASE='@@RELEASE@@'
 
-DIR=/opt/capo/client
+DIR=/var/capo/client
 OTP=''
 SERVICE=yes
 WAIT=120
@@ -319,6 +319,21 @@ then
 fi
 
 # ---------------------------------------------------------------- the service ------------------------------------------
+# SELinux: the service runs $DIR/bin/capo-client.sh, which systemd only executes if it's labelled for it - fine under /opt
+# (usr_t), refused under /var (var_t: "203/EXEC Permission denied"), so bin/ is labelled bin_t; a semanage rule keeps it
+# through a relabel, chcon does without semanage
+if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled
+then
+    if command -v semanage >/dev/null 2>&1
+    then
+        semanage fcontext -a -t bin_t "$DIR/bin(/.*)?" 2>/dev/null || semanage fcontext -m -t bin_t "$DIR/bin(/.*)?"
+        restorecon -R "$DIR"
+    else
+        restorecon -R "$DIR" 2>/dev/null
+        chcon -R -t bin_t "$DIR/bin"
+    fi
+fi
+
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]
 then
     cat > /etc/systemd/system/capo-client.service <<UNIT

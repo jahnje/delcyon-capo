@@ -51,13 +51,13 @@ A client's `config/policy.xml` says which tasks may run there, by name:
 A task the policy refuses says so on the client's Run tab, with **Allow it on this client**. That takes the task's deny out, or adds an allow, and keeps the new policy under `clients/<id>/policy.xml`. It is also written to the client where the server may write its policy. Where it may not (a locked down machine), run this on the machine as root:
 
 ```sh
-/opt/capo/client/bin/capo-client.sh policy update
+/var/capo/client/bin/capo-client.sh policy update
 ```
 
 On a client installed before that command was added, use:
 
 ```sh
-curl -sk https://<server>/install/capo-client-policy.sh | sh -s -- update --dir /opt/capo/client
+curl -sk https://<server>/install/capo-client-policy.sh | sh -s -- update --dir /var/capo/client
 ```
 
 It shows what changes and asks first (`-y` doesn't ask), and keeps the old policy as `policy.xml.before-update`.
@@ -148,6 +148,7 @@ The shipped tests [sshd-confined](capo:/compliance/tests/sshd-confined.xml) and 
 - `reload-postgresql`
 - `reload-postfix`: postfix check, then postfix reload - after a pushed /etc/postfix/main.cf or master.cf (systemd or SysV init).
 - `newaliases`: rebuilds the mail aliases database after /etc/aliases is written. A copy rule or imported file can name a task to run after each push of it (see Configuration).
+- `move-capo-client`: moves the client's directory from /opt/capo/client to /var/capo/client (FROM, TO). Detached, since the client stops: it stops capo-client, moves the directory, leaves a link at the old place, rewrites capo-client.sh, config/config.xml's CAPO_DIR and the unit or init script, labels bin/ bin_t for SELinux (systemd refuses to run var_t scripts: 203/EXEC) and starts it. If the client isn't checking in from the new place within 2 minutes, it puts everything back. The run ends before the move; the move's log is /var/tmp/capo-client-move.log.
 - `install-server-package`: installs an rpm in the server's public files' `packages/` (FILE, its SHA256, the server's WEB_PORT): fetched over https from the server the client's config names, checked against its SHA-256, installed with dnf or yum, then removed from /var/tmp/capo-packages. Packages runs it for a package from the capo server.
 - `systemd-reload`: runs systemctl daemon-reload, so systemd takes in a unit file just written (it starts, stops and restarts nothing). Set it to run after a pushed .service or .timer.
 

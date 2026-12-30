@@ -108,7 +108,7 @@ public class CapoClient extends CapoApplication
 		@Override
 		public String getDefaultValue()
 		{
-		    return java.util.prefs.Preferences.systemNodeForPackage(CapoApplication.getApplication().getClass()).get(getLongOption(), PreferenceInfoHelper.getInfo(this).defaultValue());			
+		    return java.util.prefs.Preferences.userNodeForPackage(CapoApplication.getApplication().getClass()).get(getLongOption(), PreferenceInfoHelper.getInfo(this).defaultValue());			
 		}
 
 		@Override

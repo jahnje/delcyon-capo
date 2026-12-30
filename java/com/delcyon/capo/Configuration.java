@@ -146,7 +146,7 @@ public class Configuration
 		{
 		    //see if there is a default value stored in the java preferences system, 
 		    //and use that otherwise use the default value if any. 		    
-		    return Preferences.systemNodeForPackage(CapoApplication.getApplication().getClass()).get(longOption, defaultValue);
+		    return Preferences.userNodeForPackage(CapoApplication.getApplication().getClass()).get(longOption, defaultValue);
 		}
 
 		public String[] getArguments()
@@ -181,9 +181,42 @@ public class Configuration
 	}
 
 	@SuppressWarnings({ "unchecked", "static-access" })
+	/**
+	 * Preferences were system preferences (/etc/.java, or the JDK's own directory when that couldn't be made): any
+	 * there and not yet in the user's are copied over once, so nothing set before is lost. The system ones are left.
+	 */
+	private void adoptSystemPreferences()
+	{
+		try
+		{
+			Class<?> type = CapoApplication.getApplication().getClass();
+			Preferences system = Preferences.systemNodeForPackage(type);
+			Preferences user = Preferences.userNodeForPackage(type);
+			boolean copied = false;
+			for (String key : system.keys())
+			{
+				if (user.get(key, null) == null)
+				{
+					user.put(key, system.get(key, ""));
+					copied = true;
+				}
+			}
+			if (copied)
+			{
+				user.sync();
+				System.err.println("Copied capo's system preferences into the user's (" + System.getProperty("user.home") + "/.java/.userPrefs)");
+			}
+		}
+		catch (Exception none)
+		{
+			//no system preferences, or none readable: nothing to copy
+		}
+	}
+
 	public Configuration(String... programArgs) throws Exception
 	{
 
+		adoptSystemPreferences();
 		DocumentBuilderFactory documentBuilderFactory = DocumentBuilderFactory.newInstance();
 		documentBuilderFactory.setNamespaceAware(true);
 		documentBuilder = documentBuilderFactory.newDocumentBuilder();
@@ -279,36 +312,15 @@ public class Configuration
 		
 		
 		
-		Preferences systemPreferences = Preferences.systemNodeForPackage(CapoApplication.getApplication().getClass());
-		String capoDirString = null;
-		while(true)
+		//the user's preferences (root's: /root/.java/.userPrefs), as gal-reflector and judici-court keep theirs: never in the
+		//JDK's directory, where system preferences end up when /etc/.java can't be made - and a JDK update takes them away
+		Preferences userPreferences = Preferences.userNodeForPackage(CapoApplication.getApplication().getClass());
+		String capoDirString = userPreferences.get(PREFERENCE.CAPO_DIR.longOption,null);
+		if (capoDirString == null)
 		{
-			capoDirString = systemPreferences.get(PREFERENCE.CAPO_DIR.longOption,null);
-			if (capoDirString == null)
-			{
-
-				systemPreferences.put(PREFERENCE.CAPO_DIR.longOption, PREFERENCE.CAPO_DIR.defaultValue);
-				capoDirString = PREFERENCE.CAPO_DIR.defaultValue;
-				try
-				{
-					systemPreferences.sync();
-				} catch (BackingStoreException e)
-				{								
-					//e.printStackTrace();				
-					if (systemPreferences.isUserNode() == false)
-					{
-						System.err.println("Problem with System preferences, trying user's");
-						systemPreferences = Preferences.userNodeForPackage(CapoApplication.getApplication().getClass());
-						continue;
-					}
-					else //just bail out
-					{
-						throw e;
-					}
-
-				}				
-			}
-			break;
+			userPreferences.put(PREFERENCE.CAPO_DIR.longOption, PREFERENCE.CAPO_DIR.defaultValue);
+			capoDirString = PREFERENCE.CAPO_DIR.defaultValue;
+			userPreferences.sync();
 		}
 		
 		//--CAPO_DIR on the command line decides where this config is read from, as it does where the data goes; the stored

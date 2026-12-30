@@ -43,7 +43,7 @@ public class WPackageFiles extends WContainerWidget implements ClientNames, Path
     /** rows listed at once; the filters get to the rest */
     private static final int SHOWN = 500;
     /** what's usually noise under the default directories: caches, generated files */
-    private static final String DEFAULT_LEAVE_OUT = "!/opt/capo/**, !/etc/alternatives/**, !/etc/.pwd.lock, !/etc/.updated, !/etc/.java/.systemPrefs/com/delcyon/**, !**/.cache/**, !**/*.pyc, !**/__pycache__/**, !/etc/pki/ca-trust/extracted/**, !/etc/selinux/**, !/etc/ld.so.cache, !/etc/*.db";
+    private static final String DEFAULT_LEAVE_OUT = "!/opt/capo/**, !/var/capo/**, !/etc/alternatives/**, !/etc/.pwd.lock, !/etc/.updated, !/etc/.java/.systemPrefs/com/delcyon/**, !**/.cache/**, !**/*.pyc, !**/__pycache__/**, !/etc/pki/ca-trust/extracted/**, !/etc/selinux/**, !/etc/ld.so.cache, !/etc/*.db";
 
     private String clientID;
     private final WLineEdit under = new WLineEdit();

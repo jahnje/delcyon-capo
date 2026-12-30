@@ -37,7 +37,9 @@ then
     then
         DIR=$(cd "$HERE/.." && pwd)
     else
-        DIR=/opt/capo/client
+        # the usual place - /var/capo/client, or /opt/capo/client for a client installed before it moved
+        DIR=/var/capo/client
+        [ -f "$DIR/config/config.xml" ] || [ ! -f /opt/capo/client/config/config.xml ] || DIR=/opt/capo/client
     fi
 fi
 CONFIG="$DIR/config/config.xml"

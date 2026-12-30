@@ -57,7 +57,7 @@ public class WInstallDocumentation extends WContainerWidget
         }
         heading("Options", "font-size: 15px; margin-top: 14px;");
         option("--otp <password>", "the one-time password above (the server's CLIENT_VERIFICATION_PASSWORD), used once to register the machine");
-        option("--dir <directory>", "where to install (default /opt/capo/client)");
+        option("--dir <directory>", "where to install (default /var/capo/client)");
         option("--no-service", "install only: no service set up or started (and root isn't needed if Java 21 is there); start it with <dir>/bin/capo-client.sh");
         option("--wait <seconds>", "how long to wait for the client to register and check in (default 120)");
         heading("Notes", "font-size: 15px; margin-top: 14px;");
