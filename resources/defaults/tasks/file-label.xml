@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="file-label" kind="read-only" title="A path's SELinux label">
+    <description>The SELinux label a path has (ls -dZ), and for it and what's directly in a directory the one the policy says it should have, where they differ (restorecon -n -v changes nothing). Only reads.</description>
+    <parameter name="PATH" pattern="/[A-Za-z0-9._+@:,=/ -]*" description="The file or directory"/>
+    <step title="Its label" exec="P='@@PATH@@'&#10;[ -e &quot;$P&quot; ] || { echo &quot;no $P&quot;; exit 1; }&#10;ls -dZ &quot;$P&quot;&#10;[ -d &quot;$P&quot; ] &amp;&amp; ls -Z &quot;$P&quot;&#10;echo '== the policy says'&#10;matchpathcon &quot;$P&quot; 2&gt;/dev/null&#10;echo '== differs from the policy (restorecon -n -v)'&#10;restorecon -n -v &quot;$P&quot; 2&gt;&amp;1&#10;[ -d &quot;$P&quot; ] &amp;&amp; restorecon -n -v &quot;$P&quot;/* 2&gt;&amp;1&#10;exit 0"/>
+</task>

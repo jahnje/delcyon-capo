@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="reload-named" kind="functional" title="Reload BIND's configuration and zones">
+    <description>Checks named.conf and every master zone (as named-checkconf does), and only if they're right has named read them again without a restart (rndc reload): after a pushed named.conf or zone file. A dynamic zone's changes still in its journal are kept. Works the same with systemd or SysV init (EL6), chroot or not.</description>
+    <step title="Check named.conf and its zones" timeout="300" exec="R=$(sed -n &quot;s/^ROOTDIR=[\&quot;']*\([^\&quot;' ]*\).*/\1/p&quot; /etc/sysconfig/named 2&gt;/dev/null | tail -n 1)&#10;if [ -z &quot;$R&quot; ] &amp;&amp; systemctl is-active -q named-chroot 2&gt;/dev/null; then R=/var/named/chroot; fi&#10;echo &quot;chroot: ${R:-none}&quot;&#10;if [ -n &quot;$R&quot; ]; then named-checkconf -t &quot;$R&quot; -z /etc/named.conf; else named-checkconf -z /etc/named.conf; fi"/>
+    <step title="Reload" exec="rndc reload &amp;&amp; sleep 2 &amp;&amp; rndc status"/>
+</task>

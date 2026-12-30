@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="named-checkconf" kind="read-only" title="Check BIND's configuration and zones">
+    <description>Checks named.conf and loads every master zone it names, the way named would (named-checkconf -z), reporting each zone's serial or what's wrong with it. In named's chroot when it has one (ROOTDIR in /etc/sysconfig/named, or named-chroot running). Only reads; nothing is reloaded.</description>
+    <step title="Check named.conf and its zones" timeout="300" exec="R=$(sed -n &quot;s/^ROOTDIR=[\&quot;']*\([^\&quot;' ]*\).*/\1/p&quot; /etc/sysconfig/named 2&gt;/dev/null | tail -n 1)&#10;if [ -z &quot;$R&quot; ] &amp;&amp; systemctl is-active -q named-chroot 2&gt;/dev/null; then R=/var/named/chroot; fi&#10;echo &quot;chroot: ${R:-none}&quot;&#10;if [ -n &quot;$R&quot; ]; then named-checkconf -t &quot;$R&quot; -z /etc/named.conf; else named-checkconf -z /etc/named.conf; fi"/>
+</task>

@@ -148,6 +148,14 @@ public class ApiCalls implements Secured
             }
             return tasks;
         });
+        add("POST", "/api/clients/{client}/tags", ANY_USER, "a client's Release tab > Tags", "Sets the tags given to it (tags: a list, replacing them; add or remove: a list changed in them) - its OS tags stay; its pinned release is kept. Changing tags needs an admin", request -> {
+            com.delcyon.capo.server.ReleaseService releases = server.getReleaseService();
+            java.util.LinkedHashSet<String> tags = new java.util.LinkedHashSet<String>(request.body.has("tags") ? request.list("tags") : releases.getGivenTags(request.client()));
+            tags.addAll(request.list("add"));
+            tags.removeAll(request.list("remove"));
+            releases.setClientRelease(request.client(), new ArrayList<String>(tags), releases.getPinnedRelease(request.client()));
+            return Map.of("given", releases.getGivenTags(request.client()), "tags", releases.getTags(request.client()));
+        });
         add("GET", "/api/releases", ANY_USER, "Releases", "The releases, and which is the default", request -> Map.of("releases", server.getReleaseService().listReleases(), "default", String.valueOf(server.getReleaseService().getDefaultRelease()), "tags", server.getReleaseService().getTagReleases()));
 
         //---- servers/view
@@ -568,6 +576,19 @@ public class ApiCalls implements Secured
             server.getConfigurationService().deletePolicy(request.path.get("policy"));
             return "deleted policy " + request.path.get("policy");
         });
+        add("POST", "/api/configuration/policies/{policy}/selinux", ANY_USER, "Configuration > Policies > SELinux", "Says in the policy what SELinux should be (needs Copy rules on each client it applies to): kind (selinux, boolean or module), name (the boolean or module), value (enforcing/permissive/disabled, on/off, installed/removed), update (its own mode; empty for the policy's). A client's own policy, client-<id>, is made if need be. remove=true takes it out. Nothing on any client changes", request -> {
+            com.delcyon.capo.configuration.ConfigurationService configuration = server.getConfigurationService();
+            String kind = request.text("kind", "");
+            if (request.flag("remove", false))
+            {
+                configuration.removeSelinux(request.path.get("policy"), kind, request.text("name", ""));
+                return "took " + kind + " " + request.text("name", "") + " out of " + request.path.get("policy");
+            }
+            com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted wanted = new com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted(kind, request.text("name", ""), request.text("value", ""));
+            wanted.update = request.text("update", "");
+            configuration.saveSelinux(request.path.get("policy"), List.of(wanted));
+            return "put " + kind + " " + wanted.name + " " + wanted.value + " in " + request.path.get("policy");
+        });
         add("POST", "/api/configuration/policies/{policy}/packages/{package}", ANY_USER, "Configuration > Policies > a package", "Puts a package in the policy (needs Copy rules on each client it applies to): state (installed or absent, default installed), version (empty for any), update (its own mode; empty for the policy's). A client's own policy, client-<id>, is made if need be. remove=true takes it out", request -> {
             com.delcyon.capo.configuration.ConfigurationService configuration = server.getConfigurationService();
             if (request.flag("remove", false))
@@ -832,6 +853,23 @@ public class ApiCalls implements Secured
             return job == null ? "nothing to change on " + request.client() : "changing " + request.client() + "'s packages: " + String.join(", ", job.plan.changes().keySet());
         });
 
+        add("GET", "/api/clients/{client}/configuration/selinux", Permission.VIEW.getPath(), "Configuration > SELinux", "What its policies say its SELinux should be (mode, booleans, modules), each beside how it is: read now (live=true) or as last read; so or not, why it can't be applied, from which policy, its mode", request -> {
+            List<Map<String, Object>> shown = new java.util.ArrayList<Map<String, Object>>();
+            for (com.delcyon.capo.resources.SelinuxService.SettingStatus status : server.getSelinuxService().policyStatus(request.client(), request.flag("live", false)))
+            {
+                Map<String, Object> one = new java.util.LinkedHashMap<String, Object>();
+                one.put("setting", status.applied.wanted.label());
+                one.put("wanted", status.applied.wanted.describe());
+                one.put("policy", status.applied.wanted.policy);
+                one.put("now", status.now);
+                one.put("inPlace", status.inPlace);
+                one.put("problem", status.problem);
+                one.put("update", status.update.value);
+                one.put("read", status.read);
+                shown.add(one);
+            }
+            return shown;
+        });
         add("GET", "/api/clients/{client}/configuration/services", Permission.VIEW.getPath(), "a client's Configuration tab > Services", "The services its policies say should be enabled or disabled, each beside how it is now: so or not, from which policy, its mode, and what it beat or fights with", request -> {
             List<Map<String, Object>> shown = new java.util.ArrayList<Map<String, Object>>();
             for (com.delcyon.capo.configuration.ConfigurationService.ServiceStatus status : server.getConfigurationService().serviceStatus(request.client()))
@@ -997,10 +1035,22 @@ public class ApiCalls implements Secured
             Map<String, String> one = new java.util.LinkedHashMap<String, String>();
             one.put("service", wanted.name);
             one.put("enabled", wanted.enabled + "");
+            one.put("running", wanted.running == null ? "" : wanted.running + "");
             one.put("update", wanted.update);
             services.add(one);
         }
         shown.put("services", services);
+        List<Map<String, String>> selinux = new java.util.ArrayList<Map<String, String>>();
+        for (com.delcyon.capo.configuration.ConfigurationService.SelinuxWanted wanted : policy.selinux)
+        {
+            Map<String, String> one = new java.util.LinkedHashMap<String, String>();
+            one.put("kind", wanted.kind);
+            one.put("name", wanted.name);
+            one.put("value", wanted.value);
+            one.put("update", wanted.update);
+            selinux.add(one);
+        }
+        shown.put("selinux", selinux);
         return shown;
     }
 

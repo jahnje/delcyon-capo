@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="yum-clean" kind="functional" title="Clear the package manager's cache">
+    <description>Frees the space yum's (or dnf's) cache takes under /var/cache - downloaded packages and repository metadata - with yum clean all (dnf clean all where there's dnf). Nothing installed changes; the next install or update fetches the repositories' metadata again. Shows /var's filesystem before and after.</description>
+    <step title="Clear the cache" timeout="600" exec="df -h /var/cache | tail -n 1&#10;if command -v dnf &gt;/dev/null 2&gt;&amp;1; then dnf clean all; else yum clean all; fi&#10;rc=$?&#10;rm -rf /var/cache/yum/* 2&gt;/dev/null&#10;df -h /var/cache | tail -n 1&#10;exit $rc"/>
+</task>
