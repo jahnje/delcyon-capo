@@ -670,6 +670,15 @@ public class PackageService implements RepositoryDocuments, com.delcyon.capo.sec
         public volatile Questions questions;
         /** the question last put to questions, so it isn't asked twice */
         private volatile String askedID;
+        /** the plan it was asked to run (plan is a copy of it, the server's packages taken out): what a page knows it by */
+        public volatile PackagePlan asked;
+
+        /** whether it's running this plan, as it was asked */
+        public boolean isFor(PackagePlan wanted)
+        {
+            return wanted != null && (wanted == plan || wanted == asked);
+        }
+
         /** what's installed from the capo server (by the install-server-package task), first: not in plan.install */
         public final List<ServerPackages.ServerPackage> fromServer = new ArrayList<ServerPackages.ServerPackage>();
 
@@ -716,6 +725,7 @@ public class PackageService implements RepositoryDocuments, com.delcyon.capo.sec
         plan.remove.addAll(given.remove);
         plan.leftAlone.addAll(given.leftAlone);
         PackageJob job = new PackageJob(plan, preview, System.currentTimeMillis(), false);
+        job.asked = given;
         //a package the server makes available comes from it, not the client's repositories
         String arch = clientArch(plan.target);
         for (String name : new ArrayList<String>(plan.install))

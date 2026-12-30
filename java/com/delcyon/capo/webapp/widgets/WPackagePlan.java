@@ -158,7 +158,7 @@ public class WPackagePlan extends WContainerWidget implements ClientNames
     {
         PackageService.PackageJob job = service().getJob(clientID);
         //one picked up after a restart is shown when it's done as well: nobody was watching it finish
-        if (job == null || (job.running == false && job.resumed == false) || job.plan == plan)
+        if (job == null || (job.running == false && job.resumed == false) || job.isFor(plan))
         {
             return false;
         }
@@ -251,7 +251,7 @@ public class WPackagePlan extends WContainerWidget implements ClientNames
             return;
         }
         PackageService.PackageJob job = service().getJob(plan.target);
-        if (job == null || job.plan != plan)
+        if (job == null || job.isFor(plan) == false)
         {
             jobBox.clear();
             jobTimer.stop();
