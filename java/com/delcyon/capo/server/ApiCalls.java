@@ -874,6 +874,15 @@ public class ApiCalls implements Secured
             ticket.page = request.text("page", "");
             return server.getTicketService().open(ticket, request.user);
         });
+        add("POST", "/api/tickets/batch", Permission.TICKETS_CHANGE.getPath(), "Tickets > check several > Change the checked", "Changes several tickets (ids) at once - any of state, priority, user, role (each given is set on all, \"\" for none; one not given stays each one's), comment - each change in each one's history; a bad ticket or value changes none", request -> {
+            com.delcyon.capo.tickets.TicketService.Change change = new com.delcyon.capo.tickets.TicketService.Change();
+            change.state = request.text("state", null);
+            change.priority = request.text("priority", null);
+            change.user = request.text("user", null);
+            change.role = request.text("role", null);
+            change.comment = request.text("comment", "");
+            return server.getTicketService().batch(request.list("ids"), change, request.user);
+        });
         add("POST", "/api/tickets/{ticket}/comment", Permission.TICKETS_CHANGE.getPath(), "Tickets > a ticket > Comment", "Comments on it: text", request -> server.getTicketService().comment(request.path.get("ticket"), request.text("text", ""), request.user));
         add("POST", "/api/tickets/{ticket}/state", Permission.TICKETS_CHANGE.getPath(), "Tickets > a ticket > Change state", "Moves it to state (new, open, waiting, resolved, closed), with a note", request -> server.getTicketService().setState(request.path.get("ticket"), request.text("state", ""), request.text("note", ""), request.user));
         add("POST", "/api/tickets/{ticket}/assign", Permission.TICKETS_CHANGE.getPath(), "Tickets > a ticket > Reassign", "Assigns it to user and/or role (neither: no one), with a note", request -> server.getTicketService().assign(request.path.get("ticket"), request.text("user", ""), request.text("role", ""), request.text("note", ""), request.user));

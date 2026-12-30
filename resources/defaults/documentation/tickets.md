@@ -21,6 +21,8 @@ The list shows the active ones (new, open or waiting) by default, most recently 
 - **Reassign** it to a user and/or role, or **Take it** (a **new** one becomes **open**: you're starting on it);
 - **Edit** its title, description, priority or what it's about. Each change goes in its history.
 
+To change several at once, check them in the list (the box at the top checks every one shown) and choose, in the bar above it, any of a state, a priority, a user and a role ("(no user)" and "(no role)" clear them), and a comment. **Change the checked** does it to each, and each change goes in each one's history as if done to it alone: the comment, then the state, the assignee and the priority. Whatever's left "as is" stays each ticket's own. If one ticket or value is wrong, none is changed. Only the tickets shown are changed: one the search or filter hides isn't checked any more.
+
 **New ticket…** opens one, about the client or tag being shown unless you choose another.
 
 **Chores > New ticket…** opens one from any page, in a dialog over it. It's about what you're looking at: the client (or tag) whose page it is, and the item shown on its tab - a file, a service, a package. The ticket keeps the page's address as **Opened from**, a link back to it. Untick the line saying so for a ticket about nothing in particular.
@@ -57,6 +59,7 @@ Each ticket is kept in the repository as `tickets/T-<n>.xml`.
   - `assigned`: a user, or `me`.
 - `GET /api/tickets/<id>` gives one ticket and its history.
 - `POST /api/tickets` opens one: `description` (its first line or sentence is the title) or `title`, plus any of `priority`, `client`, `about`, `tag`, `user`, `role` and `page` (the capo page it's about, as `/clients/capo.client.4?tab=Services&item=fwupd`).
+- `POST /api/tickets/batch` changes several: `ids` (a list, or comma-separated), and any of `state`, `priority`, `user`, `role` (`""` for none; one not given stays each ticket's) and `comment`. If a ticket or value is wrong, none is changed.
 - `POST /api/tickets/<id>/comment` takes `text`.
 - `POST /api/tickets/<id>/state` takes `state` and a `note`.
 - `POST /api/tickets/<id>/assign` takes `user` and/or `role`, and a `note`.

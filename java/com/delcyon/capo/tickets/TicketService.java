@@ -424,6 +424,90 @@ public class TicketService implements RepositoryDocuments, com.delcyon.capo.secu
         return ticket;
     }
 
+    /** what a batch does to each ticket: null leaves that as it is */
+    public static class Change
+    {
+        /** a new state, or null */
+        public String state;
+        /** a new priority, or null */
+        public String priority;
+        /** a new assigned user ("" for none), or null to keep each one's */
+        public String user;
+        /** a new assigned role ("" for none), or null to keep each one's */
+        public String role;
+        /** a comment on each, or "" */
+        public String comment = "";
+
+        public boolean isEmpty()
+        {
+            return state == null && priority == null && user == null && role == null && (comment == null || comment.isBlank());
+        }
+    }
+
+    /**
+     * Several tickets at once: a state, a priority, an assignee and a comment, each said in each one's history as when
+     * done to one. Every ticket and value is checked first, so a bad one changes none.
+     */
+    public synchronized List<Ticket> batch(List<String> ids, Change change, String by) throws Exception
+    {
+        require(Permission.TICKETS_CHANGE, null);
+        if (ids == null || ids.isEmpty())
+        {
+            throw new IllegalArgumentException("No tickets given");
+        }
+        if (change == null || change.isEmpty())
+        {
+            throw new IllegalArgumentException("Nothing to change: give a state, priority, assignee or comment");
+        }
+        if (change.state != null && STATES.contains(change.state) == false)
+        {
+            throw new IllegalArgumentException("A ticket's state is one of " + String.join(", ", STATES));
+        }
+        if (change.priority != null && PRIORITIES.contains(change.priority) == false)
+        {
+            throw new IllegalArgumentException("A ticket's priority is one of " + String.join(", ", PRIORITIES));
+        }
+        List<Ticket> checked = new ArrayList<Ticket>();
+        for (String id : new java.util.LinkedHashSet<String>(ids))
+        {
+            Ticket ticket = existing(id);
+            if (change.user != null || change.role != null)
+            {
+                Ticket assigned = copy(ticket);
+                assigned.assignedUser = change.user == null ? ticket.assignedUser : change.user.trim();
+                assigned.assignedRole = change.role == null ? ticket.assignedRole : change.role.trim();
+                check(assigned);
+            }
+            checked.add(ticket);
+        }
+        String comment = change.comment == null ? "" : change.comment.strip();
+        List<Ticket> done = new ArrayList<Ticket>();
+        for (Ticket ticket : checked)
+        {
+            if (comment.isEmpty() == false)
+            {
+                comment(ticket.id, comment, by);
+            }
+            if (change.state != null)
+            {
+                setState(ticket.id, change.state, "", by);
+            }
+            if (change.user != null || change.role != null)
+            {
+                Ticket now = existing(ticket.id);
+                assign(ticket.id, change.user == null ? now.assignedUser : change.user, change.role == null ? now.assignedRole : change.role, "", by);
+            }
+            if (change.priority != null)
+            {
+                Ticket now = copy(existing(ticket.id));
+                now.priority = change.priority;
+                edit(ticket.id, now, by);
+            }
+            done.add(existing(ticket.id));
+        }
+        return done;
+    }
+
     /** its title, description, priority, and what it's about: each change said in its history */
     public synchronized Ticket edit(String id, Ticket changed, String by) throws Exception
     {

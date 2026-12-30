@@ -2,6 +2,7 @@ package com.delcyon.capo.webapp.widgets;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import eu.webtoolkit.jwt.WCheckBox;
 import java.util.Date;
 import java.util.List;
 
@@ -45,6 +46,12 @@ public class WTicketsPanel extends WContainerWidget implements ClientNames, Head
     private final WText message = new WText("", TextFormat.Plain);
     private final WText count = new WText("", TextFormat.Plain);
     private final WContainerWidget tableBox = new WContainerWidget();
+    /** changes the checked tickets at once */
+    private final WContainerWidget batchBar = new WContainerWidget();
+    /** the tickets checked in the list (those shown only) */
+    private final java.util.Set<String> checked = new java.util.LinkedHashSet<String>();
+    private final WText checkedCount = new WText("", TextFormat.Plain);
+    private final WPushButton changeChecked = new WPushButton("Change the checked");
     private final WContainerWidget form = new WContainerWidget();
     private final WContainerWidget detail = new WContainerWidget();
     /** the client shown (its tickets and its tags'), or null */
@@ -94,6 +101,9 @@ public class WTicketsPanel extends WContainerWidget implements ClientNames, Head
         count.setInline(false);
         count.setAttributeValue("style", "color: #666; margin: 6px 0 4px 0;");
         addWidget(count);
+        batchBar.setHidden(true);
+        batchBar.setAttributeValue("style", "margin: 4px 0 6px 0;");
+        addWidget(batchBar);
         //only the table scrolls
         tableBox.setAttributeValue("style", "max-height: 420px; overflow: auto; max-width: 1300px;");
         addWidget(tableBox);
@@ -218,6 +228,14 @@ public class WTicketsPanel extends WContainerWidget implements ClientNames, Head
                 query.assignedTo = me();
             }
             List<Ticket> found = service().search(query);
+            //what's checked is what's shown: a ticket the search or filter hides isn't changed
+            checked.retainAll(found.stream().map(ticket -> ticket.id).toList());
+            batchBar.setHidden(found.isEmpty() || mayChange() == false);
+            if (batchBar.isHidden() == false && batchBar.getCount() == 0)
+            {
+                fillBatchBar();
+            }
+            countChecked();
             count.setText(found.isEmpty() ? "No " + (index == 0 ? "active " : "") + "tickets" + (index > 1 ? " " + state.getCurrentText() : "") + " here" + (search.getText().isBlank() ? "." : " match that.") : found.size() + " ticket" + (found.size() == 1 ? "" : "s") + ", most recently changed first.");
             if (found.isEmpty())
             {
@@ -225,24 +243,67 @@ public class WTicketsPanel extends WContainerWidget implements ClientNames, Head
             }
             WTable table = headed();
             table.addStyleClass("table table-condensed");
-            header(table, "Ticket", "Title", "State", "Priority", "About", "Assigned to", "Opened", "Changed");
+            boolean checks = mayChange();
+            int first = checks ? 1 : 0;
+            if (checks)
+            {
+                header(table, "", "Ticket", "Title", "State", "Priority", "About", "Assigned to", "Opened", "Changed");
+            }
+            else
+            {
+                header(table, "Ticket", "Title", "State", "Priority", "About", "Assigned to", "Opened", "Changed");
+            }
+            List<WCheckBox> boxes = new ArrayList<WCheckBox>();
             int row = 1;
             for (Ticket ticket : found)
             {
-                table.getElementAt(row, 0).addWidget(navLink(ticket.id, "Open " + ticket.id + " below", () -> showTicket(ticket.id)));
-                table.getElementAt(row, 1).addWidget(new WText(ticket.title, TextFormat.Plain));
+                if (checks)
+                {
+                    WCheckBox check = new WCheckBox();
+                    check.setChecked(checked.contains(ticket.id));
+                    check.setToolTip("Check " + ticket.id + " to change it with the others checked");
+                    check.checked().addListener(this, () -> {
+                        checked.add(ticket.id);
+                        countChecked();
+                    });
+                    check.unChecked().addListener(this, () -> {
+                        checked.remove(ticket.id);
+                        countChecked();
+                    });
+                    boxes.add(check);
+                    table.getElementAt(row, 0).addWidget(check);
+                }
+                table.getElementAt(row, first).addWidget(navLink(ticket.id, "Open " + ticket.id + " below", () -> showTicket(ticket.id)));
+                table.getElementAt(row, first + 1).addWidget(new WText(ticket.title, TextFormat.Plain));
                 WText stateText = new WText(ticket.state, TextFormat.Plain);
                 stateText.setAttributeValue("style", stateStyle(ticket));
-                table.getElementAt(row, 2).addWidget(stateText);
+                table.getElementAt(row, first + 2).addWidget(stateText);
                 WText priority = new WText(ticket.priority, TextFormat.Plain);
                 priority.setAttributeValue("style", ticket.priority.equals("urgent") ? "color: #a94442; font-weight: bold;" : ticket.priority.equals("high") ? "color: #a94442;" : "");
-                table.getElementAt(row, 3).addWidget(priority);
-                table.getElementAt(row, 4).addWidget(new WText(about(ticket), TextFormat.Plain));
-                table.getElementAt(row, 5).addWidget(new WText(ticket.assignee().isEmpty() ? "-" : ticket.assignee(), TextFormat.Plain));
-                table.getElementAt(row, 6).addWidget(new WText(time(ticket.opened) + " " + ticket.openedBy, TextFormat.Plain));
-                table.getElementAt(row, 7).addWidget(new WText(time(ticket.changed), TextFormat.Plain));
-                cells(table, row, 8);
+                table.getElementAt(row, first + 3).addWidget(priority);
+                table.getElementAt(row, first + 4).addWidget(new WText(about(ticket), TextFormat.Plain));
+                table.getElementAt(row, first + 5).addWidget(new WText(ticket.assignee().isEmpty() ? "-" : ticket.assignee(), TextFormat.Plain));
+                table.getElementAt(row, first + 6).addWidget(new WText(time(ticket.opened) + " " + ticket.openedBy, TextFormat.Plain));
+                table.getElementAt(row, first + 7).addWidget(new WText(time(ticket.changed), TextFormat.Plain));
+                cells(table, row, first + 8);
                 row++;
+            }
+            if (checks)
+            {
+                WCheckBox all = new WCheckBox();
+                all.setToolTip("Check every ticket shown");
+                all.setChecked(checked.containsAll(found.stream().map(ticket -> ticket.id).toList()));
+                all.checked().addListener(this, () -> {
+                    found.forEach(ticket -> checked.add(ticket.id));
+                    boxes.forEach(box -> box.setChecked(true));
+                    countChecked();
+                });
+                all.unChecked().addListener(this, () -> {
+                    found.forEach(ticket -> checked.remove(ticket.id));
+                    boxes.forEach(box -> box.setChecked(false));
+                    countChecked();
+                });
+                table.getElementAt(0, 0).addWidget(all);
             }
             tableBox.addWidget(table);
         }
@@ -250,6 +311,76 @@ public class WTicketsPanel extends WContainerWidget implements ClientNames, Head
         {
             count.setText("Couldn't list the tickets: " + exception.getMessage());
         }
+    }
+
+    private void countChecked()
+    {
+        //the same width whatever the count, so the bar doesn't move under the pointer as tickets are checked
+        checkedCount.setText("Checked: " + checked.size());
+        changeChecked.setEnabled(checked.isEmpty() == false);
+    }
+
+    /** the bar that changes the checked tickets: a state, priority, assignee and comment - each left as is unless chosen; made once */
+    private void fillBatchBar()
+    {
+        checkedCount.setMargin(6, Side.Right);
+        checkedCount.setAttributeValue("style", "display: inline-block; min-width: 90px;");
+        checkedCount.setToolTip("Check tickets in the list to change several at once");
+        batchBar.addWidget(checkedCount);
+        WComboBox newState = new WComboBox();
+        newState.addItem("(state as is)");
+        TicketService.STATES.forEach(newState::addItem);
+        WComboBox newPriority = new WComboBox();
+        newPriority.addItem("(priority as is)");
+        TicketService.PRIORITIES.forEach(newPriority::addItem);
+        WComboBox newUser = new WComboBox();
+        newUser.addItem("(user as is)");
+        newUser.addItem("(no user)");
+        users().forEach(newUser::addItem);
+        WComboBox newRole = new WComboBox();
+        newRole.addItem("(role as is)");
+        newRole.addItem("(no role)");
+        roles().forEach(newRole::addItem);
+        WLineEdit comment = new WLineEdit();
+        comment.setPlaceholderText("a comment on each (optional)");
+        comment.setWidth(new WLength(240));
+        changeChecked.setToolTip("Sets what's chosen on every checked ticket, each change in its history");
+        for (eu.webtoolkit.jwt.WWidget widget : List.of(newState, newPriority, newUser, newRole, comment, changeChecked))
+        {
+            widget.setMargin(6, Side.Right);
+            widget.setAttributeValue("style", "width: auto; display: inline-block;" + (widget == comment ? " width: 240px;" : ""));
+            batchBar.addWidget(widget);
+        }
+        changeChecked.clicked().addListener(this, () -> {
+            TicketService.Change change = new TicketService.Change();
+            change.state = newState.getCurrentIndex() <= 0 ? null : newState.getCurrentText().toString();
+            change.priority = newPriority.getCurrentIndex() <= 0 ? null : newPriority.getCurrentText().toString();
+            change.user = newUser.getCurrentIndex() <= 0 ? null : newUser.getCurrentIndex() == 1 ? "" : newUser.getCurrentText().toString();
+            change.role = newRole.getCurrentIndex() <= 0 ? null : newRole.getCurrentIndex() == 1 ? "" : newRole.getCurrentText().toString();
+            change.comment = comment.getText();
+            if (checked.isEmpty())
+            {
+                say("Check the tickets to change first", false);
+                return;
+            }
+            try
+            {
+                List<String> ids = new ArrayList<String>(checked);
+                service().batch(ids, change, me());
+                say("Changed " + String.join(", ", ids), true);
+                comment.setText("");
+                //they stay checked while they're shown; one the change took out of the list isn't checked any more
+                showList();
+                if (openID != null && ids.contains(openID))
+                {
+                    showTicket(openID);
+                }
+            }
+            catch (Exception exception)
+            {
+                say("Couldn't change them: " + exception.getMessage(), false);
+            }
+        });
     }
 
     private String stateStyle(Ticket ticket)
