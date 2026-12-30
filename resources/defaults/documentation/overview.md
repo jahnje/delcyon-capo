@@ -30,7 +30,7 @@ The point of Capo is to **capture configuration states**: when something is fixe
 
 ## What Capo does now
 
-- **Status** - each client's updates waiting, changes since its integrity baseline, configuration files in place, policy tests passing and services that failed (and how many are as its configuration policies say), with its address, uptime, load, memory and disks.
+- **Status** - each client's updates waiting, changes since its integrity baseline, configuration files in place, policy tests passing and services that failed (and how many are as its configuration policies say), with its address, uptime, load, memory and disks. Its **SELinux** column counts the denials in its audit log since the count before (ausearch, only reading): counted with its configuration checks - as often as its configuration policy's schedule says - and at least daily, and on Check now. The number links to its SELinux denials, looking back far enough to show them; its tip, and one client's Status tab, break them down by the domain denied (scontext) and, in each, by class (file 180, tcp_socket 98). Brown means all of them were only logged (a permissive domain or machine), red that some were enforced; "-" is a machine without SELinux on. `POST /api/clients/<id>/selinux/denials/count` counts now.
 - **Integrity** - Tripwire/AIDE style baselines of a client's files under a policy; scans on a schedule (a day, unless a policy says); changes approved (or not) by a person; a client compared with another.
 - **Configuration** - library files (with `@@NAME@@` values) pushed to every client, tags or one client, and checked for being in place.
 - **Packages** - installed packages read, compared between clients, updated, removed and made to match.

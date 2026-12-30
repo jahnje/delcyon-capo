@@ -32,6 +32,10 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
     public static final String HEALTH = "health";
     public static final String UPDATES = "updates.xml";
     public static final String CONFIGURATION = "configuration.xml";
+    /** its SELinux denials counted at its last check, since the one before */
+    public static final String DENIALS = "selinux-denials.xml";
+    /** denials are counted at least this often, whatever its configuration schedule */
+    private static final long DENIALS_AT_LEAST_MILLIS = 24 * 60 * 60 * 1000L;
     /** the client's facts: what the machine is and how it's doing */
     public static final String SYSTEM = "system.xml";
     /** how often connected clients' facts (uptime, load, memory, disks) are asked for */
@@ -103,6 +107,8 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
         {
             return servicesCounted == 0 ? -1 : (int) Math.floor(servicesOk * 100.0 / servicesCounted);
         }
+        /** its SELinux denials since the check before its last; null when they've never been counted */
+        public com.delcyon.capo.resources.SelinuxService.DenialCount denials;
         /** what the machine is and how it's doing, as it last said; null when it never has */
         public SystemFacts facts;
 
@@ -341,6 +347,18 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
             all.servicesCounted += one.servicesCounted;
             all.servicesOk += one.servicesOk;
             one.servicesHeld.forEach(held -> all.servicesHeld.add(one.clientID + ": " + held));
+            if (one.denials != null && one.denials.selinux && one.denials.problem.isEmpty())
+            {
+                if (all.denials == null)
+                {
+                    all.denials = new com.delcyon.capo.resources.SelinuxService.DenialCount();
+                    all.denials.selinux = true;
+                }
+                all.denials.total += one.denials.total;
+                all.denials.permissive += one.denials.permissive;
+                all.denials.checked = Math.max(all.denials.checked, one.denials.checked);
+                one.denials.byDomain.forEach((domain, classes) -> classes.forEach((kind, count) -> all.denials.byDomain.computeIfAbsent(domain, key -> new java.util.LinkedHashMap<String, Integer>()).merge(kind, count, Integer::sum)));
+            }
         }
         return all;
     }
@@ -434,6 +452,7 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
             summary.configurationChecked = checked != null ? checked : configuration == null ? 0 : number(configuration.getDocumentElement().getAttribute("time"));
             summary.policies = conformanceService.policiesFor(clientID).size();
             readServices(summary);
+            summary.denials = readDenials(clientID);
             com.delcyon.capo.conformance.ConformanceService.Results results = conformanceService.getResults(clientID);
             if (results != null)
             {
@@ -491,6 +510,110 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
             updates.add(new InstalledPackage(line));
         }
         return new RecordedUpdates(updates, number(document.getDocumentElement().getAttribute("time")));
+    }
+
+    /** its SELinux denials as last counted; null when they never have been */
+    private com.delcyon.capo.resources.SelinuxService.DenialCount readDenials(String clientID) throws Exception
+    {
+        Document document = readDocument(healthURI(clientID) + "/" + DENIALS);
+        if (document == null)
+        {
+            return null;
+        }
+        Element root = document.getDocumentElement();
+        com.delcyon.capo.resources.SelinuxService.DenialCount count = new com.delcyon.capo.resources.SelinuxService.DenialCount();
+        count.checked = number(root.getAttribute("time"));
+        count.from = number(root.getAttribute("from"));
+        count.selinux = "true".equals(root.getAttribute("selinux"));
+        count.mode = root.getAttribute("mode");
+        count.total = (int) number(root.getAttribute("count"));
+        count.permissive = (int) number(root.getAttribute("permissive"));
+        count.problem = root.getAttribute("problem");
+        NodeList domains = root.getElementsByTagName("domain");
+        for (int index = 0; index < domains.getLength(); index++)
+        {
+            Element domain = (Element) domains.item(index);
+            Map<String, Integer> classes = new java.util.LinkedHashMap<String, Integer>();
+            NodeList kinds = domain.getElementsByTagName("class");
+            for (int each = 0; each < kinds.getLength(); each++)
+            {
+                Element kind = (Element) kinds.item(each);
+                classes.put(kind.getAttribute("name"), (int) number(kind.getAttribute("count")));
+            }
+            count.byDomain.put(domain.getAttribute("name"), classes);
+        }
+        return count;
+    }
+
+    /** its SELinux denials, as just counted */
+    private synchronized void recordDenials(String clientID, com.delcyon.capo.resources.SelinuxService.DenialCount count)
+    {
+        try
+        {
+            Document document = CapoApplication.getDocumentBuilder().newDocument();
+            Element root = document.createElement("denials");
+            document.appendChild(root);
+            root.setAttribute("time", count.checked + "");
+            root.setAttribute("from", count.from + "");
+            root.setAttribute("selinux", count.selinux + "");
+            root.setAttribute("mode", count.mode);
+            root.setAttribute("count", count.total + "");
+            root.setAttribute("permissive", count.permissive + "");
+            if (count.problem.isEmpty() == false)
+            {
+                root.setAttribute("problem", count.problem);
+            }
+            count.byDomain.forEach((name, classes) -> {
+                Element domain = document.createElement("domain");
+                domain.setAttribute("name", name);
+                domain.setAttribute("count", count.count(name) + "");
+                classes.forEach((kind, number) -> {
+                    Element element = document.createElement("class");
+                    element.setAttribute("name", kind);
+                    element.setAttribute("count", number + "");
+                    domain.appendChild(element);
+                });
+                root.appendChild(domain);
+            });
+            writeDocument(healthURI(clientID) + "/" + DENIALS, document);
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.WARNING, "Couldn't record " + clientID + "'s SELinux denials", exception);
+        }
+    }
+
+    /** counts its SELinux denials now, since its last count, and records them - only reading the machine; its summary */
+    public Summary countDenialsNow(String clientID)
+    {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        countDenials(clientID);
+        summaries.remove(clientID);
+        return summary(clientID);
+    }
+
+    /** counts its SELinux denials since its last count (the last day, the first time) and records them - only reading */
+    private void countDenials(String clientID)
+    {
+        com.delcyon.capo.resources.SelinuxService.DenialCount last = summary(clientID).denials;
+        long now = System.currentTimeMillis();
+        long from = last != null && last.checked > 0 ? last.checked : now - DENIALS_AT_LEAST_MILLIS;
+        com.delcyon.capo.resources.SelinuxService.DenialCount count;
+        try
+        {
+            count = configurationService.asServer(() -> ((CapoServer) CapoApplication.getApplication()).getSelinuxService().countDenials(clientID, from));
+        }
+        catch (Exception exception)
+        {
+            count = new com.delcyon.capo.resources.SelinuxService.DenialCount();
+            count.checked = now;
+            count.from = from;
+            //it was on, as far as is known; a client that couldn't say keeps that
+            count.selinux = last == null || last.selinux;
+            count.problem = exception.getMessage() == null ? exception.toString() : exception.getMessage();
+        }
+        recordDenials(clientID, count);
+        lastRun.put("denials|" + clientID, now);
     }
 
     /** the updates a client's waiting for, as just found (problem: why they couldn't be, when they couldn't) */
@@ -786,11 +909,11 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
     public Summary checkNow(String clientID)
     {
         require(com.delcyon.capo.security.Permission.VIEW, clientID);
-        return check(clientID, true, true, true);
+        return check(clientID, true, true, true, true);
     }
 
     /** its updates, its configuration (files and packages, written where their mode says), its policy tests: those asked */
-    private Summary check(String clientID, boolean updates, boolean configuration, boolean compliance)
+    private Summary check(String clientID, boolean updates, boolean configuration, boolean compliance, boolean denials)
     {
         if (updates)
         {
@@ -864,6 +987,10 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
             }
             lastRun.put("compliance|" + clientID, System.currentTimeMillis());
         }
+        if (denials)
+        {
+            countDenials(clientID);
+        }
         summaries.remove(clientID);
         return summary(clientID);
     }
@@ -875,7 +1002,9 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
         int defaultMinutes = Math.max(0, getCheckHours()) * 60;
         List<Schedule> schedules = new ArrayList<Schedule>();
         schedules.add(configurationService.scheduleFor(clientID, defaultMinutes));
+        Schedule configuration = schedules.get(0);
         schedules.add(conformanceService.scheduleFor(clientID, defaultMinutes));
+        schedules.add(denialsSchedule(configuration));
         if (integrityService != null && integrityService.isTracked(clientID))
         {
             schedules.add(integrityService.scheduleFor(clientID));
@@ -887,6 +1016,17 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
             schedules.add(integrity);
         }
         return schedules;
+    }
+
+    /** SELinux denials are counted with its configuration checks, and at least daily */
+    private Schedule denialsSchedule(Schedule configuration)
+    {
+        Schedule denials = new Schedule("denials");
+        int daily = (int) (DENIALS_AT_LEAST_MILLIS / 60000);
+        boolean withConfiguration = configuration.isScheduled() && configuration.minutes <= daily;
+        denials.minutes = withConfiguration ? configuration.minutes : daily;
+        denials.from = withConfiguration ? "with its configuration: " + configuration.from : "at least daily";
+        return denials;
     }
 
     private void checkDueClients()
@@ -903,7 +1043,10 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
                 boolean configuration = configurationSchedule.isScheduled() && due(now, last("configuration", clientID, summary.configurationChecked), configurationSchedule.millis());
                 Schedule complianceSchedule = conformanceService.scheduleFor(clientID, hours * 60);
                 boolean compliance = complianceSchedule.isScheduled() && due(now, last("compliance", clientID, summary.testsChecked), complianceSchedule.millis());
-                if (updates || configuration || compliance)
+                //its SELinux denials: as often as its configuration is checked, and at least daily
+                Schedule denialsSchedule = denialsSchedule(configurationSchedule);
+                boolean denials = due(now, last("denials", clientID, summary.denials == null ? 0 : summary.denials.checked), denialsSchedule.millis());
+                if (updates || configuration || compliance || denials)
                 {
                     List<String> doing = new ArrayList<String>();
                     if (updates)
@@ -918,8 +1061,12 @@ public class ClientStatusService implements RepositoryDocuments, com.delcyon.cap
                     {
                         doing.add("policy tests (" + complianceSchedule.describe() + ")");
                     }
+                    if (denials)
+                    {
+                        doing.add("SELinux denials (" + denialsSchedule.describe() + ")");
+                    }
                     CapoApplication.logger.log(Level.INFO, "Checking " + clientID + "'s " + String.join(", ", doing));
-                    check(clientID, updates, configuration, compliance);
+                    check(clientID, updates, configuration, compliance, denials);
                 }
             }
             catch (Exception exception)

@@ -188,4 +188,31 @@ public class SelinuxServiceTest
         Assert.assertEquals("build-failed", failed.state);
         Assert.assertTrue(failed.output.startsWith("wazuh_control.te:3"));
     }
+
+    @Test
+    public void aCountLooksBackFarEnough()
+    {
+        SelinuxService service = new SelinuxService(null, null);
+        java.time.ZoneId zone = java.time.ZoneId.systemDefault();
+        //noon on the 15th
+        long now = java.time.LocalDateTime.of(2026, 12, 15, 12, 0).atZone(zone).toInstant().toEpochMilli();
+        long hour = 60 * 60 * 1000L;
+        Assert.assertEquals("today", service.sinceKeyword(now - 3 * hour, now));
+        //just after midnight: too close to say it's today on the client's clock
+        Assert.assertEquals("yesterday", service.sinceKeyword(now - 12 * hour + 10 * 60 * 1000L, now));
+        Assert.assertEquals("yesterday", service.sinceKeyword(now - 24 * hour, now));
+        Assert.assertEquals("this-month", service.sinceKeyword(now - 5 * 24 * hour, now));
+        Assert.assertEquals("boot", service.sinceKeyword(now - 40 * 24 * hour, now));
+    }
+
+    @Test
+    public void aCountSaysItsDomains()
+    {
+        SelinuxService.DenialCount count = new SelinuxService.DenialCount();
+        count.byDomain.put("httpd_t", new java.util.LinkedHashMap<String, Integer>(java.util.Map.of("file", 6)));
+        count.byDomain.get("httpd_t").put("dir", 2);
+        Assert.assertEquals(8, count.count("httpd_t"));
+        Assert.assertEquals(0, count.count("sshd_t"));
+        Assert.assertEquals("httpd_t 8 (file 6, dir 2)", count.describe());
+    }
 }

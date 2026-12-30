@@ -179,6 +179,109 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
         return groupDenials(content(ask(clientID, "denials", Map.of("since", since), null)), afterMs);
     }
 
+    /** how many denials a client's audit log has had since a time: by the denied (scontext) domain, and in each by class */
+    public static class DenialCount
+    {
+        /** when it was counted, and from when (ms) */
+        public long checked;
+        public long from;
+        /** SELinux is on (enforcing or permissive); when it isn't, nothing's counted */
+        public boolean selinux;
+        /** enforcing, permissive or disabled */
+        public String mode = "";
+        public int total;
+        /** of them, those only logged (the domain or machine permissive) */
+        public int permissive;
+        /** why it couldn't be counted, or "" */
+        public String problem = "";
+        /** domain (httpd_t) -> class (file, dir) -> count, the most denied first */
+        public final Map<String, Map<String, Integer>> byDomain = new LinkedHashMap<String, Map<String, Integer>>();
+
+        public int count(String domain)
+        {
+            return byDomain.getOrDefault(domain, Map.of()).values().stream().mapToInt(Integer::intValue).sum();
+        }
+
+        /** "httpd_t 8 (file 6, dir 2); sshd_t 1 (sock_file 1)" */
+        public String describe()
+        {
+            List<String> parts = new ArrayList<String>();
+            byDomain.forEach((domain, classes) -> {
+                List<String> each = new ArrayList<String>();
+                classes.forEach((kind, count) -> each.add(kind + " " + count));
+                parts.add(domain + " " + count(domain) + " (" + String.join(", ", each) + ")");
+            });
+            return String.join("; ", parts);
+        }
+    }
+
+    /** how far before a time ausearch has to look (its -ts keywords): the smallest that surely covers it */
+    public String sinceKeyword(long from, long now)
+    {
+        java.time.ZoneId zone = java.time.ZoneId.systemDefault();
+        java.time.LocalDate today = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate();
+        //an hour's slack each way: a clock change, or the client's clock a little off the server's
+        long slack = 60 * 60 * 1000L;
+        if (from >= today.atStartOfDay(zone).toInstant().toEpochMilli() + slack)
+        {
+            return "today";
+        }
+        if (from >= today.minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() + slack)
+        {
+            return "yesterday";
+        }
+        if (from >= today.withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli() + slack)
+        {
+            return "this-month";
+        }
+        return "boot";
+    }
+
+    /**
+     * the denials since a time (ms) in its audit log, counted by domain and class; SELinux off, nothing's counted.
+     * Only reads.
+     */
+    public DenialCount countDenials(String clientID, long from) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.VIEW, clientID);
+        DenialCount count = new DenialCount();
+        count.checked = System.currentTimeMillis();
+        count.from = from;
+        Status status = status(clientID);
+        count.mode = status.mode;
+        count.selinux = status.enabled && "disabled".equals(status.mode) == false;
+        if (count.selinux == false)
+        {
+            return count;
+        }
+        if (status.tools.contains("ausearch") == false)
+        {
+            count.problem = "ausearch isn't installed (audit)";
+            return count;
+        }
+        Map<String, Map<String, Integer>> byDomain = new LinkedHashMap<String, Map<String, Integer>>();
+        for (Denial denial : denials(clientID, sinceKeyword(from, count.checked), from))
+        {
+            count.total += denial.count;
+            count.permissive += denial.permissive ? denial.count : 0;
+            String domain = denial.source.isEmpty() ? "(unknown)" : denial.source;
+            String kind = denial.targetClass.isEmpty() ? "(unknown)" : denial.targetClass;
+            byDomain.computeIfAbsent(domain, key -> new LinkedHashMap<String, Integer>()).merge(kind, denial.count, Integer::sum);
+        }
+        //the most denied first, and in each the most denied class first
+        byDomain.entrySet().stream().sorted((one, other) -> Integer.compare(sum(other.getValue()), sum(one.getValue()))).forEach(entry -> {
+            Map<String, Integer> classes = new LinkedHashMap<String, Integer>();
+            entry.getValue().entrySet().stream().sorted((one, other) -> Integer.compare(other.getValue(), one.getValue())).forEach(kind -> classes.put(kind.getKey(), kind.getValue()));
+            count.byDomain.put(entry.getKey(), classes);
+        });
+        return count;
+    }
+
+    private int sum(Map<String, Integer> counts)
+    {
+        return counts.values().stream().mapToInt(Integer::intValue).sum();
+    }
+
     /** ausearch's output as groups of the same denial */
     public List<Denial> groupDenials(String audit)
     {

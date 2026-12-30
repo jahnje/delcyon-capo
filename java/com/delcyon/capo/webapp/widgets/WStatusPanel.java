@@ -2,6 +2,7 @@ package com.delcyon.capo.webapp.widgets;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 
 import com.delcyon.capo.CapoApplication;
@@ -211,6 +212,7 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
         int testsPercent = passed + failed == 0 ? -1 : (int) Math.floor(passed * 100.0 / (passed + failed));
         tileWidget("Compliance: policy tests passing", testsPercent < 0 ? "\u2014" : testsPercent + "%", testsChecked == 0 ? "not checked yet" : passed + failed + errors == 0 ? "no policies apply" : passed + " of " + plural(passed + failed, "test") + " passed" + (errors > 0 ? ", " + errors + " couldn't be checked" : ""), testsPercent < 0 ? null : meter(testsPercent, 200), client, "Compliance");
         servicesTile(summaries, client);
+        denialsTile(summaries, client);
         tileWidget("Connected", standingBy + " of " + count, standingBy == count ? "every one connected" : (count - standingBy) + " not connected now", null, null, null);
     }
 
@@ -244,6 +246,38 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
             note += "; " + held + " held (changed by hand" + (summaries.size() == 1 ? ": " + String.join(", ", summaries.get(0).servicesHeld) : "") + " - Apply policy puts them back)";
         }
         tileWidget("Services: as they should be", percent < 0 ? "\u2014" : percent + "%", note, percent < 0 ? null : meter(percent, 200), client, "Services");
+    }
+
+    /** SELinux denials since each one's count before: added up over the clients with SELinux, the most denied domains named */
+    private void denialsTile(List<Summary> summaries, String client)
+    {
+        int on = 0, counted = 0, total = 0, permissive = 0, off = 0;
+        Map<String, Integer> byDomain = new java.util.HashMap<String, Integer>();
+        for (Summary summary : summaries)
+        {
+            com.delcyon.capo.resources.SelinuxService.DenialCount count = summary.denials;
+            if (count == null)
+            {
+                continue;
+            }
+            if (count.selinux == false)
+            {
+                off++;
+                continue;
+            }
+            on++;
+            if (count.problem.isEmpty() == false)
+            {
+                continue;
+            }
+            counted++;
+            total += count.total;
+            permissive += count.permissive;
+            count.byDomain.keySet().forEach(domain -> byDomain.merge(domain, count.count(domain), Integer::sum));
+        }
+        List<String> top = byDomain.entrySet().stream().sorted((one, other) -> Integer.compare(other.getValue(), one.getValue())).limit(3).map(entry -> entry.getKey() + " " + entry.getValue()).toList();
+        String note = counted == 0 ? (on == 0 && off > 0 ? "SELinux isn't on" + (summaries.size() == 1 ? "" : " on any of them") : "not counted yet") : (summaries.size() == 1 ? "since its count before" : "since each one's count before, on " + counted + " of " + plural(on, "client") + " with SELinux") + (permissive > 0 ? "; " + (permissive == total ? "all" : permissive + "") + " only logged" : "") + (top.isEmpty() ? "" : "; most: " + String.join(", ", top));
+        tileWidget("SELinux: denials", counted == 0 ? "\u2014" : String.format("%,d", total), note, null, client, "SELinux");
     }
 
     /** a figure across the top; given a client and a tab, clicking it opens the client on that tab */
@@ -286,8 +320,8 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
     private void showTable(List<Summary> summaries)
     {
         table.clear();
-        String[] headers = { "Client", "Address", "Up", "Load", "Memory", "Disk", "Updates", "Integrity", "Config", "Compliance", "Services", "" };
-        String[] tips = { "", "", "", "", "", "Its fullest disk", "Packages: updates waiting", "Integrity: changes to approve", "Configuration: files in place", "Compliance: policy tests passing", "Services: as they should be (as their policies say, and not failed)", "" };
+        String[] headers = { "Client", "Address", "Up", "Load", "Memory", "Disk", "Updates", "Integrity", "Config", "Compliance", "Services", "SELinux", "" };
+        String[] tips = { "", "", "", "", "", "Its fullest disk", "Packages: updates waiting", "Integrity: changes to approve", "Configuration: files in place", "Compliance: policy tests passing", "Services: as they should be (as their policies say, and not failed)", "SELinux: denials in its audit log since the count before (counted with its configuration, at least daily); by domain in its tip", "" };
         for (int column = 0; column < headers.length; column++)
         {
             WText header = new WText(headers[column], TextFormat.Plain);
@@ -355,12 +389,13 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
                     : testsPercent < 0 ? muted("couldn't check", testsNote)
                     : meter(testsPercent, TABLE_METER) + " <span title='" + escape(testsNote) + "'>" + testsPercent + "%</span> " + muted(summary.testsPassed + "/" + (summary.testsPassed + summary.testsFailed) + (summary.testsErrors > 0 ? " +" + summary.testsErrors + "?" : ""), testsNote), summary.clientID, "Compliance"));
             table.getElementAt(row, 10).addWidget(toTab(services(summary), summary.clientID, "Services"));
+            table.getElementAt(row, 11).addWidget(denials(summary));
             if (summary.standingBy)
             {
                 WPushButton check = new WPushButton("Check now");
                 check.setToolTip("Asks " + nameOf(summary.clientID) + " for its updates, checks its configuration files, runs its policies' tests and lists its services now - only reading");
                 check.clicked().addListener(this, () -> check(List.of(summary.clientID), check, List.of()));
-                table.getElementAt(row, 11).addWidget(check);
+                table.getElementAt(row, 12).addWidget(check);
             }
             row++;
         }
@@ -386,6 +421,60 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
         return FROZEN + (row == 0 ? "#e3eaf1;" : row % 2 == 1 ? "#f9f9f9;" : "#f5f7f9;");
     }
 
+    /** a client's SELinux denials since the count before: a link to them on its SELinux tab, the most denied domain under it; "-" without SELinux */
+    private eu.webtoolkit.jwt.WWidget denials(Summary summary)
+    {
+        com.delcyon.capo.resources.SelinuxService.DenialCount count = summary.denials;
+        if (count == null)
+        {
+            return html(muted("not counted", "Its SELinux denials are counted with its configuration checks, at least daily - or Check now"));
+        }
+        if (count.selinux == false)
+        {
+            return html(muted("-", "SELinux isn't on" + (count.mode.isEmpty() ? "" : " (" + count.mode + ")") + ", as of " + ago(count.checked)));
+        }
+        if (count.problem.isEmpty() == false)
+        {
+            return html(muted("couldn't count", count.problem + " (" + ago(count.checked) + ")"));
+        }
+        String tip = denialsSaid(count);
+        //to its denials, looking back far enough to show those counted
+        String since = selinux().sinceKeyword(count.from, System.currentTimeMillis());
+        eu.webtoolkit.jwt.WAnchor link = new eu.webtoolkit.jwt.WAnchor(new eu.webtoolkit.jwt.WLink("/clients/" + summary.clientID + "?tab=SELinux&view=Denials&item=" + since), String.format("%,d", count.total));
+        link.setToolTip(tip + "\nOpens its SELinux denials");
+        String color = count.total == 0 ? MUTED : count.total > count.permissive ? CRITICAL : "#8a6d3b";
+        link.setAttributeValue("style", "font-weight: 600; color: " + color + ";");
+        WContainerWidget cell = new WContainerWidget();
+        cell.addWidget(link);
+        if (count.byDomain.isEmpty() == false)
+        {
+            String top = count.byDomain.keySet().iterator().next();
+            cell.addWidget(html(" " + muted(top + " " + count.count(top) + (count.byDomain.size() > 1 ? " +" + (count.byDomain.size() - 1) : ""), tip)));
+        }
+        return cell;
+    }
+
+    /** "12 denials since 2026-12-29 14:00 (counted 3 h ago, enforcing), 2 only logged:" and a line a domain */
+    private String denialsSaid(com.delcyon.capo.resources.SelinuxService.DenialCount count)
+    {
+        StringBuilder said = new StringBuilder(plural(count.total, "denial") + " since " + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").format(new java.util.Date(count.from)) + " (counted " + ago(count.checked) + (count.mode.isEmpty() ? "" : ", " + count.mode) + ")");
+        if (count.permissive > 0)
+        {
+            said.append(count.permissive == count.total ? ", all only logged" : ", " + count.permissive + " only logged");
+        }
+        count.byDomain.forEach((domain, classes) -> {
+            List<String> each = new ArrayList<String>();
+            classes.forEach((kind, number) -> each.add(kind + " " + number));
+            said.append("\n").append(domain).append(": ").append(count.count(domain)).append(" - ").append(String.join(", ", each));
+        });
+        return said.toString();
+    }
+
+    private com.delcyon.capo.resources.SelinuxService selinux()
+    {
+        return ((com.delcyon.capo.server.CapoServer) com.delcyon.capo.CapoApplication.getApplication()).getSelinuxService();
+    }
+
     /** a client's services as they should be, as the configuration column; those that failed under it, named in its tip */
     private String services(Summary summary)
     {
@@ -409,6 +498,49 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
 
     // ===================================== one machine =====================================
 
+    /** one client's SELinux denials since its count before, by domain, and in each by class */
+    private void showDenials(Summary summary)
+    {
+        com.delcyon.capo.resources.SelinuxService.DenialCount count = summary.denials;
+        if (count == null || count.selinux == false || count.problem.isEmpty() == false || count.total == 0)
+        {
+            return;
+        }
+        WText heading = new WText("SELinux denials", TextFormat.Plain);
+        heading.setInline(false);
+        heading.setAttributeValue("style", "font-size: 1.1em; font-weight: 600; margin: 16px 0 6px 0;");
+        system.addWidget(heading);
+        WText said = new WText(denialsSaid(count).split("\n")[0] + ", by the domain denied:", TextFormat.Plain);
+        said.setInline(false);
+        said.setAttributeValue("style", "color: " + MUTED + "; margin-bottom: 4px;");
+        system.addWidget(said);
+        WTable domains = new WTable();
+        domains.addStyleClass("table table-condensed table-striped");
+        domains.setHeaderCount(1);
+        String[] headers = { "Domain", "Denials", "By class" };
+        for (int column = 0; column < headers.length; column++)
+        {
+            domains.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
+        }
+        int row = 1;
+        for (Map.Entry<String, Map<String, Integer>> domain : count.byDomain.entrySet())
+        {
+            List<String> each = new ArrayList<String>();
+            domain.getValue().forEach((kind, number) -> each.add(kind + " " + number));
+            domains.getElementAt(row, 0).addWidget(new WText(domain.getKey(), TextFormat.Plain));
+            domains.getElementAt(row, 1).addWidget(new WText(String.format("%,d", count.count(domain.getKey())), TextFormat.Plain));
+            domains.getElementAt(row, 2).addWidget(new WText(String.join(", ", each), TextFormat.Plain));
+            row++;
+        }
+        //only the table scrolls
+        WContainerWidget box = new WContainerWidget();
+        box.setAttributeValue("style", "max-height: 260px; overflow: auto; max-width: 900px;");
+        box.addWidget(domains);
+        system.addWidget(box);
+        eu.webtoolkit.jwt.WAnchor link = new eu.webtoolkit.jwt.WAnchor(new eu.webtoolkit.jwt.WLink("/clients/" + summary.clientID + "?tab=SELinux&view=Denials&item=" + selinux().sinceKeyword(count.from, System.currentTimeMillis())), "See them on its SELinux tab");
+        system.addWidget(link);
+    }
+
     /** a client's machine, when one's shown: what it is, its disks and its network */
     /** how often its configuration, policy tests and integrity scans run, and which policy says so */
     private void showSchedules(String clientID)
@@ -422,7 +554,7 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
             StringBuilder html = new StringBuilder("<table class='capo-keyvalue' style='border-collapse: collapse; font-size: 13px;'>");
             for (com.delcyon.capo.server.Schedule schedule : server().getClientStatusService().schedulesFor(clientID))
             {
-                String label = schedule.kind.equals("configuration") ? "Configuration" : schedule.kind.equals("compliance") ? "Policy tests" : "Integrity scan";
+                String label = schedule.kind.equals("configuration") ? "Configuration" : schedule.kind.equals("compliance") ? "Policy tests" : schedule.kind.equals("denials") ? "SELinux denials counted" : "Integrity scan";
                 html.append("<tr><td>").append(label).append("</td><td>").append(escape(schedule.describe())).append("</td><td>")
                         .append(schedule.notes.isEmpty() ? "" : muted(String.join("; ", schedule.notes), "")).append("</td></tr>");
             }
@@ -444,6 +576,7 @@ public class WStatusPanel extends WContainerWidget implements ClientNames, Quiet
             return;
         }
         showSchedules(summary.clientID);
+        showDenials(summary);
         SystemFacts facts = summary.facts;
         WText heading = new WText("System", TextFormat.Plain);
         heading.setInline(false);

@@ -628,6 +628,7 @@ public class ApiCalls implements Secured
             }
             return shown;
         });
+        add("POST", "/api/clients/{client}/selinux/denials/count", Permission.VIEW.getPath(), "Status > SELinux column (counted with its checks)", "Counts its SELinux denials now, since its last count (the last day, the first time), by domain and class, and records them for the status pages - only reads the machine; gives its status", request -> server.getClientStatusService().countDenialsNow(request.client()));
         add("GET", "/api/clients/{client}/selinux/denials", Permission.VIEW.getPath(), "a client's SELinux tab > Denials", "What SELinux denied (ausearch), the same denial grouped, newest first: since (boot, recent, today - the default -, yesterday, this-week, this-month), after (ms: only what was denied then or later), domain (its source type) and command to narrow it. Each: command, source, target, targetClass, permissions, path, permissive, count, last", request -> {
             String domain = request.text("domain", "");
             String command = request.text("command", "");

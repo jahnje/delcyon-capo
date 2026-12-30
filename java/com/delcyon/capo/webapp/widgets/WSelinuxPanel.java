@@ -189,7 +189,10 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         since.setCurrentIndex(2);
         since.setAttributeValue("style", "width: auto; display: inline-block; margin-right: 6px;");
         since.setToolTip("How far back to look in its audit log");
-        since.changed().addListener(this, this::readNow);
+        since.changed().addListener(this, () -> {
+            reportLocation();
+            readNow();
+        });
         toolBar.addWidget(since);
         filter.setAttributeValue("style", "width: 260px; display: inline-block; margin-right: 12px;");
         filter.keyWentUp().addListener(this, this::showView);
@@ -325,6 +328,12 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         //Trace was a view of its own: it's a module's now
         asked = "Trace".equals(asked) ? "Library" : asked;
         view = asked != null && java.util.Arrays.asList(VIEWS).contains(asked) ? java.util.Arrays.asList(VIEWS).indexOf(asked) : view;
+        //the denials since when (the status page's link asks for far enough back to show those it counted)
+        String sinceAsked = requested("SELinux", "item");
+        if (view == 2 && sinceAsked != null && SelinuxElement.SINCE.contains(sinceAsked))
+        {
+            since.setCurrentIndex(SelinuxElement.SINCE.indexOf(sinceAsked));
+        }
         switchTo(view);
     }
 
@@ -332,6 +341,11 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     public void reportLocation()
     {
         located("view", view == 0 ? null : VIEWS[view]);
+        //how far back the denials are looked for, when it isn't today
+        if (view == 2 && since.getCurrentIndex() != 2)
+        {
+            located("item", SelinuxElement.SINCE.get(Math.max(0, since.getCurrentIndex())));
+        }
     }
 
     private void switchTo(int to)
