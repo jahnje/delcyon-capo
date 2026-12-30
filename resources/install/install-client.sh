@@ -324,12 +324,12 @@ fi
 # through a relabel, chcon does without semanage
 if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled
 then
-    if command -v semanage >/dev/null 2>&1
+    restorecon -R "$DIR"
+    if command -v semanage >/dev/null 2>&1 && { semanage fcontext -a -t bin_t "$DIR/bin(/.*)?" || semanage fcontext -m -t bin_t "$DIR/bin(/.*)?"; } && restorecon -R "$DIR/bin"
     then
-        semanage fcontext -a -t bin_t "$DIR/bin(/.*)?" 2>/dev/null || semanage fcontext -m -t bin_t "$DIR/bin(/.*)?"
-        restorecon -R "$DIR"
+        :
     else
-        restorecon -R "$DIR" 2>/dev/null
+        say "no semanage rule for $DIR/bin: labelled with chcon (a full relabel undoes it - the server's label-capo-client task redoes it)"
         chcon -R -t bin_t "$DIR/bin"
     fi
 fi
