@@ -356,6 +356,32 @@ public class ApiCalls implements Secured
             server.getIntegrityService().startTracking(request.client());
             return "tracking";
         });
+        add("GET", "/api/clients/{client}/integrity/decide", Permission.VIEW.getPath(), "Files > a path's Integrity line", "Whether its integrity policy watches a path (path; directory=true for a directory): watched, why (the rule, stop point...), criteria, severity, auto-approved, a secret", request -> {
+            com.delcyon.capo.integrity.IntegrityPolicy.Decision decision = server.getIntegrityPolicyService().getEffectivePolicy(request.client()).decide(request.text("path", "/"), request.flag("directory", true));
+            Map<String, Object> shown = new LinkedHashMap<String, Object>();
+            shown.put("watched", decision.watched);
+            shown.put("reason", decision.reason);
+            shown.put("criteria", decision.criteria == null ? null : decision.criteria.name);
+            shown.put("severity", decision.severity);
+            shown.put("autoApprove", decision.autoApprove);
+            shown.put("secret", decision.secret);
+            return shown;
+        });
+        add("POST", "/api/clients/{client}/integrity/watch", Permission.INTEGRITY_TRACK.getPath(), "Files > Watch & baseline", "Watches a path (path) from now on and takes it as it is now as its baseline: a rule (criteria: ReadOnly, Content, Dynamic, Growing, Existence; default Content) in its own modification, or tag's when tag is given, unless it's watched so already; then a scan", request -> {
+            String tag = request.text("tag", "");
+            com.delcyon.capo.integrity.IntegrityPolicyService.Target target = tag.isEmpty() ? com.delcyon.capo.integrity.IntegrityPolicyService.Target.client : com.delcyon.capo.integrity.IntegrityPolicyService.Target.tag;
+            return server.getIntegrityService().watchAndBaseline(request.client(), request.text("path", ""), request.text("criteria", "Content"), target, tag.isEmpty() ? request.client() : tag);
+        });
+        add("POST", "/api/clients/{client}/integrity/ignore", Permission.INTEGRITY_TRACK.getPath(), "Files > Ignore", "A stop point: a path (path) and everything under it isn't watched - in its own modification, or tag's when tag is given", request -> {
+            String tag = request.text("tag", "");
+            server.getIntegrityPolicyService().addToModification(tag.isEmpty() ? com.delcyon.capo.integrity.IntegrityPolicyService.Target.client : com.delcyon.capo.integrity.IntegrityPolicyService.Target.tag, tag.isEmpty() ? request.client() : tag, "stop", Map.of("path", request.text("path", "")));
+            return "Ignored " + request.text("path", "") + "; " + server.getIntegrityService().reconsider(request.client());
+        });
+        add("POST", "/api/clients/{client}/integrity/secret", Permission.INTEGRITY_TRACK.getPath(), "Integrity > a policy's secrets", "A secret (path, or a glob starting with **): listed, but never read or hashed - its size, owner and times are compared - in its own modification, or tag's when tag is given", request -> {
+            String tag = request.text("tag", "");
+            server.getIntegrityPolicyService().addToModification(tag.isEmpty() ? com.delcyon.capo.integrity.IntegrityPolicyService.Target.client : com.delcyon.capo.integrity.IntegrityPolicyService.Target.tag, tag.isEmpty() ? request.client() : tag, "secret", Map.of("path", request.text("path", "")));
+            return "A secret now: " + request.text("path", "");
+        });
         add("POST", "/api/clients/{client}/integrity/untrack", Permission.INTEGRITY_TRACK.getPath(), "Integrity > Stop tracking", "Stops tracking it", request -> {
             server.getIntegrityService().stopTracking(request.client());
             return "not tracking";

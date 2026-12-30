@@ -267,7 +267,15 @@ public class IntegrityPolicy
         {
             throw new IllegalArgumentException("A modification is a <modification> element, not <" + modification.getNodeName() + ">");
         }
+        //stop points (and their removal, in their own order) after the rules, so one given before the rule that covers it isn't lost
+        List<Element> ordered = new ArrayList<Element>();
+        List<Element> stops = new ArrayList<Element>();
         for (Element element : children(modification))
+        {
+            ("stop".equals(element.getNodeName()) || "removeStop".equals(element.getNodeName()) ? stops : ordered).add(element);
+        }
+        ordered.addAll(stops);
+        for (Element element : ordered)
         {
             switch (element.getNodeName())
             {

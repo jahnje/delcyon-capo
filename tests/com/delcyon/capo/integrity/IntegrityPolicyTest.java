@@ -101,6 +101,20 @@ public class IntegrityPolicyTest
     }
 
     @Test
+    public void aStopPointBeforeItsRuleStillStops() throws Exception
+    {
+        IntegrityPolicy policy = base();
+        policy.apply(xml("<modification>"
+                + "<stop path=\"/var/named/chroot/var/named/data\"/>"
+                + "<rule start=\"/var/named/chroot/var/named\" criteria=\"ReadOnly\"/>"
+                + "</modification>"), "client capo.client.13");
+        Assert.assertTrue(policy.decide("/var/named/chroot/var/named/gal", false).watched);
+        Decision log = policy.decide("/var/named/chroot/var/named/data/named2.run", false);
+        Assert.assertFalse(log.reason, log.watched);
+        Assert.assertTrue(log.reason.startsWith("stop point /var/named/chroot/var/named/data"));
+    }
+
+    @Test
     public void tagAndClientModificationsChangeTheBase() throws Exception
     {
         IntegrityPolicy policy = base();
