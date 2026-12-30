@@ -260,6 +260,7 @@ public class CapoServer extends CapoApplication
 	/** the task library: the only way commands run on clients */
 	private final com.delcyon.capo.tasks.TaskService taskService = new com.delcyon.capo.tasks.TaskService(onDemandService, releaseService, configurationService);
 	/** baselines of tasks' results, per client */
+	private final com.delcyon.capo.resources.DiskUsageService diskUsageService = new com.delcyon.capo.resources.DiskUsageService(taskService);
 	private final com.delcyon.capo.tasks.TaskBaselineService taskBaselineService = new com.delcyon.capo.tasks.TaskBaselineService(taskService, onDemandService);
 	private final com.delcyon.capo.conformance.ConformanceService conformanceService = new com.delcyon.capo.conformance.ConformanceService(onDemandService, releaseService, configurationService, taskService);
 	private final ClientStatusService clientStatusService = new ClientStatusService(releaseService, packageService, configurationService, integrityService, conformanceService, onDemandService, taskBaselineService);
@@ -334,6 +335,11 @@ public class CapoServer extends CapoApplication
 	public com.delcyon.capo.resources.ServicesService getServicesService()
 	{
 		return servicesService;
+	}
+
+	public com.delcyon.capo.resources.DiskUsageService getDiskUsageService()
+	{
+		return diskUsageService;
 	}
 
 	public com.delcyon.capo.resources.SelinuxService getSelinuxService()

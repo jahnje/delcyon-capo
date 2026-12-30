@@ -53,7 +53,7 @@ public class TaskService implements RepositoryDocuments, com.delcyon.capo.securi
     public static final String SCHEMA = "defaults/tasks/tasks.xsd";
     public static final String RUNS = "task-runs";
     public static final String DESIRED_POLICY = "policy.xml";
-    private static final String[] SHIPPED_TASKS = { "restart-service", "webapp-probe", "reload-postgresql", "reload-postfix", "newaliases", "systemd-reload", "processes", "listening-ports", "enabled-services", "kernel-modules", "aide-install", "aide-init", "aide-check", "aide-update", "aide-store", "aide-schedules", "aide-last-run", "install-server-package", "move-capo-client", "label-capo-client", "set-hostname", "grow-root" };
+    private static final String[] SHIPPED_TASKS = { "restart-service", "webapp-probe", "reload-postgresql", "reload-postfix", "newaliases", "systemd-reload", "processes", "listening-ports", "enabled-services", "kernel-modules", "aide-install", "aide-init", "aide-check", "aide-update", "aide-store", "aide-schedules", "aide-last-run", "install-server-package", "move-capo-client", "label-capo-client", "set-hostname", "grow-root", "disk-usage" };
     private static final String DECLARATION = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     private static final Pattern PLACEHOLDER = Pattern.compile("@@([A-Z][A-Z0-9_]*)@@");
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9._\\-]+");
@@ -106,6 +106,8 @@ public class TaskService implements RepositoryDocuments, com.delcyon.capo.securi
         public String name;
         public String defaultValue;
         public String description = "";
+        /** a regular expression the whole value has to match, or null: a value going into a command can't add one */
+        public String pattern;
     }
 
     public static class Step
@@ -286,6 +288,7 @@ public class TaskService implements RepositoryDocuments, com.delcyon.capo.securi
                     parameter.name = child.getAttribute("name");
                     parameter.defaultValue = child.hasAttribute("default") ? child.getAttribute("default") : null;
                     parameter.description = child.getAttribute("description");
+                    parameter.pattern = child.hasAttribute("pattern") ? child.getAttribute("pattern") : null;
                     task.parameters.add(parameter);
                     break;
                 }
@@ -578,6 +581,14 @@ public class TaskService implements RepositoryDocuments, com.delcyon.capo.securi
         Document document = CapoApplication.getDocumentBuilder().newDocument();
         Set<String> missing = new LinkedHashSet<String>();
         Map<String, String> values = values(task, clientID, given);
+        for (Parameter parameter : task.parameters)
+        {
+            String value = values.get(parameter.name);
+            if (parameter.pattern != null && value != null && value.matches(parameter.pattern) == false)
+            {
+                throw new IllegalArgumentException(parameter.name + " can't be \"" + value + "\": it has to match " + parameter.pattern);
+            }
+        }
         List<Element> steps = steps(task, values, missing, document);
         //the paths a task stores and puts back can use its values too
         task.stores.forEach(path -> fill(path, values, missing));

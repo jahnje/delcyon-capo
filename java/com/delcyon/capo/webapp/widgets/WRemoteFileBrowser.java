@@ -50,6 +50,12 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
     private final eu.webtoolkit.jwt.WContainerWidget packageNote = new eu.webtoolkit.jwt.WContainerWidget();
     /** waits for a look at files vs packages to finish, then lists again */
     private eu.webtoolkit.jwt.WTimer lookTimer;
+    /** what's using the space here: the Sizes button, the filesystem's figures, what du can't see */
+    private final WContainerWidget sizeBar = new WContainerWidget();
+    /** lists again once a sizing running now is done */
+    private eu.webtoolkit.jwt.WTimer sizeTimer;
+    /** the list largest first (by its sizes), not by name */
+    private boolean largestFirst;
     private final WTable table = new WTable();
     private final WContainerWidget previewContainer = new WContainerWidget();
     /** What happened around a time: shown when its + is clicked */
@@ -126,6 +132,8 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
         addWidget(backBar);
         statusText.setMargin(5);
         addWidget(statusText);
+        sizeBar.setAttributeValue("style", "margin: 0 5px 4px 5px; font-size: 13px;");
+        addWidget(sizeBar);
         packageNote.setAttributeValue("style", "color: #6c757d; font-size: 12px; margin: 2px 0;");
         addWidget(packageNote);
         integrityBar.setAttributeValue("style", "margin: 0 5px 8px 5px; padding: 6px 8px; background: #f8f9fa; border: 1px solid #e3e3e3;");
@@ -264,6 +272,7 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
         previewContainer.clear();
         lookBar.clear();
         packageNote.clear();
+        sizeBar.clear();
         bulkBar.setHidden(true);
         backBar.clear();
         backBar.setHidden(true);
@@ -307,6 +316,7 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
             showIntegrity(path, true);
             lookBar.addWidget(new WFileLook(clientID, path, true));
             NodeList entries = listing.getElementsByTagName(ListElement.ENTRY);
+            com.delcyon.capo.resources.DiskUsageService.Sizing sizing = showSizes(path);
             statusText.setText(nameOf(clientID) + ": " + path + " - " + entries.getLength() + " entries" + ("true".equals(listing.getAttribute(ListElement.Attributes.truncated.toString())) ? " (only the first " + ListElement.MAXIMUM_ENTRIES + ")" : ""));
             String[] headers = {"", "Name", "Type", "Size", "Modified", "Readable", "Managed", "Package", "Configuration", "Integrity", "Compliance"};
             for (int column = 1; column < headers.length; column++)
@@ -323,9 +333,19 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
             eu.webtoolkit.jwt.WCheckBox every = new eu.webtoolkit.jwt.WCheckBox();
             every.setToolTip("Tick every file listed");
             table.getElementAt(0, 0).addWidget(every);
+            List<Element> ordered = new java.util.ArrayList<Element>();
             for (int index = 0; index < entries.getLength(); index++)
             {
-                Element entry = (Element) entries.item(index);
+                ordered.add((Element) entries.item(index));
+            }
+            if (largestFirst && sizing != null)
+            {
+                String listed = path;
+                ordered.sort((one, other) -> Long.compare(bytesOf(other, listed, sizing), bytesOf(one, listed, sizing)));
+            }
+            for (int index = 0; index < ordered.size(); index++)
+            {
+                Element entry = ordered.get(index);
                 int row = index + 1;
                 String name = entry.getAttribute(ListElement.Attributes.name.toString());
                 String type = entry.getAttribute(ListElement.Attributes.type.toString());
@@ -378,6 +398,10 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
                 if (pseudo)
                 {
                     sizeText.setToolTip("A kernel file: its size isn't known until it's read (open it)");
+                }
+                if ("directory".equals(type) && sizing != null)
+                {
+                    sizeText = directorySize(sizing, childPath);
                 }
                 table.getElementAt(row, 3).addWidget(sizeText);
                 table.getElementAt(row, 4).addWidget(new WText(when(entry.getAttribute(ListElement.Attributes.lastModified.toString())), TextFormat.Plain));
@@ -491,6 +515,178 @@ public class WRemoteFileBrowser extends WContainerWidget implements ClientNames,
         {
             packageNote.addWidget(new WText("Package: couldn't read the last comparison with its packages: " + exception.getMessage(), TextFormat.Plain));
         }
+    }
+
+    // ===================================== sizes =====================================
+
+    private com.delcyon.capo.resources.DiskUsageService diskUsage()
+    {
+        return ((CapoServer) CapoApplication.getApplication()).getDiskUsageService();
+    }
+
+    /**
+     * what's using the space here: a sizing running (the list comes again when it's done), the newest covering this
+     * directory - its filesystem, when, what du couldn't see - or the Sizes button. The sizing covering it, or null.
+     */
+    private com.delcyon.capo.resources.DiskUsageService.Sizing showSizes(String path)
+    {
+        sizeBar.clear();
+        try
+        {
+            com.delcyon.capo.resources.DiskUsageService.Sizing running = diskUsage().running(clientID);
+            com.delcyon.capo.resources.DiskUsageService.Sizing sizing = diskUsage().covering(clientID, path);
+            if (sizing != null && sizing.status.equals("done"))
+            {
+                int percent = sizing.size <= 0 ? 0 : (int) Math.round(sizing.used * 100.0 / sizing.size);
+                WText figures = new WText(sizing.mount + " (" + sizing.device + "): " + human(sizing.used) + " of " + human(sizing.size) + " used (" + percent + "%), " + human(sizing.available) + " free. Directories sized under " + sizing.path + " " + ago(sizing.finished) + " (du -x: this filesystem only; under 1 MB shows -). ", TextFormat.Plain);
+                figures.setAttributeValue("style", percent >= 90 ? "color: #a94442; font-weight: 600;" : "color: #555;");
+                sizeBar.addWidget(figures);
+                sizeBar.addWidget(navLink(largestFirst ? "By name" : "Largest first", largestFirst ? "List it by name again" : "List the biggest directories and files first", () -> {
+                    largestFirst = largestFirst == false;
+                    browse(currentPath);
+                }));
+                //what du couldn't see: deleted files still open, or files under a mount point
+                if (path.equals(sizing.mount) && sizing.path.equals(sizing.mount))
+                {
+                    long counted = sizing.sizeOf(sizing.mount);
+                    long missing = sizing.used - counted;
+                    if (missing > Math.max(100L * 1024 * 1024, sizing.used / 20))
+                    {
+                        WText gap = new WText(human(missing) + " of what's used isn't in any file du found: " + (sizing.held.isEmpty() ? "maybe files under a mount point, or reserved by the filesystem." : "deleted files still held open below have " + human(sizing.heldBytes()) + " of it."), TextFormat.Plain);
+                        gap.setInline(false);
+                        gap.setAttributeValue("style", "color: #8a6d3b; margin-top: 2px;");
+                        sizeBar.addWidget(gap);
+                    }
+                }
+                if (sizing.held.isEmpty() == false && path.equals(sizing.path))
+                {
+                    StringBuilder held = new StringBuilder("Deleted but still open (the space comes back when the process closes them, or restarts): ");
+                    sizing.held.stream().limit(10).forEach(one -> held.append(human(one.size)).append(" ").append(one.path).append(" (").append(one.command).append(" ").append(one.pid).append("); "));
+                    WText heldText = new WText(held.toString(), TextFormat.Plain);
+                    heldText.setInline(false);
+                    heldText.setAttributeValue("style", "color: #8a6d3b; margin-top: 2px;");
+                    sizeBar.addWidget(heldText);
+                }
+            }
+            else if (sizing != null)
+            {
+                WText failed = new WText("Sizing " + sizing.path + " didn't work: " + sizing.problem + " ", TextFormat.Plain);
+                failed.setAttributeValue("style", "color: #a94442;");
+                sizeBar.addWidget(failed);
+            }
+            if (running != null)
+            {
+                sizeBar.addWidget(new WText(" Sizing " + running.path + " now (" + ((System.currentTimeMillis() - running.started) / 1000) + " s) - look around meanwhile; this lists again when it's done.", TextFormat.Plain));
+                waitForSizes();
+            }
+            else
+            {
+                WPushButton sizes = new WPushButton(sizing != null && sizing.status.equals("done") ? "Size again" : "Sizes");
+                sizes.addStyleClass("btn-mini");
+                sizes.setMargin(6, eu.webtoolkit.jwt.Side.Left);
+                sizes.setToolTip("Finds what " + path + " and every directory under it holds on its filesystem (du -x, in the background: the disk-usage task, only reading) - then each directory under it shows its size at once");
+                sizes.clicked().addListener(this, () -> {
+                    try
+                    {
+                        diskUsage().start(clientID, path, actor());
+                        browse(currentPath);
+                    }
+                    catch (Exception exception)
+                    {
+                        statusText.setText("Couldn't size " + path + ": " + exception.getMessage());
+                    }
+                });
+                sizeBar.addWidget(sizes);
+            }
+            return sizing != null && sizing.status.equals("done") ? sizing : null;
+        }
+        catch (Exception exception)
+        {
+            sizeBar.addWidget(new WText("Couldn't read the sizes: " + exception.getMessage(), TextFormat.Plain));
+            return null;
+        }
+    }
+
+    /** a directory's size in the list: what it holds, with a bar against the filesystem's used */
+    private WText directorySize(com.delcyon.capo.resources.DiskUsageService.Sizing sizing, String directory)
+    {
+        long bytes = sizing.sizeOf(directory);
+        if (bytes <= 0)
+        {
+            WText small = new WText("-", TextFormat.Plain);
+            small.setToolTip("Under 1 MB, or on another filesystem (du -x doesn't go there)");
+            small.setAttributeValue("style", "color: #999;");
+            return small;
+        }
+        int width = sizing.used <= 0 ? 0 : (int) Math.max(2, Math.round(bytes * 60.0 / sizing.used));
+        WText size = new WText("<span style='display: inline-block; width: " + width + "px; height: 8px; background: #257de0; border-radius: 0 4px 4px 0; margin-right: 4px;'></span><b>" + human(bytes) + "</b>", TextFormat.UnsafeXHTML);
+        size.setToolTip(String.format("%,d bytes - %.1f%% of what's used on %s", bytes, bytes * 100.0 / Math.max(1, sizing.used), sizing.mount));
+        return size;
+    }
+
+    /** an entry's size for largest first: a directory's from the sizing, a file's its own */
+    private long bytesOf(Element entry, String path, com.delcyon.capo.resources.DiskUsageService.Sizing sizing)
+    {
+        String name = entry.getAttribute(ListElement.Attributes.name.toString());
+        if ("directory".equals(entry.getAttribute(ListElement.Attributes.type.toString())))
+        {
+            return sizing.sizeOf(path.endsWith("/") ? path + name : path + "/" + name);
+        }
+        try
+        {
+            return Long.parseLong(entry.getAttribute(ListElement.Attributes.size.toString()));
+        }
+        catch (NumberFormatException notANumber)
+        {
+            return 0;
+        }
+    }
+
+    private String human(long bytes)
+    {
+        String[] units = { "B", "KB", "MB", "GB", "TB" };
+        double value = bytes;
+        int unit = 0;
+        while (value >= 1024 && unit < units.length - 1)
+        {
+            value /= 1024;
+            unit++;
+        }
+        return unit == 0 ? bytes + " B" : String.format(value >= 100 ? "%.0f %s" : "%.1f %s", value, units[unit]);
+    }
+
+    private String ago(long time)
+    {
+        long minutes = Math.max(0, (System.currentTimeMillis() - time) / 60000);
+        return minutes < 1 ? "just now" : minutes < 60 ? minutes + " min ago" : minutes < 48 * 60 ? (minutes / 60) + " h ago" : (minutes / 1440) + " days ago";
+    }
+
+    private String actor()
+    {
+        return eu.webtoolkit.jwt.WApplication.getInstance() instanceof com.delcyon.capo.webapp.servlets.CapoWebApplication application && application.getUserName() != null ? application.getUserName() : "web";
+    }
+
+    /** lists again once the sizing running now is done (while it runs, the bar says how long it's been) */
+    private void waitForSizes()
+    {
+        if (sizeTimer != null)
+        {
+            return;
+        }
+        sizeTimer = new eu.webtoolkit.jwt.WTimer();
+        sizeTimer.setInterval(java.time.Duration.ofSeconds(3));
+        sizeTimer.timeout().addListener(this, () -> {
+            if (clientID == null || diskUsage().running(clientID) == null)
+            {
+                sizeTimer.stop();
+                sizeTimer = null;
+                if (tableBox.isHidden() == false)
+                {
+                    browse(currentPath);
+                }
+            }
+        });
+        sizeTimer.start();
     }
 
     /** lists again once the look running now is done */

@@ -47,6 +47,7 @@
                         <xsd:attribute name="name" type="parameterName" use="required"/>
                         <xsd:attribute name="default" type="xsd:string"><xsd:annotation><xsd:documentation>Used when nothing else gives it a value; left out, it can't run without one.</xsd:documentation></xsd:annotation></xsd:attribute>
                         <xsd:attribute name="description" type="xsd:string"/>
+                        <xsd:attribute name="pattern" type="xsd:string"><xsd:annotation><xsd:documentation>A regular expression the whole value has to match, or the task doesn't run - for a value that goes into a command (a path: /[A-Za-z0-9._/-]*), so nothing given can add a command of its own.</xsd:documentation></xsd:annotation></xsd:attribute>
                     </xsd:complexType>
                 </xsd:element>
                 <xsd:element name="restore" minOccurs="0" maxOccurs="unbounded">

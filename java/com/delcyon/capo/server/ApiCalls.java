@@ -281,6 +281,30 @@ public class ApiCalls implements Secured
             shown.put("text", found.text.toString());
             return shown;
         });
+        add("POST", "/api/clients/{client}/files/usage", Permission.VIEW.getPath(), "Files > Sizes", "Sizes a directory (path, default /) and everything under it on its filesystem in the background - the read-only task disk-usage: du -x, df, and deleted files still held open; one at a time per client. Follow it with GET .../files/usage", request -> server.getDiskUsageService().start(request.client(), request.text("path", "/"), request.user));
+        add("GET", "/api/clients/{client}/files/usage", Permission.VIEW.getPath(), "Files > Sizes (the sizes in the list)", "A directory's (path) subdirectories with what each holds, largest first, from the newest sizing of it or a directory above it (those under 1 MB left out), its filesystem's size, used and free, and the deleted files still held open there; running: the sizing under way", request -> {
+            com.delcyon.capo.resources.DiskUsageService usage = server.getDiskUsageService();
+            String path = request.text("path", "/");
+            Map<String, Object> shown = new LinkedHashMap<String, Object>();
+            com.delcyon.capo.resources.DiskUsageService.Sizing running = usage.running(request.client());
+            shown.put("running", running == null ? null : Map.of("path", running.path, "started", running.started, "by", running.by));
+            com.delcyon.capo.resources.DiskUsageService.Sizing sizing = usage.covering(request.client(), path);
+            if (sizing != null)
+            {
+                String directory = path.length() > 1 ? path.replaceAll("/+$", "") : path;
+                shown.put("sized", sizing.path);
+                shown.put("finished", sizing.finished);
+                shown.put("status", sizing.status);
+                shown.put("problem", sizing.problem);
+                shown.put("filesystem", Map.of("device", sizing.device, "mount", sizing.mount, "size", sizing.size, "used", sizing.used, "available", sizing.available));
+                shown.put("total", sizing.sizeOf(directory));
+                List<Map<String, Object>> children = new ArrayList<Map<String, Object>>();
+                sizing.directories.entrySet().stream().filter(entry -> entry.getKey().equals(directory) == false && entry.getKey().startsWith(directory.equals("/") ? "/" : directory + "/") && entry.getKey().substring(directory.equals("/") ? 1 : directory.length() + 1).contains("/") == false).sorted((one, other) -> Long.compare(other.getValue(), one.getValue())).forEach(entry -> children.add(Map.of("path", entry.getKey(), "bytes", entry.getValue())));
+                shown.put("directories", children);
+                shown.put("held", sizing.held);
+            }
+            return shown;
+        });
         add("GET", "/api/clients/{client}/files/search", Permission.VIEW.getPath(), "Files > Search", "The lines matching pattern (a regular expression; ignoreCase) in a file on it, or in a directory's files matching files (a glob, e.g. server.log*; newest first, .gz read through), as grep -n -C: context lines (default 2), at most max matches (default 500) or 1 MB - matches, searched, truncated, skipped, text", request -> {
             com.delcyon.capo.controller.elements.FileSearch.Found found = server.getOnDemandService().search(request.client(), request.text("path", ""), request.text("files", ""), request.text("pattern", ""), request.flag("ignoreCase", false), Integer.parseInt(request.text("context", "2")), Integer.parseInt(request.text("max", "500")), 1024 * 1024, 120000);
             Map<String, Object> shown = new LinkedHashMap<String, Object>();
