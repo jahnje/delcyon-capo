@@ -161,6 +161,7 @@ As with services, where two policies say different things about one setting, the
 - `GET /api/clients/<client>/configuration`: each managed file, its state, which side changed it, its mode and any hold.
 - `POST /api/clients/<client>/configuration/import` (`path`): imports a file, managed for that client from then on.
 - `POST /api/clients/<client>/configuration/push` (`path`): pushes the file managed at that path. A pushed file is written beside the old one and renamed over it, so nothing reads half of it; a file that's a mount point (bind-chroot mounts /etc/named.conf into named's chroot) can't be renamed over, so it's written into in place, and the mount's source changes with it (client release 0.1.18.70 on).
+- `GET /api/selinux/library`: the SELinux library's modules. `GET /api/clients/<client>/selinux/modules` (`local=true` for those added on the machine): its installed modules. `POST /api/clients/<client>/selinux/library/import` (`path`, a .te or a directory of them): reads module source on it into the library.
 - `POST /api/selinux/library/<module>` (`te`, `if`, `fc`): saves a module in the SELinux library from its text, new or as a new version - nothing is installed. Saving, deleting and saying which services a library module is for need the library's Configuration permission.
 - `POST /api/clients/<client>/configuration/hold` (`path`, `until`, `note`; `hold=false` lifts it).
 - `GET /api/configuration/policies` and `GET /api/configuration/policies/<policy>`: the policies, their clients, priority, schedule (`every`), mode, files and packages.

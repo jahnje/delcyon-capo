@@ -647,6 +647,34 @@ public class ApiCalls implements Secured
             shown.put("roles", vocabulary.roles);
             return shown;
         });
+        add("GET", "/api/selinux/library", ANY_USER, "a client's SELinux tab > Library", "The SELinux library's modules: name, version", request -> {
+            List<Map<String, Object>> shown = new java.util.ArrayList<Map<String, Object>>();
+            for (com.delcyon.capo.resources.SelinuxService.LibraryModule module : server.getSelinuxService().library())
+            {
+                shown.add(Map.of("name", module.name, "version", module.version));
+            }
+            return shown;
+        });
+        add("POST", "/api/clients/{client}/selinux/library/import", Permission.VIEW.getPath(), "a client's SELinux tab > Library > Import from the machine", "Reads .te files on it into the library (with a .if and .fc beside each): path, one .te (/root/mymodule.te) or a directory of them (/root) - each one's result. Needs the library's Configuration permission; nothing on the machine changes", request -> server.getSelinuxService().importToLibrary(request.client(), request.text("path", "")));
+        add("GET", "/api/clients/{client}/selinux/modules", Permission.VIEW.getPath(), "a client's SELinux tab > Modules", "Its installed policy modules (semodule -l): name, priority (100 the distribution's, 400 added locally), kind, enabled, installed (ms, when known), local; local=true for only those added on the machine", request -> {
+            List<Map<String, Object>> shown = new java.util.ArrayList<Map<String, Object>>();
+            for (com.delcyon.capo.resources.SelinuxService.Module module : server.getSelinuxService().modules(request.client()))
+            {
+                if (request.flag("local", false) && module.isLocal() == false)
+                {
+                    continue;
+                }
+                Map<String, Object> one = new LinkedHashMap<String, Object>();
+                one.put("name", module.name);
+                one.put("priority", module.priority);
+                one.put("kind", module.kind);
+                one.put("enabled", module.enabled);
+                one.put("installed", module.installed);
+                one.put("local", module.isLocal());
+                shown.add(one);
+            }
+            return shown;
+        });
         add("GET", "/api/selinux/library/{module}", ANY_USER, "a client's SELinux tab > Library > a module", "A library module by what it says: version, style, its .te/.if/.fc text, statements (each removable .te line: line from 0, kind - allow, type, typeattribute, attribute, permissive, role, call, other - text, and for a rule source/target/class/permissions), labels (each .fc line: line, pattern, kind, type), declared, required and permissive types. With client=, problems: what doesn't fit that client's policy (reads its policy words)", request -> {
             com.delcyon.capo.resources.SelinuxService.LibraryModule library = server.getSelinuxService().libraryModule(request.path.get("module"));
             if (library == null)
