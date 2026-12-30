@@ -4,7 +4,6 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
-import java.util.function.Consumer;
 
 import com.delcyon.capo.CapoApplication;
 import com.delcyon.capo.resources.PolicyModule;
@@ -23,14 +22,18 @@ import eu.webtoolkit.jwt.WText;
 import eu.webtoolkit.jwt.WTextArea;
 
 /**
- * One module worked on, start to finish, on the machine it's for: written (by what it says, or as text), built,
- * installed, its services restarted and traced for what's still denied, compared with what's really installed there,
- * and its history - the library's versions and its installs. Library and Trace share one: what's open in one is open
- * in the other.
+ * A library module's page, on the machine it's for: its header - how it stands there, the services it runs as, and
+ * build, save, install, compare - and its sub-tabs: Policy (what it says, edited), Trace (how its services get their
+ * domain and what they're denied: pick one, its details and what to do show below), Denials (its domains' denials) and
+ * History (the library's versions, its installs, where it's installed).
  */
-public class WModuleWorkspace extends WContainerWidget implements ClientNames, NavLinks, PressTwice
+public class WModuleWorkspace extends WContainerWidget implements ClientNames, NavLinks, PressTwice, Chips
 {
     private static final SimpleDateFormat AT = new SimpleDateFormat("yyyy-MM-dd HH:mm");
+    public static final int POLICY = 0;
+    public static final int TRACE = 1;
+    public static final int DENIALS = 2;
+    public static final int HISTORY = 3;
 
     private String clientID;
     private boolean open;
@@ -44,43 +47,50 @@ public class WModuleWorkspace extends WContainerWidget implements ClientNames, N
     private final WPushButton install = new WPushButton("Install");
     private final WPushButton save = new WPushButton("Save to library");
     private final WPushButton compare = new WPushButton("Compare with installed");
+    private final WText unsaved = new WText("", TextFormat.Plain);
+    private final WText seeChanges = new WText("what's changed", TextFormat.Plain);
+    private final WPushButton undo = new WPushButton("Undo all");
     private final WText viewToggle = new WText("", TextFormat.Plain);
     private final WText state = new WText("", TextFormat.Plain);
     private final WContainerWidget runsAs = new WContainerWidget();
     private final WPushButton restart = new WPushButton("Restart its services");
     private final WContainerWidget compared = new WContainerWidget();
     private final WContainerWidget textView = new WContainerWidget();
-    /** a start domain or a label to add, opened from Trace */
+    /** a start domain or a label to add, opened on Policy */
     private final WContainerWidget forms = new WContainerWidget();
     private final WPolicyEditor editor;
     private final WContainerWidget where = new WContainerWidget();
     private final WContainerWidget history = new WContainerWidget();
     private final WText message = new WText("", TextFormat.Plain);
     private final WText output = new WText("", TextFormat.Plain);
+    private final eu.webtoolkit.jwt.WTabWidget tabs = new eu.webtoolkit.jwt.WTabWidget();
+    /** what's known of its denials: Trace's and Denials' */
+    private final DenialFacts facts = new DenialFacts();
+    private final WSelinuxTrace trace;
+    private final WModuleDenials denials;
     private final BusyButtons busy = new BusyButtons(text -> say(text, "#8a6d3b"));
     /** after an install or a save: the panel's lists read again */
     private final Runnable changedLibraryOrMachine;
-    /** a service traced (Trace) */
-    private final Consumer<String> traceService;
-    /** closed */
+    /** closed: back to the library */
     private final Runnable closed;
 
-    public WModuleWorkspace(Runnable changedLibraryOrMachine, Consumer<String> traceService, Runnable closed)
+    public WModuleWorkspace(Runnable changedLibraryOrMachine, Runnable closed)
     {
         this.changedLibraryOrMachine = changedLibraryOrMachine;
-        this.traceService = traceService;
         this.closed = closed;
         setHidden(true);
-        setAttributeValue("style", "border: 1px solid #ddd; padding: 6px 10px; margin-bottom: 6px; background: #fafbfc;");
-        WContainerWidget bar = new WContainerWidget();
-        title.setAttributeValue("style", "font-weight: bold; margin-right: 8px;");
-        bar.addWidget(closeLink("Close (what's written stays for next time)", this::close));
-        bar.addWidget(title);
-        bar.setMargin(4, Side.Bottom);
-        addWidget(bar);
+        //the header: which module, how it stands here, what it runs as, what can be done
+        WContainerWidget header = new WContainerWidget();
+        header.setAttributeValue("style", "border: 1px solid #ddd; padding: 6px 10px; background: #fafbfc;");
+        WText back = navLink("\u2190 the library", "Back to the library's modules (what's written stays for next time)", this::close);
+        back.setAttributeValue("style", "font-size: 13px;");
+        header.addWidget(back);
+        title.setInline(false);
+        title.setAttributeValue("style", "font-weight: bold; font-size: 17px; margin: 2px 0 4px 0;");
+        header.addWidget(title);
         name.setPlaceholderText("module name");
-        name.setAttributeValue("style", "width: 220px; display: inline-block; margin-right: 6px;");
-        addWidget(name);
+        name.setAttributeValue("style", "width: 200px; display: inline-block; margin-right: 6px;");
+        header.addWidget(name);
         checkBuild.setToolTip("Build it on the machine (checkmodule, or the devel Makefile) - nothing's installed");
         checkBuild.clicked().addListener(this, () -> build(false));
         install.addStyleClass("btn-primary");
@@ -90,40 +100,53 @@ public class WModuleWorkspace extends WContainerWidget implements ClientNames, N
         save.clicked().addListener(this, this::save);
         compare.setToolTip("The library's version built on the machine as semodule -i would, compared with what's installed there (semodule -E): shows whether it's really that one - one changed or installed by hand shows too. Nothing's installed");
         compare.clicked().addListener(this, this::compareNow);
-        for (WPushButton button : List.of(checkBuild, install, save, compare))
+        for (WPushButton button : List.of(checkBuild, save, install, compare))
         {
             button.setMargin(6, Side.Right);
-            addWidget(button);
+            header.addWidget(button);
         }
-        viewToggle.setAttributeValue("style", "color: #337ab7; cursor: pointer; margin-left: 8px; font-size: 13px;");
+        unsaved.setToolTip("What's written here isn't the library's: Policy, What's changed from the library's, shows how - Save to library keeps it");
+        header.addWidget(unsaved);
+        seeChanges.setToolTip("Policy: what's changed from the library's, line by line");
+        seeChanges.clicked().addListener(this, this::seeChanges);
+        header.addWidget(seeChanges);
+        undo.setToolTip("Back to the library's version: everything added since it was saved is dropped - press it twice");
+        undo.clicked().addListener(this, this::undoAll);
+        header.addWidget(undo);
+        state.setInline(false);
+        state.setAttributeValue("style", "margin-top: 6px;");
+        header.addWidget(state);
+        compared.setHidden(true);
+        compared.setAttributeValue("style", "font-family: monospace; font-size: 12px; white-space: pre; background: white; border: 1px solid #e3e3e3; padding: 4px 8px; max-height: 220px; overflow: auto; margin-top: 4px;");
+        header.addWidget(compared);
+        restart.clicked().addListener(this, this::restartServices);
+        runsAs.setMargin(6, Side.Top);
+        header.addWidget(runsAs);
+        message.setInline(false);
+        header.addWidget(message);
+        output.setInline(false);
+        output.setHidden(true);
+        output.setAttributeValue("style", "white-space: pre-wrap; overflow-wrap: anywhere; font-family: monospace; font-size: 12px; max-height: 240px; overflow: auto; margin-top: 4px; background: white; border: 1px solid #e3e3e3; padding: 4px;");
+        header.addWidget(output);
+        addWidget(header);
+        //Policy: what it says
+        WContainerWidget policy = new WContainerWidget();
+        viewToggle.setAttributeValue("style", "color: #337ab7; cursor: pointer; font-size: 13px;");
         viewToggle.clicked().addListener(this, () -> {
             asText = asText == false;
             showEditorView();
         });
-        addWidget(viewToggle);
-        state.setInline(false);
-        state.setAttributeValue("style", "margin-top: 6px;");
-        addWidget(state);
-        compared.setHidden(true);
-        compared.setAttributeValue("style", "font-family: monospace; font-size: 12px; white-space: pre; background: white; border: 1px solid #e3e3e3; padding: 4px 8px; max-height: 220px; overflow: auto; margin-top: 4px;");
-        addWidget(compared);
-        restart.clicked().addListener(this, this::restartServices);
-        runsAs.setMargin(6, Side.Top);
-        addWidget(runsAs);
-        message.setInline(false);
-        addWidget(message);
-        output.setInline(false);
-        output.setHidden(true);
-        output.setAttributeValue("style", "white-space: pre-wrap; overflow-wrap: anywhere; font-family: monospace; font-size: 12px; max-height: 240px; overflow: auto; margin-top: 4px; background: white; border: 1px solid #e3e3e3; padding: 4px;");
-        addWidget(output);
-        addWidget(forms);
+        policy.addWidget(viewToggle);
+        policy.addWidget(forms);
         editor = new WPolicyEditor(source::getText, contexts::getText, (te, fc) -> {
             source.setText(te);
             contexts.setText(fc);
+            showUnsaved();
         }, () -> clientID, this::libraryVersion);
-        addWidget(editor);
+        policy.addWidget(editor);
         source.setPlaceholderText("module mymodule 1.0;\n\nrequire {\n\ttype ...;\n}\n\nallow ...;");
         source.setAttributeValue("style", "width: 100%; height: 260px; font-family: monospace; font-size: 12px; margin-top: 6px;");
+        source.changed().addListener(this, this::showUnsaved);
         textView.addWidget(source);
         for (Object[] part : new Object[][] { { ".if - its interfaces (optional)", interfaceSource }, { ".fc - its file contexts (optional)", contexts } })
         {
@@ -135,9 +158,169 @@ public class WModuleWorkspace extends WContainerWidget implements ClientNames, N
             area.setAttributeValue("style", "width: 100%; height: 90px; font-family: monospace; font-size: 12px;");
             textView.addWidget(area);
         }
-        addWidget(textView);
-        addWidget(section("Where it's installed", where, this::showWhere));
-        addWidget(section("History", history, this::showHistory));
+        policy.addWidget(textView);
+        //Trace, Denials: its services and domains on the machine
+        trace = new WSelinuxTrace(this, facts, () -> showTab(DENIALS));
+        denials = new WModuleDenials(this, facts, this::denialDomains);
+        //History: the library's versions, its installs, where it's installed
+        WContainerWidget past = new WContainerWidget();
+        WText whereTitle = new WText("Where it's installed", TextFormat.Plain);
+        whereTitle.setInline(false);
+        whereTitle.setAttributeValue("style", "font-weight: bold; margin-top: 4px;");
+        past.addWidget(whereTitle);
+        where.setAttributeValue("style", "margin: 2px 0 10px 0; font-size: 13px;");
+        past.addWidget(where);
+        history.setAttributeValue("style", "font-size: 13px;");
+        past.addWidget(history);
+        tabs.setMargin(8, Side.Top);
+        tabs.addStyleClass("capo-subtabs");
+        for (Object[] tab : new Object[][] { { policy, "Policy" }, { trace, "Trace" }, { denials, "Denials" }, { past, "History" } })
+        {
+            WContainerWidget box = new WContainerWidget();
+            box.setAttributeValue("style", "padding-top: 8px;");
+            box.addWidget((eu.webtoolkit.jwt.WWidget) tab[0]);
+            tabs.addTab(box, (String) tab[1], eu.webtoolkit.jwt.ContentLoading.Eager);
+        }
+        tabs.currentChanged().addListener(this, (Integer index) -> shown(index));
+        addWidget(tabs);
+    }
+
+    /** a sub-tab shown */
+    public void showTab(int index)
+    {
+        if (tabs.getCurrentIndex() != index)
+        {
+            tabs.setCurrentIndex(index);
+        }
+        shown(index);
+    }
+
+    private void shown(int index)
+    {
+        switch (index)
+        {
+            case TRACE -> {
+                try
+                {
+                    trace.traceIfNot(libraryVersion()[0] == null ? List.of() : service().moduleServices(name.getText().trim()), moduleDomains().stream().findFirst().orElse(null));
+                }
+                catch (Exception exception)
+                {
+                    say("Couldn't read which services it's for: " + exception.getMessage(), "#a94442");
+                }
+            }
+            case DENIALS -> denials.shown();
+            case HISTORY -> {
+                showWhere();
+                showHistory();
+            }
+            default -> {
+                //Policy: as it is
+            }
+        }
+    }
+
+    /** its services traced (Trace) */
+    public void traceService(String unit)
+    {
+        showTab(TRACE);
+        trace.traceService(unit);
+    }
+
+    /** a domain traced (Trace) */
+    public void traceDomain(String domain)
+    {
+        tabs.setCurrentIndex(TRACE);
+        trace.traceDomain(domain);
+    }
+
+    /** when capo last installed it on the machine, or 0 */
+    public long lastInstalled()
+    {
+        try
+        {
+            List<SelinuxService.Install> installs = open && clientID != null ? service().installs(clientID, name.getText().trim()) : List.of();
+            return installs.stream().filter(one -> one.what.contains("install")).mapToLong(one -> one.at).max().orElse(0);
+        }
+        catch (Exception exception)
+        {
+            return 0;
+        }
+    }
+
+    /** the domains the module declares (types it gives rules as the source, or makes permissive) */
+    public java.util.Set<String> moduleDomains()
+    {
+        java.util.Set<String> domains = new java.util.LinkedHashSet<String>();
+        PolicyModule module = new PolicyModule(name.getText().trim(), source.getText(), contexts.getText());
+        module.allows.stream().map(allow -> allow.source).filter(module.declaredTypes::contains).forEach(domains::add);
+        for (PolicyModule.Statement statement : module.statements())
+        {
+            java.util.regex.Matcher permissive = java.util.regex.Pattern.compile("^\\s*permissive\\s+([A-Za-z0-9_]+)").matcher(statement.text);
+            if (permissive.find())
+            {
+                domains.add(permissive.group(1));
+            }
+        }
+        return domains;
+    }
+
+    /** Denials': the domains traced, or the module's */
+    private java.util.Set<String> denialDomains()
+    {
+        java.util.Set<String> traced = trace.domains();
+        return traced.isEmpty() ? moduleDomains() : traced;
+    }
+
+    /** Policy, with what's changed from the library's open */
+    private void seeChanges()
+    {
+        showTab(POLICY);
+        if (asText)
+        {
+            asText = false;
+            showEditorView();
+        }
+        editor.openDiff();
+    }
+
+    /** the library's version again: what's been added since dropped */
+    private void undoAll()
+    {
+        if (confirmed(undo, "Really drop the changes?") == false)
+        {
+            return;
+        }
+        undo.setText("Undo all");
+        String[] inLibrary = libraryVersion();
+        if (inLibrary[0] == null)
+        {
+            return;
+        }
+        try
+        {
+            SelinuxService.LibraryModule module = service().libraryModule(name.getText().trim());
+            open(module.name, module.source, module.interfaceSource, module.fileContexts);
+            facts.added.clear();
+            say("Back to the library's " + module.version + ".", "#3c763d");
+        }
+        catch (Exception exception)
+        {
+            say("Couldn't read the library's: " + exception.getMessage(), "#a94442");
+        }
+    }
+
+    /** not the library's: said in the header */
+    private void showUnsaved()
+    {
+        String[] inLibrary = libraryVersion();
+        boolean changed = open && (inLibrary[0] == null ? source.getText().isBlank() == false : source.getText().equals(inLibrary[0]) == false || contexts.getText().equals(inLibrary[1] == null ? "" : inLibrary[1]) == false);
+        unsaved.setText(changed ? (inLibrary[0] == null ? "not in the library yet" : "changed - not saved") : "");
+        seeChanges.setHidden(changed == false || inLibrary[0] == null);
+        undo.setHidden(changed == false || inLibrary[0] == null);
+        seeChanges.setAttributeValue("style", "color: #337ab7; cursor: pointer; font-size: 12px; margin: 0 10px;");
+        undo.setAttributeValue("style", "font-size: 12px; padding: 1px 8px;");
+        unsaved.setAttributeValue("style", changed ? "font-size: 12px; padding: 2px 8px; border-radius: 3px; background: #fcf8e3; color: #8a6d3b; font-weight: 600;" : "");
     }
 
     private SelinuxService service()
@@ -157,8 +340,11 @@ public class WModuleWorkspace extends WContainerWidget implements ClientNames, N
             compared.setHidden(true);
             output.setHidden(true);
             message.setText("");
+            facts.clear();
         }
         this.clientID = clientID;
+        trace.setClient(clientID);
+        denials.setClient(clientID);
         if (open)
         {
             refresh();
@@ -179,6 +365,11 @@ public class WModuleWorkspace extends WContainerWidget implements ClientNames, N
     /** a module opened: from the library, a new one, or what audit2allow wrote */
     public void open(String moduleName, String te, String interfaceText, String fileContexts)
     {
+        if (moduleName.equals(name.getText().trim()) == false)
+        {
+            facts.added.clear();
+            denials.reset();
+        }
         open = true;
         name.setText(moduleName);
         source.setText(te);
@@ -191,6 +382,7 @@ public class WModuleWorkspace extends WContainerWidget implements ClientNames, N
         setHidden(false);
         showEditorView();
         refresh();
+        showUnsaved();
     }
 
     /** the library's module open (its newest version), unless it's open already */
@@ -224,7 +416,9 @@ public class WModuleWorkspace extends WContainerWidget implements ClientNames, N
             asText = false;
             showEditorView();
         }
-        return editor.apply(change);
+        PolicyModule.Changed changed = editor.apply(change);
+        showUnsaved();
+        return changed;
     }
 
     /** the module as it's written now, or null when none is open */
@@ -253,14 +447,14 @@ public class WModuleWorkspace extends WContainerWidget implements ClientNames, N
     }
 
     /** the domain a program starts in, to add to the module: from Trace (a program, or one a domain runs) */
-    public void openStart(String program, String domain, String execType, String startedBy, boolean newDomain, String labeledNow)
+    public void openStart(String program, String domain, String execType, String startedBy, boolean newDomain, String labeledNow, WContainerWidget into)
     {
         if (open == false)
         {
             throw new IllegalStateException("Open a module first (Library)");
         }
-        forms.clear();
-        WContainerWidget form = form("Start " + program + " in a domain" + (startedBy.isEmpty() ? " (systemd starts it)" : " when " + startedBy + " runs it"));
+        into.clear();
+        WContainerWidget form = form(into, "Start " + program + " in a domain" + (startedBy.isEmpty() ? " (systemd starts it)" : " when " + startedBy + " runs it"));
         WLineEdit domainEdit = edit(domain, "its domain: myapp_t");
         WLineEdit execEdit = edit(execType.isEmpty() ? domain.replaceAll("_t$", "") + "_exec_t" : execType, "its entry type: myapp_exec_t");
         eu.webtoolkit.jwt.WCheckBox declare = new eu.webtoolkit.jwt.WCheckBox("a new domain (the module declares it; it starts permissive)");
@@ -270,7 +464,7 @@ public class WModuleWorkspace extends WContainerWidget implements ClientNames, N
         form.addWidget(new WText(" entry type ", TextFormat.Plain));
         form.addWidget(execEdit);
         form.addWidget(declare);
-        form.addWidget(addButton(() -> {
+        form.addWidget(addButton(into, () -> {
             PolicyModule.StartDomain start = new PolicyModule.StartDomain();
             start.program = program;
             start.domain = domainEdit.getText().trim();
@@ -282,18 +476,18 @@ public class WModuleWorkspace extends WContainerWidget implements ClientNames, N
             change.domains.add(start);
             return change;
         }));
-        forms.addWidget(form);
+        into.addWidget(form);
     }
 
     /** a path given a type of its own (an .fc line), in place of a catch-all type: from Trace */
-    public void openLabel(String pattern, String kind, String type, String replaces)
+    public void openLabel(String pattern, String kind, String type, String replaces, WContainerWidget into)
     {
         if (open == false)
         {
             throw new IllegalStateException("Open a module first (Library)");
         }
-        forms.clear();
-        WContainerWidget form = form("Label a path" + (replaces == null || replaces.isEmpty() ? "" : " in place of " + replaces + " (rules on " + replaces + " move to it)"));
+        into.clear();
+        WContainerWidget form = form(into, "Label a path" + (replaces == null || replaces.isEmpty() ? "" : " in place of " + replaces + " (rules on " + replaces + " move to it)"));
         WLineEdit path = edit(pattern, "/var/myapp(/.*)?");
         path.setWidth(new WLength(260));
         WLineEdit typeEdit = edit(type, "its type: myapp_var_t");
@@ -303,21 +497,21 @@ public class WModuleWorkspace extends WContainerWidget implements ClientNames, N
         form.addWidget(new WText(" labeled ", TextFormat.Plain));
         form.addWidget(typeEdit);
         form.addWidget(declare);
-        form.addWidget(addButton(() -> {
+        form.addWidget(addButton(into, () -> {
             PolicyModule.FileContext label = new PolicyModule.FileContext(path.getText().trim(), kind == null ? "" : kind, typeEdit.getText().trim(), declare.isChecked());
             label.replaces = replaces == null ? "" : replaces;
             PolicyModule.Change change = new PolicyModule.Change();
             change.labels.add(label);
             return change;
         }));
-        forms.addWidget(form);
+        into.addWidget(form);
     }
 
-    private WContainerWidget form(String heading)
+    private WContainerWidget form(WContainerWidget into, String heading)
     {
         WContainerWidget form = new WContainerWidget();
         form.setAttributeValue("style", "margin: 6px 0; padding: 6px 8px; background: #f8f9fa; border: 1px solid #e3e3e3;");
-        form.addWidget(closeLink("Close", forms::clear));
+        form.addWidget(closeLink("Close", into::clear));
         WText text = new WText(heading, TextFormat.Plain);
         text.setAttributeValue("style", "font-weight: bold; margin-right: 8px;");
         form.addWidget(text);
@@ -333,7 +527,7 @@ public class WModuleWorkspace extends WContainerWidget implements ClientNames, N
         return edit;
     }
 
-    private WPushButton addButton(java.util.function.Supplier<PolicyModule.Change> change)
+    private WPushButton addButton(WContainerWidget into, java.util.function.Supplier<PolicyModule.Change> change)
     {
         WPushButton add = new WPushButton("Add to the module");
         add.setMargin(6, Side.Left);
@@ -341,8 +535,8 @@ public class WModuleWorkspace extends WContainerWidget implements ClientNames, N
             try
             {
                 PolicyModule.Changed changed = apply(change.get());
-                say("Added" + (changed.moved.isEmpty() ? "" : ": " + String.join("; ", changed.moved)) + ". Check it builds, install it, restart and trace again.", "#3c763d");
-                forms.clear();
+                say("Added" + (changed.moved.isEmpty() ? "" : ": " + String.join("; ", changed.moved)) + ". Not saved yet: Save to library keeps it; then install it, restart and trace again.", "#3c763d");
+                into.clear();
             }
             catch (Exception exception)
             {
@@ -544,7 +738,7 @@ public class WModuleWorkspace extends WContainerWidget implements ClientNames, N
             WContainerWidget chip = new WContainerWidget();
             chip.setInline(true);
             chip.setAttributeValue("style", "display: inline-block; margin-right: 10px; padding: 1px 6px; background: #e8f0fe; border-radius: 3px;");
-            WText traced = navLink(service, "Trace it (Trace): how it gets its domain, and what it's denied since it started", () -> traceService.accept(service));
+            WText traced = navLink(service, "Trace it (Trace): how it gets its domain, and what it's denied since it started", () -> traceService(service));
             chip.addWidget(traced);
             WText x = new WText(" \u00d7", TextFormat.Plain);
             x.setAttributeValue("style", "color: #a94442; cursor: pointer;");
@@ -728,6 +922,7 @@ public class WModuleWorkspace extends WContainerWidget implements ClientNames, N
             say(saved.name + " " + saved.version + " is in the library (" + saved.file() + ").", "#3c763d");
             changedLibraryOrMachine.run();
             refresh();
+            showUnsaved();
         }
         catch (Exception exception)
         {

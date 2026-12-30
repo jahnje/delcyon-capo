@@ -32,9 +32,10 @@ import eu.webtoolkit.jwt.WText;
  */
 public class WSelinuxPanel extends WContainerWidget implements ClientNames, HeadedTables, NavLinks, Located, PressTwice
 {
-    private static final String[] VIEWS = { "Status", "Booleans", "Denials", "Modules", "Library", "Trace" };
-    /** Trace's index: it has its own widget, not the shared body */
-    private static final int TRACE = 5;
+    /** the views, by their index (for the location): Denials is a sub-tab of Library's */
+    private static final String[] VIEWS = { "Status", "Booleans", "Denials", "Modules", "Library" };
+    /** the top tabs, by the view each shows: Library's shows its modules (4) or all denials (2), or a module open */
+    private static final int[] TABS = { 0, 1, 3, 4 };
     private static final String[] BOOLEAN_SHOWS = { "Everything", "Changed from default", "On", "Off" };
     private static final String[] MODULE_SHOWS = { "Added here", "Everything", "Disabled" };
     private static final String[] SINCE_LABELS = { "since boot", "in the last 10 minutes", "today", "since yesterday", "this week", "this month" };
@@ -71,6 +72,8 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     /** the views, as sub-tabs (as Configuration's); the one body - its bar, table and output - moves into the one showing */
     private final eu.webtoolkit.jwt.WTabWidget views = new eu.webtoolkit.jwt.WTabWidget();
     private final List<WContainerWidget> viewBoxes = new ArrayList<WContainerWidget>();
+    /** Library's own tabs: the library's modules, and all the machine's denials */
+    private final eu.webtoolkit.jwt.WTabWidget libraryTabs = new eu.webtoolkit.jwt.WTabWidget();
     private final WContainerWidget body = new WContainerWidget();
     private final WText statusLine = new WText("", TextFormat.Plain);
     private final WPushButton readNow = new WPushButton("Read now");
@@ -106,12 +109,8 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     /** command output: sestatus, audit2allow, audit2why */
     private final WContainerWidget detail = new WContainerWidget();
     private final WTable table = headed();
-    /** Trace: how a service or domain got the domain it runs in */
-    private final WSelinuxTrace trace = new WSelinuxTrace(this::denialsFor);
-    /** the module being worked on: shared by Library and Trace */
-    private final WModuleWorkspace workspace = new WModuleWorkspace(this::moduleChanged, this::traceService, this::showView);
-    /** where Library shows it */
-    private final WContainerWidget workspaceSlot = new WContainerWidget();
+    /** a library module open: its page - Policy, Trace, Denials, History - in place of Library's list */
+    private final WModuleWorkspace workspace = new WModuleWorkspace(this::moduleChanged, this::moduleClosed);
     private final BusyButtons busy = new BusyButtons(text -> {
         message.setText(text);
         message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; color: #8a6d3b;");
@@ -124,21 +123,41 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         title.setInline(false);
         title.setAttributeValue("style", "font-size: 17px; font-weight: bold;");
         addWidget(title);
-        addWidget(new WText("The machine's SELinux: whether it's enforcing now and at boot, its booleans, what it has denied (and audit2allow / audit2why on those), its policy modules, and - Trace - how a service got the domain it runs in.", TextFormat.Plain));
+        addWidget(new WText("The machine's SELinux: whether it's enforcing now and at boot, its booleans, its policy modules, and the library's - open one to write it, trace its services, see its denials and its history.", TextFormat.Plain));
         views.setMargin(8, Side.Top);
         views.addStyleClass("capo-subtabs");
-        for (String name : VIEWS)
+        for (int index = 0; index < VIEWS.length; index++)
         {
-            WContainerWidget box = new WContainerWidget();
-            viewBoxes.add(box);
-            views.addTab(box, name, eu.webtoolkit.jwt.ContentLoading.Eager);
+            viewBoxes.add(new WContainerWidget());
+        }
+        WContainerWidget libraryBox = new WContainerWidget();
+        libraryTabs.addStyleClass("capo-subtabs");
+        libraryTabs.addTab(viewBoxes.get(4), "Modules in the library", eu.webtoolkit.jwt.ContentLoading.Eager);
+        libraryTabs.addTab(viewBoxes.get(2), "All denials", eu.webtoolkit.jwt.ContentLoading.Eager);
+        libraryTabs.currentChanged().addListener(this, (Integer index) -> {
+            int to = index == 1 ? 2 : 4;
+            if (to != view)
+            {
+                switchTo(to);
+            }
+        });
+        libraryBox.addWidget(libraryTabs);
+        libraryBox.addWidget(workspace);
+        for (int tab : TABS)
+        {
+            views.addTab(tab == 4 ? libraryBox : viewBoxes.get(tab), VIEWS[tab], eu.webtoolkit.jwt.ContentLoading.Eager);
         }
         viewBoxes.get(0).addWidget(body);
-        viewBoxes.get(TRACE).addWidget(trace);
         views.currentChanged().addListener(this, (Integer index) -> {
-            if (index != view)
+            int to = TABS[index];
+            //Library: its modules, or all denials, as it was left
+            if (to == 4 && view == 2)
             {
-                switchTo(index);
+                return;
+            }
+            if (to != view)
+            {
+                switchTo(to == 4 && libraryTabs.getCurrentIndex() == 1 ? 2 : to);
             }
         });
         addWidget(views);
@@ -260,8 +279,6 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         //Modules: a new one, from its .te
         newModuleLink.setMargin(4, Side.Bottom);
         body.addWidget(newModuleLink);
-        workspaceSlot.addWidget(workspace);
-        body.addWidget(workspaceSlot);
         detail.setHidden(true);
         detail.setAttributeValue("style", "border: 1px solid #ddd; padding: 6px 10px; margin-bottom: 6px; background: #fafbfc;");
         body.addWidget(detail);
@@ -298,21 +315,15 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             message.setText("");
         }
         this.clientID = clientID;
-        trace.setClient(clientID);
         workspace.setClient(clientID);
-    }
-
-    /** Denials, filtered to a domain (from Trace) */
-    private void denialsFor(String domain)
-    {
-        filters.put(2, domain);
-        switchTo(2);
     }
 
     /** the view asked for (or Status), read from the machine */
     public void load()
     {
         String asked = requested("SELinux", "view");
+        //Trace was a view of its own: it's a module's now
+        asked = "Trace".equals(asked) ? "Library" : asked;
         view = asked != null && java.util.Arrays.asList(VIEWS).contains(asked) ? java.util.Arrays.asList(VIEWS).indexOf(asked) : view;
         switchTo(view);
     }
@@ -330,21 +341,18 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         filter.setText(filters.getOrDefault(to, ""));
         view = to;
         reportLocation();
-        if (views.getCurrentIndex() != view)
+        int tab = view == 2 ? 3 : java.util.Arrays.stream(TABS).boxed().toList().indexOf(view);
+        if (views.getCurrentIndex() != tab)
         {
-            views.setCurrentIndex(view);
+            views.setCurrentIndex(tab);
         }
-        if (view == TRACE)
+        if ((view == 2 || view == 4) && libraryTabs.getCurrentIndex() != (view == 2 ? 1 : 0))
         {
-            //Trace has its own widget
-            if (body.getParent() instanceof WContainerWidget old)
-            {
-                old.removeWidget(body);
-            }
-            //the module worked on shows under the trace
-            trace.host(workspace);
-            return;
+            libraryTabs.setCurrentIndex(view == 2 ? 1 : 0);
         }
+        //Library: a module open shows its page in place of the lists
+        libraryTabs.setHidden(workspace.isOpen());
+        workspace.setHidden(workspace.isOpen() == false);
         //the body into the tab showing
         if (body.getParent() != viewBoxes.get(view))
         {
@@ -382,13 +390,6 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         importPath.setHidden(view != 4);
         importModules.setHidden(view != 4);
         newModuleLink.setHidden(view != 4);
-        //Library and Trace share it: it's here unless Trace is showing
-        if (workspace.getParent() != workspaceSlot)
-        {
-            workspace.removeFromParent();
-            workspaceSlot.addWidget(workspace);
-        }
-        workspace.setHidden(view != 4 || workspace.isOpen() == false);
         filter.setHidden(view == 0);
         filter.setPlaceholderText(view == 1 ? "filter: name or description" : view == 2 ? "filter: command, type, class, permission or path" : "filter: name");
         readNow.setText(view == 0 ? "Read now" : view == 1 ? "List booleans" : view == 2 ? "Search the audit log" : view == 3 ? "List modules" : "List the library");
@@ -461,7 +462,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     private void showView()
     {
         table.clear();
-        if (clientID != null && view != 2 && view != TRACE)
+        if (clientID != null && view != 2)
         {
             //beside what was just read or changed
             readPolicy();
@@ -472,8 +473,6 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             case 1 -> showBooleans();
             case 2 -> showDenials();
             case 3 -> showModules();
-            case TRACE -> {
-            }
             default -> showLibrary();
         }
     }
@@ -657,10 +656,7 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
             table.getElementAt(row, 3).addWidget(colored(one.command, "#333"));
             //the source domain traces where it came from
             String domain = one.source;
-            table.getElementAt(row, 4).addWidget(navLink(domain, "Trace " + domain + ": how its processes got it, from systemd on, and narrower ways to allow what it was denied", () -> {
-                switchTo(TRACE);
-                trace.traceDomain(domain);
-            }));
+            table.getElementAt(row, 4).addWidget(navLink(domain, "Open " + domain + "'s module (or a new one for it) on its Trace: how its processes got it, from systemd on, and narrower ways to allow what it was denied", () -> openForDomain(domain)));
             table.getElementAt(row, 4).addWidget(colored(" \u2192 " + one.target, "#333"));
             table.getElementAt(row, 5).addWidget(colored(one.targetClass, "#333"));
             WText permissions = colored(one.permissions + (one.permissive ? " (logged)" : ""), one.permissive ? "#8a6d3b" : "#a94442");
@@ -1235,7 +1231,37 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
     private void openEditor(String name, String source, String interfaceSource, String fileContexts)
     {
         workspace.open(name, source, interfaceSource, fileContexts);
-        showView();
+        switchTo(4);
+    }
+
+    /** a domain's module - the library's, or a new one named for it - open on its Trace, tracing the domain */
+    private void openForDomain(String domain)
+    {
+        try
+        {
+            String name = service().moduleFor(null, domain);
+            if (name != null)
+            {
+                workspace.openFromLibrary(name);
+            }
+            else
+            {
+                String base = domain.replaceAll("_t$", "");
+                workspace.open(base, "", "", "");
+            }
+            switchTo(4);
+            workspace.traceDomain(domain);
+        }
+        catch (Exception exception)
+        {
+            fail("Couldn't open its module", exception);
+        }
+    }
+
+    /** a module closed: Library's list again */
+    private void moduleClosed()
+    {
+        switchTo(4);
     }
 
     /** a module installed or saved in the workspace: the lists read again */
@@ -1249,13 +1275,6 @@ public class WSelinuxPanel extends WContainerWidget implements ClientNames, Head
         {
             readNow();
         }
-    }
-
-    /** a module's service traced: on Trace */
-    private void traceService(String unit)
-    {
-        switchTo(TRACE);
-        trace.traceService(unit);
     }
 
     /** the turn on/off, enable/disable/remove buttons: how many are ticked */

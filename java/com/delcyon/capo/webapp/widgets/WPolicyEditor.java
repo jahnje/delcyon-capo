@@ -114,6 +114,13 @@ public class WPolicyEditor extends WContainerWidget implements NavLinks, ClientN
         showDiff();
     }
 
+    /** what's changed from the library's, shown open */
+    public void openDiff()
+    {
+        diff.setHidden(false);
+        refresh();
+    }
+
     private boolean changedFromLibrary()
     {
         String[] inLibrary = library.get();
