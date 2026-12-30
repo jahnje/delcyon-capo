@@ -44,6 +44,9 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
     /** what its policies say, by service */
     private Map<String, ConfigurationService.ServiceStatus> policy = new LinkedHashMap<String, ConfigurationService.ServiceStatus>();
     private final Set<String> checked = new LinkedHashSet<String>();
+    /** the services just acted on: shown (and so still checked) though Show would now hide them - say a stopped one under
+     * Running - so the next action can follow, until Show or the filter changes */
+    private final Set<String> actedOn = new LinkedHashSet<String>();
     /** what was last done to each, shown on its row */
     private final Map<String, String> done = new LinkedHashMap<String, String>();
 
@@ -134,11 +137,17 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
             show.addItem(one);
         }
         show.setAttributeValue("style", "width: auto; display: inline-block; margin-right: 6px;");
-        show.changed().addListener(this, this::showServices);
+        show.changed().addListener(this, () -> {
+            actedOn.clear();
+            showServices();
+        });
         filterBar.addWidget(show);
         filter.setPlaceholderText("filter: name, state or description");
         filter.setAttributeValue("style", "width: 300px; display: inline-block;");
-        filter.keyWentUp().addListener(this, this::showServices);
+        filter.keyWentUp().addListener(this, () -> {
+            actedOn.clear();
+            showServices();
+        });
         filterBar.addWidget(filter);
         addWidget(filterBar);
         detail.setHidden(true);
@@ -168,6 +177,7 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
             services = null;
             policy.clear();
             checked.clear();
+            actedOn.clear();
             done.clear();
             detailOf = null;
             detail.clear();
@@ -329,7 +339,7 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
                 case 5 -> said == null && one.isSwitchable();
                 default -> true;
             };
-            if (fits && (find.isEmpty() || (one.name + " " + one.enabled + " " + one.active + " " + one.sub + " " + one.description).toLowerCase().contains(find)))
+            if (actedOn.contains(one.name) || fits && (find.isEmpty() || (one.name + " " + one.enabled + " " + one.active + " " + one.sub + " " + one.description).toLowerCase().contains(find)))
             {
                 shown.add(one);
             }
@@ -598,6 +608,8 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
             output.setText(log.toString());
             done.clear();
             done.putAll(said);
+            actedOn.clear();
+            actedOn.addAll(said.keySet());
             long failed = said.values().stream().filter(text -> text.contains("failed")).count();
             String summary = action.substring(0, 1).toUpperCase() + action.substring(1) + ": " + (said.size() - failed) + " done" + (failed > 0 ? ", " + failed + " failed - " + (said.size() == 1 ? said.values().iterator().next().replaceAll("[.\\s]+$", "") : "see their rows") : "") + ".";
             String summaryColor = failed > 0 ? "#a94442" : "#3c763d";
@@ -637,6 +649,8 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
                     done.put(line.substring(0, colon), line.substring(colon + 2));
                 }
             }
+            actedOn.clear();
+            actedOn.addAll(names);
             say(said.isEmpty() ? "Nothing to change." : String.join("\n", said), said.stream().anyMatch(line -> line.contains("couldn't")) ? "#a94442" : "#3c763d");
             try
             {
