@@ -1238,26 +1238,109 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
     }
 
     /**
-     * Put in a policy: these services, as wanted, in the policy for exactly these clients (all, tags, clients - one's
-     * made, named for them, when there's none), as Add to library does for a file. Returns the policy's name. Nothing
-     * on any client changes; Apply (or auto-update, by its mode) does.
+     * Put in a policy: these services, as wanted, in every client's policy, or else in each tag's own (tag-&lt;tag&gt;)
+     * and each client's own - not one policy made for them together - as Add to library does for a file (one's made
+     * when there's none). Returns the policies' names. Nothing on any client changes; Apply (or auto-update, by its
+     * mode) does.
      */
     public synchronized String putServices(boolean all, Set<String> tags, Set<String> clients, List<ServiceWanted> services) throws Exception
     {
         requireAudience(all, tags, clients);
         Document document = getDocument();
-        String name = policyElementFor(document, all, tags, clients).getAttribute("name");
+        List<String> names = new ArrayList<String>();
+        for (Audience one : audiences(all, tags, clients))
+        {
+            names.add(policyElementFor(document, one.all, one.tags, one.clients).getAttribute("name"));
+        }
         saveDocument(document);
-        saveServices(name, services);
-        return name;
+        for (String name : names)
+        {
+            saveServices(name, services);
+        }
+        return String.join(", ", names);
+    }
+
+    /** whom a put is for, one policy's worth: every client, one tag, or one client */
+    public record Audience(boolean all, Set<String> tags, Set<String> clients)
+    {
+    }
+
+    /** a put's audience split as its policies are: every client; else each tag, and each client, alone */
+    public List<Audience> audiences(boolean all, Set<String> tags, Set<String> clients)
+    {
+        List<Audience> audiences = new ArrayList<Audience>();
+        if (all)
+        {
+            audiences.add(new Audience(true, new LinkedHashSet<String>(), new LinkedHashSet<String>()));
+            return audiences;
+        }
+        for (String tag : tags)
+        {
+            audiences.add(new Audience(false, new LinkedHashSet<String>(List.of(tag)), new LinkedHashSet<String>()));
+        }
+        for (String client : clients)
+        {
+            audiences.add(new Audience(false, new LinkedHashSet<String>(), new LinkedHashSet<String>(List.of(client))));
+        }
+        return audiences;
     }
 
     /**
-     * What putting these services in the policy for these clients would mean on one client, a line each: whether it
-     * applies there, and if so whether it wins (what it beats) or loses (to what, more closely aimed or higher
-     * priority) or ties (a conflict, applied nowhere until one changes).
+     * Clients' own policies that say otherwise about these services, among the clients a put is for: a client's own
+     * beats a tag's and every client's, so the put doesn't apply there until it's taken out of theirs. Each is
+     * {its own policy, the client, the service, what its own says}.
+     */
+    public List<String[]> ownSayingOtherwise(boolean all, Set<String> tags, Set<String> clients, List<ServiceWanted> services) throws Exception
+    {
+        List<String[]> found = new ArrayList<String[]>();
+        for (Policy policy : getPolicies())
+        {
+            if (policy.isClientOwn() == false)
+            {
+                continue;
+            }
+            String client = policy.clients.iterator().next();
+            //put in its own: that is its own
+            if (clients.contains(client))
+            {
+                continue;
+            }
+            boolean forIt = all || releaseService.getTags(client).stream().anyMatch(tags::contains);
+            if (forIt == false)
+            {
+                continue;
+            }
+            for (ServiceWanted said : policy.services)
+            {
+                for (ServiceWanted one : services)
+                {
+                    if (said.name.equals(one.name) && said.saysSame(one) == false)
+                    {
+                        found.add(new String[] { policy.name, client, said.name, said.describe() });
+                    }
+                }
+            }
+        }
+        return found;
+    }
+
+    /**
+     * What putting these services in the policies for these clients would mean on one client, a line each: whether
+     * it applies there, and if so whether it wins (what it beats) or loses (to what, more closely aimed or higher
+     * priority) or ties (a conflict, applied nowhere until one changes). A put for several tags is one policy each.
      */
     public List<String> putServicesPlan(String clientID, boolean all, Set<String> tags, Set<String> clients, List<ServiceWanted> services) throws Exception
+    {
+        List<String> lines = new ArrayList<String>();
+        for (Audience one : audiences(all, tags, clients))
+        {
+            lines.addAll(putServicesPlanOne(clientID, one.all, one.tags, one.clients, services));
+        }
+        return lines;
+    }
+
+    /** putServicesPlan for one policy's audience */
+    private List<String> putServicesPlanOne(String clientID, boolean all, Set<String> tags, Set<String> clients, List<ServiceWanted> services) throws Exception
     {
         Policy existing = null;
         for (Policy policy : getPolicies())

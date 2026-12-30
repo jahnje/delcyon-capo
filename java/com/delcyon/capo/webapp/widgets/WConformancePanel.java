@@ -159,7 +159,7 @@ public class WConformancePanel extends WContainerWidget implements ClientNames, 
     private void loadLibrary() throws Exception
     {
         title.setText("Compliance");
-        introduction.setText("Tests are things a machine should be, checked by looking: a file's contents and permissions, a package and who it's from, a service, a process's user and SELinux context, or a command's result. A policy picks tests for every client, tags or clients, with values for their parameters (@@NAME@@ - the policy's, else the client's or its tags' in configuration.xml, else the test's default). Checks only look; a command check runs only where the client's policy allows commands. Each client is checked with its daily status check, or now.");
+        introduction.setText("Tests are things a machine should be, checked by looking: a file's contents and permissions, a package and who it's from, a service, a process's user and SELinux context, or a command's result. A policy picks tests for every client, tags or clients, with values for their parameters (@@NAME@@ - the policy's, else the client's or its tags' in configuration.xml, else the test's default). Checks only look; a command check runs only where the client's policy allows commands. Each client is checked with its daily status check, or now. Compliance policies are their own, apart from configuration policies: what a configuration policy says - its files, packages, services and SELinux - is checked under Configuration (Configuration > Services and the rest, or a client's Configuration tab), not here.");
         List<String> clients = server().getReleaseService().listVisibleClients();
         Map<String, Results> results = new LinkedHashMap<String, Results>();
         for (String client : clients)
@@ -324,7 +324,8 @@ public class WConformancePanel extends WContainerWidget implements ClientNames, 
         policies.forEach(policy -> names.add(policy.name));
         introduction.setText(policies.isEmpty()
                 ? "No policy applies to " + nameOf(clientID) + ". A policy applies to it when it names " + nameOf(clientID) + ", one of its tags, or every client - see Compliance at the top of the tree."
-                : nameOf(clientID) + "'s policies: " + String.join(", ", names) + ". Their tests are run with its daily status check, or now; checks only look." + (results == null ? "" : " Last checked " + ago(results.time) + "."));
+                : nameOf(clientID) + "'s policies: " + String.join(", ", names) + ". Their tests are run with its daily status check, or now; checks only look." + (results == null ? "" : " Last checked " + ago(results.time) + ".")
+                + " What its configuration policies say (files, packages, services, SELinux) is checked on its Configuration tab, not here.");
         check.setText("Check now");
         check.setToolTip("Runs " + nameOf(clientID) + "'s policies' tests now - only looking");
         check.setHidden(policies.isEmpty() || server().getOnDemandService().isConnected(clientID) == false);

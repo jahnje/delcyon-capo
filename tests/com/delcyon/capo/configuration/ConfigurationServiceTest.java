@@ -542,4 +542,19 @@ public class ConfigurationServiceTest
         Assert.assertEquals("from before capo kept it: a person says", "", left.apply("", "").suggested);
         Assert.assertTrue(left.apply("", "").synced.describeOrigin().contains("not known"));
     }
+
+    /** a put for two tags is one policy each (tag-el9, tag-el10), not one for both; every client is one; clients one each */
+    @Test
+    public void aPutIsOnePolicyPerTagAndClient()
+    {
+        List<ConfigurationService.Audience> split = service.audiences(false, new java.util.LinkedHashSet<String>(List.of("el9", "el10")), new java.util.LinkedHashSet<String>(List.of("capo.client.4")));
+        Assert.assertEquals(3, split.size());
+        Assert.assertEquals(java.util.Set.of("el9"), split.get(0).tags());
+        Assert.assertEquals(java.util.Set.of("el10"), split.get(1).tags());
+        Assert.assertEquals(java.util.Set.of("capo.client.4"), split.get(2).clients());
+        Assert.assertTrue(split.get(2).tags().isEmpty());
+        List<ConfigurationService.Audience> every = service.audiences(true, new java.util.LinkedHashSet<String>(List.of("el9")), new java.util.LinkedHashSet<String>());
+        Assert.assertEquals(1, every.size());
+        Assert.assertTrue(every.get(0).all());
+    }
 }

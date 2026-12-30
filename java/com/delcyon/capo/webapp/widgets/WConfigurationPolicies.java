@@ -880,11 +880,11 @@ public class WConfigurationPolicies extends WContainerWidget implements ClientNa
         {
             WPushButton delete = new WPushButton("Delete");
             delete.setMargin(6, Side.Left);
-            delete.setToolTip("Forget this policy, its rules and its packages; the library's files stay, and nothing on any client changes");
+            delete.setToolTip("Forget this policy - its rules, packages, services and SELinux settings; the library's files stay, and nothing on any client changes");
             delete.clicked().addListener(this, () -> {
                 if (delete.getText().toString().equals("Delete"))
                 {
-                    delete.setText("Really delete " + policy.name + " and its " + policy.rules.size() + " files and " + policy.packages.size() + " packages?");
+                    delete.setText("Really delete " + policy.name + " and its " + count(policy.rules.size(), "file") + ", " + count(policy.packages.size(), "package") + ", " + count(policy.services.size(), "service") + " and " + count(policy.selinux.size(), "SELinux setting") + "?");
                     delete.addStyleClass("btn-danger");
                     return;
                 }
@@ -1099,5 +1099,11 @@ public class WConfigurationPolicies extends WContainerWidget implements ClientNa
     private void fail(String what, Exception exception)
     {
         say(what + ": " + (exception.getMessage() == null ? exception.toString() : exception.getMessage()), false);
+    }
+
+    /** "1 file", "3 files" */
+    private String count(int number, String what)
+    {
+        return number + " " + what + (number == 1 ? "" : "s");
     }
 }

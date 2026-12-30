@@ -1,6 +1,6 @@
 # Compliance
 
-Compliance checks that machines are what they should be, by looking. The [library](capo:/compliance) holds two kinds of file:
+Compliance checks that machines are what they should be, by looking. It's apart from configuration: what a configuration policy says - its files, packages, services and SELinux - is checked under Configuration (Configuration > Services and the rest, or a client's Configuration tab), and doesn't show here. The [library](capo:/compliance) holds two kinds of file:
 
 - **Tests**, under `compliance/tests`. Each holds checks: a file's contents, a package, a service, a process's user and SELinux context, SELinux's mode, a boolean or a policy module, or a read-only task's output and records (see [Tasks](page:tasks)).
 - **Policies**, under `compliance/policies`. Each chooses tests and gives their parameters values. A policy applies to the clients it names (`clients`), to clients with its `tags`, or to every client (`all="true"`).

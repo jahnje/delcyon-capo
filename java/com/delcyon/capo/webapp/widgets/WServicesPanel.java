@@ -895,6 +895,10 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         plan.setInline(false);
         plan.setAttributeValue("style", "white-space: pre-wrap; font-size: 12px; margin-top: 6px; max-height: 200px; overflow: auto;");
         detail.addWidget(plan);
+        //clients whose own policy says otherwise: theirs beats it
+        WContainerWidget theirs = new WContainerWidget();
+        theirs.setMargin(4, Side.Top);
+        detail.addWidget(theirs);
         WPushButton save = new WPushButton("Put in the policy");
         save.addStyleClass("btn-primary");
         save.setMargin(6, Side.Top);
@@ -912,7 +916,54 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
             }
             return list;
         };
+        Runnable[] replanned = new Runnable[1];
+        Runnable showTheirs = () -> {
+            theirs.clear();
+            try
+            {
+                List<String[]> own = configuration().ownSayingOtherwise(who.isEveryClient(), new LinkedHashSet<String>(who.getTags()), who.getClient() == null ? new LinkedHashSet<String>() : new LinkedHashSet<String>(List.of(who.getClient())), wanted.get());
+                if (own.isEmpty())
+                {
+                    return;
+                }
+                List<String> said = new ArrayList<String>();
+                for (String[] one : own)
+                {
+                    said.add(nameOf(one[1]) + ": " + one[2] + " " + one[3] + " (" + one[0] + ")");
+                }
+                WText note = new WText("Their own policies say otherwise, and a client's own beats a tag's or every client's - this won't apply there till it's taken out of theirs:\n" + String.join("\n", said), TextFormat.Plain);
+                note.setInline(false);
+                note.setAttributeValue("style", "white-space: pre-wrap; font-size: 12px; color: #8a6d3b;");
+                theirs.addWidget(note);
+                WPushButton takeOut = new WPushButton("Take it out of theirs (" + own.size() + ")");
+                takeOut.setToolTip("Take " + (own.size() == 1 ? "it" : "them") + " out of those clients' own policies (and lift their holds), so the policy it's put in applies there - nothing on the machines changes");
+                takeOut.clicked().addListener(this, () -> {
+                    try
+                    {
+                        for (String[] one : own)
+                        {
+                            configuration().removeService(one[0], one[2]);
+                            configuration().releaseService(one[1], one[2]);
+                        }
+                        readPolicy();
+                        say("Took " + own.size() + " out of clients' own policies: " + String.join("; ", said) + ".", "#3c763d");
+                        replanned[0].run();
+                        showServices();
+                    }
+                    catch (Exception exception)
+                    {
+                        fail("Couldn't take them out of their own policies", exception);
+                    }
+                });
+                theirs.addWidget(takeOut);
+            }
+            catch (Exception exception)
+            {
+                theirs.addWidget(new WText("Couldn't look at clients' own policies: " + exception.getMessage(), TextFormat.Plain));
+            }
+        };
         Runnable replan = () -> {
+            showTheirs.run();
             try
             {
                 List<String> lines = configuration().putServicesPlan(client, who.isEveryClient(), new LinkedHashSet<String>(who.getTags()), who.getClient() == null ? new LinkedHashSet<String>() : new LinkedHashSet<String>(List.of(who.getClient())), wanted.get());
@@ -926,6 +977,7 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
                 save.setDisabled(true);
             }
         };
+        replanned[0] = replan;
         who.onChange(replan);
         enabledChoice.changed().addListener(this, replan::run);
         runningChoice.changed().addListener(this, replan::run);
@@ -935,9 +987,18 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
             {
                 String into = configuration().putServices(who.isEveryClient(), new LinkedHashSet<String>(who.getTags()), who.getClient() == null ? new LinkedHashSet<String>() : new LinkedHashSet<String>(List.of(who.getClient())), wanted.get());
                 readPolicy();
+                String put = "Put " + (names.size() == 1 ? names.get(0) : names.size() + " services") + " in " + into + ". Nothing on the machine changed: one not as it says now shows \u2260 (Apply policy, or auto-update by its mode).";
+                //clients' own policies still beating it: left open, to take it out of theirs
+                if (configuration().ownSayingOtherwise(who.isEveryClient(), new LinkedHashSet<String>(who.getTags()), who.getClient() == null ? new LinkedHashSet<String>() : new LinkedHashSet<String>(List.of(who.getClient())), wanted.get()).isEmpty() == false)
+                {
+                    replan.run();
+                    say(put + " Some clients' own policies still say otherwise - below.", "#8a6d3b");
+                    showServices();
+                    return;
+                }
                 detail.clear();
                 detail.setHidden(true);
-                say("Put " + (names.size() == 1 ? names.get(0) : names.size() + " services") + " in " + into + ". Nothing on the machine changed: one not as it says now shows \u2260 (Apply policy, or auto-update by its mode).", "#3c763d");
+                say(put, "#3c763d");
                 showServices();
             }
             catch (Exception exception)
