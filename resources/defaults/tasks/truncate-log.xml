@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="truncate-log" kind="functional" title="Empty a log file in place">
+    <description>Empties a log file where it is (: &gt; file), so the space comes back at once even while a process still has it open and writing - deleting it wouldn't free the space until that process let go. Only a regular file; its owner, mode and label stay. What was in it is gone.</description>
+    <parameter name="PATH" pattern="/[A-Za-z0-9._+@:,=/ -]*" description="The log file"/>
+    <step title="Empty it" exec="P='@@PATH@@'&#10;[ -f &quot;$P&quot; ] &amp;&amp; [ ! -L &quot;$P&quot; ] || { echo &quot;not a regular file: $P&quot;; exit 1; }&#10;ls -l &quot;$P&quot;&#10;: &gt; &quot;$P&quot;&#10;ls -l &quot;$P&quot;&#10;df -h &quot;$(dirname &quot;$P&quot;)&quot; | tail -n 1"/>
+</task>

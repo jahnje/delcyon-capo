@@ -664,6 +664,10 @@ public class ApiCalls implements Secured
             }
             return shown;
         });
+        add("POST", "/api/selinux/library/{module}", ANY_USER, "a module's workspace > Save to library", "Saves a module in the library from its text - te (its .te, whose module line names it {module}), and if, fc (left out or blank: none) - as a new version, or as a new module (needs the library's Configuration permission). Nothing is installed", request -> {
+            com.delcyon.capo.resources.SelinuxService.LibraryModule saved = server.getSelinuxService().saveToLibrary(request.path.get("module"), request.text("te", ""), request.text("if", ""), request.text("fc", ""));
+            return saved.name + " " + saved.version + " (" + saved.file() + ")";
+        });
         add("POST", "/api/selinux/library/{module}/change", ANY_USER, "a client's SELinux tab > Library > a module (by what it says)", "Changes a library module by what it says, and shows it: types [{name, kind: plain|file|log|domain|exec|port}], rules [{source, target, class, permissions[], onAttribute}], calls [\"name(args)\"], labels [{pattern, kind: \"\"|--|-d, type, newType}], permissive [domains], removeTe [.te lines from 0], removeFc [.fc lines], dropPermissions {line: [permissions]}. Answers te, fc, diff (each file's), notes, and problems (with client=: what doesn't fit its policy). build=true (with client=) builds it there, nothing installed (needs Change SELinux there): exit, output, errors by line. save=true saves it in the library as a new version (needs the library's Configuration permission; the version goes up one). Nothing is installed", request -> {
             com.delcyon.capo.resources.SelinuxService selinux = server.getSelinuxService();
             com.delcyon.capo.resources.SelinuxService.LibraryModule library = selinux.libraryModule(request.path.get("module"));

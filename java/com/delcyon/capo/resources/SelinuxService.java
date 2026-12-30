@@ -540,6 +540,7 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
      */
     public LibraryModule saveToLibrary(String name, String source, String interfaceSource, String fileContexts) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.LIBRARY_CONFIGURATION, null);
         String declared = declaredName(source);
         if (name != null && name.isEmpty() == false && declared.equals(name) == false)
         {
@@ -676,6 +677,7 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
     /** a module's source taken out of the library (machines it's installed on keep it) */
     public void deleteFromLibrary(String name) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.LIBRARY_CONFIGURATION, null);
         LibraryModule module = libraryModule(name);
         if (module == null)
         {
@@ -1030,6 +1032,7 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
     /** the services a library module is for, saved beside it (a new version) */
     public void setModuleServices(String name, List<String> services) throws Exception
     {
+        require(com.delcyon.capo.security.Permission.LIBRARY_CONFIGURATION, null);
         if (libraryModule(moduleName(name)) == null)
         {
             throw new IllegalArgumentException("There's no " + name + " in the library");

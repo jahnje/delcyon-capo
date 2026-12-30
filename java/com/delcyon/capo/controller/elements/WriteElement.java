@@ -190,14 +190,7 @@ public class WriteElement extends AbstractClientSideControl implements ClientSid
             {
                 throw new IllegalArgumentException("can't give it to " + owner + ":" + group + " - the client isn't running as root");
             }
-            try
-            {
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            }
-            catch (AtomicMoveNotSupportedException atomicMoveNotSupportedException)
-            {
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
-            }
+            moveIn(temporary, target);
         }
         finally
         {
@@ -270,6 +263,25 @@ public class WriteElement extends AbstractClientSideControl implements ClientSid
                     //only root can give a file away
                 }
             }
+            moveIn(temporary, target);
+        }
+        finally
+        {
+            Files.deleteIfExists(temporary);
+        }
+        writeElement.setAttribute(Attributes.entry.toString(), new ScanEntry(target, true).toLine());
+    }
+
+    /**
+     * Puts the written copy in the file's place: renamed over it, so a reader never sees half of it. A file that's a
+     * mount point - bind-mounted somewhere, as bind-chroot does named.conf into its chroot - can't be renamed over
+     * (EBUSY), and a rename at the mount's source would leave the mount showing the old file; it's written into in
+     * place then, and given the copy's owner and permissions.
+     */
+    private void moveIn(Path temporary, Path target) throws Exception
+    {
+        try
+        {
             try
             {
                 Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -279,11 +291,29 @@ public class WriteElement extends AbstractClientSideControl implements ClientSid
                 Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
             }
         }
-        finally
+        catch (java.nio.file.FileSystemException busy)
         {
-            Files.deleteIfExists(temporary);
+            if (busy.getReason() == null || busy.getReason().contains("busy") == false || Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) == false)
+            {
+                throw busy;
+            }
+            Files.write(target, Files.readAllBytes(temporary), java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING);
+            PosixFileAttributes copy = Files.readAttributes(temporary, PosixFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            PosixFileAttributeView view = Files.getFileAttributeView(target, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+            if (view != null)
+            {
+                view.setPermissions(copy.permissions());
+                try
+                {
+                    view.setOwner(copy.owner());
+                    view.setGroup(copy.group());
+                }
+                catch (java.io.IOException notRoot)
+                {
+                    //only root can give a file away
+                }
+            }
         }
-        writeElement.setAttribute(Attributes.entry.toString(), new ScanEntry(target, true).toLine());
     }
 
     /** rwxr-x--- for 0750 */
