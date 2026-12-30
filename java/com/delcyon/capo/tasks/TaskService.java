@@ -53,7 +53,7 @@ public class TaskService implements RepositoryDocuments, com.delcyon.capo.securi
     public static final String SCHEMA = "defaults/tasks/tasks.xsd";
     public static final String RUNS = "task-runs";
     public static final String DESIRED_POLICY = "policy.xml";
-    private static final String[] SHIPPED_TASKS = { "restart-service", "webapp-probe", "reload-postgresql", "reload-postfix", "newaliases", "systemd-reload", "processes", "listening-ports", "enabled-services", "kernel-modules", "aide-install", "aide-init", "aide-check", "aide-update", "aide-store", "aide-schedules", "aide-last-run" };
+    private static final String[] SHIPPED_TASKS = { "restart-service", "webapp-probe", "reload-postgresql", "reload-postfix", "newaliases", "systemd-reload", "processes", "listening-ports", "enabled-services", "kernel-modules", "aide-install", "aide-init", "aide-check", "aide-update", "aide-store", "aide-schedules", "aide-last-run", "install-server-package" };
     private static final String DECLARATION = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     private static final Pattern PLACEHOLDER = Pattern.compile("@@([A-Z][A-Z0-9_]*)@@");
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9._\\-]+");

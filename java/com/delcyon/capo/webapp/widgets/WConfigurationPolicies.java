@@ -728,6 +728,29 @@ public class WConfigurationPolicies extends WContainerWidget implements ClientNa
             widget.setMargin(6, Side.Right);
             add.addWidget(widget);
         }
+        //what the capo server makes available itself: a client gets it from the server, not its repositories
+        List<com.delcyon.capo.resources.ServerPackages.ServerPackage> onServer = ((CapoServer) CapoApplication.getApplication()).getPackageService().serverPackages().list();
+        if (onServer.isEmpty() == false)
+        {
+            WContainerWidget offered = new WContainerWidget();
+            offered.setMargin(4, Side.Top);
+            WText onServerLabel = new WText("On the capo server (its public files' packages/): ", TextFormat.Plain);
+            onServerLabel.setAttributeValue("style", "color: #6c757d;");
+            offered.addWidget(onServerLabel);
+            for (com.delcyon.capo.resources.ServerPackages.ServerPackage serverPackage : onServer)
+            {
+                eu.webtoolkit.jwt.WAnchor use = new eu.webtoolkit.jwt.WAnchor(new eu.webtoolkit.jwt.WLink(""), serverPackage.info().name);
+                use.setToolTip(serverPackage.info().evr() + " " + serverPackage.info().arch + " - " + serverPackage.info().summary + " (" + serverPackage.file() + "): a client installs it from the server, by the install-server-package task");
+                use.setMargin(10, Side.Right);
+                use.clicked().preventDefaultAction();
+                use.clicked().addListener(this, () -> {
+                    name.setText(serverPackage.info().name);
+                    state.setCurrentIndex(0);
+                });
+                offered.addWidget(use);
+            }
+            add.addWidget(offered);
+        }
         return add;
     }
 

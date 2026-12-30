@@ -319,19 +319,33 @@ public class PackageService implements RepositoryDocuments, com.delcyon.capo.sec
     /** a search whose package manager's questions are put to questions (null: answered no) */
     public List<InstalledPackage> search(String clientID, String term, boolean provides, Questions questions) throws Exception
     {
+        List<InstalledPackage> found;
         try
         {
-            return query(clientID, session -> session.availablePackages(term, provides), REPOSITORY_TIMEOUT, questions);
+            found = new ArrayList<InstalledPackage>(query(clientID, session -> session.availablePackages(term, provides), REPOSITORY_TIMEOUT, questions));
         }
         catch (Exception exception)
         {
             //yum (EL6/7) fails a search that finds nothing: that's an answer, not a failure
-            if (String.valueOf(exception.getMessage()).contains("No matching Packages"))
+            if (String.valueOf(exception.getMessage()).contains("No matching Packages") == false)
             {
-                return new ArrayList<InstalledPackage>();
+                throw exception;
             }
-            throw exception;
+            found = new ArrayList<InstalledPackage>();
         }
+        //and what the capo server makes available, by its name
+        if (provides == false)
+        {
+            String[] words = term.toLowerCase().replace("*", " ").trim().split("\\s+");
+            for (InstalledPackage onServer : fromServer(clientID))
+            {
+                if (java.util.Arrays.stream(words).allMatch(word -> onServer.name.toLowerCase().contains(word)))
+                {
+                    found.add(onServer);
+                }
+            }
+        }
+        return found;
     }
 
     /** the newer versions a client's repositories have of its installed packages: one per package (the newest) */
@@ -656,6 +670,8 @@ public class PackageService implements RepositoryDocuments, com.delcyon.capo.sec
         public volatile Questions questions;
         /** the question last put to questions, so it isn't asked twice */
         private volatile String askedID;
+        /** what's installed from the capo server (by the install-server-package task), first: not in plan.install */
+        public final List<ServerPackages.ServerPackage> fromServer = new ArrayList<ServerPackages.ServerPackage>();
 
         PackageJob(PackagePlan plan, boolean preview, long started, boolean resumed)
         {
@@ -691,11 +707,22 @@ public class PackageService implements RepositoryDocuments, com.delcyon.capo.sec
         {
             throw new IllegalStateException(plan.target + " is already changing packages");
         }
-        if (plan.isEmpty())
+        PackageJob job = new PackageJob(plan, preview, System.currentTimeMillis(), false);
+        //a package the server makes available comes from it, not the client's repositories
+        String arch = clientArch(plan.target);
+        for (String name : new ArrayList<String>(plan.install))
+        {
+            ServerPackages.ServerPackage serverPackage = serverPackages().find(name, arch);
+            if (serverPackage != null)
+            {
+                plan.install.remove(name);
+                job.fromServer.add(serverPackage);
+            }
+        }
+        if (plan.isEmpty() && job.fromServer.isEmpty())
         {
             throw new IllegalArgumentException("There's nothing to change");
         }
-        PackageJob job = new PackageJob(plan, preview, System.currentTimeMillis(), false);
         jobs.put(plan.target, job);
         recordInflight(job);
         //followed (and started) as whoever asked for it
@@ -793,21 +820,24 @@ public class PackageService implements RepositoryDocuments, com.delcyon.capo.sec
         boolean preview = job.preview;
         try
         {
+            String fromServer = installFromServer(job);
+            boolean serverWorked = job.failed == false;
+            job.output = fromServer;
             //the client runs it in the background; asking how it's going keeps its connection free for everything else
             String id = job.id();
-            if (job.resumed == false)
+            if (job.resumed == false && plan.isEmpty() == false)
             {
                 onDemandService.ask(plan.target, session -> session.packages("change", id, preview, plan.changes()), TIMEOUT);
             }
-            Element answer;
+            Element answer = null;
             boolean first = true;
-            while (true)
+            while (plan.isEmpty() == false)
             {
                 Thread.sleep(3000);
                 //picked up after a restart: its client may take a while to connect again
                 answer = onDemandService.ask(plan.target, session -> session.packageStatus(id), first && job.resumed ? RECONNECT_TIMEOUT : TIMEOUT);
                 first = false;
-                job.output = new String(Base64.getDecoder().decode(answer.getElementsByTagName("content").item(0).getTextContent().trim()), StandardCharsets.UTF_8);
+                job.output = fromServer + new String(Base64.getDecoder().decode(answer.getElementsByTagName("content").item(0).getTextContent().trim()), StandardCharsets.UTF_8);
                 if ("unknown".equals(answer.getAttribute("status")))
                 {
                     throw new IllegalStateException(plan.target + " isn't running this change any more (it restarted?) - read its list to see where it got to");
@@ -827,15 +857,16 @@ public class PackageService implements RepositoryDocuments, com.delcyon.capo.sec
                     onDemandService.ask(plan.target, session -> session.packageAnswer(questionID, reply), TIMEOUT);
                 }
             }
-            boolean worked = "0".equals(answer.getAttribute("exit"));
+            String exit = answer == null ? (serverWorked ? "0" : "1") : answer.getAttribute("exit");
+            boolean worked = serverWorked && "0".equals(exit);
             job.failed = worked == false && preview == false;
             job.changed = worked && preview == false;
             if (preview)
             {
-                job.summary = "Preview from " + answer.getAttribute("manager") + " on " + plan.target + " - nothing was changed";
+                job.summary = "Preview" + (answer == null ? "" : " from " + answer.getAttribute("manager")) + " on " + plan.target + " - nothing was changed";
                 return;
             }
-            StringBuilder summary = new StringBuilder(worked ? "Done on " + plan.target : "It stopped with an error on " + plan.target + " (exit " + answer.getAttribute("exit") + ")");
+            StringBuilder summary = new StringBuilder(worked ? "Done on " + plan.target : "It stopped with an error on " + plan.target + (serverWorked ? " (exit " + exit + ")" : " installing from the capo server"));
             //the change is done whatever happens next: reading the list again is apart from it
             try
             {
@@ -861,7 +892,7 @@ public class PackageService implements RepositoryDocuments, com.delcyon.capo.sec
             {
                 summary.append(", but it couldn't be checked for updates again: ").append(exception.getMessage());
             }
-            if ("true".equals(answer.getAttribute("javaReplaced")))
+            if (answer != null && "true".equals(answer.getAttribute("javaReplaced")))
             {
                 //it updated the Java capo's client runs on: restart it onto the new one
                 try
@@ -901,6 +932,131 @@ public class PackageService implements RepositoryDocuments, com.delcyon.capo.sec
                 CapoApplication.logger.log(java.util.logging.Level.WARNING, "Couldn't clear " + plan.target + "'s package change record", exception);
             }
         }
+    }
+
+    /** the packages the server makes available (its public files' packages/) */
+    public ServerPackages serverPackages()
+    {
+        ServerPackages known = serverPackages;
+        if (known == null)
+        {
+            known = new ServerPackages(((com.delcyon.capo.server.CapoServer) CapoApplication.getApplication()).getPublicFiles());
+            serverPackages = known;
+        }
+        return known;
+    }
+
+    private volatile ServerPackages serverPackages;
+
+    /** a client's architecture, from its packages as last read (most of them have it): "" when they haven't been */
+    public String clientArch(String clientID)
+    {
+        try
+        {
+            PackageList list = latest(clientID);
+            if (list == null)
+            {
+                return "";
+            }
+            Map<String, Integer> counts = new java.util.HashMap<String, Integer>();
+            for (InstalledPackage installed : list.packages)
+            {
+                if (installed.arch.isEmpty() == false && installed.arch.equals("noarch") == false && installed.arch.startsWith("i") == false)
+                {
+                    counts.merge(installed.arch, 1, Integer::sum);
+                }
+            }
+            return counts.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse("");
+        }
+        catch (Exception unknown)
+        {
+            return "";
+        }
+    }
+
+    /** the server's packages a client can have (its architecture's and noarch), as a repository's search gives them */
+    public List<InstalledPackage> fromServer(String clientID)
+    {
+        List<InstalledPackage> found = new ArrayList<InstalledPackage>();
+        serverPackages().forArch(clientArch(clientID)).forEach(serverPackage -> found.add(serverPackage.info()));
+        return found;
+    }
+
+    /**
+     * Installs a job's packages from the capo server, one at a time, by the install-server-package task (run as the
+     * server: Packages > Install is what was asked for), waiting for each. Its output, to go before the package
+     * manager's; job.failed when one didn't install. A preview says what it would do.
+     */
+    private String installFromServer(PackageJob job)
+    {
+        StringBuilder output = new StringBuilder();
+        for (ServerPackages.ServerPackage serverPackage : job.fromServer)
+        {
+            output.append("== ").append(serverPackage.nevra()).append(": from the capo server (packages/").append(serverPackage.file()).append(")\n");
+            job.output = output.toString();
+            if (job.preview)
+            {
+                output.append("Would be fetched from the server, checked against its SHA-256 and installed with dnf or yum (task ").append(ServerPackages.TASK).append(")\n\n");
+                continue;
+            }
+            try
+            {
+                if (serverPackage.file().matches("[A-Za-z0-9._+-]+") == false)
+                {
+                    throw new IllegalArgumentException("its file name has characters a task can't be given");
+                }
+                com.delcyon.capo.server.CapoServer server = (com.delcyon.capo.server.CapoServer) CapoApplication.getApplication();
+                String sha256 = server.getPublicFiles().sha256(entryFor(serverPackage));
+                Map<String, String> values = new LinkedHashMap<String, String>();
+                values.put("FILE", serverPackage.file());
+                values.put("SHA256", sha256);
+                values.put("WEB_PORT", CapoApplication.getConfiguration().getValue(com.delcyon.capo.server.CapoServer.Preferences.WEB_PORT));
+                com.delcyon.capo.security.SecurityService security = security();
+                String actor = security == null ? null : security.getActor();
+                String by = actor == null || actor.isEmpty() ? "packages" : actor;
+                com.delcyon.capo.tasks.TaskService tasks = server.getTaskService();
+                com.delcyon.capo.tasks.TaskService.Run run = asServer(() -> tasks.run(job.plan.target, ServerPackages.TASK, values, by));
+                output.append("Task run ").append(run.id).append("\n");
+                long until = System.currentTimeMillis() + 65 * 60 * 1000L;
+                while (run.isFinished() == false && System.currentTimeMillis() < until)
+                {
+                    Thread.sleep(3000);
+                    String runID = run.id;
+                    run = asServer(() -> tasks.status(job.plan.target, runID));
+                    job.output = output + run.output;
+                }
+                output.append(run.output);
+                if (run.output.endsWith("\n") == false)
+                {
+                    output.append("\n");
+                }
+                if ("done".equals(run.status) == false)
+                {
+                    job.failed = true;
+                    output.append("Not installed: the task ").append(run.isFinished() ? run.status : "didn't finish").append(run.message.isEmpty() ? "" : " - " + run.message).append("\n\n");
+                    break;
+                }
+                output.append("Installed.\n\n");
+            }
+            catch (Exception exception)
+            {
+                job.failed = true;
+                output.append("Couldn't: ").append(exception.getMessage()).append("\n\n");
+                break;
+            }
+        }
+        return output.toString();
+    }
+
+    /** a server package's public file, as sha256 takes it */
+    private com.delcyon.capo.server.PublicFiles.Entry entryFor(ServerPackages.ServerPackage serverPackage)
+    {
+        com.delcyon.capo.server.PublicFiles.Entry entry = new com.delcyon.capo.server.PublicFiles.Entry();
+        entry.name = serverPackage.file();
+        entry.path = serverPackage.path();
+        entry.size = serverPackage.size();
+        entry.modified = serverPackage.modified();
+        return entry;
     }
 
     /** the package change running on a client, or its last one; null if none since the server started */

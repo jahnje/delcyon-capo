@@ -148,6 +148,7 @@ The shipped tests [sshd-confined](capo:/compliance/tests/sshd-confined.xml) and 
 - `reload-postgresql`
 - `reload-postfix`: postfix check, then postfix reload - after a pushed /etc/postfix/main.cf or master.cf (systemd or SysV init).
 - `newaliases`: rebuilds the mail aliases database after /etc/aliases is written. A copy rule or imported file can name a task to run after each push of it (see Configuration).
+- `install-server-package`: installs an rpm in the server's public files' `packages/` (FILE, its SHA256, the server's WEB_PORT): fetched over https from the server the client's config names, checked against its SHA-256, installed with dnf or yum, then removed from /var/tmp/capo-packages. Packages runs it for a package from the capo server.
 - `systemd-reload`: runs systemctl daemon-reload, so systemd takes in a unit file just written (it starts, stops and restarts nothing). Set it to run after a pushed .service or .timer.
 
 These four only look, and have records ready for baselines and rules:

@@ -13,6 +13,7 @@ import com.delcyon.capo.CapoApplication;
 import com.delcyon.capo.resources.PackageService;
 import com.delcyon.capo.resources.PackageService.InstalledPackage;
 import com.delcyon.capo.resources.PackageService.PackageList;
+import com.delcyon.capo.resources.ServerPackages;
 import com.delcyon.capo.server.CapoServer;
 
 import eu.webtoolkit.jwt.Side;
@@ -170,7 +171,7 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         removeChecked.clicked().addListener(this, () -> planner.show(service().planFor(clientID, List.of(), installedChecked()), "Remove from " + nameOf(clientID) + ":"));
         listBar.addWidget(removeChecked);
         installChecked.setMargin(6, Side.Left);
-        installChecked.setToolTip("Install the checked packages found in its repositories");
+        installChecked.setToolTip("Install the checked packages found in its repositories, or that the capo server makes available (from capo server: its public files' packages/, by the install-server-package task)");
         installChecked.clicked().addListener(this, () -> planner.show(service().planFor(clientID, availableChecked(), List.of()), "Install on " + nameOf(clientID) + ":"));
         listBar.addWidget(installChecked);
         addWidget(listBar);
@@ -180,7 +181,7 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         show.addItem("Everything");
         show.addItem("With updates");
         show.addItem("Installed, up to date");
-        show.addItem("Found, not installed");
+        show.addItem("Available, not installed");
         show.setAttributeValue("style", "width: auto; display: inline-block; margin-right: 6px;");
         show.changed().addListener(this, this::showPackages);
         filterBar.addWidget(show);
@@ -349,7 +350,7 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         {
             rows.computeIfAbsent(update.key(), key -> new Row()).update = update;
         }
-        for (InstalledPackage available : found)
+        for (InstalledPackage available : offered())
         {
             Row row = rows.computeIfAbsent(available.key(), key -> new Row());
             if (row.installed.isEmpty() && row.update == null)
@@ -374,6 +375,7 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         }
         listBar.setHidden(false);
         status.setText(nameOf(clientID) + ": " + packages.manager + ", read " + when(packages.id) + "." + (((CapoServer) CapoApplication.getApplication()).getOnDemandService().isConnected(clientID) ? "" : " Not connected now: what's here is as last read."));
+        fromServer = service().fromServer(clientID);
         Map<String, Row> rows = rows();
         long availableCount = rows.values().stream().filter(row -> row.available != null).count();
         heading.setText(String.format("%,d", packages.packages.size()) + " installed  \u00b7  " + (updatesTime == 0 ? "updates not checked" : String.format("%,d", updates.size()) + (updates.size() == 1 ? " update" : " updates")) + (availableCount > 0 ? "  \u00b7  " + String.format("%,d", availableCount) + " found to install" : ""));
@@ -391,8 +393,8 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
                 default -> true;
             };
             InstalledPackage any = row.any();
-            //what a search found shows whatever its words: they were the search
-            if (fits && (row.available != null || matches(any.name + " " + versions(row.installed) + " " + (row.update == null ? "" : row.update.evr()) + " " + any.vendor + " " + any.summary)))
+            //what a search found shows whatever its words: they were the search (the server's are always offered, so filtered)
+            if (fits && ((row.available != null && ServerPackages.FROM.equals(row.available.vendor) == false) || matches(any.name + " " + versions(row.installed) + " " + (row.update == null ? "" : row.update.evr()) + " " + any.vendor + " " + any.summary)))
             {
                 shown.add(entry);
             }
@@ -483,7 +485,7 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         removeChecked.setDisabled(toRemove == 0);
         installChecked.setText("Install checked (" + toInstall + ")");
         installChecked.setDisabled(toInstall == 0);
-        installChecked.setHidden(found.isEmpty());
+        installChecked.setHidden(offered().isEmpty());
     }
 
     /** the checked packages that are installed: what Remove checked removes */
@@ -498,6 +500,23 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
         return keys;
     }
 
+    /** what can be installed: what the last search found, and what the capo server makes available (always shown) */
+    private List<InstalledPackage> offered()
+    {
+        List<InstalledPackage> offered = new ArrayList<InstalledPackage>(found);
+        for (InstalledPackage onServer : fromServer)
+        {
+            if (offered.stream().noneMatch(one -> one.key().equals(onServer.key())))
+            {
+                offered.add(onServer);
+            }
+        }
+        return offered;
+    }
+
+    /** the packages the capo server makes available for it, read as the panel's shown */
+    private List<InstalledPackage> fromServer = new ArrayList<InstalledPackage>();
+
     /** the checked packages the search found that aren't installed: what Install checked installs (the version found; apt finds names only) */
     private List<String> availableChecked()
     {
@@ -507,7 +526,7 @@ public class WPackagesPanel extends WContainerWidget implements ClientNames, Qui
             return install;
         }
         Map<String, List<InstalledPackage>> installed = packages.byKey();
-        for (InstalledPackage available : found)
+        for (InstalledPackage available : offered())
         {
             if (checked.contains(available.key()) && installed.containsKey(available.key()) == false)
             {
