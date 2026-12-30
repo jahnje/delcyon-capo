@@ -48,6 +48,26 @@ public class ServicesServiceTest
         Assert.assertTrue(state("x", "enabled-runtime").isEnabled());
     }
 
+    /** failed counts as down only when it's meant to run: not disabled, masked, or gone (its unit file removed while it was failed) */
+    @Test
+    public void failedIsDownOnlyWhenMeantToRun()
+    {
+        Assert.assertTrue(failed("kdump", "enabled").isDown());
+        Assert.assertTrue(failed("aide-check", "static").isDown());
+        for (String notMeant : List.of("disabled", "masked", "not-found"))
+        {
+            Assert.assertTrue(notMeant, failed("x", notMeant).isFailed());
+            Assert.assertFalse(notMeant, failed("x", notMeant).isDown());
+        }
+        Assert.assertTrue(failed("aidecheck.timer", "not-found").isGone());
+        Assert.assertFalse(failed("kdump", "enabled").isGone());
+    }
+
+    private ServiceState failed(String name, String enabled)
+    {
+        return new ServiceState(String.join("\t", name, enabled, "failed", "failed", "0", ""));
+    }
+
     private ServiceState state(String name, String enabled)
     {
         return new ServiceState(String.join("\t", name, enabled, "inactive", "dead", "0", ""));

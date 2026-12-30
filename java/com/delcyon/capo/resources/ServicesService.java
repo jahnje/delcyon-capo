@@ -96,10 +96,16 @@ public class ServicesService implements RepositoryDocuments, com.delcyon.capo.se
             return active.equals("failed");
         }
 
-        /** failed, and meant to run: a disabled service that's failed (dead, a pid or lock file left - Stop clears it) isn't something down */
+        /** failed, and meant to run: a disabled service that's failed (dead, a pid or lock file left - Stop clears it) isn't something down, nor one whose unit file is gone (removed while failed: systemd remembers it till it's reset) */
         public boolean isDown()
         {
-            return isFailed() && enabled.equals("disabled") == false && enabled.equals("masked") == false;
+            return isFailed() && enabled.equals("disabled") == false && enabled.equals("masked") == false && isGone() == false;
+        }
+
+        /** its unit file is gone: systemd lists it only because it remembers it (failed, till it's reset) */
+        public boolean isGone()
+        {
+            return enabled.equals("not-found");
         }
     }
 
@@ -244,7 +250,7 @@ public class ServicesService implements RepositoryDocuments, com.delcyon.capo.se
 
     /**
      * A look at a service's Java processes, read-only: heap and GC flags, memory and threads (/proc), and jcmd
-     * GC.heap_info and jstat -gcutil where a JDK has them
+     * GC.heap_info, jstat -gcutil and its threads' stacks (jcmd Thread.print) where a JDK has them
      */
     public Result jvm(String clientID, String name) throws Exception
     {

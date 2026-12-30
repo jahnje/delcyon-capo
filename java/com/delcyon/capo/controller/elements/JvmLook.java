@@ -11,7 +11,8 @@ import java.util.List;
 /**
  * A look at a service's Java process, read-only: its java processes (the unit's cgroup, or its main pid), each one's
  * heap settings and GC from its command line, its memory and threads from /proc, and - where a JDK's jcmd and jstat
- * are there (beside its java, or beside the client's) - its heap now (GC.heap_info) and GC activity (jstat -gcutil).
+ * are there (beside its java, or beside the client's) - its heap now (GC.heap_info), GC activity (jstat -gcutil) and
+ * its threads' stacks (jcmd Thread.print, as jstack).
  */
 public interface JvmLook extends RunsCommands
 {
@@ -124,8 +125,8 @@ public interface JvmLook extends RunsCommands
     }
 
     /**
-     * The whole look at these processes: /proc for each, then jcmd GC.heap_info and jstat -gcutil (three samples, a
-     * second apart) where they're there - as the process's own user when root can't attach.
+     * The whole look at these processes: /proc for each, then jcmd GC.heap_info, jstat -gcutil (three samples, a
+     * second apart) and jcmd Thread.print where they're there - as the process's own user when root can't attach.
      */
     default String report(Path proc, List<Long> pids) throws Exception
     {
@@ -140,12 +141,15 @@ public interface JvmLook extends RunsCommands
             describe(proc, pid).forEach(line -> text.append(line).append('\n'));
             String binary = commandLine(proc, pid).get(0);
             String owner = owner(proc, pid);
-            for (List<String> look : List.of(List.of("jcmd", pid + "", "GC.heap_info"), List.of("jstat", "-gcutil", pid + "", "1000", "3")))
+            for (List<String> look : List.of(List.of("jcmd", pid + "", "GC.heap_info"), List.of("jstat", "-gcutil", pid + "", "1000", "3"), List.of("jcmd", pid + "", "Thread.print")))
             {
                 String found = tool(binary, look.get(0));
                 if (found == null)
                 {
-                    text.append("  ").append(look.get(0)).append(": not here (it comes with a JDK - e.g. the java-*-openjdk-devel package)\n");
+                    if (look.contains("Thread.print") == false)
+                    {
+                        text.append("  ").append(look.get(0)).append(": not here (it comes with a JDK - e.g. the java-*-openjdk-devel package)\n");
+                    }
                     continue;
                 }
                 List<String> command = new ArrayList<String>(look);

@@ -392,7 +392,7 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
             table.getElementAt(row, 2).addWidget(colored(one.enabled, one.isEnabled() ? "#3c763d" : "#6c757d"));
             table.getElementAt(row, 3).addWidget(policyCell(one));
             String active = one.active + (one.sub.isEmpty() || one.sub.equals(one.active) ? "" : " (" + one.sub + ")") + (done.containsKey(one.name) ? " - " + done.get(one.name) : "");
-            WText activeText = colored(active + (one.isFailed() && one.isDown() == false ? " - disabled, so not counted as down; Stop clears it" : ""), one.isDown() ? "#a94442" : one.isFailed() ? "#8a6d3b" : one.isRunning() ? "#3c763d" : "#6c757d");
+            WText activeText = colored(active + (one.isFailed() && one.isGone() ? " - its unit file is gone (failed before it was removed), so not counted as down; Stop clears it" : one.isFailed() && one.isDown() == false ? " - disabled, so not counted as down; Stop clears it" : ""), one.isDown() ? "#a94442" : one.isFailed() ? "#8a6d3b" : one.isRunning() ? "#3c763d" : "#6c757d");
             if (one.isFailed())
             {
                 activeText.setToolTip("It stopped without cleaning up: systemd keeps it failed until it's reset; an init script says dead while its pid or lock file is left. Stop clears it (systemd: reset-failed).");
@@ -686,7 +686,7 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         row.addWidget(grep);
         WPushButton java = new WPushButton("Java");
         java.setMargin(10, Side.Left);
-        java.setToolTip("Its Java processes, read-only: heap and GC flags, memory and threads now, and jcmd GC.heap_info and jstat -gcutil where a JDK has them");
+        java.setToolTip("Its Java processes, read-only: heap and GC flags, memory and threads now, and jcmd GC.heap_info, jstat -gcutil and its threads' stacks (jcmd Thread.print) where a JDK has them");
         java.clicked().addListener(this, () -> {
             try
             {

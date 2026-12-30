@@ -27,8 +27,8 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * <pre>&lt;client:services action="journal" name="graylog-server" since="3 hours ago" until="" lines="500" grep="leader"/&gt;</pre>
  * answers its journal (journalctl -u, systemd only): the last lines entries, from since to until, those matching grep.
  * Read-only, as status is. action="jvm": its java processes - heap and GC flags, memory and threads, and jcmd
- * GC.heap_info and jstat -gcutil where a JDK has them - also read-only.
- * start, stop, restart, reload, enable and disable (name) change it - only with the policy's services permission (on
+ * GC.heap_info, jstat -gcutil and jcmd Thread.print (its threads' stacks) where a JDK has them - also read-only.
+ * start, stop (with reset-failed when it's left failed), restart, reload, enable and disable (name) change it - only with the policy's services permission (on
  * when the policy leaves it out) - and answer exit, the output as content, and its enabled and active states after.
  * Listing and status only read, and are always allowed.
  */
@@ -340,7 +340,15 @@ public class ServicesElement extends AbstractClientSideControl implements Client
         {
             return run(List.of(systemctl(), "status", "--no-pager", "--full", "--lines=40", name), STATUS_SECONDS);
         }
-        return run(List.of(systemctl(), action, name), CHANGE_SECONDS);
+        Ran ran = run(List.of(systemctl(), action, name), CHANGE_SECONDS);
+        //stopped, it isn't left failed: systemd keeps a failed unit (one whose unit file is gone too) till it's reset
+        if ("stop".equals(action) && "failed".equals(lastLine(run(List.of(systemctl(), "is-failed", name), STATUS_SECONDS).output).trim()))
+        {
+            Ran reset = run(List.of(systemctl(), "reset-failed", name), CHANGE_SECONDS);
+            ran.output = ran.output + (ran.output.isEmpty() || ran.output.endsWith("\n") ? "" : "\n") + "systemctl reset-failed " + name + " (exit " + reset.exit + ")" + (reset.output.isBlank() ? "" : ": " + reset.output.strip());
+            ran.exit = reset.exit == 0 ? ran.exit : reset.exit;
+        }
+        return ran;
     }
 
     // ===================================== SysV =====================================
