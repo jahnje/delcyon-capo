@@ -120,6 +120,18 @@ public class CDocumentBuilder extends DocumentBuilder
         {            
             SAXParser saxParser = _saxParserFactory.newSAXParser(); 
             saxParser.getXMLReader().setProperty("http://xml.org/sax/properties/lexical-handler", cdomHandler);
+            if (_saxParserFactory.isValidating() == false)
+            {
+                //external DTDs aren't loaded: nothing capo reads needs one, and one on the network (repository.xml's Jackrabbit DTD) hung a client that couldn't reach the internet
+                try
+                {
+                    saxParser.getXMLReader().setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+                }
+                catch (org.xml.sax.SAXNotRecognizedException | org.xml.sax.SAXNotSupportedException notXerces)
+                {
+                    //another parser: CDOMHandler still won't fetch one from the network
+                }
+            }
             saxParser.parse(is, cdomHandler);
             return cdomHandler.getDocument();
         }

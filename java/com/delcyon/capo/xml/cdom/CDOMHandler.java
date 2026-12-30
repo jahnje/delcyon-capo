@@ -148,32 +148,40 @@ public class CDOMHandler extends DefaultHandler2
     @Override
     public InputSource resolveEntity(String publicId, String systemId) throws IOException, SAXException
     {
-        if (entityResolver != null)
+        InputSource resolved = entityResolver != null ? entityResolver.resolveEntity(publicId, systemId) : null;
+        return resolved != null ? resolved : notFetched(systemId);
+    }
+
+    /**
+     * a DTD or entity on the network (repository.xml's Jackrabbit DTD at jackrabbit.apache.org) isn't fetched: it's
+     * read as empty. A machine that can't reach the internet timed out on it and the client didn't start; nothing capo
+     * parses needs one. Local ones (a file, the class path) are read as before.
+     */
+    private InputSource notFetched(String systemId)
+    {
+        if (systemId != null && systemId.matches("(?i)^(https?|ftp):.*"))
         {
-            return entityResolver.resolveEntity(publicId, systemId);
+            InputSource empty = new InputSource(new java.io.StringReader(""));
+            empty.setSystemId(systemId);
+            return empty;
         }
-        else
-        {
-            return null;
-        }
+        return null;
     }
     
     @Override
     public InputSource resolveEntity(String name, String publicId, String baseURI, String systemId) throws SAXException, IOException
     {
         //SAX2 parsers call this one, not resolveEntity(publicId, systemId), so the caller's resolver has to be asked here too
+        InputSource resolved = null;
         if (entityResolver instanceof EntityResolver2)
         {
-            return ((EntityResolver2) entityResolver).resolveEntity(name, publicId, baseURI, systemId);
+            resolved = ((EntityResolver2) entityResolver).resolveEntity(name, publicId, baseURI, systemId);
         }
         else if (entityResolver != null)
         {
-            return entityResolver.resolveEntity(publicId, systemId);
+            resolved = entityResolver.resolveEntity(publicId, systemId);
         }
-        else
-        {
-            return null;
-        }
+        return resolved != null ? resolved : notFetched(systemId);
     }
 
     @Override
