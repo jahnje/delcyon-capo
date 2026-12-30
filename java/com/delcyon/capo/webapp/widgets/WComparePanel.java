@@ -536,6 +536,12 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
             listColumn.setHidden(true);
             heading.setText(sideName(result.left) + "  \u21c4  " + sideName(result.right) + (result.differences.isEmpty() ? ": the same" : ""));
             selected = "";
+            //its states (configuration, package, integrity, compliance) as a directory's list makes them
+            if (statesFor != result)
+            {
+                statesFor = result;
+                leftStates = new FileStates(result.left.clientID);
+            }
             showDetail();
             return;
         }
