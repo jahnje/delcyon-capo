@@ -365,7 +365,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
             }
             else
             {
-                details.nothing(showing.getCurrentIndex() == 0 ? "Nothing needs a decision. Show everything to see it all." : "Nothing was denied.");
+                details.nothing(denials(trace).isEmpty() ? "Nothing was denied " + trace.since.replaceAll(" \\(.*$", "").replaceFirst("^Denials ", "") + "." : showing.getCurrentIndex() == 0 ? "Nothing needs a decision. Show everything to see it all." : "Nothing was denied.");
             }
             //drawn again with it marked
             if (selected != null)
@@ -477,9 +477,12 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
         boolean all = showing.getCurrentIndex() == 1;
         int row = 1;
         java.util.Set<String> covered = new java.util.HashSet<String>();
+        //only the ways for this trace's denials (another trace's are kept for its own)
+        java.util.Set<String> traced = new java.util.HashSet<String>();
+        denials(trace).forEach(denial -> traced.add(denial.key()));
         for (SelinuxAdvice.Suggestion suggestion : facts.suggestions.values())
         {
-            if (trace.domains.contains(suggestion.domain) == false)
+            if (trace.domains.contains(suggestion.domain) == false || suggestion.covers.stream().noneMatch(denial -> traced.contains(denial.key())))
             {
                 continue;
             }
@@ -516,7 +519,7 @@ public class WSelinuxTrace extends WContainerWidget implements ClientNames, Head
                 }
             }
         }
-        if (facts.suggestions.isEmpty())
+        if (facts.suggestions.isEmpty() && traced.isEmpty() == false)
         {
             WContainerWidget name = nameCell(row, 0);
             name.addWidget(new WText("\u2026 looking for narrower ways", TextFormat.Plain));

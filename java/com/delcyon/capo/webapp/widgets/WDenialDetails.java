@@ -44,6 +44,8 @@ public class WDenialDetails extends WContainerWidget implements ClientNames, Hea
     private final WText definition = new WText("", TextFormat.Plain);
     private final WPushButton busyButton = new WPushButton("");
     private final BusyButtons busy = new BusyButtons(text -> say(text, "#8a6d3b"));
+    /** what was shown when something was last added for it */
+    private String addedFor;
     /** what's shown, to show it again */
     private Runnable again = () -> {
     };
@@ -497,12 +499,14 @@ public class WDenialDetails extends WContainerWidget implements ClientNames, Hea
             say("Open a module first.", "#a94442");
             return false;
         }
+        String forWhat = title.getText().toString();
         try
         {
             PolicyModule.Changed done = workspace.apply(change);
             denials.stream().filter(denial -> facts.allowed(denial) == false).forEach(denial -> facts.added.put(denial.key(), how));
             redraw();
             changed.run();
+            addedFor = forWhat;
             if (done.notes.isEmpty() == false)
             {
                 WText notes = grey(String.join("; ", done.notes));
@@ -609,6 +613,12 @@ public class WDenialDetails extends WContainerWidget implements ClientNames, Hea
 
     private void say(String text, String color)
     {
+        //an addition said for what it was added for: the picked row may have moved on since
+        if (addedFor != null && text != null && text.startsWith("Added"))
+        {
+            text = text.replaceFirst("^Added( to [^ :]+)?", "Added$1 for " + addedFor.replace("$", "\\$"));
+        }
+        addedFor = null;
         message.setText(text == null ? "" : text);
         message.setAttributeValue("style", "font-weight: bold; margin: 4px 0; white-space: pre-wrap; color: " + color + ";");
     }

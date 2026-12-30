@@ -119,6 +119,8 @@ public class WPolicyEditor extends WContainerWidget implements NavLinks, ClientN
     {
         diff.setHidden(false);
         refresh();
+        //below the listing: brought into view
+        diff.doJavaScript("setTimeout(function() { var e = " + diff.getJsRef() + "; if (e) e.scrollIntoView({block: 'start', behavior: 'smooth'}); }, 300);");
     }
 
     private boolean changedFromLibrary()
