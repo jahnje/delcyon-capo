@@ -318,6 +318,14 @@ public class CapoServer extends CapoApplication
 		return clientStatusService;
 	}
 
+	/** tickets: outstanding issues, assigned to a user or a role */
+	private final com.delcyon.capo.tickets.TicketService ticketService = new com.delcyon.capo.tickets.TicketService(releaseService);
+
+	public com.delcyon.capo.tickets.TicketService getTicketService()
+	{
+		return ticketService;
+	}
+
 	public com.delcyon.capo.resources.PackageService getPackageService()
 	{
 		return packageService;
@@ -578,6 +586,7 @@ public class CapoServer extends CapoApplication
 		try
 		{
 		    publicFiles.start();
+		    ticketService.start();
 		}
 		catch (Exception exception)
 		{

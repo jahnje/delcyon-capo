@@ -57,6 +57,7 @@ public class PermissionTree
             { "servers/capo-client", "Capo client", "The capo client on it" },
             { "library", "Library", "Not about a server" },
             { "releases", "Releases", "Not about a server" },
+            { "tickets", "Tickets", "Not about a server: outstanding issues, about a server, a tag or anything" },
         };
         for (String[] branch : branchLabels)
         {

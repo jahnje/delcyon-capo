@@ -109,6 +109,9 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
     private final WPackagesPanel packagesPanel = new WPackagesPanel();
     private final WServicesPanel servicesPanel = new WServicesPanel();
     private final WSelinuxPanel selinuxPanel = new WSelinuxPanel();
+    /** tickets: all of them on /tickets, a client's or a tag's */
+    private final WTicketsPanel ticketsPanel = new WTicketsPanel();
+    private static final Pattern TICKETS_NODE = Pattern.compile("repo:/+tickets/?$");
     private final WConfigurationPanel configurationPanel = new WConfigurationPanel();
     /** tests and policies (/conformance), or a client's results */
     private final WConformancePanel conformancePanel = new WConformancePanel();
@@ -380,6 +383,16 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
             groupPanel.setTag(tagNode.group(1));
         }
         setTabHidden(getIndexOf(releasesPanel), isReleasesNode(this.model) == false);
+        boolean isTicketsNode = this.model instanceof ResourceDescriptor && TICKETS_NODE.matcher(((ResourceDescriptor) this.model).getResourceURI().getResourceURIString()).matches();
+        boolean seesTickets = ticketsPanel.maySee();
+        boolean showsTickets = seesTickets && (isTicketsNode || isTagNode || clientID != null);
+        setTabHidden(getIndexOf(ticketsPanel), showsTickets == false);
+        if (showsTickets)
+        {
+            ticketsPanel.setScope(clientID, isTagNode ? tagNode.group(1) : null);
+            int open = isTicketsNode ? 0 : ticketsPanel.openCount();
+            setTabText(getIndexOf(ticketsPanel), open == 0 ? "Tickets" : "Tickets (" + open + ")");
+        }
         String nodeURI = this.model instanceof ResourceDescriptor ? ((ResourceDescriptor) this.model).getResourceURI().getResourceURIString() : "";
         boolean isPublicFolder = publicFilesPanel.isPublicFolder(nodeURI);
         setTabHidden(getIndexOf(publicFilesPanel), isPublicFolder == false);
@@ -432,6 +445,11 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
             setCurrentIndex(getIndexOf(conformancePanel));
             openedOnItsOwnTab = true;
         }
+        else if (isTicketsNode && getCurrentIndex() != getIndexOf(ticketsPanel))
+        {
+            setCurrentIndex(getIndexOf(ticketsPanel));
+            openedOnItsOwnTab = true;
+        }
         else if (isTasksNode && getCurrentIndex() != getIndexOf(tasksPanel))
         {
             setCurrentIndex(getIndexOf(tasksPanel));
@@ -443,7 +461,7 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
             setCurrentIndex(getIndexOf(editContainerWidget));
             openedOnItsOwnTab = true;
         }
-        else if (wasShowing != null && wasShowing.equals(getTabText(getCurrentIndex()).toString()) == false && hasTab(wasShowing))
+        else if (wasShowing != null && wasShowing.equals(tabName(getCurrentIndex())) == false && hasTab(wasShowing))
         {
             selectTab(wasShowing);
         }
@@ -452,7 +470,7 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
             showFirstTab();
         }
         //a panel that's already the current tab gets no tab change to load it
-        else if (getCurrentIndex() == getIndexOf(releasesPanel) || getCurrentIndex() == getIndexOf(publicFilesPanel) || getCurrentIndex() == getIndexOf(integrityPanel) || getCurrentIndex() == getIndexOf(clientIntegrityPanel) || getCurrentIndex() == getIndexOf(clientReleasePanel) || getCurrentIndex() == getIndexOf(packagesPanel) || getCurrentIndex() == getIndexOf(servicesPanel) || getCurrentIndex() == getIndexOf(selinuxPanel) || getCurrentIndex() == getIndexOf(configurationPanel) || getCurrentIndex() == getIndexOf(conformancePanel) || getCurrentIndex() == getIndexOf(tasksPanel) || getCurrentIndex() == getIndexOf(taskWorkbench))
+        else if (getCurrentIndex() == getIndexOf(releasesPanel) || getCurrentIndex() == getIndexOf(publicFilesPanel) || getCurrentIndex() == getIndexOf(integrityPanel) || getCurrentIndex() == getIndexOf(clientIntegrityPanel) || getCurrentIndex() == getIndexOf(clientReleasePanel) || getCurrentIndex() == getIndexOf(packagesPanel) || getCurrentIndex() == getIndexOf(servicesPanel) || getCurrentIndex() == getIndexOf(selinuxPanel) || getCurrentIndex() == getIndexOf(configurationPanel) || getCurrentIndex() == getIndexOf(conformancePanel) || getCurrentIndex() == getIndexOf(tasksPanel) || getCurrentIndex() == getIndexOf(taskWorkbench) || getCurrentIndex() == getIndexOf(ticketsPanel))
         {
             showPendingWidget(getCurrentIndex());
         }
@@ -515,6 +533,7 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
         //running tasks from the library on it ("Run"), or on /tasks the library ("Tasks")
         this.addTab(tasksPanel, "Run");
         this.addTab(taskWorkbench, "Workbench");
+        this.addTab(ticketsPanel, "Tickets");
         //a client's file kept here: push it back, compare it
         this.addTab(clientCopyPanel, "Client copy");
         //a tag's clients together
@@ -617,6 +636,10 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
         {
             taskWorkbench.load();
         }
+        else if (index == getIndexOf(ticketsPanel))
+        {
+            ticketsPanel.load();
+        }
         else if (index == getIndexOf(tasksPanel))
         {
             tasksPanel.load();
@@ -629,6 +652,12 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
         {
             clientIntegrityPanel.load();
         }
+    }
+
+    /** a tab's name, without the count some show ("Tickets (2)" is Tickets): what's remembered and in the address */
+    private String tabName(int index)
+    {
+        return getTabText(index).toString().replaceFirst(" \\(\\d+\\)$", "");
     }
 
     /** takes out a tab's widgets without deleting them - they're reused for the next node */
@@ -851,12 +880,12 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
         }
         if (settingUp == 0)
         {
-            chosenTab = getTabText(index).toString();
+            chosenTab = tabName(index);
         }
         locateTab(index);
         try
         {
-            eu.webtoolkit.jwt.WApplication.getInstance().setCookie(TAB_COOKIE, java.net.URLEncoder.encode(getTabText(index).toString(), java.nio.charset.StandardCharsets.UTF_8), 365 * 24 * 3600);
+            eu.webtoolkit.jwt.WApplication.getInstance().setCookie(TAB_COOKIE, java.net.URLEncoder.encode(tabName(index), java.nio.charset.StandardCharsets.UTF_8), 365 * 24 * 3600);
         }
         catch (RuntimeException notNow)
         {
@@ -869,7 +898,7 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
     {
         for (int index = 0; index < getCount(); index++)
         {
-            if (isTabHidden(index) == false && getTabText(index).toString().equals(text))
+            if (isTabHidden(index) == false && tabName(index).equals(text))
             {
                 setCurrentIndex(index);
                 chosenTab = text;
@@ -884,7 +913,7 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
     {
         for (int index = 0; index < getCount(); index++)
         {
-            if (isTabHidden(index) == false && getTabText(index).toString().equals(text))
+            if (isTabHidden(index) == false && tabName(index).equals(text))
             {
                 return true;
             }
@@ -1249,7 +1278,7 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
         {
             return;
         }
-        located("tab", getTabText(index).toString());
+        located("tab", tabName(index));
         if (getWidget(index) instanceof Located panel)
         {
             panel.reportLocation();

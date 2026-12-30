@@ -839,6 +839,58 @@ public class ApiCalls implements Secured
             server.getReleaseService().setAssignments(request.path.get("release"), server.getReleaseService().getTagReleases());
             return "the default is " + request.path.get("release");
         });
+
+        //---- tickets
+        add("GET", "/api/tickets", Permission.TICKETS_VIEW.getPath(), "the tree's tickets", "Searches tickets: q (words, \"a phrase\", field:value - state, priority, assigned, client, tag, by, id), state (open - the default -, all, or one), client (with its tags'), tag (with its clients'), assigned (a user, or me: them or a role of theirs)", request -> {
+            com.delcyon.capo.tickets.TicketService.Query query = new com.delcyon.capo.tickets.TicketService.Query();
+            query.text = request.text("q", "");
+            query.state = request.text("state", "open");
+            query.client = request.text("client", "");
+            query.withItsTags = query.client.isEmpty() == false;
+            query.tag = request.text("tag", "");
+            query.withItsClients = query.tag.isEmpty() == false;
+            String assigned = request.text("assigned", "");
+            query.assignedTo = assigned.equals("me") ? request.user : assigned;
+            return server.getTicketService().search(query);
+        });
+        add("GET", "/api/tickets/{ticket}", Permission.TICKETS_VIEW.getPath(), "Tickets > a ticket", "A ticket and its history", request -> {
+            com.delcyon.capo.tickets.TicketService.Ticket ticket = server.getTicketService().get(request.path.get("ticket"));
+            if (ticket == null)
+            {
+                throw new IllegalArgumentException("There's no ticket " + request.path.get("ticket"));
+            }
+            return ticket;
+        });
+        add("POST", "/api/tickets", Permission.TICKETS_CHANGE.getPath(), "Tickets > New ticket", "Opens a ticket: title, and description, priority (low, normal, high, urgent), client, about (on it: a path, service, package), tag, user, role", request -> {
+            com.delcyon.capo.tickets.TicketService.Ticket ticket = new com.delcyon.capo.tickets.TicketService.Ticket();
+            ticket.title = request.text("title", "");
+            ticket.description = request.text("description", "");
+            ticket.priority = request.text("priority", "normal");
+            ticket.client = request.text("client", "");
+            ticket.about = request.text("about", "");
+            ticket.tag = request.text("tag", "");
+            ticket.assignedUser = request.text("user", "");
+            ticket.assignedRole = request.text("role", "");
+            return server.getTicketService().open(ticket, request.user);
+        });
+        add("POST", "/api/tickets/{ticket}/comment", Permission.TICKETS_CHANGE.getPath(), "Tickets > a ticket > Comment", "Comments on it: text", request -> server.getTicketService().comment(request.path.get("ticket"), request.text("text", ""), request.user));
+        add("POST", "/api/tickets/{ticket}/state", Permission.TICKETS_CHANGE.getPath(), "Tickets > a ticket > Change state", "Moves it to state (open, in progress, waiting, resolved, closed), with a note", request -> server.getTicketService().setState(request.path.get("ticket"), request.text("state", ""), request.text("note", ""), request.user));
+        add("POST", "/api/tickets/{ticket}/assign", Permission.TICKETS_CHANGE.getPath(), "Tickets > a ticket > Reassign", "Assigns it to user and/or role (neither: no one), with a note", request -> server.getTicketService().assign(request.path.get("ticket"), request.text("user", ""), request.text("role", ""), request.text("note", ""), request.user));
+        add("POST", "/api/tickets/{ticket}/edit", Permission.TICKETS_CHANGE.getPath(), "Tickets > a ticket > Edit", "Changes its title, description, priority, client, about or tag (those given; the rest stay)", request -> {
+            com.delcyon.capo.tickets.TicketService.Ticket ticket = server.getTicketService().get(request.path.get("ticket"));
+            if (ticket == null)
+            {
+                throw new IllegalArgumentException("There's no ticket " + request.path.get("ticket"));
+            }
+            com.delcyon.capo.tickets.TicketService.Ticket changed = new com.delcyon.capo.tickets.TicketService.Ticket();
+            changed.title = request.text("title", ticket.title);
+            changed.description = request.text("description", ticket.description);
+            changed.priority = request.text("priority", ticket.priority);
+            changed.client = request.text("client", ticket.client);
+            changed.about = request.text("about", ticket.about);
+            changed.tag = request.text("tag", ticket.tag);
+            return server.getTicketService().edit(request.path.get("ticket"), changed, request.user);
+        });
     }
 
     /** a configuration policy as the API shows it */

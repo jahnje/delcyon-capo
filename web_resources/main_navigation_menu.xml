@@ -14,7 +14,9 @@
         <menu name="Manual" path="/documentation/manual" method="getDocumentation"/>
         <menu name="Installing a client" path="/documentation/install" method="getInstallDocumentation"/>
     </menu>
-    <menu name="Chores"/>
+    <menu name="Chores">
+        <menu name="Tickets" path="/tickets"/>
+    </menu>
     <menu name="Reports"/>
     <menu name="Admin" perm="admin" hideOnPerm="true">
         <menu name="Console" path="/console"  method="getConsoleWidget" perm="admin" hideOnPerm="true"/>

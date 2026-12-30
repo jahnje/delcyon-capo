@@ -160,6 +160,8 @@ public class CapoWebApplication extends WApplication {
 					return security.may(userName, com.delcyon.capo.security.Permission.VIEW, parts[1]);
 				case "tasks", "configuration", "compliance", "integrity", "documentation", "releases", "public":
 					return true;
+				case "tickets":
+					return security.may(userName, com.delcyon.capo.security.Permission.TICKETS_VIEW, null);
 				default:
 					return false;
 			}

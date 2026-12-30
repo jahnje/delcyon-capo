@@ -25,6 +25,7 @@
     <page name="compliance" title="Compliance"/>
     <page name="configuration" title="Configuration"/>
     <page name="packages" title="Packages"/>
+    <page name="tickets" title="Tickets"/>
     <page name="security" title="Users, roles and the API"/>
     <page name="elements" title="XML Element Reference" elements="true"/>
     <page name="developer" title="Developer Documentation"/>
