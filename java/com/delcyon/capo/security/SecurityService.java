@@ -318,7 +318,7 @@ public class SecurityService
             throw new SecurityException(refusal(actor) + " " + permission.getDoing(permission.isServerScoped() ? nameOf.apply(clientID) : null));
         }
         //who changed what: every change a person makes passes here (looking doesn't)
-        if (actor != null && actor.isEmpty() == false && permission != Permission.VIEW)
+        if (actor != null && actor.isEmpty() == false && permission != Permission.VIEW && permission != Permission.TICKETS_VIEW)
         {
             log(Level.INFO, "Allowed: " + actor + " to " + permission.getDoing(permission.isServerScoped() ? nameOf.apply(clientID) : null) + (clientID == null || permission.isServerScoped() == false ? "" : " (" + clientID + ")"));
         }

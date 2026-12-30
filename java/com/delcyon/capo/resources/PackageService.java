@@ -707,6 +707,14 @@ public class PackageService implements RepositoryDocuments, com.delcyon.capo.sec
         {
             throw new IllegalStateException(plan.target + " is already changing packages");
         }
+        //a copy: the server's packages come out of it, and the page asking may run the same plan again (Preview, then Apply)
+        PackagePlan given = plan;
+        plan = new PackagePlan(given.source, given.target);
+        plan.install.addAll(given.install);
+        plan.upgrade.addAll(given.upgrade);
+        plan.downgrade.addAll(given.downgrade);
+        plan.remove.addAll(given.remove);
+        plan.leftAlone.addAll(given.leftAlone);
         PackageJob job = new PackageJob(plan, preview, System.currentTimeMillis(), false);
         //a package the server makes available comes from it, not the client's repositories
         String arch = clientArch(plan.target);
