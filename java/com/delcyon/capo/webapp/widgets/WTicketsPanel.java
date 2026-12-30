@@ -381,10 +381,8 @@ public class WTicketsPanel extends WContainerWidget implements ClientNames, Head
         WText title = new WText("New ticket", TextFormat.Plain);
         title.setAttributeValue("style", "font-weight: bold;");
         form.addWidget(title);
-        WLineEdit name = new WLineEdit();
-        name.setPlaceholderText("what's wrong, or what's to be done");
-        name.setWidth(new WLength(600));
         WTextArea description = new WTextArea();
+        description.setPlaceholderText("what's wrong, or what's to be done - its first line or sentence is its title");
         description.setWidth(new WLength(600));
         description.setRows(5);
         WComboBox priority = new WComboBox();
@@ -403,7 +401,6 @@ public class WTicketsPanel extends WContainerWidget implements ClientNames, Head
             try
             {
                 Ticket ticket = new Ticket();
-                ticket.title = name.getText();
                 ticket.description = description.getText();
                 ticket.priority = priority.getCurrentText().toString();
                 ticket.client = client.getClientID() == null ? "" : client.getClientID();
@@ -422,14 +419,13 @@ public class WTicketsPanel extends WContainerWidget implements ClientNames, Head
                 say("Couldn't open it: " + exception.getMessage(), false);
             }
         });
-        form.addWidget(row("Title", name));
-        form.addWidget(row("Description", description));
+        form.addWidget(row("What", description));
         form.addWidget(row("Priority", priority));
         form.addWidget(row("Client", client, about));
         form.addWidget(row("Tag", tagChoice));
         form.addWidget(row("Assigned to", user, role));
         form.addWidget(row("", open));
-        name.setFocus();
+        description.setFocus();
     }
 
     // ===================================== one =====================================
@@ -464,7 +460,18 @@ public class WTicketsPanel extends WContainerWidget implements ClientNames, Head
             facts.setInline(false);
             facts.setAttributeValue("style", "color: #555; margin: 4px 0;");
             detail.addWidget(facts);
-            if (ticket.description.isBlank() == false)
+            if (ticket.page.isEmpty() == false)
+            {
+                //back to where it was opened: a link, as navigation is
+                WContainerWidget from = new WContainerWidget();
+                from.setAttributeValue("style", "margin: 2px 0 4px 0; color: #555;");
+                from.addWidget(new WText("Opened from ", TextFormat.Plain));
+                eu.webtoolkit.jwt.WAnchor page = new eu.webtoolkit.jwt.WAnchor(new eu.webtoolkit.jwt.WLink(ticket.page), ticket.page);
+                page.setToolTip("The page it was opened from");
+                from.addWidget(page);
+                detail.addWidget(from);
+            }
+            if (ticket.description.isBlank() == false && ticket.description.strip().equals(ticket.title) == false)
             {
                 WText description = new WText(ticket.description, TextFormat.Plain);
                 description.setInline(false);

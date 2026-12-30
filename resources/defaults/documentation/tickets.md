@@ -23,6 +23,10 @@ The list shows the active ones (new, open or waiting) by default, most recently 
 
 **New ticket…** opens one, about the client or tag being shown unless you choose another.
 
+**Chores > New ticket…** opens one from any page, in a dialog over it. It's about what you're looking at: the client (or tag) whose page it is, and the item shown on its tab - a file, a service, a package. The ticket keeps the page's address as **Opened from**, a link back to it. Untick the line saying so for a ticket about nothing in particular.
+
+As in FeatureBase, a ticket is one text: its first line, up to its first sentence's end (at most 100 characters), is its title. The API takes a `title` too, which wins.
+
 ## Searching
 
 The search box looks for every word you give - a "quoted phrase" as a whole - in each ticket's title, description, comments, what it's about (the client's id and hostname, the path or service, the tag) and who has it or opened it. Case doesn't matter. `field:value` narrows it:
@@ -52,7 +56,7 @@ Each ticket is kept in the repository as `tickets/T-<n>.xml`.
   - `tag`: with its clients' tickets;
   - `assigned`: a user, or `me`.
 - `GET /api/tickets/<id>` gives one ticket and its history.
-- `POST /api/tickets` opens one: `title`, plus any of `description`, `priority`, `client`, `about`, `tag`, `user` and `role`.
+- `POST /api/tickets` opens one: `description` (its first line or sentence is the title) or `title`, plus any of `priority`, `client`, `about`, `tag`, `user`, `role` and `page` (the capo page it's about, as `/clients/capo.client.4?tab=Services&item=fwupd`).
 - `POST /api/tickets/<id>/comment` takes `text`.
 - `POST /api/tickets/<id>/state` takes `state` and a `note`.
 - `POST /api/tickets/<id>/assign` takes `user` and/or `role`, and a `note`.

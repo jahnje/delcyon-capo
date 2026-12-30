@@ -329,6 +329,26 @@ public class WXmlNavigationBar extends WNavigationBar
             {
                 Element menuElement = (Element) menuList.item(index);
                 //if we don't have anychild nodes, then we're just a leaf aka menuitem
+                //an action: runs the application's method of that name where the page is (a dialog over it), going nowhere
+                if(menuElement.hasChildNodes() == false && menuElement.hasAttribute("action"))
+                {
+                    WMenuItem actionItem = parentMenu.addItem(menuElement.getAttribute("name"));
+                    actionItem.setInternalPathEnabled(false);
+                    String action = menuElement.getAttribute("action");
+                    actionItem.getAnchor().setId(getClass().getCanonicalName()+".subMenuItem.anchor.action."+action);
+                    actionItem.triggered().addListener(this, item -> {
+                        try
+                        {
+                            WApplication application = WApplication.getInstance();
+                            application.getClass().getMethod(action).invoke(application);
+                        }
+                        catch (Exception exception)
+                        {
+                            com.delcyon.capo.CapoApplication.logger.log(java.util.logging.Level.WARNING, "Menu action " + action + " failed", exception);
+                        }
+                    });
+                    continue;
+                }
                 if(menuElement.hasChildNodes() == false)
                 {
                     WMenuItem subMenuItem = parentMenu.addItem(menuElement.getAttribute("name"));

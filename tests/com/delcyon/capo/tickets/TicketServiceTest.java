@@ -93,4 +93,16 @@ public class TicketServiceTest
         Assert.assertTrue(again.isActive());
         Assert.assertEquals(7, again.number());
     }
+
+    @Test
+    public void aTitleIsTheTextsFirstBit()
+    {
+        Assert.assertEquals("Relay refused.", service.summary("Relay refused. The scanner can't send mail"));
+        Assert.assertEquals("need batch edit for tickets", service.summary("\n  need batch edit for tickets\nso several move at once"));
+        Assert.assertEquals("is it v1.2 or not?", service.summary("is it v1.2 or not? who knows"));
+        String longer = service.summary("word ".repeat(40));
+        Assert.assertTrue(longer.endsWith("\u2026"));
+        Assert.assertTrue(longer.length() <= TicketService.SUMMARY + 1);
+        Assert.assertEquals("", service.summary("   "));
+    }
 }

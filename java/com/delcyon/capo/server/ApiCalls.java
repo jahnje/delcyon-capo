@@ -861,7 +861,7 @@ public class ApiCalls implements Secured
             }
             return ticket;
         });
-        add("POST", "/api/tickets", Permission.TICKETS_CHANGE.getPath(), "Tickets > New ticket", "Opens a ticket: title, and description, priority (low, normal, high, urgent), client, about (on it: a path, service, package), tag, user, role", request -> {
+        add("POST", "/api/tickets", Permission.TICKETS_CHANGE.getPath(), "Tickets > New ticket", "Opens a ticket: description (its first line or sentence is the title, unless title is given), title, priority (low, normal, high, urgent), client, about (on it: a path, service, package), tag, user, role, page (the capo page it's about, as /clients/capo.client.4?tab=Services&item=fwupd)", request -> {
             com.delcyon.capo.tickets.TicketService.Ticket ticket = new com.delcyon.capo.tickets.TicketService.Ticket();
             ticket.title = request.text("title", "");
             ticket.description = request.text("description", "");
@@ -871,6 +871,7 @@ public class ApiCalls implements Secured
             ticket.tag = request.text("tag", "");
             ticket.assignedUser = request.text("user", "");
             ticket.assignedRole = request.text("role", "");
+            ticket.page = request.text("page", "");
             return server.getTicketService().open(ticket, request.user);
         });
         add("POST", "/api/tickets/{ticket}/comment", Permission.TICKETS_CHANGE.getPath(), "Tickets > a ticket > Comment", "Comments on it: text", request -> server.getTicketService().comment(request.path.get("ticket"), request.text("text", ""), request.user));

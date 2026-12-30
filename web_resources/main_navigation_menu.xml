@@ -16,6 +16,7 @@
     </menu>
     <menu name="Chores">
         <menu name="Tickets" path="/tickets"/>
+        <menu name="New ticket&#8230;" action="newTicket"/>
     </menu>
     <menu name="Reports"/>
     <menu name="Admin" perm="admin" hideOnPerm="true">

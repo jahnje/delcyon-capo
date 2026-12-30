@@ -195,11 +195,16 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         {
             show.setCurrentIndex(java.util.Arrays.asList(SHOWS).indexOf(view));
         }
+        String item = requested("Services", "item");
         try
         {
             services = service().latest(clientID);
             readPolicy();
             showServices();
+            if (item != null && services != null && services.services.stream().anyMatch(one -> one.name.equals(item)))
+            {
+                showStatus(item);
+            }
         }
         catch (Exception exception)
         {
@@ -292,6 +297,11 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
     public void reportLocation()
     {
         located("view", show.getCurrentIndex() <= 0 ? null : SHOWS[show.getCurrentIndex()]);
+        //the service whose status is open: so its address (and a ticket opened from it) says which
+        if (detailOf != null && detail.isHidden() == false)
+        {
+            located("item", detailOf);
+        }
     }
 
     private void showServices()
@@ -1035,6 +1045,7 @@ public class WServicesPanel extends WContainerWidget implements ClientNames, Qui
         detailOf = name;
         detail.clear();
         detail.setHidden(false);
+        reportLocation();
         WContainerWidget bar = new WContainerWidget();
         //close, on the right (as the other boxes')
         bar.addWidget(closeLink("Close", () -> {

@@ -38,6 +38,8 @@ public class TicketService implements RepositoryDocuments, com.delcyon.capo.secu
     public static final List<String> STATES = List.of("new", "open", "waiting", "resolved", "closed");
     /** what a search's state can be besides one of STATES: the active ones (new, open, waiting - the default), or all */
     public static final String ACTIVE = "active";
+    /** how long a title taken from a description is at most */
+    public static final int SUMMARY = 100;
     public static final List<String> PRIORITIES = List.of("low", "normal", "high", "urgent");
     private static final Pattern ID = Pattern.compile("T-(\\d+)");
 
@@ -64,6 +66,8 @@ public class TicketService implements RepositoryDocuments, com.delcyon.capo.secu
         public String tag = "";
         /** what on the client, or anything else it's about: a path, a service, a package ("" for the client itself) */
         public String about = "";
+        /** the page it was opened from - its address, /clients/capo.client.4?tab=Services&item=fwupd - or "" */
+        public String page = "";
         public String assignedUser = "";
         public String assignedRole = "";
         public String openedBy = "";
@@ -330,6 +334,24 @@ public class TicketService implements RepositoryDocuments, com.delcyon.capo.secu
     // ===================================== changing =====================================
 
     /** opens a ticket: its title, and whatever else it was given; its id, who opened it and when are given here */
+    /** the first bit of a text, as a title: its first line, to its first sentence's end, at most SUMMARY characters (cut
+     * at a word, with an ellipsis) */
+    public String summary(String text)
+    {
+        String line = text == null ? "" : text.strip().lines().map(String::strip).filter(one -> one.isEmpty() == false).findFirst().orElse("");
+        Matcher end = Pattern.compile("[.?!](\\s|$)").matcher(line);
+        if (end.find() && end.start() > 0)
+        {
+            line = line.substring(0, end.start() + 1);
+        }
+        if (line.length() > SUMMARY)
+        {
+            int space = line.lastIndexOf(' ', SUMMARY - 1);
+            line = line.substring(0, space > SUMMARY / 2 ? space : SUMMARY - 1).strip() + "\u2026";
+        }
+        return line;
+    }
+
     public synchronized Ticket open(Ticket ticket, String by) throws Exception
     {
         require(Permission.TICKETS_CHANGE, null);
@@ -455,9 +477,15 @@ public class TicketService implements RepositoryDocuments, com.delcyon.capo.secu
     private void check(Ticket ticket)
     {
         ticket.title = ticket.title == null ? "" : ticket.title.strip();
+        ticket.description = ticket.description == null ? "" : ticket.description.strip();
+        //as in FeatureBase: one text, its first bit the summary
         if (ticket.title.isEmpty())
         {
-            throw new IllegalArgumentException("A ticket needs a title");
+            ticket.title = summary(ticket.description);
+        }
+        if (ticket.title.isEmpty())
+        {
+            throw new IllegalArgumentException("A ticket needs something said about it");
         }
         if (STATES.contains(ticket.state) == false)
         {
@@ -514,6 +542,10 @@ public class TicketService implements RepositoryDocuments, com.delcyon.capo.secu
         root.setAttribute("client", ticket.client);
         root.setAttribute("tag", ticket.tag);
         root.setAttribute("about", ticket.about);
+        if (ticket.page.isEmpty() == false)
+        {
+            root.setAttribute("page", ticket.page);
+        }
         root.setAttribute("assignedUser", ticket.assignedUser);
         root.setAttribute("assignedRole", ticket.assignedRole);
         root.setAttribute("openedBy", ticket.openedBy);
@@ -548,6 +580,7 @@ public class TicketService implements RepositoryDocuments, com.delcyon.capo.secu
         ticket.client = root.getAttribute("client");
         ticket.tag = root.getAttribute("tag");
         ticket.about = root.getAttribute("about");
+        ticket.page = root.getAttribute("page");
         ticket.assignedUser = root.getAttribute("assignedUser");
         ticket.assignedRole = root.getAttribute("assignedRole");
         ticket.openedBy = root.getAttribute("openedBy");

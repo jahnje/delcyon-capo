@@ -386,6 +386,18 @@ public class CapoWebApplication extends WApplication {
     /** what the address opened with asked for, below its path: taken once by the page it's for */
     private final java.util.Map<String, String> requested = new java.util.HashMap<String, String>();
 
+    /** where the page is now below its path (tab, view, item, with), a copy */
+    public java.util.Map<String, String> location()
+    {
+        return new java.util.LinkedHashMap<String, String>(location);
+    }
+
+    /** Chores > New ticket…: a ticket about where the page is, from a dialog over it */
+    public void newTicket()
+    {
+        new com.delcyon.capo.webapp.widgets.WQuickTicket(this).show();
+    }
+
     /** says one level of where the page is (clearing those below it), and puts it in the address */
     public void setLocation(String key, String value)
     {
