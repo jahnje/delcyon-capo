@@ -29,7 +29,7 @@ The original layout kept the server's scripts and data in directories. Capo now 
 
 ## Client: on disk (`CAPO_DIR`, normally `/var/capo/client`)
 
-Clients installed before were in `/opt/capo/client`. The shipped task `move-capo-client` moves one, leaving a link at `/opt/capo/client`.
+Clients installed before were in `/opt/capo/client`. The shipped task `move-capo-client` moves one, leaving a link at `/opt/capo/client`. So does running the install script again as root without `--dir`: the client keeps its id and needs no one-time password.
 
 Its Java preferences are the user's: root's, in `/root/.java/.userPrefs`, as gal-reflector and judici-court keep theirs. They hold `CAPO_DIR` and any option defaults set there. They were system preferences, which end up in the JDK's own directory when `/etc/.java` can't be made, and a JDK update loses them. Any set there before are copied into the user's on the first start.
 

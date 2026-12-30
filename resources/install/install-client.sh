@@ -7,7 +7,8 @@
 #
 # Options:
 #   --otp <password>   the server's client verification password, used once to register this machine
-#   --dir <directory>  where to install (default /var/capo/client)
+#   --dir <directory>  where to install (default /var/capo/client; a client already in /opt/capo/client, where they used
+#                      to go, is moved there - a link left behind - and keeps its id, so it needs no --otp)
 #   --no-service       install only - no service set up or started (and root isn't needed if Java 21 is there)
 #   --wait <seconds>   how long to wait for the client to register and check in with the server (default 120)
 #
@@ -29,6 +30,7 @@ CLIENT_PORT='@@PORT@@'
 RELEASE='@@RELEASE@@'
 
 DIR=/var/capo/client
+DIR_GIVEN=no
 OTP=''
 SERVICE=yes
 WAIT=120
@@ -36,7 +38,7 @@ while [ $# -gt 0 ]
 do
     case "$1" in
         --otp) OTP="$2"; shift 2;;
-        --dir) DIR="$2"; shift 2;;
+        --dir) DIR="$2"; DIR_GIVEN=yes; shift 2;;
         --no-service) SERVICE=no; shift;;
         --wait) WAIT="$2"; shift 2;;
         *) echo "Unknown option: $1" >&2; exit 2;;
@@ -51,6 +53,35 @@ if [ "$SERVICE" = yes ] && [ "$(id -u)" != 0 ]
 then
     fail "run this as root (or use --no-service)"
 fi
+# a client installed before installs went to /var is in /opt/capo/client: it's moved (as the move-capo-client task does),
+# not installed again beside it - a second install would register as a new client and need a one-time password
+OLD=/opt/capo/client
+if [ "$DIR_GIVEN" = no ] && [ -d "$OLD" ] && [ ! -L "$OLD" ] && [ -f "$OLD/config/config.xml" ]
+then
+    if [ -e "$DIR" ]
+    then
+        say "WARNING: there's a client in $OLD as well as in $DIR - installing in $DIR; $OLD is left as it is"
+    elif [ "$(id -u)" = 0 ]
+    then
+        say "a client is installed in $OLD: moving it to $DIR (a link left at $OLD) - it keeps its id"
+        if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]
+        then
+            systemctl stop capo-client.service 2>/dev/null || true
+        elif [ -x /etc/init.d/capo-client ]
+        then
+            /etc/init.d/capo-client stop || true
+        fi
+        mkdir -p "$(dirname "$DIR")" || fail "couldn't make $(dirname "$DIR")"
+        mv "$OLD" "$DIR" || fail "couldn't move $OLD to $DIR"
+        ln -s "$DIR" "$OLD"
+        sed -i -e "s#$OLD#$DIR#g" "$DIR/config/config.xml"
+    else
+        DIR=$OLD
+        say "a client is installed in $OLD: updating it there (as root it would be moved to /var/capo/client)"
+    fi
+fi
+mkdir -p "$DIR" 2>/dev/null && [ -w "$DIR" ] || fail "can't write to $DIR - run this as root, or give a directory you can write to with --dir"
+
 [ -n "$OTP" ] || [ -f "$DIR/config/keystore" ] || fail "give the server's one-time password with --otp (this machine isn't registered yet)"
 
 # fetch <url> <file> - with wget, or curl if there's no wget. The server's certificate is self-signed.
