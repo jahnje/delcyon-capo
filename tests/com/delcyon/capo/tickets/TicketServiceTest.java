@@ -62,7 +62,8 @@ public class TicketServiceTest
     public void fieldsNarrow()
     {
         Assert.assertTrue(finds("state:waiting"));
-        Assert.assertTrue(finds("state:open"));
+        Assert.assertTrue(finds("state:active"));
+        Assert.assertFalse(finds("state:open"));
         Assert.assertFalse(finds("state:closed"));
         Assert.assertTrue(finds("priority:high assigned:ops tag:el9 by:pat client:capo.client.10 id:t-7"));
         Assert.assertFalse(finds("assigned:none"));
@@ -89,7 +90,7 @@ public class TicketServiceTest
         Assert.assertEquals("role ops", again.assignee());
         Assert.assertEquals(1, again.history.size());
         Assert.assertEquals("mynetworks lacks the scanner's subnet", again.history.get(0).text);
-        Assert.assertTrue(again.isOpen());
+        Assert.assertTrue(again.isActive());
         Assert.assertEquals(7, again.number());
     }
 }

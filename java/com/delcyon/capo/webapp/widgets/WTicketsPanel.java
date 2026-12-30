@@ -70,7 +70,7 @@ public class WTicketsPanel extends WContainerWidget implements ClientNames, Head
         search.setToolTip("Every word has to be there (a \"quoted phrase\" whole) - in its title, description, comments, what it's about and who has it; field:value narrows by state, priority, assigned (a user or role; none), client (id or hostname), tag, by (who opened it) or id");
         search.enterPressed().addListener(this, this::showList);
         search.textInput().addListener(this, this::showList);
-        state.addItem("Open (not resolved or closed)");
+        state.addItem("Active (new, open or waiting)");
         state.addItem("All");
         TicketService.STATES.forEach(state::addItem);
         state.changed().addListener(this, this::showList);
@@ -162,7 +162,7 @@ public class WTicketsPanel extends WContainerWidget implements ClientNames, Head
     {
         try
         {
-            return service().search(query("open", "")).size();
+            return service().search(query(TicketService.ACTIVE, "")).size();
         }
         catch (Exception exception)
         {
@@ -174,7 +174,7 @@ public class WTicketsPanel extends WContainerWidget implements ClientNames, Head
     {
         heading.setText(clientID != null ? "Tickets about " + nameOf(clientID) : tag != null ? "Tickets about tag " + tag : "Tickets");
         intro.setText((clientID != null ? "About it, something on it, or a tag it has. " : tag != null ? "About the tag, or one of its clients. " : "")
-                + "A ticket is an outstanding issue: about a client (and something on it - a file, a service, a package), a tag, or anything; open, in progress, waiting, resolved or closed; assigned to a user, a role, or both. Each keeps its history: comments, state changes, reassignments and edits, by whom and when.");
+                + "A ticket is an outstanding issue: about a client (and something on it - a file, a service, a package), a tag, or anything; new (not started), open (being worked on), waiting, resolved or closed; assigned to a user, a role, or both. Each keeps its history: comments, state changes, reassignments and edits, by whom and when.");
         newTicket.setHidden(mayChange() == false);
         String asked = requested(TAB, "item");
         if (asked != null)
@@ -212,13 +212,13 @@ public class WTicketsPanel extends WContainerWidget implements ClientNames, Head
         try
         {
             int index = Math.max(0, state.getCurrentIndex());
-            Query query = query(index == 0 ? "open" : index == 1 ? "all" : TicketService.STATES.get(index - 2), search.getText());
+            Query query = query(index == 0 ? TicketService.ACTIVE : index == 1 ? "all" : TicketService.STATES.get(index - 2), search.getText());
             if (whose.getCurrentIndex() == 1)
             {
                 query.assignedTo = me();
             }
             List<Ticket> found = service().search(query);
-            count.setText(found.isEmpty() ? "No " + (index == 0 ? "open " : "") + "tickets" + (index > 1 ? " " + state.getCurrentText() : "") + " here" + (search.getText().isBlank() ? "." : " match that.") : found.size() + " ticket" + (found.size() == 1 ? "" : "s") + ", most recently changed first.");
+            count.setText(found.isEmpty() ? "No " + (index == 0 ? "active " : "") + "tickets" + (index > 1 ? " " + state.getCurrentText() : "") + " here" + (search.getText().isBlank() ? "." : " match that.") : found.size() + " ticket" + (found.size() == 1 ? "" : "s") + ", most recently changed first.");
             if (found.isEmpty())
             {
                 return;
@@ -256,8 +256,8 @@ public class WTicketsPanel extends WContainerWidget implements ClientNames, Head
     {
         return switch (ticket.state)
         {
-            case "open" -> "color: #0b62a4; font-weight: bold;";
-            case "in progress" -> "color: #3c763d; font-weight: bold;";
+            case "new" -> "color: #0b62a4; font-weight: bold;";
+            case "open" -> "color: #3c763d; font-weight: bold;";
             case "waiting" -> "color: #8a6d3b; font-weight: bold;";
             default -> "color: #6c757d;";
         };
@@ -527,9 +527,13 @@ public class WTicketsPanel extends WContainerWidget implements ClientNames, Head
         reassign.setToolTip("To the user and role chosen (either, both or no one), with the comment box as its note");
         reassign.clicked().addListener(this, () -> change("Reassigned", () -> service().assign(ticket.id, chosen(user), chosen(role), comment.getText(), me())));
         WPushButton take = new WPushButton("Take it");
-        take.setToolTip("Assign it to me (" + me() + "), keeping its role");
+        take.setToolTip("Assign it to me (" + me() + "), keeping its role - a new one is open from then");
         take.setHidden(me().equals(ticket.assignedUser));
-        take.clicked().addListener(this, () -> change("Took", () -> service().assign(ticket.id, me(), ticket.assignedRole, comment.getText(), me())));
+        //taking a new ticket is starting on it: it's open from then
+        take.clicked().addListener(this, () -> change("Took", () -> {
+            Ticket taken = service().assign(ticket.id, me(), ticket.assignedRole, comment.getText(), me());
+            return taken.state.equals("new") ? service().setState(ticket.id, "open", "", me()) : taken;
+        }));
         detail.addWidget(row("", comment));
         detail.addWidget(row("", say));
         detail.addWidget(row("State", newState, move));

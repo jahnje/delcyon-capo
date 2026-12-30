@@ -841,10 +841,10 @@ public class ApiCalls implements Secured
         });
 
         //---- tickets
-        add("GET", "/api/tickets", Permission.TICKETS_VIEW.getPath(), "the tree's tickets", "Searches tickets: q (words, \"a phrase\", field:value - state, priority, assigned, client, tag, by, id), state (open - the default -, all, or one), client (with its tags'), tag (with its clients'), assigned (a user, or me: them or a role of theirs)", request -> {
+        add("GET", "/api/tickets", Permission.TICKETS_VIEW.getPath(), "the tree's tickets", "Searches tickets: q (words, \"a phrase\", field:value - state, priority, assigned, client, tag, by, id), state (active - new, open or waiting; the default -, all, or one state), client (with its tags'), tag (with its clients'), assigned (a user, or me: them or a role of theirs)", request -> {
             com.delcyon.capo.tickets.TicketService.Query query = new com.delcyon.capo.tickets.TicketService.Query();
             query.text = request.text("q", "");
-            query.state = request.text("state", "open");
+            query.state = request.text("state", com.delcyon.capo.tickets.TicketService.ACTIVE);
             query.client = request.text("client", "");
             query.withItsTags = query.client.isEmpty() == false;
             query.tag = request.text("tag", "");
@@ -874,7 +874,7 @@ public class ApiCalls implements Secured
             return server.getTicketService().open(ticket, request.user);
         });
         add("POST", "/api/tickets/{ticket}/comment", Permission.TICKETS_CHANGE.getPath(), "Tickets > a ticket > Comment", "Comments on it: text", request -> server.getTicketService().comment(request.path.get("ticket"), request.text("text", ""), request.user));
-        add("POST", "/api/tickets/{ticket}/state", Permission.TICKETS_CHANGE.getPath(), "Tickets > a ticket > Change state", "Moves it to state (open, in progress, waiting, resolved, closed), with a note", request -> server.getTicketService().setState(request.path.get("ticket"), request.text("state", ""), request.text("note", ""), request.user));
+        add("POST", "/api/tickets/{ticket}/state", Permission.TICKETS_CHANGE.getPath(), "Tickets > a ticket > Change state", "Moves it to state (new, open, waiting, resolved, closed), with a note", request -> server.getTicketService().setState(request.path.get("ticket"), request.text("state", ""), request.text("note", ""), request.user));
         add("POST", "/api/tickets/{ticket}/assign", Permission.TICKETS_CHANGE.getPath(), "Tickets > a ticket > Reassign", "Assigns it to user and/or role (neither: no one), with a note", request -> server.getTicketService().assign(request.path.get("ticket"), request.text("user", ""), request.text("role", ""), request.text("note", ""), request.user));
         add("POST", "/api/tickets/{ticket}/edit", Permission.TICKETS_CHANGE.getPath(), "Tickets > a ticket > Edit", "Changes its title, description, priority, client, about or tag (those given; the rest stay)", request -> {
             com.delcyon.capo.tickets.TicketService.Ticket ticket = server.getTicketService().get(request.path.get("ticket"));

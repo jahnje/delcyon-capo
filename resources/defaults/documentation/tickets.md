@@ -4,7 +4,7 @@ A ticket is an outstanding issue, kept until it's done. Each one has:
 
 - a title and a description;
 - what it's about: a client, something on it (a file, a service, a package - the **About** box), a tag, or nothing in particular;
-- a state: **open**, **in progress**, **waiting**, **resolved** or **closed** (the last two are done);
+- a state: **new** (not started - every ticket starts here), **open** (being worked on), **waiting**, **resolved** or **closed**. The first three are *active*; the last two are done. (Tickets that were **in progress** before **new** came are **open**.)
 - a priority: low, normal, high or urgent;
 - who has it: a user, a role, both, or no one.
 
@@ -12,13 +12,13 @@ Its history keeps who opened it and when, and every comment, state change, reass
 
 ## Where they are
 
-**Chores > Tickets** (the tree's **tickets**) shows all of them. A client's **Tickets** tab shows those about it or about one of its tags. A tag's tab shows those about the tag or one of its clients. The tab's name counts the open ones there: **Tickets (2)**.
+**Chores > Tickets** (the tree's **tickets**) shows all of them. A client's **Tickets** tab shows those about it or about one of its tags. A tag's tab shows those about the tag or one of its clients. The tab's name counts the active ones there: **Tickets (2)**.
 
-The list shows the open ones by default, most recently changed first. **State** shows all of them or one state, and **Mine** shows those assigned to you or to one of your roles. Click a ticket's number to open it below the list. There you can:
+The list shows the active ones (new, open or waiting) by default, most recently changed first. **State** shows all of them or one state, and **Mine** shows those assigned to you or to one of your roles. Click a ticket's number to open it below the list. There you can:
 
 - **Comment**;
 - **Change state**, using the comment box as its note;
-- **Reassign** it to a user and/or role, or **Take it**;
+- **Reassign** it to a user and/or role, or **Take it** (a **new** one becomes **open**: you're starting on it);
 - **Edit** its title, description, priority or what it's about. Each change goes in its history.
 
 **New ticket…** opens one, about the client or tag being shown unless you choose another.
@@ -27,7 +27,7 @@ The list shows the open ones by default, most recently changed first. **State** 
 
 The search box looks for every word you give - a "quoted phrase" as a whole - in each ticket's title, description, comments, what it's about (the client's id and hostname, the path or service, the tag) and who has it or opened it. Case doesn't matter. `field:value` narrows it:
 
-- `state:waiting` (`state:open` is any state not done);
+- `state:waiting`, `state:open` (exactly that state; `state:active` is new, open or waiting);
 - `priority:high`;
 - `assigned:pat` (a user or a role; `assigned:none` for no one);
 - `client:gateway` (an id or hostname);
@@ -47,7 +47,7 @@ Each ticket is kept in the repository as `tickets/T-<n>.xml`.
 
 - `GET /api/tickets` searches them, with:
   - `q`: words and field:value;
-  - `state`: open (the default), all, or one state;
+  - `state`: active (new, open or waiting - the default), all, or one state;
   - `client`: with its tags' tickets;
   - `tag`: with its clients' tickets;
   - `assigned`: a user, or `me`.

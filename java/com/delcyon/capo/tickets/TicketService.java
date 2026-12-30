@@ -23,7 +23,8 @@ import com.delcyon.capo.server.RepositoryDocuments;
 
 /**
  * Tickets: outstanding issues, each about a client (and, if it likes, something on it - a file, a service, a package),
- * a tag, or nothing in particular, in a state (open, in progress, waiting, resolved, closed) and assigned to a user or a
+ * a tag, or nothing in particular, in a state (new - not started -, open - being worked on -, waiting, resolved, closed;
+ * the first three are active) and assigned to a user or a
  * role. Each is kept in the repository as tickets/T-&lt;n&gt;.xml with its history - who opened it, every comment, state
  * change, reassignment and edit, by whom and when. Searched by words (all of them, "a phrase" whole) in its title,
  * description, comments, what it's about and who has it, and by field:value (state:, priority:, assigned:, client:,
@@ -32,8 +33,11 @@ import com.delcyon.capo.server.RepositoryDocuments;
 public class TicketService implements RepositoryDocuments, com.delcyon.capo.security.Secured
 {
     public static final String TICKETS = "repo:/tickets";
-    /** a ticket's states, in order; the last two are done */
-    public static final List<String> STATES = List.of("open", "in progress", "waiting", "resolved", "closed");
+    /** a ticket's states, in order: new (not started), open (being worked on), waiting - those are active - then the
+     * two that are done */
+    public static final List<String> STATES = List.of("new", "open", "waiting", "resolved", "closed");
+    /** what a search's state can be besides one of STATES: the active ones (new, open, waiting - the default), or all */
+    public static final String ACTIVE = "active";
     public static final List<String> PRIORITIES = List.of("low", "normal", "high", "urgent");
     private static final Pattern ID = Pattern.compile("T-(\\d+)");
 
@@ -52,7 +56,7 @@ public class TicketService implements RepositoryDocuments, com.delcyon.capo.secu
         public String id = "";
         public String title = "";
         public String description = "";
-        public String state = "open";
+        public String state = "new";
         public String priority = "normal";
         /** the client it's about ("" for none) */
         public String client = "";
@@ -67,8 +71,8 @@ public class TicketService implements RepositoryDocuments, com.delcyon.capo.secu
         public long changed;
         public final List<Entry> history = new ArrayList<Entry>();
 
-        /** neither resolved nor closed */
-        public boolean isOpen()
+        /** new, open or waiting: neither resolved nor closed */
+        public boolean isActive()
         {
             return state.equals("resolved") == false && state.equals("closed") == false;
         }
@@ -96,8 +100,8 @@ public class TicketService implements RepositoryDocuments, com.delcyon.capo.secu
     {
         /** words, "phrases" and field:value */
         public String text = "";
-        /** open (not resolved or closed), all, or one state */
-        public String state = "open";
+        /** active (new, open or waiting), all, or one state */
+        public String state = ACTIVE;
         /** about this client - or, with withItsTags, one of its tags */
         public String client = "";
         public boolean withItsTags;
@@ -185,7 +189,7 @@ public class TicketService implements RepositoryDocuments, com.delcyon.capo.secu
         List<Ticket> found = new ArrayList<Ticket>();
         for (Ticket ticket : tickets.values())
         {
-            if (query.state.equals("open") ? ticket.isOpen() == false : query.state.equals("all") == false && query.state.isEmpty() == false && ticket.state.equals(query.state) == false)
+            if (query.state.equals(ACTIVE) ? ticket.isActive() == false : query.state.equals("all") == false && query.state.isEmpty() == false && ticket.state.equals(query.state) == false)
             {
                 continue;
             }
@@ -251,7 +255,7 @@ public class TicketService implements RepositoryDocuments, com.delcyon.capo.secu
                 String value = field[1];
                 boolean fits = switch (field[0])
                 {
-                    case "state" -> value.equals("open") ? ticket.isOpen() : ticket.state.toLowerCase(Locale.ROOT).startsWith(value);
+                    case "state" -> value.equals(ACTIVE) ? ticket.isActive() : ticket.state.toLowerCase(Locale.ROOT).startsWith(value);
                     case "priority" -> ticket.priority.toLowerCase(Locale.ROOT).startsWith(value);
                     case "assigned", "assignee" -> value.equals("none") ? ticket.assignedUser.isEmpty() && ticket.assignedRole.isEmpty() : ticket.assignedUser.toLowerCase(Locale.ROOT).contains(value) || ticket.assignedRole.toLowerCase(Locale.ROOT).contains(value);
                     case "client" -> ticket.client.toLowerCase(Locale.ROOT).contains(value) || service.hostname(ticket.client).toLowerCase(Locale.ROOT).contains(value);
@@ -537,7 +541,9 @@ public class TicketService implements RepositoryDocuments, com.delcyon.capo.secu
     {
         Ticket ticket = new Ticket();
         ticket.id = root.getAttribute("id");
-        ticket.state = root.getAttribute("state").isEmpty() ? "open" : root.getAttribute("state");
+        //"in progress" was a state before "new" came: it is what "open" now means
+        String state = root.getAttribute("state");
+        ticket.state = state.isEmpty() || state.equals("in progress") ? "open" : state;
         ticket.priority = root.getAttribute("priority").isEmpty() ? "normal" : root.getAttribute("priority");
         ticket.client = root.getAttribute("client");
         ticket.tag = root.getAttribute("tag");
