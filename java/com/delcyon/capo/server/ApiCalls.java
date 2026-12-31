@@ -991,6 +991,11 @@ public class ApiCalls implements Secured
             server.getPublicFiles().save(path, new java.io.ByteArrayInputStream(java.util.Base64.getDecoder().decode(request.text("content", ""))));
             return "saved public/" + path;
         });
+        add("POST", "/api/public/delete", Permission.LIBRARY_PUBLIC.getPath(), "the tree's public > Delete", "Removes a public file, or a folder and all in it: path", request -> {
+            String path = request.text("path", "");
+            server.getPublicFiles().delete(path);
+            return "deleted public/" + path;
+        });
 
         //---- library
         add("POST", "/api/tasks/{task}", Permission.LIBRARY_TASKS.getPath(), "Tasks > Workbench > New task", "Makes a new task in the library", request -> server.getTaskService().create(request.path.get("task")));

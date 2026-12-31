@@ -1029,6 +1029,7 @@ public class PackageService implements RepositoryDocuments, com.delcyon.capo.sec
                 values.put("FILE", serverPackage.file());
                 values.put("SHA256", sha256);
                 values.put("WEB_PORT", CapoApplication.getConfiguration().getValue(com.delcyon.capo.server.CapoServer.Preferences.WEB_PORT));
+                values.put("HTTP_PORT", CapoApplication.getConfiguration().getValue(com.delcyon.capo.server.CapoServer.Preferences.PUBLIC_HTTP_PORT));
                 com.delcyon.capo.security.SecurityService security = security();
                 String actor = security == null ? null : security.getActor();
                 String by = actor == null || actor.isEmpty() ? "packages" : actor;
