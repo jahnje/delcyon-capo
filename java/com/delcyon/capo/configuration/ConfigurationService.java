@@ -3306,7 +3306,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         {
             throw new IllegalArgumentException("Not an absolute path: " + path);
         }
-        return "repo:/clients/" + clientID + "/" + CapoApplication.getConfiguration().getValue(com.delcyon.capo.Configuration.PREFERENCE.RESOURCE_DIR) + (path.equals("/") ? "" : path);
+        return "repo:/clients/" + clientID + "/" + CapoApplication.getConfiguration().getValue(com.delcyon.capo.Configuration.PREFERENCE.RESOURCE_DIR) + (path.equals("/") ? "" : onDemandService.repositoryName(path));
     }
 
     /** a client's imported (kept) copy of path, or null if it has none */
@@ -3371,7 +3371,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             Rule rule = new Rule();
             rule.name = "imported:" + path;
             rule.path = path;
-            rule.imported = root + path;
+            rule.imported = importedURI(clientID, path);
             rule.clients.add(clientID);
             rule.policy = clientPolicyName(clientID);
             Element setting = settings.get(path);
@@ -3396,11 +3396,11 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
             ResourceDescriptor child = CapoApplication.getDataManager().getResourceDescriptor(null, childURI);
             if (child.getResourceMetaData(null).getContainedResources().isEmpty() == false)
             {
-                addImported(paths, childURI, prefix + "/" + name);
+                addImported(paths, childURI, prefix + "/" + onDemandService.fileName(name));
             }
             else if (Boolean.TRUE.equals(child.getResourceMetaData(null).isContainer()) == false)
             {
-                paths.add(prefix + "/" + name);
+                paths.add(prefix + "/" + onDemandService.fileName(name));
             }
         }
     }

@@ -192,7 +192,7 @@ public class OnDemandService implements com.delcyon.capo.security.Secured
         {
             if (name.isEmpty() == false)
             {
-                target = childOf(target, name);
+                target = childOf(target, repositoryName(name));
             }
         }
         if (target instanceof Versionable && ((Versionable) target).isVersioned())
@@ -209,6 +209,22 @@ public class OnDemandService implements com.delcyon.capo.security.Secured
             target.performAction(null, Action.CHECKIN);
         }
         return target;
+    }
+
+    /**
+     * A file's name as a node in the repository: a ':' there would be read as a namespace prefix (ifcfg-eth1:99, an
+     * interface alias - "ifcfg-eth1: is not a registered namespace prefix"), so it's %3A. Names without one are as
+     * they were, so nothing already kept moves.
+     */
+    public String repositoryName(String name)
+    {
+        return name.replace(":", "%3A");
+    }
+
+    /** a file's name from its node's in the repository: repositoryName's the other way */
+    public String fileName(String repositoryName)
+    {
+        return repositoryName.replace("%3A", ":");
     }
 
     /** text: decodes as UTF-8 and has no NUL bytes */

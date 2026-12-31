@@ -49,6 +49,15 @@ public class OnDemandServiceTest
     }
 
     @Test
+    public void aNameWithAColonIsKeptAsANodeAndComesBack()
+    {
+        OnDemandService onDemand = new OnDemandService();
+        Assert.assertEquals("ifcfg-eth1%3A99", onDemand.repositoryName("ifcfg-eth1:99"));
+        Assert.assertEquals("ifcfg-eth1:99", onDemand.fileName(onDemand.repositoryName("ifcfg-eth1:99")));
+        Assert.assertEquals("a name without one stays as it was", "main.cf", onDemand.repositoryName("main.cf"));
+    }
+
+    @Test
     public void theServerListsAndReadsWhenItWantsAndThePolicyHolds() throws Exception
     {
         Util.copyTree("test-data/capo", "capo", true, true);
