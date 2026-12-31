@@ -337,6 +337,18 @@ public class CapoServer extends CapoApplication
 		return servicesService;
 	}
 
+	private com.delcyon.capo.security.VaultService vaultService;
+
+	/** the secrets set but never read back (GRUB passwords, SSH keys): in the config directory, outside the repository */
+	public synchronized com.delcyon.capo.security.VaultService getVaultService() throws Exception
+	{
+		if (vaultService == null)
+		{
+			vaultService = new com.delcyon.capo.security.VaultService(getConfigDirectory());
+		}
+		return vaultService;
+	}
+
 	public com.delcyon.capo.resources.DiskUsageService getDiskUsageService()
 	{
 		return diskUsageService;

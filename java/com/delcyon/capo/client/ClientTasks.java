@@ -32,6 +32,8 @@ public class ClientTasks
         public final String exec;
         public final int exit;
         public final long timeoutSeconds;
+        /** what the step's command gets in its environment beyond the client's own: the server's vault values (CAPO_VAULT_...), never written out */
+        public final java.util.Map<String, String> environment = new java.util.LinkedHashMap<String, String>();
 
         public Step(String title, String exec, int exit, long timeoutSeconds)
         {
@@ -39,6 +41,27 @@ public class ClientTasks
             this.exec = exec;
             this.exit = exit;
             this.timeoutSeconds = timeoutSeconds;
+        }
+
+        /** what it writes with its environment's values blanked out: a vault value doesn't come back even if the command prints it */
+        String hide(String text)
+        {
+            for (java.util.Map.Entry<String, String> entry : environment.entrySet())
+            {
+                if (entry.getValue().length() >= 4)
+                {
+                    text = text.replace(entry.getValue(), "(" + entry.getKey() + ")");
+                    //and each of its lines, for a value that's several lines (a key file)
+                    for (String line : entry.getValue().split("\n"))
+                    {
+                        if (line.trim().length() >= 8)
+                        {
+                            text = text.replace(line.trim(), "(" + entry.getKey() + ")");
+                        }
+                    }
+                }
+            }
+            return text;
         }
     }
 
@@ -142,6 +165,7 @@ public class ClientTasks
     private int run(Run run, Step step) throws Exception
     {
         ProcessBuilder builder = new ProcessBuilder("/bin/sh", "-c", step.exec).redirectErrorStream(true).redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));
+        builder.environment().putAll(step.environment);
         Process process = builder.start();
         run.process = process;
         Thread reader = new Thread(() -> {
@@ -151,7 +175,7 @@ public class ClientTasks
                 int read;
                 while ((read = inputStream.read(buffer)) >= 0)
                 {
-                    String text = new String(buffer, 0, read, StandardCharsets.UTF_8);
+                    String text = step.hide(new String(buffer, 0, read, StandardCharsets.UTF_8));
                     append(run, text);
                     StringBuffer stepOutput = run.stepOutputs.get(run.stepOutputs.size() - 1);
                     stepOutput.append(text);

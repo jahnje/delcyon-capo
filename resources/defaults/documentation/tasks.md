@@ -169,6 +169,19 @@ The shipped tests [sshd-confined](capo:/compliance/tests/sshd-confined.xml) and 
 - `authselect-apply`: after a file in an authselect profile, writes /etc/pam.d and nsswitch.conf from it. If PROFILE (default `custom/hardening`) is already selected it runs `authselect apply-changes`; otherwise it selects it with FEATURES and keeps a backup of what was there.
 - `dconf-update`: rebuilds the dconf databases after a file in /etc/dconf/db/*.d.
 - `update-crypto-policies`: applies the policy /etc/crypto-policies/config names. Services already running keep the old one until they're restarted.
+- `network-apply`: after a pushed `primary.nmconnection`, brings it up on INTERFACE. If it doesn't come up, or GATEWAY doesn't answer a ping within about 30 seconds, it goes back to the interface's old connection and primary won't come up at boot. When it works, the old connection is kept but won't come up at boot.
+- `grub-password`: writes /boot/grub2/user.cfg from the vault's grub-password entry ENTRY (default `grub`), so editing a boot entry or the kernel command line asks for the password. Booting doesn't.
+- `ssh-keys`: writes ACCOUNT's ~/.ssh/authorized_keys from the vault entry `ssh-ACCOUNT`, exactly those keys, with the old file kept beside it.
+
+### Vault values
+
+A step can use a vault entry as `@@vault:name@@` (Admin > Vault). The value never goes in the command:
+
+- the command has `$CAPO_VAULT_NAME`, and the value is in the step's environment;
+- the value is blanked out of anything the step writes;
+- a client release from before the vault stops the step rather than run it without the value.
+
+Anyone who may change the library's tasks could write a task that sends a value somewhere else, so give that permission only to people who could see the secrets anyway.
 
 These four only look, and have records ready for baselines and rules:
 
@@ -184,6 +197,7 @@ These only look too, and are what the hardening tests in Compliance check:
 - `nft-ruleset`: the nftables rules loaded now, a record a rule: `family`, `table`, `chain` and `rule` (addresses as numbers). A base chain's policy and hook is a record too, for example `policy drop hook input`.
 - `nft-names`: each host name the nftables configuration uses, and whether /etc/hosts alone gives its address (`from` files or none). nftables loads before DNS at boot.
 - `sshd-effective`: `sshd -T`, each setting as sshd puts it together from all its files and defaults.
+- `network-facts`: the machine's network as it is, as NAME=value records with the names Settings uses: HOSTNAME, INTERFACE, IPADDRESS, PREFIX, GATEWAY, DNS, SEARCH and CONNECTION.
 - `modules-blocked`: for each module (MODULES), what `modprobe -n` would do (`false`, `true`, `loads`, `none`), whether it's blacklisted, and whether it's loaded.
 - `local-accounts`: each account's uid, shell, groups, password state (set, locked or empty, never the hash) and its ageing from /etc/shadow, with today's day number.
 - `ssh-authorized-keys`: each authorized_keys file in a home: its account, owner, mode and number of keys. The keys aren't shown.

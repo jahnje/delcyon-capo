@@ -27,6 +27,7 @@ public enum Permission
     LIBRARY_INTEGRITY("library/integrity", "Integrity policies", "Integrity policies, and which is the default", "change integrity policies"),
     LIBRARY_PUBLIC("library/public", "Public files", "The files anyone can download at /public (packages, the install script)", "change the public files"),
     LIBRARY_DOCUMENTATION("library/documentation", "Documentation", "The documentation pages", "change the documentation"),
+    VAULT("library/vault", "Vault", "Set and replace vault entries - GRUB passwords, SSH keys, secrets - that nobody can read back", "change the vault"),
     TICKETS_VIEW("tickets/view", "View", "See tickets and search them", "see tickets"),
     TICKETS_CHANGE("tickets/change", "Open and change", "Open tickets, comment on them, change their state, what they're about and who has them", "open or change tickets"),
     RELEASES_PUBLISH("releases/publish", "Publish", "Publish this server's build as a release", "publish releases"),

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="network-facts" kind="read-only" title="Its network as it is now">
+    <description>The machine's own network settings as they are: its hostname, the interface its default route goes out of, that interface's address and prefix, the default gateway, the name servers and search domains (/etc/resolv.conf, ; between them as NetworkManager writes them), and NetworkManager's connection on it. One NAME=value line each - the names a client's Settings use, so its Settings tab can take them in. Only looks.</description>
+    <step title="Read them" timeout="60" exec="R=$(ip -4 route show default | head -1); D=$(echo &quot;$R&quot; | awk '{for(i=1;i&lt;NF;i++) if($i==&quot;dev&quot;){print $(i+1); exit}}'); G=$(echo &quot;$R&quot; | awk '{for(i=1;i&lt;NF;i++) if($i==&quot;via&quot;){print $(i+1); exit}}'); A=$(ip -4 -o addr show dev &quot;$D&quot; scope global 2&gt;/dev/null | awk '{print $4; exit}'); echo &quot;HOSTNAME=$(hostname -f 2&gt;/dev/null || hostname)&quot;; echo &quot;INTERFACE=$D&quot;; echo &quot;IPADDRESS=${A%/*}&quot;; echo &quot;PREFIX=${A#*/}&quot;; echo &quot;GATEWAY=$G&quot;; echo &quot;DNS=$(awk '/^nameserver/{print $2}' /etc/resolv.conf | paste -sd';' -)&quot;; echo &quot;SEARCH=$(awk '/^search/{$1=&quot;&quot;; sub(/^ /,&quot;&quot;); gsub(/ /,&quot;;&quot;); print}' /etc/resolv.conf)&quot;; if command -v nmcli &gt;/dev/null 2&gt;&amp;1; then echo &quot;CONNECTION=$(nmcli -g GENERAL.CONNECTION device show &quot;$D&quot; 2&gt;/dev/null)&quot;; fi"/>
+    <records key="name" count="false">
+        <regex>^(?&lt;name&gt;[A-Z_]+)=(?&lt;value&gt;.*)$</regex>
+    </records>
+</task>

@@ -130,6 +130,20 @@ Each call is something a page does: the same action, under the same leaf of the 
 
 A refusal is HTTP 403 with what's missing, for example `{"error": "mcp isn't allowed to reboot build.gal (capo.client.3)"}`. A bad token is 401, a call that doesn't exist 404, and a wrong value 400. What an API user does is logged and recorded with its name, for example `mcp (api 10.10.8.74)` on a task run. Users and roles aren't managed through the API.
 
+## The vault
+
+**Admin > Vault** holds secrets that are set and never shown again, not to an admin and not through the API. The list shows only each entry's name, kind, who set it, when, and a fingerprint; the same value gives the same fingerprint. Setting an entry again replaces it, and **Take out** removes it. Setting entries takes **Library > Vault**, which an admin has.
+
+- **grub-password**: GRUB's password, typed twice. Only GRUB's PBKDF2 hash is kept, the same form `grub2-mkpasswd-pbkdf2` makes. The `grub-password` task puts it on a machine.
+- **ssh-keys**: an account's authorized_keys lines (public keys only), as the entry `ssh-<account>`. The `ssh-keys` task puts them on a machine, replacing what's there.
+- **secret**: anything else a task needs.
+
+Tasks use an entry as `@@vault:name@@`. The client gets the value in the step's environment, never in its command or output (see Tasks). The entries are AES-GCM encrypted in `vault.xml`, with the key in `vault.key`. Both are 0600 in the server's config directory, outside the repository, and a backup of the server needs both.
+
+- `GET /api/vault`: the entries, without values.
+- `POST /api/vault/<entry>` (`kind`, `value`, `account`, `description`): sets one, with Library > Vault.
+- `POST /api/vault/<entry>/delete`: takes one out, with Library > Vault.
+
 ## Public files
 
 The tree's **public** is what anyone may download at `/public/`, without logging in: the install script (`install-client.sh`), Java's package for new clients (`packages/`), and anything else you put there. Selecting it, or a folder in it, opens **Public files**, which lists each file with its link, size and SHA-256. With **Library > Public files** you can upload into it, make folders and remove things. The install script is this release's: it's put back each time the server starts.

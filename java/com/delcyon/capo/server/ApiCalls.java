@@ -75,6 +75,17 @@ public class ApiCalls implements Secured
             return list;
         }
 
+        /** a body object of name: text, in its order (an empty object, or none, is none) */
+        public Map<String, String> map(String name)
+        {
+            Map<String, String> map = new LinkedHashMap<String, String>();
+            if (body.has(name) && body.get(name).isJsonObject())
+            {
+                body.getAsJsonObject(name).entrySet().forEach(entry -> map.put(entry.getKey(), entry.getValue().isJsonNull() ? "" : entry.getValue().getAsString()));
+            }
+            return map;
+        }
+
         /** what the run records as who did it, as a page's "name (web [address])" */
         public String by()
         {
@@ -527,6 +538,63 @@ public class ApiCalls implements Secured
             }
             server.getConfigurationService().deleteLibraryFile(name);
             return "Deleted library file " + name;
+        });
+        //---- the vault: secrets set, never read back
+        add("GET", "/api/vault", ANY_USER, "Admin > Vault", "The vault's entries: name, kind (grub-password, ssh-keys, secret), account (ssh-keys), who set it and when, and a fingerprint - never a value. Tasks use one as @@vault:name@@", request -> {
+            List<Map<String, Object>> shown = new java.util.ArrayList<Map<String, Object>>();
+            for (com.delcyon.capo.security.VaultService.Entry entry : server.getVaultService().list())
+            {
+                Map<String, Object> one = new java.util.LinkedHashMap<String, Object>();
+                one.put("name", entry.name());
+                one.put("kind", entry.kind());
+                one.put("account", entry.account());
+                one.put("by", entry.by());
+                one.put("at", entry.at());
+                one.put("fingerprint", entry.fingerprint());
+                one.put("description", entry.description());
+                shown.add(one);
+            }
+            return shown;
+        });
+        add("POST", "/api/vault/{entry}", ANY_USER, "Admin > Vault > Set", "Sets or replaces an entry (needs Library > Vault): kind (grub-password: value is the password, kept only as GRUB's hash; ssh-keys: value is authorized_keys lines, for account; secret), value, account, description. Nothing gives the value back", request -> {
+            com.delcyon.capo.security.VaultService.Entry entry = server.getVaultService().set(request.path.get("entry"), request.text("kind", "secret"), request.text("account", ""), request.text("value", ""), request.text("description", ""), request.by());
+            return "Set " + entry.name() + " (" + entry.kind() + (entry.account().isEmpty() ? "" : " for " + entry.account()) + "), fingerprint " + entry.fingerprint();
+        });
+        add("POST", "/api/vault/{entry}/delete", ANY_USER, "Admin > Vault > Take out", "Takes an entry out of the vault (needs Library > Vault)", request -> {
+            server.getVaultService().remove(request.path.get("entry"), request.by());
+            return "Took " + request.path.get("entry") + " out of the vault";
+        });
+
+        //---- values: what @@NAME@@ placeholders are filled in with
+        add("GET", "/api/clients/{client}/settings", Permission.VIEW.getPath(), "a client's Settings tab", "Every value its placeholders are filled in with, in the order they apply: name, value, from (the machine, everyone, tag <name>, the client) and overridden (a later one replaces it)", request -> {
+            List<Map<String, Object>> shown = new java.util.ArrayList<Map<String, Object>>();
+            for (com.delcyon.capo.configuration.ConfigurationService.ValueSource source : server.getConfigurationService().valueSources(request.client()))
+            {
+                shown.add(Map.of("name", source.name(), "value", source.value(), "from", source.from(), "overridden", source.overridden()));
+            }
+            return shown;
+        });
+        add("POST", "/api/clients/{client}/settings", ANY_USER, "Settings > Save", "Sets its own values (needs Copy rules on it): values, an object of name: value; an empty value takes one out", request -> {
+            List<String> done = new java.util.ArrayList<String>();
+            for (Map.Entry<String, String> entry : request.map("values").entrySet())
+            {
+                server.getConfigurationService().setValue("client", request.client(), entry.getKey(), entry.getValue());
+                done.add(entry.getKey() + (entry.getValue().isEmpty() ? " taken out" : " = " + entry.getValue()));
+            }
+            return "Set for " + request.client() + ": " + String.join(", ", done);
+        });
+        add("GET", "/api/configuration/values", ANY_USER, "Configuration > Values", "The values set for everyone (scope=all, the default) or a tag (scope=tag&name=gal-net)", request -> server.getConfigurationService().valuesOf(request.text("scope", "all"), request.text("name", "")));
+        add("POST", "/api/configuration/values", ANY_USER, "Configuration > Values > Save", "Sets values for everyone (scope=all) or a tag (scope=tag, name) - needs Library > Configuration: values, an object of name: value; an empty value takes one out", request -> {
+            String scope = request.text("scope", "all");
+            if (scope.equals("client"))
+            {
+                throw new IllegalArgumentException("A client's values are set at /api/clients/<client>/settings");
+            }
+            for (Map.Entry<String, String> entry : request.map("values").entrySet())
+            {
+                server.getConfigurationService().setValue(scope, request.text("name", ""), entry.getKey(), entry.getValue());
+            }
+            return server.getConfigurationService().valuesOf(scope, request.text("name", ""));
         });
         add("POST", "/api/clients/{client}/configuration/import", Permission.CONFIGURATION_RULES.getPath(), "Files > Import", "Imports the file at path from it: kept for it alone and managed there from then on", request -> {
             String path = request.text("path", "");

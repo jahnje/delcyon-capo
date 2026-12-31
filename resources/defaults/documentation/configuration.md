@@ -46,6 +46,26 @@ Four more columns say how each file stands, as last checked (nothing is asked of
 
 Where several put a file at one path on a client, the one aimed most closely at it wins: the client's own imported copy, then a rule naming the client, then one for a tag it has, then one for every client. A client's **Configuration** tab lists what it gets; **Open the imported copy** / **Open the library file** go to it in the tree, where it can be edited.
 
+## Settings: values and networks
+
+`@@NAME@@` in a library file (or a task's step) is filled in from the client's values. They come from four places, and a later one wins:
+
+1. the machine itself: `CLIENT`, `HOSTNAME`, `SHORT_HOSTNAME` and `MAC`, as it says at check-in;
+2. everyone's values;
+3. its tags' values, in its tag order;
+4. its own values: its **Settings**.
+
+A client's **Settings** tab lists them all, each with where it comes from. A value a later one replaces is crossed out. Its own values (an address, a hostname, an interface) are edited there, **Add** adds one, and **Save** saves them; an emptied one is taken out. A `HOSTNAME` set there is the name it should have, and `SHORT_HOSTNAME` follows it. Nothing on the machine changes until a file that uses them is pushed.
+
+**Import from the machine** runs the read-only task `network-facts`, which reads its hostname, the interface its default route uses, that interface's address and prefix, the gateway, the name servers and search domains. It shows each beside its setting, with the ones that differ ticked; **Take the ticked ones** makes them its own. If exactly one tag has the gateway it uses as its `GATEWAY`, it offers that tag too.
+
+**Networks are tags.** A network's tag (`gal-net`, `admin-net`, `dmz-net`...) holds what's the same for every machine on it: `GATEWAY`, `PREFIX`, `DNS` and `LOG_TARGET`. Everyone's `LOG_TARGET` is monitor.admin, and gal-net's is graylog.admin, the same Graylog on its gal address. A new machine gets its network tag and its own `IPADDRESS`, `INTERFACE` and `HOSTNAME`; the library's files do the rest:
+
+- `/etc/NetworkManager/system-connections/primary.nmconnection` (EL10, root's, 600) is its primary connection, made from `INTERFACE`, `IPADDRESS`, `PREFIX`, `GATEWAY`, `DNS` and `SEARCH`. After it's written, `network-apply` brings it up. If it doesn't come up, or the gateway doesn't answer, `network-apply` goes back to the connection the interface had, so a wrong setting doesn't cut the machine off.
+- `rsyslog.conf` forwards to `@@LOG_TARGET@@`, and `nftables.conf` lets syslog out to it.
+
+The compliance policy `networks` (for the network tags) checks with `network-matches` that the machine's network is what its settings say.
+
 ## In place or not
 
 **Check** reads each file from the client and compares it with the server's copy: its content, and the owner, group and mode the rule gives (for an imported file, the ones it had when it was imported). When one isn't in place, Capo tells which side changed it since it last was, from the SHA-256 of what was last in place there (kept in `clients/<client>/configuration-sync.xml`: written by each push, each import, and each check that finds it in place):
@@ -175,6 +195,8 @@ As with services, where two policies say different things about one setting, the
 - `POST /api/configuration/policies/<policy>/packages/<package>` (`state` installed or absent, `version`, `update`; `remove=true` takes it out). A client's own policy, `client-<id>`, is made when it's first given something.
 - `POST /api/configuration/policies/<policy>/selinux` (`kind` selinux, boolean or module, `name`, `value` - enforcing/permissive/disabled, on/off, installed/removed -, `update`; `remove=true` takes it out): what SELinux should be. `GET /api/clients/<client>/configuration/selinux` (`live=true` reads it now): each setting its policies give it, beside how it is.
 - `POST /api/clients/<client>/tags` (`tags` to replace the ones given it, or `add` / `remove`): its tags, an admin's change; its OS tags and pinned release stay.
+- `GET /api/clients/<client>/settings`: every value it gets, in the order they apply, with `from` (the machine, everyone, tag *name*, the client) and `overridden`. `POST` it (`values`, an object of name: value; an empty value takes one out) sets its own, with **Copy rules** on it.
+- `GET /api/configuration/values` (`scope` all, the default, or tag with `name`) and `POST` it (`scope`, `name`, `values`): everyone's or a tag's values, with **Library > Configuration**.
 - `POST /api/configuration/policies/<policy>/services/<service>` (`enabled` true or false, `update`; `remove=true` takes it out).
 - `GET /api/clients/<client>/configuration/services`: its services' policies, each so or not. `POST /api/clients/<client>/configuration/services/apply` (`services`, or all): enables or disables those that aren't so. `POST /api/clients/<client>/configuration/services/import`: Import services.
 - `POST /api/clients/<client>/configuration/services/put`: Put in a policy - `services` (a,b), `for` (client, the default, or every) or `tags` (el6,el9), `enabled` and `running` (true, false or now - the default; running also unsaid); `preview=true` only says what it would mean on that client. `POST /api/clients/<client>/services/<service>/<action>` (start, stop, restart, reload, enable, disable) changes the machine only, and says what it did to the service's hold (`held`). `POST /api/clients/<client>/configuration/hold` with `path=service:<name>` holds a service, as a file (`hold=false` lifts it).

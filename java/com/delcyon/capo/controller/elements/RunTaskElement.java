@@ -87,7 +87,22 @@ public class RunTaskElement extends AbstractClientSideControl implements ClientS
                     {
                         if (child instanceof Element step && "step".equals(step.getLocalName() == null ? step.getNodeName() : step.getLocalName()))
                         {
-                            steps.add(new ClientTasks.Step(step.getAttribute("title"), step.getAttribute("exec"), step.getAttribute("exit").isEmpty() ? 0 : Integer.parseInt(step.getAttribute("exit")), step.getAttribute("timeout").isEmpty() ? DEFAULT_STEP_SECONDS : Long.parseLong(step.getAttribute("timeout"))));
+                            ClientTasks.Step taken = new ClientTasks.Step(step.getAttribute("title"), step.getAttribute("exec"), step.getAttribute("exit").isEmpty() ? 0 : Integer.parseInt(step.getAttribute("exit")), step.getAttribute("timeout").isEmpty() ? DEFAULT_STEP_SECONDS : Long.parseLong(step.getAttribute("timeout")));
+                            //the server's vault values for it: into its environment, and out of this element, which goes back as the answer
+                            for (Node env = step.getFirstChild(); env != null; )
+                            {
+                                Node next = env.getNextSibling();
+                                if (env instanceof Element variable && "env".equals(variable.getLocalName() == null ? variable.getNodeName() : variable.getLocalName()))
+                                {
+                                    if (variable.getAttribute("name").startsWith("CAPO_VAULT_"))
+                                    {
+                                        taken.environment.put(variable.getAttribute("name"), variable.getAttribute("value"));
+                                    }
+                                    step.removeChild(env);
+                                }
+                                env = next;
+                            }
+                            steps.add(taken);
                         }
                     }
                     CapoApplication.logger.log(java.util.logging.Level.INFO, "Running the server's task " + name + " (" + id + "): " + steps.size() + " steps");

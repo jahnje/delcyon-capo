@@ -109,6 +109,7 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
     private final WPackagesPanel packagesPanel = new WPackagesPanel();
     private final WServicesPanel servicesPanel = new WServicesPanel();
     private final WSelinuxPanel selinuxPanel = new WSelinuxPanel();
+    private final WClientSettingsPanel settingsPanel = new WClientSettingsPanel();
     /** tickets: all of them on /tickets, a client's or a tag's */
     private final WTicketsPanel ticketsPanel = new WTicketsPanel();
     private static final Pattern TICKETS_NODE = Pattern.compile("repo:/+tickets/?$");
@@ -310,6 +311,7 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
         setTabHidden(getIndexOf(packagesPanel), clientID == null && isPackagesNode == false);
         setTabHidden(getIndexOf(servicesPanel), clientID == null);
         setTabHidden(getIndexOf(selinuxPanel), clientID == null);
+        setTabHidden(getIndexOf(settingsPanel), clientID == null);
         boolean isConfigurationNode = this.model instanceof ResourceDescriptor && CONFIGURATION_NODE.matcher(((ResourceDescriptor) this.model).getResourceURI().getResourceURIString()).matches();
         setTabHidden(getIndexOf(configurationPanel), clientID == null && isConfigurationNode == false);
         if (isConfigurationNode)
@@ -348,6 +350,7 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
             packagesPanel.setClient(clientID);
             servicesPanel.setClient(clientID);
             selinuxPanel.setClient(clientID);
+            settingsPanel.setClient(clientID);
             configurationPanel.setClient(clientID);
             remoteFileBrowser.setCompareWith(path -> {
                 setCurrentIndex(getIndexOf(comparePanel));
@@ -470,7 +473,7 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
             showFirstTab();
         }
         //a panel that's already the current tab gets no tab change to load it
-        else if (getCurrentIndex() == getIndexOf(releasesPanel) || getCurrentIndex() == getIndexOf(publicFilesPanel) || getCurrentIndex() == getIndexOf(integrityPanel) || getCurrentIndex() == getIndexOf(clientIntegrityPanel) || getCurrentIndex() == getIndexOf(clientReleasePanel) || getCurrentIndex() == getIndexOf(packagesPanel) || getCurrentIndex() == getIndexOf(servicesPanel) || getCurrentIndex() == getIndexOf(selinuxPanel) || getCurrentIndex() == getIndexOf(configurationPanel) || getCurrentIndex() == getIndexOf(conformancePanel) || getCurrentIndex() == getIndexOf(tasksPanel) || getCurrentIndex() == getIndexOf(taskWorkbench) || getCurrentIndex() == getIndexOf(ticketsPanel))
+        else if (getCurrentIndex() == getIndexOf(releasesPanel) || getCurrentIndex() == getIndexOf(publicFilesPanel) || getCurrentIndex() == getIndexOf(integrityPanel) || getCurrentIndex() == getIndexOf(clientIntegrityPanel) || getCurrentIndex() == getIndexOf(clientReleasePanel) || getCurrentIndex() == getIndexOf(packagesPanel) || getCurrentIndex() == getIndexOf(servicesPanel) || getCurrentIndex() == getIndexOf(selinuxPanel) || getCurrentIndex() == getIndexOf(settingsPanel) || getCurrentIndex() == getIndexOf(configurationPanel) || getCurrentIndex() == getIndexOf(conformancePanel) || getCurrentIndex() == getIndexOf(tasksPanel) || getCurrentIndex() == getIndexOf(taskWorkbench) || getCurrentIndex() == getIndexOf(ticketsPanel))
         {
             showPendingWidget(getCurrentIndex());
         }
@@ -528,6 +531,7 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
         this.addTab(servicesPanel, "Services");
         this.addTab(selinuxPanel, "SELinux");
         this.addTab(configurationPanel, "Configuration");
+        this.addTab(settingsPanel, "Settings");
         //its policies' tests, or on /conformance the library
         this.addTab(conformancePanel, "Compliance");
         //running tasks from the library on it ("Run"), or on /tasks the library ("Tasks")
@@ -627,6 +631,10 @@ public class WCapoResourceEditor extends WTabWidget implements ClientNames, Loca
         else if (index == getIndexOf(selinuxPanel))
         {
             selinuxPanel.load();
+        }
+        else if (index == getIndexOf(settingsPanel))
+        {
+            settingsPanel.load();
         }
         else if (index == getIndexOf(conformancePanel))
         {

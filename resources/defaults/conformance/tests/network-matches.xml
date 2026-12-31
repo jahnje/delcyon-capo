@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="network-matches" title="Its network is what its settings say" severity="medium">
+    <description>The machine's network as it is (the read-only task network-facts) against its settings: its HOSTNAME, its IPADDRESS and PREFIX on the interface its default route uses, its GATEWAY, and its DNS name servers (in order). GATEWAY, PREFIX and DNS usually come from its network tag (gal-net...), IPADDRESS and HOSTNAME from its own Settings. A setting it doesn't have is an error: it hasn't been given its network yet - its Settings tab's Import from the machine takes in what it has now. Put it right: push its primary.nmconnection (with network-apply after it), or change its settings if the machine is right.</description>
+    <task name="network-facts">
+        <record where="@name = 'HOSTNAME'" count="1" expect="@value = '@@HOSTNAME@@'" message="its hostname should be @@HOSTNAME@@"/>
+        <record where="@name = 'IPADDRESS'" count="1" expect="@value = '@@IPADDRESS@@'" message="its address should be @@IPADDRESS@@"/>
+        <record where="@name = 'PREFIX'" count="1" expect="@value = '@@PREFIX@@'" message="its prefix should be /@@PREFIX@@"/>
+        <record where="@name = 'GATEWAY'" count="1" expect="@value = '@@GATEWAY@@'" message="its default gateway should be @@GATEWAY@@"/>
+        <record where="@name = 'DNS'" count="1" expect="@value = '@@DNS@@'" message="its name servers should be @@DNS@@"/>
+    </task>
+</test>

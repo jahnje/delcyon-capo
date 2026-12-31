@@ -524,6 +524,16 @@ public class CapoWebApplication extends WApplication {
 		return new com.delcyon.capo.webapp.widgets.WRolesPanel();
 	}
 
+	/** Admin > Vault: secrets set and never shown again */
+	private eu.webtoolkit.jwt.WWidget getVault() throws Exception
+	{
+		if (getSecurityService().isAdmin(userName) == false)
+		{
+			return new eu.webtoolkit.jwt.WText("Only an admin sees the vault here (a role with Library > Vault can set entries through the API).");
+		}
+		return new com.delcyon.capo.webapp.widgets.WVaultPanel();
+	}
+
 	/** selects a repository node in the tree (repo:/... or /...) and opens it, as if it were clicked there */
 	public void openInTree(String uri)
 	{

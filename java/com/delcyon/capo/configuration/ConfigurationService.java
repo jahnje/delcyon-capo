@@ -2702,7 +2702,248 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
                 addValues(values, clientElement);
             }
         }
+        //a HOSTNAME set in its Settings (the name it should have) brings its short name with it
+        String named = values.getOrDefault("HOSTNAME", "");
+        if (named.isEmpty() == false)
+        {
+            values.put("SHORT_HOSTNAME", named.contains(".") ? named.substring(0, named.indexOf('.')) : named);
+        }
         return values;
+    }
+
+    /** one value a client gets and where it's from: everyone, tag &lt;name&gt;, the client, or the machine (CLIENT, HOSTNAME...) */
+    public record ValueSource(String name, String value, String from, boolean overridden) {}
+
+    /** every value the client gets, in the order they apply, each marked when a later one replaces it */
+    public List<ValueSource> valueSources(String clientID) throws Exception
+    {
+        List<String[]> found = new ArrayList<String[]>();
+        Map<String, String> identity = releaseService.getIdentity(clientID);
+        found.add(new String[] {"CLIENT", clientID, "the machine"});
+        String hostname = identity.getOrDefault("hostname", "");
+        if (hostname.isEmpty() == false)
+        {
+            found.add(new String[] {"HOSTNAME", hostname, "the machine"});
+            found.add(new String[] {"SHORT_HOSTNAME", hostname.contains(".") ? hostname.substring(0, hostname.indexOf('.')) : hostname, "the machine"});
+        }
+        if (identity.containsKey("MAC"))
+        {
+            found.add(new String[] {"MAC", identity.get("MAC"), "the machine"});
+        }
+        Element valuesElement = valuesElement(getDocument(), false);
+        if (valuesElement != null)
+        {
+            for (Element value : children(valuesElement, "value"))
+            {
+                found.add(new String[] {value.getAttribute("name"), value.getAttribute("value"), "everyone"});
+            }
+            for (String tag : releaseService.getTags(clientID))
+            {
+                for (Element tagElement : children(valuesElement, "tag"))
+                {
+                    if (tagElement.getAttribute("name").equals(tag))
+                    {
+                        for (Element value : children(tagElement, "value"))
+                        {
+                            found.add(new String[] {value.getAttribute("name"), value.getAttribute("value"), "tag " + tag});
+                        }
+                    }
+                }
+            }
+            for (Element clientElement : children(valuesElement, "client"))
+            {
+                if (clientElement.getAttribute("name").equals(clientID))
+                {
+                    for (Element value : children(clientElement, "value"))
+                    {
+                        found.add(new String[] {value.getAttribute("name"), value.getAttribute("value"), "the client"});
+                    }
+                }
+            }
+        }
+        String named = "";
+        for (String[] one : found)
+        {
+            named = one[0].equals("HOSTNAME") ? one[1] : named;
+        }
+        if (named.isEmpty() == false && named.equals(hostname) == false)
+        {
+            found.add(new String[] {"SHORT_HOSTNAME", named.contains(".") ? named.substring(0, named.indexOf('.')) : named, "HOSTNAME"});
+        }
+        List<ValueSource> sources = new ArrayList<ValueSource>();
+        for (int index = 0; index < found.size(); index++)
+        {
+            boolean overridden = false;
+            for (int later = index + 1; later < found.size(); later++)
+            {
+                overridden |= found.get(later)[0].equals(found.get(index)[0]);
+            }
+            sources.add(new ValueSource(found.get(index)[0], found.get(index)[1], found.get(index)[2], overridden));
+        }
+        return sources;
+    }
+
+    /** the values set for everyone (scope "all"), a tag ("tag") or a client ("client"): name -> value */
+    public Map<String, String> valuesOf(String scope, String name) throws Exception
+    {
+        Map<String, String> values = new LinkedHashMap<String, String>();
+        Element valuesElement = valuesElement(getDocument(), false);
+        Element holder = valuesElement == null ? null : valuesHolder(valuesElement, scope, name, false);
+        if (holder != null)
+        {
+            addValues(values, holder);
+        }
+        return values;
+    }
+
+    /** every tag that has values, with them: tag -> name -> value */
+    public Map<String, Map<String, String>> tagValues() throws Exception
+    {
+        Map<String, Map<String, String>> tags = new LinkedHashMap<String, Map<String, String>>();
+        Element valuesElement = valuesElement(getDocument(), false);
+        if (valuesElement != null)
+        {
+            for (Element tag : children(valuesElement, "tag"))
+            {
+                Map<String, String> values = new LinkedHashMap<String, String>();
+                addValues(values, tag);
+                tags.put(tag.getAttribute("name"), values);
+            }
+        }
+        return tags;
+    }
+
+    /**
+     * Sets (or with an empty value, takes out) one value for everyone (scope "all"), a tag ("tag") or a client
+     * ("client"). CLIENT, HOSTNAME, SHORT_HOSTNAME and MAC come from the machine and can't be set.
+     */
+    public synchronized void setValue(String scope, String name, String valueName, String value) throws Exception
+    {
+        if (valueName == null || valueName.matches("[A-Za-z_][A-Za-z0-9_]*") == false)
+        {
+            throw new IllegalArgumentException("A value's name is letters, digits and _, not starting with a digit: " + valueName);
+        }
+        if (Set.of("CLIENT", "MAC", "SHORT_HOSTNAME").contains(valueName))
+        {
+            throw new IllegalArgumentException(valueName + (valueName.equals("SHORT_HOSTNAME") ? " follows HOSTNAME" : " comes from the machine itself") + "; it can't be set");
+        }
+        //a client's own values are its copy rules' business; everyone's and a tag's are the library's
+        if ("client".equals(scope))
+        {
+            require(com.delcyon.capo.security.Permission.CONFIGURATION_RULES, name);
+        }
+        else
+        {
+            require(com.delcyon.capo.security.Permission.LIBRARY_CONFIGURATION, null);
+        }
+        Document document = getDocument();
+        boolean removing = value == null || value.isEmpty();
+        Element valuesElement = valuesElement(document, removing == false);
+        if (valuesElement == null)
+        {
+            return;
+        }
+        Element holder = valuesHolder(valuesElement, scope, name, removing == false);
+        if (holder == null)
+        {
+            return;
+        }
+        Element existing = null;
+        for (Element element : children(holder, "value"))
+        {
+            if (element.getAttribute("name").equals(valueName))
+            {
+                existing = element;
+            }
+        }
+        if (removing)
+        {
+            if (existing == null)
+            {
+                return;
+            }
+            removeWithSpace(holder, existing);
+            if (holder != valuesElement && children(holder, "value").isEmpty())
+            {
+                removeWithSpace(valuesElement, holder);
+            }
+        }
+        else if (existing != null)
+        {
+            existing.setAttributeNS(null, "value", value);
+        }
+        else
+        {
+            Element element = document.createElementNS(holder.getNamespaceURI(), "value");
+            element.setAttributeNS(null, "name", valueName);
+            element.setAttributeNS(null, "value", value);
+            //everyone's values come before the tags and clients
+            Node before = null;
+            if (holder == valuesElement)
+            {
+                List<Element> groups = new ArrayList<Element>(children(holder, "tag"));
+                groups.addAll(children(holder, "client"));
+                before = groups.isEmpty() ? null : groups.get(0);
+            }
+            holder.insertBefore(element, before);
+        }
+        saveDocument(document);
+    }
+
+    private void removeWithSpace(Element parent, Element child)
+    {
+        Node before = child.getPreviousSibling();
+        if (before != null && before.getNodeType() == Node.TEXT_NODE && before.getTextContent().isBlank())
+        {
+            parent.removeChild(before);
+        }
+        parent.removeChild(child);
+    }
+
+    /** configuration.xml's values element, made (last in it) when asked to and it isn't there */
+    private Element valuesElement(Document document, boolean make)
+    {
+        List<Element> found = children(document.getDocumentElement(), "values");
+        if (found.isEmpty() == false || make == false)
+        {
+            return found.isEmpty() ? null : found.get(0);
+        }
+        Element element = document.createElementNS(document.getDocumentElement().getNamespaceURI(), "values");
+        document.getDocumentElement().appendChild(element);
+        return element;
+    }
+
+    private Element valuesHolder(Element valuesElement, String scope, String name, boolean make)
+    {
+        if ("all".equals(scope))
+        {
+            return valuesElement;
+        }
+        if ("tag".equals(scope) == false && "client".equals(scope) == false)
+        {
+            throw new IllegalArgumentException("A value is for all, a tag or a client, not " + scope);
+        }
+        if (name == null || name.isBlank())
+        {
+            throw new IllegalArgumentException("Which " + scope + "?");
+        }
+        for (Element element : children(valuesElement, scope))
+        {
+            if (element.getAttribute("name").equals(name))
+            {
+                return element;
+            }
+        }
+        if (make == false)
+        {
+            return null;
+        }
+        Element element = valuesElement.getOwnerDocument().createElementNS(valuesElement.getNamespaceURI(), scope);
+        element.setAttributeNS(null, "name", name);
+        //tags before clients
+        List<Element> clients = children(valuesElement, "client");
+        valuesElement.insertBefore(element, "tag".equals(scope) && clients.isEmpty() == false ? clients.get(0) : null);
+        return element;
     }
 
     private void addValues(Map<String, String> values, Element parent)

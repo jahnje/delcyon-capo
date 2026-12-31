@@ -23,6 +23,7 @@
         <menu name="Console" path="/console"  method="getConsoleWidget" perm="admin" hideOnPerm="true"/>
         <menu name="Users" path="/admin/users" method="getUsers" perm="admin" hideOnPerm="true"/>
         <menu name="Roles" path="/admin/roles" method="getRoles" perm="admin" hideOnPerm="true"/>
+        <menu name="Vault" path="/admin/vault" method="getVault" perm="admin" hideOnPerm="true"/>
         <menu name="Client registration" path="/admin/registration" method="getClientRegistration" perm="admin" hideOnPerm="true"/>
         <menu name="Configuration" path="/configuration" perm="admin" hideOnPerm="true">
             <menu name="Keys" path="config/keys"/>

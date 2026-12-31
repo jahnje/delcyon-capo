@@ -81,7 +81,10 @@ These shipped tests check a hardened server. They're generic: their parameters c
 - `sshd-hardened` (PASSWORD_AUTH, TCP_FORWARDING, ALIVE_INTERVAL, ALIVE_COUNT): sshd's settings as `sshd -T` gives them, whichever file sets them.
 - `accounts-no-empty-passwords`, `accounts-only-root-uid0`, `accounts-password-aging` (MAX_DAYS, MIN_DAYS, MIN_UID), `ssh-authorized-keys-private` (ROOT_KEYS): whoever the machine's users are.
 - `mount-options`, `kernel-modules-blocked` (MODULES), `cron-locked-down`, `grub-config-private`: any disk layout, and whichever file blocks the module. A filesystem or file the machine hasn't got isn't asked for.
-- `rsyslog-forwards` (TARGET), `wazuh-agent-running`, `hostname-set`.
+- `rsyslog-forwards`: rsyslog forwards everything to the client's `LOG_TARGET`, from its network tag. A client with no `LOG_TARGET` is an error: it has no log server.
+- `network-matches`: the machine's address, prefix, gateway, name servers and hostname are what its settings say. A setting it doesn't have is an error: it hasn't been given its network yet.
+- `grub-password-set`: GRUB has a password (`grub-password`, from the vault).
+- `wazuh-agent-running`, `hostname-set`.
 
 ## Saving tests and policies by the API
 

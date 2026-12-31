@@ -53,7 +53,7 @@ public class TaskService implements RepositoryDocuments, com.delcyon.capo.securi
     public static final String SCHEMA = "defaults/tasks/tasks.xsd";
     public static final String RUNS = "task-runs";
     public static final String DESIRED_POLICY = "policy.xml";
-    private static final String[] SHIPPED_TASKS = { "restart-service", "webapp-probe", "reload-postgresql", "reload-postfix", "newaliases", "systemd-reload", "processes", "listening-ports", "enabled-services", "kernel-modules", "aide-install", "aide-init", "aide-check", "aide-update", "aide-store", "aide-schedules", "aide-last-run", "install-server-package", "move-capo-client", "label-capo-client", "set-hostname", "grow-root", "disk-usage", "yum-clean", "named-checkconf", "reload-named", "file-label", "truncate-log", "named-dynamic-zone", "graylog-alerts", "oscap-eval", "file-stat", "audit-loaded", "nft-ruleset", "local-accounts", "ssh-authorized-keys", "mounts", "augenrules-load", "sysctl-load", "authselect-apply", "dconf-update", "reload-service", "reload-nftables", "rpm-verify", "update-crypto-policies", "nft-names", "modules-blocked", "sshd-effective" };
+    private static final String[] SHIPPED_TASKS = { "restart-service", "webapp-probe", "reload-postgresql", "reload-postfix", "newaliases", "systemd-reload", "processes", "listening-ports", "enabled-services", "kernel-modules", "aide-install", "aide-init", "aide-check", "aide-update", "aide-store", "aide-schedules", "aide-last-run", "install-server-package", "move-capo-client", "label-capo-client", "set-hostname", "grow-root", "disk-usage", "yum-clean", "named-checkconf", "reload-named", "file-label", "truncate-log", "named-dynamic-zone", "graylog-alerts", "oscap-eval", "file-stat", "audit-loaded", "nft-ruleset", "local-accounts", "ssh-authorized-keys", "mounts", "augenrules-load", "sysctl-load", "authselect-apply", "dconf-update", "reload-service", "reload-nftables", "rpm-verify", "update-crypto-policies", "nft-names", "modules-blocked", "sshd-effective", "network-facts", "network-apply", "grub-password", "ssh-keys" };
     private static final String DECLARATION = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     private static final Pattern PLACEHOLDER = Pattern.compile("@@([A-Z][A-Z0-9_]*)@@");
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9._\\-]+");
@@ -660,6 +660,11 @@ public class TaskService implements RepositoryDocuments, com.delcyon.capo.securi
             }
         }
         List<Element> steps = steps(task, values, missing, document);
+        //@@vault:name@@: the value goes in the step's environment, for the client alone
+        if (steps.stream().anyMatch(step -> com.delcyon.capo.security.VaultService.USE.matcher(step.getAttribute("exec")).find()) && CapoApplication.getApplication() instanceof com.delcyon.capo.server.CapoServer server)
+        {
+            server.getVaultService().attach(steps, missing);
+        }
         //the paths a task stores and puts back can use its values too
         task.stores.forEach(path -> fill(path, values, missing));
         task.restores.forEach(restore -> fill(restore[0] + " " + restore[1], values, missing));
