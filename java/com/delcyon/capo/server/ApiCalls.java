@@ -704,7 +704,11 @@ public class ApiCalls implements Secured
             boolean generated = request.flag("generated", true);
             List<Object> differences = new ArrayList<Object>();
             int skipped = 0;
-            com.delcyon.capo.compare.ComparePolicy.View view = policy.apply(result, origins);
+            com.delcyon.capo.compare.ComparePolicy.View view = policy.apply(result, origins, difference -> {
+                com.delcyon.capo.compare.CompareService.Origin origin = origins == null ? null : origins.of(result, difference);
+                return origin == null || ((installed == false && origin.kind().equals("installed")) || (generated == false && origin.group().startsWith(com.delcyon.capo.compare.CompareService.GENERATED))) == false;
+            });
+            skipped += view.hidden;
             for (com.delcyon.capo.compare.ComparePolicy.Row row : view.rows)
             {
                 com.delcyon.capo.compare.CompareService.Difference difference = row.difference();

@@ -675,7 +675,7 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         List<com.delcyon.capo.compare.ComparePolicy.Row> shownRows = new ArrayList<com.delcyon.capo.compare.ComparePolicy.Row>();
         Map<String, Integer> directories = new TreeMap<String, Integer>();
         Map<String, Integer> purposes = new TreeMap<String, Integer>();
-        com.delcyon.capo.compare.ComparePolicy.View view = activePolicy().apply(result, originsFor == result ? origins : null);
+        com.delcyon.capo.compare.ComparePolicy.View view = activePolicy().apply(result, originsFor == result ? origins : null, this::notHidden);
         List<com.delcyon.capo.compare.ComparePolicy.Row> rows = new ArrayList<com.delcyon.capo.compare.ComparePolicy.Row>(view.rows);
         if (showLeftOut.isChecked())
         {
@@ -1227,6 +1227,13 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         decisionsBox.addWidget(add);
     }
 
+    /** whether a path is shown at all: not when it's just as its package installed it, or a tool made it, unless asked */
+    private boolean notHidden(Difference difference)
+    {
+        com.delcyon.capo.compare.CompareService.Origin origin = origin(difference);
+        return origin == null || ((origin.kind().equals("installed") && showInstalled.isChecked() == false) || (origin.group().startsWith(com.delcyon.capo.compare.CompareService.GENERATED) && showGenerated.isChecked() == false)) == false;
+    }
+
     /** where a row's left path came from, when the left's been checked against its packages since this comparison */
     private com.delcyon.capo.compare.CompareService.Origin origin(Difference difference)
     {
@@ -1274,7 +1281,7 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
             progressText.setText("");
             message.setText("Couldn't check them against its packages: " + exception.getMessage());
             message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;" + PROBLEM);
-        }, () -> progressText.setText(nameOf(checking.left.clientID) + ": " + progress.doing + (progress.total > 0 && progress.doing.startsWith("asking") ? String.format(" - %,d of %,d paths", progress.done, progress.total) : "")));
+        }, () -> progressText.setText(nameOf(progress.clientID.isEmpty() ? checking.left.clientID : progress.clientID) + ": " + progress.doing + (progress.total > 0 && progress.doing.startsWith("asking") ? String.format(" - %,d of %,d paths", progress.done, progress.total) : "")));
     }
 
     /** what the shown files are for (a chip each, picking one narrows the list to it) and what the right lacks */

@@ -904,6 +904,7 @@ public class CompareService implements RepositoryDocuments, com.delcyon.capo.sec
         {
             try
             {
+                progress.clientID = right;
                 Map<String, com.delcyon.capo.integrity.PackageFiles.Found> rightFound = integrityService.getPackageFiles().verify(right, rightOnly, server.getTaskService(), by, progress);
                 for (String path : rightOnly.keySet())
                 {

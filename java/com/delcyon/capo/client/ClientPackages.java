@@ -497,9 +497,16 @@ public class ClientPackages
                 }
                 else
                 {
-                    //the package rpm itself: built as the rest of the distribution was
-                    String algorithm = runToString(List.of(rpm, "-q", "--qf", "%{FILEDIGESTALGO}\\n", "rpm")).trim();
-                    md5 = algorithm.isEmpty() || algorithm.startsWith("(none)") || algorithm.startsWith("1");
+                    //any installed package's: an EL6 distribution's are sha256, but packages from elsewhere (JPackage's) md5 -
+                    //1, or no algorithm given for its files' digests (before rpm took sha256); a package without files is 0
+                    for (String algorithm : runToString(List.of(rpm, "-qa", "--qf", "%|FILEDIGESTALGO?{%{FILEDIGESTALGO}}:{%|FILEDIGESTS?{1}:{0}|}|\\n")).split("\n"))
+                    {
+                        if (algorithm.trim().equals("1"))
+                        {
+                            md5 = true;
+                            break;
+                        }
+                    }
                 }
             }
             catch (Exception exception)

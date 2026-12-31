@@ -86,6 +86,8 @@ public class ComparePolicy implements PathGlobs
         public final List<Row> leftOut = new ArrayList<Row>();
         /** each decision (by its position in the policy) -> how many of the comparison's paths it marked */
         public final Map<Integer, Integer> marked = new TreeMap<Integer, Integer>();
+        /** how many weren't to be shown (just as their package installed them, made by a tool...) */
+        public int hidden;
     }
 
     private String name;
@@ -285,6 +287,15 @@ public class ComparePolicy implements PathGlobs
      */
     public View apply(CompareService.Result result, CompareService.Origins origins)
     {
+        return apply(result, origins, difference -> true);
+    }
+
+    /**
+     * as apply, but what shown says not to show (stock files, what a tool made) is left out first - counted in hidden, not
+     * under a rolled-up directory: opening one lists what it says is under it
+     */
+    public View apply(CompareService.Result result, CompareService.Origins origins, java.util.function.Predicate<Difference> shown)
+    {
         View view = new View();
         List<Difference> sorted = new ArrayList<Difference>(result.differences);
         sorted.sort(Comparator.comparing(difference -> difference.relative));
@@ -307,6 +318,11 @@ public class ComparePolicy implements PathGlobs
                 view.leftOut.add(new Row(difference, path, decision, false, 0, Map.of()));
                 continue;
             }
+            if (shown.test(difference) == false)
+            {
+                view.hidden++;
+                continue;
+            }
             if (rolledRelative != null && difference.kind == rolledKind && (rolledRelative.isEmpty() || difference.relative.startsWith(rolledRelative + "/")))
             {
                 under++;
@@ -317,7 +333,7 @@ public class ComparePolicy implements PathGlobs
             if (rolledIndex >= 0)
             {
                 Row rolled = view.rows.get(rolledIndex);
-                view.rows.set(rolledIndex, new Row(rolled.difference(), rolled.path(), rolled.decision(), true, under, underByOrigin));
+                view.rows.set(rolledIndex, new Row(rolled.difference(), rolled.path(), rolled.decision(), under > 0, under, underByOrigin));
                 rolledIndex = -1;
                 rolledRelative = null;
             }
@@ -335,7 +351,7 @@ public class ComparePolicy implements PathGlobs
         if (rolledIndex >= 0)
         {
             Row rolled = view.rows.get(rolledIndex);
-            view.rows.set(rolledIndex, new Row(rolled.difference(), rolled.path(), rolled.decision(), true, under, underByOrigin));
+            view.rows.set(rolledIndex, new Row(rolled.difference(), rolled.path(), rolled.decision(), under > 0, under, underByOrigin));
         }
         return view;
     }

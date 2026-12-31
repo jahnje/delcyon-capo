@@ -83,6 +83,8 @@ public class PackageFiles implements RepositoryDocuments, PathGlobs, com.delcyon
         public volatile String doing = "starting";
         public volatile int done;
         public volatile int total;
+        /** the client being checked, when there's more than one */
+        public volatile String clientID = "";
     }
 
     private final IntegrityService integrity;
@@ -253,6 +255,8 @@ public class PackageFiles implements RepositoryDocuments, PathGlobs, com.delcyon
         Document scratch = javax.xml.parsers.DocumentBuilderFactory.newDefaultInstance().newDocumentBuilder().newDocument();
         Map<String, Found> found = new java.util.LinkedHashMap<String, Found>();
         List<String> undecided = new ArrayList<String>();
+        //the first that couldn't be told here, and why: in the log
+        String firstUndecided = null;
         for (String path : paths)
         {
             List<String[]> lines = owners.get(path);
@@ -275,6 +279,7 @@ public class PackageFiles implements RepositoryDocuments, PathGlobs, com.delcyon
             ScanEntry entry = entries.get(path);
             if (entry == null)
             {
+                firstUndecided = firstUndecided == null ? path + ": not in the listing" : firstUndecided;
                 undecided.add(path);
                 continue;
             }
@@ -305,10 +310,12 @@ public class PackageFiles implements RepositoryDocuments, PathGlobs, com.delcyon
                 found.put(path, one);
                 continue;
             }
+            firstUndecided = firstUndecided == null ? path + ": " + why + " [listed: " + entry.toLine().replace('\t', '|') + "]" : firstUndecided;
             undecided.add(path);
         }
         if (undecided.isEmpty() == false)
         {
+            CapoApplication.logger.log(Level.INFO, clientID + ": " + undecided.size() + " of " + paths.size() + " paths couldn't be told from the package database, asking its package manager; the first, " + firstUndecided);
             found.putAll(verifyByPackageManager(clientID, undecided, owners, tasks, by, progress));
         }
         progress.done = paths.size();

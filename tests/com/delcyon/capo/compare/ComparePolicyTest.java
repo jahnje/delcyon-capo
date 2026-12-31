@@ -82,6 +82,21 @@ public class ComparePolicyTest
         Assert.assertEquals(9, policy.apply(webGal(), null).rows.size());
     }
 
+    /** what isn't shown (stock files) isn't counted under a rolled-up directory, and one with nothing shown under it isn't rolled up */
+    @Test
+    public void hiddenNotCountedUnder()
+    {
+        ComparePolicy policy = new ComparePolicy("web.gal to a10web");
+        ComparePolicy.View view = policy.apply(webGal(), null, difference -> difference.relative.endsWith("root.war") == false);
+        ComparePolicy.Row jetty = view.rows.stream().filter(row -> row.path().equals("/var/jetty-6.1.15")).findFirst().get();
+        Assert.assertEquals(2, jetty.under());
+        Assert.assertEquals(1, view.hidden);
+        view = policy.apply(webGal(), null, difference -> difference.relative.startsWith("/var/jetty-6.1.15/") == false);
+        jetty = view.rows.stream().filter(row -> row.path().equals("/var/jetty-6.1.15")).findFirst().get();
+        Assert.assertFalse(jetty.rolledUp());
+        Assert.assertEquals(3, view.hidden);
+    }
+
     @Test
     public void decisions()
     {
