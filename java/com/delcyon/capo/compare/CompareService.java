@@ -792,14 +792,18 @@ public class CompareService implements RepositoryDocuments, com.delcyon.capo.sec
         String left = result.left.clientID;
         String right = result.right.clientID;
         List<String> paths = new ArrayList<String>();
+        //each as the left's listing found it: its digests are what's checked against its package
+        Map<String, ScanEntry> entries = new java.util.LinkedHashMap<String, ScanEntry>();
         for (Difference difference : result.differences)
         {
             if (difference.left != null)
             {
-                paths.add(result.left.absolute(difference.relative));
+                String path = result.left.absolute(difference.relative);
+                paths.add(path);
+                entries.put(path, result.leftArchive.entries.getOrDefault(path, difference.left));
             }
         }
-        Map<String, com.delcyon.capo.integrity.PackageFiles.Found> found = paths.isEmpty() ? Map.of() : integrityService.getPackageFiles().verify(left, paths, server.getTaskService(), by, progress);
+        Map<String, com.delcyon.capo.integrity.PackageFiles.Found> found = paths.isEmpty() ? Map.of() : integrityService.getPackageFiles().verify(left, entries, server.getTaskService(), by, progress);
         Origins origins = new Origins();
         //the left's services, longest name first (so gal-web is found before gal), and which the right lacks
         List<String> services = new ArrayList<String>();

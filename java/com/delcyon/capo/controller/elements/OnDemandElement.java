@@ -696,6 +696,35 @@ public class OnDemandElement extends AbstractControl
     }
 
     /**
+     * every file of every installed package (client:packages action="files"): with fingerprint "", whether what's
+     * installed is still have (unchanged="true") or else the fingerprint, size, sha256 and count of a dump of them; with
+     * a fingerprint, a piece of that dump (offset, length) as base64 content. rpm only.
+     */
+    public Element packageFiles(String have, String fingerprint, long offset, int length) throws Exception
+    {
+        Element packagesElement = getControlElementDeclaration().getOwnerDocument().createElementNS(CapoApplication.CLIENT_NAMESPACE_URI, "client:packages");
+        packagesElement.setAttribute("action", "files");
+        packagesElement.setAttribute("have", have);
+        packagesElement.setAttribute("fingerprint", fingerprint);
+        packagesElement.setAttribute("offset", offset + "");
+        packagesElement.setAttribute("length", length + "");
+        Element answer = send(packagesElement);
+        if (answer != null && "packages".equals(answer.getLocalName()) == false)
+        {
+            answer = (Element) answer.getElementsByTagNameNS(CapoApplication.CLIENT_NAMESPACE_URI, "packages").item(0);
+        }
+        if (answer == null)
+        {
+            throw new Exception("The client didn't answer with its packages' files");
+        }
+        if (answer.hasAttribute("error"))
+        {
+            throw new IllegalArgumentException(answer.getAttribute("error"));
+        }
+        return answer;
+    }
+
+    /**
      * which installed packages these paths are from (client:packages action="owners"): lines of path, package, header
      * digest, digest algorithm, digest, mode, user, group, config
      */

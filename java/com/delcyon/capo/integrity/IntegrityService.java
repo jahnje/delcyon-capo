@@ -1258,10 +1258,7 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
             if (change.after != null)
             {
                 //as it is now, to set beside what its package installed
-                element.setAttribute("now.sha256", change.after.sha256);
-                element.setAttribute("now.mode", change.after.mode);
-                element.setAttribute("now.owner", change.after.owner);
-                element.setAttribute("now.group", change.after.group);
+                change.after.setNow(element);
             }
             element.setAttribute("criteria", entry.criteria);
             for (String attribute : change.attributes)
@@ -1611,10 +1608,7 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
                 ScanEntry now = lastScan.entries.get(change.getAttribute("path"));
                 if (now != null)
                 {
-                    change.setAttribute("now.sha256", now.sha256);
-                    change.setAttribute("now.mode", now.mode);
-                    change.setAttribute("now.owner", now.owner);
-                    change.setAttribute("now.group", now.group);
+                    now.setNow(change);
                 }
             }
         }
@@ -1678,6 +1672,24 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
     Map<String, List<String[]>> owners(String clientID, List<String> paths, java.util.function.IntConsumer done) throws Exception
     {
         Map<String, List<String[]>> owners = new HashMap<String, List<String[]>>();
+        //its package database's files, kept here: a lookup each (fetched first if what's installed has changed)
+        PackageDatabase.Database database = getPackageDatabase().get(clientID);
+        if (database != null)
+        {
+            for (String path : paths)
+            {
+                List<String[]> lines = database.lines(path);
+                if (lines.isEmpty() == false)
+                {
+                    owners.put(path, lines);
+                }
+            }
+            if (done != null)
+            {
+                done.accept(paths.size());
+            }
+            return owners;
+        }
         for (int start = 0; start < paths.size(); start += OWNERS_PER_ASK)
         {
             List<String> some = paths.subList(start, Math.min(paths.size(), start + OWNERS_PER_ASK));
@@ -1698,6 +1710,18 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
             }
         }
         return owners;
+    }
+
+    /** each client's package database's files, kept here */
+    private PackageDatabase packageDatabase;
+
+    public synchronized PackageDatabase getPackageDatabase()
+    {
+        if (packageDatabase == null)
+        {
+            packageDatabase = new PackageDatabase(onDemandService);
+        }
+        return packageDatabase;
     }
 
     /** files beside what their packages say they should be: a client's whole scan, not just what's changed */
@@ -1723,39 +1747,68 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
         {
             return new String[] { PackageMatch.unknown.toString(), "scanned before capo kept how it is now; the next scan says" };
         }
+        //a %ghost file: its package says it's there, not what's in it (rpm -V leaves it be)
+        if (line.length > 11 && "true".equals(line[11]))
+        {
+            return new String[] { PackageMatch.matches.toString(), "a file " + line[1] + " leaves to the machine (%ghost)" };
+        }
+        //what rpm -V checks of it (%verify): digest 1, link target 4, user 8, group 16, mode 64; -1 or none, everything
+        long verify = line.length > 10 && line[10].matches("-?[0-9]+") ? Long.parseLong(line[10]) : -1;
+        java.util.function.LongPredicate checks = bit -> verify < 0 || (verify & bit) != 0;
         List<String> differs = new ArrayList<String>();
         boolean unknown = false;
         String digest = line[4];
-        String sha256 = change.getAttribute("now.sha256");
-        if ("directory".equals(change.getAttribute("type")) == false && "symlink".equals(change.getAttribute("type")) == false && digest.isEmpty() == false)
+        //a package's digest is sha256 (8), or md5 (1: EL6's), which a scan there hashes too
+        String now = "1".equals(line[3]) ? change.getAttribute("now.md5") : change.getAttribute("now.sha256");
+        String sha256 = now;
+        if ("directory".equals(change.getAttribute("type")) == false && "symlink".equals(change.getAttribute("type")) == false && digest.isEmpty() == false && checks.test(1))
         {
-            if ("8".equals(line[3]) == false)
+            if ("8".equals(line[3]) == false && "1".equals(line[3]) == false)
             {
                 unknown = true;
             }
-            else if (sha256.isEmpty())
+            else if (now.isEmpty())
             {
                 unknown = true;
             }
-            else if (sha256.equalsIgnoreCase(digest) == false)
+            else if (now.equalsIgnoreCase(digest) == false)
             {
                 differs.add("contents");
             }
+        }
+        //a symlink where its package put a file or directory, or the other way round (rpm -V: L, and M for the type)
+        if (line.length > 9 && change.hasAttribute("now.mode"))
+        {
+            boolean symlinkNow = "symlink".equals(change.getAttribute("type"));
+            boolean installedSymlink = line[9].isEmpty() == false;
+            if (symlinkNow && installedSymlink == false)
+            {
+                differs.add("a symlink now" + (change.hasAttribute("now.target") ? " (to " + change.getAttribute("now.target") + ")" : "") + ", installed as a " + (digest.isEmpty() ? "directory" : "file"));
+            }
+            else if (symlinkNow == false && installedSymlink)
+            {
+                differs.add("a " + change.getAttribute("type") + " now, installed as a symlink to " + line[9]);
+            }
+        }
+        if ("symlink".equals(change.getAttribute("type")) && line.length > 9 && line[9].isEmpty() == false && change.hasAttribute("now.target") && checks.test(4)
+                && line[9].equals(change.getAttribute("now.target")) == false)
+        {
+            differs.add("points to " + change.getAttribute("now.target") + ", installed " + line[9]);
         }
         else if (line[3].isEmpty() && line[5].isEmpty())
         {
             //dpkg: only which package
             unknown = true;
         }
-        if (line[5].isEmpty() == false && "symlink".equals(change.getAttribute("type")) == false && line[5].equals(change.getAttribute("now.mode")) == false)
+        if (line[5].isEmpty() == false && checks.test(64) && "symlink".equals(change.getAttribute("type")) == false && line[5].equals(change.getAttribute("now.mode")) == false)
         {
             differs.add("mode " + change.getAttribute("now.mode") + ", installed " + line[5]);
         }
-        if (line[6].isEmpty() == false && line[6].equals(change.getAttribute("now.owner")) == false)
+        if (line[6].isEmpty() == false && checks.test(8) && line[6].equals(change.getAttribute("now.owner")) == false)
         {
             differs.add("owner " + change.getAttribute("now.owner") + ", installed " + line[6]);
         }
-        if (line[7].isEmpty() == false && line[7].equals(change.getAttribute("now.group")) == false)
+        if (line[7].isEmpty() == false && checks.test(16) && line[7].equals(change.getAttribute("now.group")) == false)
         {
             differs.add("group " + change.getAttribute("now.group") + ", installed " + line[7]);
         }
@@ -1765,7 +1818,8 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
         }
         if (unknown)
         {
-            return new String[] { PackageMatch.unknown.toString(), "from " + line[1] + ", which doesn't give a sha256 for it" + (sha256.isEmpty() ? " or the scan didn't hash it" : "") };
+            return new String[] { PackageMatch.unknown.toString(), "1".equals(line[3]) && sha256.isEmpty() ? "from " + line[1] + ", which gives an md5 for it, and the scan didn't take one (a client before 0.1.18.74, or it wasn't hashed)"
+                    : "from " + line[1] + ", which doesn't give a digest capo can check for it" + (sha256.isEmpty() ? " or the scan didn't hash it" : "") };
         }
         return new String[] { PackageMatch.matches.toString(), "as " + line[1] + " installed it" };
     }

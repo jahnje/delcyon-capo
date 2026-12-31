@@ -51,6 +51,8 @@ public class IntegrityScanner
     //how far it's got, read by another thread while it runs
     private volatile long hashed;
     private volatile long reused;
+    /** hash with MD5 too (a machine whose packages give md5 digests), in the same read */
+    private boolean md5;
     private volatile long errors;
     private volatile long bytesHashed;
     private volatile long recorded;
@@ -186,6 +188,12 @@ public class IntegrityScanner
     public long getHashed()
     {
         return hashed;
+    }
+
+    /** whether files are hashed with MD5 as well as SHA-256: on a machine whose packages give md5 digests (EL6) */
+    public void setMd5(boolean md5)
+    {
+        this.md5 = md5;
     }
 
     public long getReused()
@@ -407,10 +415,11 @@ public class IntegrityScanner
     {
         ScanEntry before = previous == null ? null : previous.entries.get(entry.path);
         boolean archive = decision.archive && entry.size <= decision.archiveLimit;
-        if (before != null && before.sha256.isEmpty() == false && before.size == entry.size && before.mtime == entry.mtime && before.ctime == entry.ctime && before.inode.equals(entry.inode)
+        if (before != null && before.sha256.isEmpty() == false && (md5 == false || before.md5.isEmpty() == false) && before.size == entry.size && before.mtime == entry.mtime && before.ctime == entry.ctime && before.inode.equals(entry.inode)
                 && (archive == false || previous.content.containsKey(entry.path) || before.archived == false))
         {
             entry.sha256 = before.sha256;
+            entry.md5 = md5 ? before.md5 : "";
             if (archive && previous.content.containsKey(entry.path))
             {
                 scan.content.put(entry.path, previous.content.get(entry.path));
@@ -428,6 +437,18 @@ public class IntegrityScanner
         {
             throw new IOException(noSuchAlgorithmException);
         }
+        MessageDigest md5Digest = null;
+        if (md5)
+        {
+            try
+            {
+                md5Digest = MessageDigest.getInstance("MD5");
+            }
+            catch (java.security.NoSuchAlgorithmException noSuchAlgorithmException)
+            {
+                throw new IOException(noSuchAlgorithmException);
+            }
+        }
         java.io.ByteArrayOutputStream kept = archive ? new java.io.ByteArrayOutputStream() : null;
         try (InputStream inputStream = Files.newInputStream(file))
         {
@@ -436,6 +457,10 @@ public class IntegrityScanner
             while ((count = inputStream.read(buffer)) >= 0)
             {
                 digest.update(buffer, 0, count);
+                if (md5Digest != null)
+                {
+                    md5Digest.update(buffer, 0, count);
+                }
                 bytesHashed += count;
                 if (kept != null)
                 {
@@ -448,6 +473,7 @@ public class IntegrityScanner
             }
         }
         entry.sha256 = HexFormat.of().formatHex(digest.digest());
+        entry.md5 = md5Digest == null ? "" : HexFormat.of().formatHex(md5Digest.digest());
         hashed++;
         if (kept != null && isText(kept.toByteArray()))
         {

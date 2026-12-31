@@ -17,6 +17,8 @@ import com.delcyon.capo.CapoApplication;
 import com.delcyon.capo.integrity.IntegrityPolicy;
 import com.delcyon.capo.integrity.IntegrityScanner;
 import com.delcyon.capo.integrity.ScanArchive;
+import com.delcyon.capo.integrity.ScanEntry;
+import java.util.List;
 
 /**
  * Live snapshots the server asks for (a Compare's "now" side): each runs here in the background and is written to
@@ -28,6 +30,19 @@ public class ClientSnapshots
 {
     public static final String SNAPSHOTS_DIRECTORY = "snapshots";
     private static final long ABANDONED_MILLIS = 60 * 60 * 1000L;
+    /**
+     * what the last snapshots found (entries only, no content), so a file that's the same size, times and inode keeps
+     * its hash instead of being read again; kept across restarts
+     */
+    static final String HASHES = "hashes.zip";
+    /** the most paths remembered; past it, only the last snapshot's */
+    private static final int MAXIMUM_REMEMBERED = 3000000;
+    private final Object hashesLock = new Object();
+    /** a listing smaller than this (a file looked at) isn't worth remembering */
+    private static final int REMEMBER_FROM = 100;
+    /** the remembered hashes as last read or written, and the file's time then */
+    private java.lang.ref.SoftReference<ScanArchive> rememberedCache = new java.lang.ref.SoftReference<ScanArchive>(null);
+    private long rememberedTime;
 
     public enum Status
     {
@@ -107,7 +122,10 @@ public class ClientSnapshots
         {
             for (File file : leftOver)
             {
-                file.delete();
+                if (file.getName().equals(HASHES) == false)
+                {
+                    file.delete();
+                }
             }
         }
     }
@@ -144,7 +162,8 @@ public class ClientSnapshots
         try
         {
             directory.mkdirs();
-            IntegrityScanner scanner = new IntegrityScanner(policy, path -> clientPolicy.canRead(path.toFile()), null);
+            IntegrityScanner scanner = new IntegrityScanner(policy, path -> clientPolicy.canRead(path.toFile()), rememberedHashes());
+            scanner.setMd5(CapoApplication.getApplication() instanceof CapoClient client && client.getPackages().usesMd5Digests());
             //capo's own working files aren't part of the machine
             File integrity = integrityDirectory.getCanonicalFile();
             scanner.skip(integrity.toPath());
@@ -164,6 +183,7 @@ public class ClientSnapshots
             }
             Files.move(partial.toPath(), file(snapshot.id).toPath(), StandardCopyOption.REPLACE_EXISTING);
             snapshot.sha256 = HexFormat.of().formatHex(digest.digest());
+            remember(archive, policy);
             snapshot.entries = archive.entries.size();
             snapshot.status = snapshot.cancel ? Status.cancelled : Status.done;
         }
@@ -181,6 +201,89 @@ public class ClientSnapshots
             if (snapshot.status == Status.cancelled)
             {
                 file(snapshot.id).delete();
+            }
+        }
+    }
+
+    /** what earlier snapshots found, for their hashes; null for nothing (or unreadable) */
+    ScanArchive rememberedHashes()
+    {
+        synchronized (hashesLock)
+        {
+            File file = new File(directory, HASHES);
+            if (file.exists() == false)
+            {
+                return null;
+            }
+            ScanArchive cached = rememberedCache.get();
+            if (cached != null && rememberedTime == file.lastModified())
+            {
+                return cached;
+            }
+            try
+            {
+                ScanArchive read = new ScanArchive(Files.readAllBytes(file.toPath()));
+                rememberedCache = new java.lang.ref.SoftReference<ScanArchive>(read);
+                rememberedTime = file.lastModified();
+                return read;
+            }
+            catch (IOException ioException)
+            {
+                CapoApplication.logger.log(Level.INFO, "Couldn't read the remembered hashes; hashing everything", ioException);
+                file.delete();
+                return null;
+            }
+        }
+    }
+
+    /** what a finished snapshot found, beside what's remembered of the rest: what's under its rules is replaced */
+    void remember(ScanArchive archive, IntegrityPolicy policy)
+    {
+        if (archive.entries.size() < REMEMBER_FROM)
+        {
+            return;
+        }
+        synchronized (hashesLock)
+        {
+            try
+            {
+                ScanArchive remembered = rememberedHashes();
+                ScanArchive kept = new ScanArchive();
+                if (remembered != null && remembered.entries.size() + archive.entries.size() <= MAXIMUM_REMEMBERED)
+                {
+                    List<String> starts = new java.util.ArrayList<String>();
+                    for (IntegrityPolicy.Rule rule : policy.getRules())
+                    {
+                        starts.add(rule.start);
+                    }
+                    for (ScanEntry entry : remembered.entries.values())
+                    {
+                        if (starts.stream().noneMatch(start -> start.equals("/") || entry.path.equals(start) || entry.path.startsWith(start + "/")))
+                        {
+                            kept.entries.put(entry.path, entry);
+                        }
+                    }
+                }
+                for (ScanEntry entry : archive.entries.values())
+                {
+                    if (entry.sha256.isEmpty() == false)
+                    {
+                        kept.entries.put(entry.path, entry);
+                    }
+                }
+                File partial = new File(directory, HASHES + ".partial");
+                try (OutputStream outputStream = new FileOutputStream(partial))
+                {
+                    kept.write(outputStream);
+                }
+                File file = new File(directory, HASHES);
+                Files.move(partial.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                rememberedCache = new java.lang.ref.SoftReference<ScanArchive>(kept);
+                rememberedTime = file.lastModified();
+            }
+            catch (Exception exception)
+            {
+                CapoApplication.logger.log(Level.INFO, "Couldn't remember the snapshot's hashes", exception);
             }
         }
     }

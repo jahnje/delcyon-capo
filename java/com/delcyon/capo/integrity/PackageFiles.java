@@ -197,10 +197,7 @@ public class PackageFiles implements RepositoryDocuments, PathGlobs, com.delcyon
             Element change = scratch.createElement("change");
             change.setAttribute("kind", "changed");
             change.setAttribute("type", entry.type);
-            change.setAttribute("now.sha256", entry.sha256);
-            change.setAttribute("now.mode", entry.mode);
-            change.setAttribute("now.owner", entry.owner);
-            change.setAttribute("now.group", entry.group);
+            entry.setNow(change);
             //a path shared by packages is as it should be if it's as any of them has it
             IntegrityService.PackageMatch best = null;
             String why = "";
@@ -238,21 +235,93 @@ public class PackageFiles implements RepositoryDocuments, PathGlobs, com.delcyon
     private static final Pattern VERIFIED = Pattern.compile("^(missing|[.?SM5DLUGTP]{8,9})\\s+(?:([cdglr])\\s+)?(/.*)$");
 
     /**
-     * Some paths on a client beside its packages, as they are now: the package database says which package each is
-     * from, and its package manager (the package-verify task: rpm -V, dpkg --verify) which of those packages' files
-     * aren't as it installed them - whatever digest they use, so EL6's MD5 too. Each path that isn't just as its
-     * package has it gets its Found: unpackaged, or differs (why: the package manager's flags). One that is gets none.
-     * Only reads; the task has to be allowed on the client.
+     * Some paths on a client beside its packages, as a listing of it found them (entries: path -> what it found, with
+     * its digests): the package database - kept on the server, PackageDatabase - says which package each is from and
+     * what that package installed, and each is judged against that here, by sha256 or (EL6's) md5. Those that can't be
+     * judged that way (a listing from a client that doesn't take an md5, a package database the server hasn't got) are
+     * asked of the package manager (the package-verify task: rpm -V, dpkg --verify) - only their packages. Each path
+     * that isn't just as its package has it gets its Found: unpackaged, or differs (why). One that is gets none. Only
+     * reads.
      */
-    public Map<String, Found> verify(String clientID, List<String> paths, com.delcyon.capo.tasks.TaskService tasks, String by, Progress progress) throws Exception
+    public Map<String, Found> verify(String clientID, Map<String, ScanEntry> entries, com.delcyon.capo.tasks.TaskService tasks, String by, Progress progress) throws Exception
     {
+        List<String> paths = new ArrayList<String>(entries.keySet());
         progress.total = paths.size();
-        progress.doing = "asking it which packages they're from";
+        progress.doing = "looking up which packages they're from";
         Map<String, List<String[]>> owners = integrity.owners(clientID, paths, done -> progress.done = done);
-        java.util.TreeSet<String> packages = new java.util.TreeSet<String>();
-        for (List<String[]> lines : owners.values())
+        progress.doing = "comparing them with their packages";
+        Document scratch = javax.xml.parsers.DocumentBuilderFactory.newDefaultInstance().newDocumentBuilder().newDocument();
+        Map<String, Found> found = new java.util.LinkedHashMap<String, Found>();
+        List<String> undecided = new ArrayList<String>();
+        for (String path : paths)
         {
+            List<String[]> lines = owners.get(path);
+            Found one = new Found();
+            one.path = path;
+            if (lines == null || lines.isEmpty())
+            {
+                one.kind = Kind.unpackaged;
+                one.why = "no installed package has it";
+                found.put(path, one);
+                continue;
+            }
+            List<String> names = new ArrayList<String>();
             for (String[] line : lines)
+            {
+                names.add(line[1]);
+                one.config |= "true".equals(line[8]);
+            }
+            one.packages = String.join(",", names);
+            ScanEntry entry = entries.get(path);
+            if (entry == null)
+            {
+                undecided.add(path);
+                continue;
+            }
+            Element change = scratch.createElement("change");
+            change.setAttribute("kind", "changed");
+            change.setAttribute("type", entry.type);
+            entry.setNow(change);
+            IntegrityService.PackageMatch best = null;
+            String why = "";
+            for (String[] line : lines)
+            {
+                String[] judged = integrity.judge(change, line);
+                IntegrityService.PackageMatch match = IntegrityService.PackageMatch.valueOf(judged[0]);
+                if (best == null || match.ordinal() < best.ordinal())
+                {
+                    best = match;
+                    why = judged[1];
+                }
+            }
+            if (best == IntegrityService.PackageMatch.matches)
+            {
+                continue; //just as its package installed it
+            }
+            if (best == IntegrityService.PackageMatch.differs)
+            {
+                one.kind = Kind.differs;
+                one.why = why;
+                found.put(path, one);
+                continue;
+            }
+            undecided.add(path);
+        }
+        if (undecided.isEmpty() == false)
+        {
+            found.putAll(verifyByPackageManager(clientID, undecided, owners, tasks, by, progress));
+        }
+        progress.done = paths.size();
+        return found;
+    }
+
+    /** paths the server couldn't judge, asked of the package manager: rpm -V (or dpkg --verify) of their packages */
+    private Map<String, Found> verifyByPackageManager(String clientID, List<String> paths, Map<String, List<String[]>> owners, com.delcyon.capo.tasks.TaskService tasks, String by, Progress progress) throws Exception
+    {
+        java.util.TreeSet<String> packages = new java.util.TreeSet<String>();
+        for (String path : paths)
+        {
+            for (String[] line : owners.getOrDefault(path, List.of()))
             {
                 packages.add(line[1]);
             }
@@ -262,7 +331,7 @@ public class PackageFiles implements RepositoryDocuments, PathGlobs, com.delcyon
         for (int start = 0; start < all.size(); start += PACKAGES_PER_RUN)
         {
             List<String> some = all.subList(start, Math.min(all.size(), start + PACKAGES_PER_RUN));
-            progress.doing = "checking its packages' files (" + start + " of " + all.size() + " packages)";
+            progress.doing = "asking its package manager about " + paths.size() + " it couldn't be told here (" + start + " of " + all.size() + " packages)";
             com.delcyon.capo.tasks.TaskService.Run run = tasks.run(clientID, VERIFY_TASK, Map.of("PACKAGES", String.join(" ", some)), by);
             long until = System.currentTimeMillis() + 30 * 60 * 1000L;
             while (run != null && run.isFinished() == false && System.currentTimeMillis() < until)
@@ -277,22 +346,13 @@ public class PackageFiles implements RepositoryDocuments, PathGlobs, com.delcyon
             String output = run.stepOutput(1);
             flagged.putAll(flagged(output == null ? run.output : output));
         }
-        progress.doing = "comparing";
         Map<String, Found> found = new java.util.LinkedHashMap<String, Found>();
         for (String path : paths)
         {
             Found one = new Found();
             one.path = path;
-            List<String[]> lines = owners.get(path);
-            if (lines == null || lines.isEmpty())
-            {
-                one.kind = Kind.unpackaged;
-                one.why = "no installed package has it";
-                found.put(path, one);
-                continue;
-            }
             List<String> names = new ArrayList<String>();
-            for (String[] line : lines)
+            for (String[] line : owners.getOrDefault(path, List.of()))
             {
                 names.add(line[1]);
                 one.config |= "true".equals(line[8]);

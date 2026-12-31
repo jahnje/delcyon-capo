@@ -36,6 +36,10 @@ import com.delcyon.capo.controller.client.ClientSideControl;
  * path, package (name-epoch:version-release.arch), the package's header digest (SHA256HEADER, to check against the
  * package's signed header; empty from an rpm without it, such as RHEL 6's 4.8), the digest algorithm (8 sha256, 1 md5), the file's digest, mode (octal), user, group and
  * whether it's a config file (true/false). A path from more than one package has a line for each; one from none, none.
+ * Files - &lt;client:packages action="files" have="fingerprint"/&gt; - every file every installed package has (rpm
+ * only), for the server to keep: answers the fingerprint of what's installed and unchanged="true" when it's have, or
+ * the size, sha256 and count of a gzipped dump of them (ClientPackages.packageFiles), fetched with fingerprint, offset
+ * and length, a piece at a time; read-only, always allowed.
  * Locations - &lt;client:packages action="locations"&gt;&lt;content&gt;base64 packages (name-version-release.arch), one a
  * line&lt;/content&gt;&lt;/client:packages&gt; - where its repositories have those packages (dnf repoquery --location; yum's
  * repoquery, or yum's own python module where yum-utils isn't installed),
@@ -57,6 +61,8 @@ public class PackagesElement extends AbstractClientSideControl implements Client
     public enum Attributes
     {
         action, manager, count, error, preview, refused, exit, term, by, truncated, id, status, javaReplaced, running, runningOld,
+        /** action="files": the fingerprint the server has (have), the dump's (fingerprint), a piece of it (offset, length), and its size, sha256 and whether it's unchanged */
+        have, fingerprint, offset, length, size, sha256, unchanged,
         /** the package manager is asking something: the question, the lines before it, and the id to answer it by */
         question, questionDetail, questionId,
         /** action="answer": what to answer the question with this id */
@@ -180,6 +186,30 @@ public class PackagesElement extends AbstractClientSideControl implements Client
             if ("locations".equals(getAttributeValue(Attributes.action)))
             {
                 locations(packagesElement, content);
+                packagesElement.appendChild(content);
+                return (Element) packagesElement.cloneNode(true);
+            }
+            if ("files".equals(getAttributeValue(Attributes.action)))
+            {
+                java.io.File directory = ((com.delcyon.capo.client.CapoClient) CapoApplication.getApplication()).getSnapshots().getDirectory();
+                String fingerprint = getAttributeValue(Attributes.fingerprint);
+                if (fingerprint != null && fingerprint.isEmpty() == false)
+                {
+                    long offset = Long.parseLong(getAttributeValue(Attributes.offset));
+                    int length = (int) Math.min(Long.parseLong(getAttributeValue(Attributes.length)), 4L * 1024 * 1024);
+                    content.setTextContent(Base64.getEncoder().encodeToString(clientPackages().readPackageFiles(directory, fingerprint, offset, length)));
+                }
+                else
+                {
+                    String have = getAttributeValue(Attributes.have);
+                    com.delcyon.capo.client.ClientPackages.PackageFilesDump dump = clientPackages().packageFiles(directory, have == null ? "" : have);
+                    packagesElement.setAttribute(Attributes.manager.toString(), "rpm");
+                    packagesElement.setAttribute(Attributes.fingerprint.toString(), dump.fingerprint());
+                    packagesElement.setAttribute(Attributes.unchanged.toString(), (dump.file() == null) + "");
+                    packagesElement.setAttribute(Attributes.size.toString(), dump.size() + "");
+                    packagesElement.setAttribute(Attributes.sha256.toString(), dump.sha256());
+                    packagesElement.setAttribute(Attributes.count.toString(), dump.count() + "");
+                }
                 packagesElement.appendChild(content);
                 return (Element) packagesElement.cloneNode(true);
             }

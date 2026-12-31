@@ -207,6 +207,32 @@ public class ApiCalls implements Secured
         add("GET", "/api/clients/{client}/compliance", Permission.VIEW.getPath(), "a client's Compliance tab", "Its policy tests' last results", request -> server.getConformanceService().getResults(request.client()));
         add("POST", "/api/clients/{client}/compliance/check", Permission.VIEW.getPath(), "Compliance > Check now", "Runs its policy tests now and returns the results", request -> server.getConformanceService().check(request.client()));
         add("GET", "/api/clients/{client}/packages", Permission.VIEW.getPath(), "a client's Packages tab", "Its installed packages (the last list read)", request -> server.getPackageService().latestOrRead(request.client()));
+        add("GET", "/api/clients/{client}/packages/files", Permission.VIEW.getPath(), "Packages > its package files", "The copy of its package database's files the server keeps (rpm only): fingerprint, packages, files, fetched and checked (ms; fetched 0: read back after a restart) - fetched first if there's none or what's installed has changed (asked at most every ten minutes). path (comma separated) looks paths up: each one's lines (path, package, header digest, algorithm, digest, mode, user, group, config, link target, verify flags, ghost). null for a client that can't send them", request -> {
+            com.delcyon.capo.integrity.PackageDatabase.Database database = server.getIntegrityService().getPackageDatabase().get(request.client());
+            if (database == null)
+            {
+                return null;
+            }
+            Map<String, Object> shown = new LinkedHashMap<String, Object>();
+            shown.put("fingerprint", database.fingerprint);
+            shown.put("packages", database.packages());
+            shown.put("files", database.files());
+            shown.put("fetched", database.fetched);
+            shown.put("checked", database.checked());
+            Map<String, Object> looked = new LinkedHashMap<String, Object>();
+            for (String path : request.text("path", "").split(","))
+            {
+                if (path.isBlank() == false)
+                {
+                    looked.put(path.trim(), database.lines(path.trim()).stream().map(java.util.Arrays::asList).toList());
+                }
+            }
+            if (looked.isEmpty() == false)
+            {
+                shown.put("lines", looked);
+            }
+            return shown;
+        });
         add("GET", "/api/clients/{client}/packages/updates", Permission.VIEW.getPath(), "Packages > Check for updates", "The updates available to it", request -> server.getPackageService().updates(request.client()));
         add("GET", "/api/clients/{client}/services", Permission.VIEW.getPath(), "a client's Services tab", "Its services: each one's name, enabled (enabled, disabled, static...), active, sub, since (ms) and description - listed now when it's connected, else as last listed", request -> server.getServicesService().latestOrList(request.client()));
         add("GET", "/api/clients/{client}/services/{service}", Permission.VIEW.getPath(), "Services > a service's status", "What systemctl status (or its init script's status) says about it", request -> server.getServicesService().status(request.client(), request.path.get("service")));
@@ -550,7 +576,7 @@ public class ApiCalls implements Secured
             }
             throw new IllegalArgumentException("Nothing manages " + path + " on " + request.client());
         });
-        add("POST", "/api/compare", ANY_USER, "Compare > Files and directories", "Compares paths (comma separated, the same on both sides) on two clients as they are now (left, right; source: now, last scan, baseline or repository copy, for both): the paths only on one, or different, with what differs. origins=true (needs View on both, and the read-only package-verify task allowed on the left) also says where each of the left's came from - installed (just as its package installed it, by rpm -V / dpkg --verify), changed (with the flags), unpackaged, unknown - and what it's for (group: a service of the left's whose name is in its path, its package, or where it is), and lists the left's services and changed packages the right lacks, and where its services live outside the paths compared (elsewhere: its init script or unit links there); installed=false then leaves out those just as installed, generated=false what a tool made from other files (alternatives' links, SELinux's compiled policy). onlyRight=false leaves out what's only on the right. Only reads", request -> {
+        add("POST", "/api/compare", ANY_USER, "Compare > Files and directories", "Compares paths (comma separated, the same on both sides) on two clients as they are now (left, right; source: now, last scan, baseline or repository copy, for both): the paths only on one, or different, with what differs. origins=true (needs View on both) also says where each of the left's came from - installed (just as its package installed it: judged against the package database the server keeps, by sha256 or EL6's md5; what can't be told that way by rpm -V / dpkg --verify, the read-only package-verify task, which the left's policy then has to allow), changed (with why), unpackaged, unknown - and what it's for (group: a service of the left's whose name is in its path, its package, or where it is), and lists the left's services and changed packages the right lacks, and where its services live outside the paths compared (elsewhere: its init script or unit links there); installed=false then leaves out those just as installed, generated=false what a tool made from other files (alternatives' links, SELinux's compiled policy). onlyRight=false leaves out what's only on the right. Only reads", request -> {
             com.delcyon.capo.compare.CompareService compare = server.getCompareService();
             String left = request.text("left", "");
             String right = request.text("right", "");

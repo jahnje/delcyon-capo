@@ -14,7 +14,7 @@ import java.util.Set;
 public class ScanEntry
 {
     /** the columns of a manifest line, in order */
-    public static final String HEADER = "path\ttype\tmode\tuid\tgid\towner\tgroup\tsize\tmtime\tctime\tinode\tlinks\ttarget\tsha256\tcriteria\tattributes\tseverity\tflags";
+    public static final String HEADER = "path\ttype\tmode\tuid\tgid\towner\tgroup\tsize\tmtime\tctime\tinode\tlinks\ttarget\tsha256\tcriteria\tattributes\tseverity\tflags\tmd5";
 
     public String path = "";
     /** file, directory, symlink, other */
@@ -36,6 +36,11 @@ public class ScanEntry
     public String target = "";
     /** "" when it wasn't hashed (not a file, a secret, or not in its criteria) */
     public String sha256 = "";
+    /**
+     * its MD5 as well, on a machine whose packages give md5 digests (EL6), so it can be checked against them; "" when
+     * not. The manifest's last column: a reader from before it stops at flags.
+     */
+    public String md5 = "";
     public String criteria = "";
     /** the attributes its criteria compares */
     public Set<String> attributes = new LinkedHashSet<String>();
@@ -131,13 +136,14 @@ public class ScanEntry
         autoApprove = fields[17].contains("A");
         growing = fields[17].contains("G");
         archived = fields[17].contains("C");
+        md5 = fields.length > 18 ? fields[18] : "";
     }
 
     /** the manifest line */
     public String toLine()
     {
         return String.join("\t", escape(path), type, mode, uid, gid, escape(owner), escape(group), size + "", mtime + "", ctime + "", inode, links + "", escape(target), sha256, escape(criteria), String.join(",", attributes), severity + "",
-                (secret ? "S" : "") + (autoApprove ? "A" : "") + (growing ? "G" : "") + (archived ? "C" : ""));
+                (secret ? "S" : "") + (autoApprove ? "A" : "") + (growing ? "G" : "") + (archived ? "C" : ""), md5);
     }
 
     /**
@@ -173,6 +179,26 @@ public class ScanEntry
         return differences;
     }
 
+    /**
+     * a change's now.* attributes - its digests, mode, owner, group and a symlink's target - as it is now, to set
+     * beside what its package installed
+     */
+    public void setNow(org.w3c.dom.Element change)
+    {
+        change.setAttribute("now.sha256", sha256);
+        if (md5.isEmpty() == false)
+        {
+            change.setAttribute("now.md5", md5);
+        }
+        change.setAttribute("now.mode", mode);
+        change.setAttribute("now.owner", owner);
+        change.setAttribute("now.group", group);
+        if ("symlink".equals(type))
+        {
+            change.setAttribute("now.target", target);
+        }
+    }
+
     /** an attribute's value, as text */
     public String value(String attribute)
     {
@@ -200,6 +226,8 @@ public class ScanEntry
                 return target;
             case "sha256":
                 return sha256;
+            case "md5":
+                return md5;
             default:
                 return "";
         }

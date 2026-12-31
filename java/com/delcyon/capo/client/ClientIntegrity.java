@@ -94,6 +94,7 @@ public class ClientIntegrity
                 }
             }
             IntegrityScanner scanner = new IntegrityScanner(policy, path -> clientPolicy.canRead(path.toFile()), previous);
+            scanner.setMd5(CapoApplication.getApplication() instanceof CapoClient client && client.getPackages().usesMd5Digests());
             scanner.skip(directory.getCanonicalFile().toPath());
             //and the copies client:write keeps of what it replaced
             scanner.skip(new File(directory.getCanonicalFile().getParentFile(), com.delcyon.capo.controller.elements.WriteElement.BACKUPS).toPath());
