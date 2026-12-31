@@ -63,6 +63,8 @@ public class CompareService implements RepositoryDocuments, com.delcyon.capo.sec
         public final String clientID;
         public final Source source;
         public final String path;
+        /** directories under it a listing needn't walk (a compare policy's whole leave-outs): stop points for the client */
+        public final List<String> stops = new ArrayList<String>();
 
         public Side(String clientID, Source source, String path)
         {
@@ -607,6 +609,16 @@ public class CompareService implements RepositoryDocuments, com.delcyon.capo.sec
             //a directory's files' text is read when it's looked at, not with the snapshot
             rule.setAttribute("archive", "none");
         }
+        //left out by the compare policy: not walked (a rule's stop points)
+        for (String stop : side.stops)
+        {
+            if (keepText == false && (side.path.equals("/") || stop.startsWith(side.path + "/")))
+            {
+                Element stopElement = document.createElement("stop");
+                stopElement.setAttribute("path", stop);
+                rule.appendChild(stopElement);
+            }
+        }
         policy.appendChild(rule);
         document.appendChild(policy);
         String id = "compare-" + System.currentTimeMillis() + "-" + Long.toHexString(Double.doubleToLongBits(Math.random()));
@@ -765,6 +777,9 @@ public class CompareService implements RepositoryDocuments, com.delcyon.capo.sec
      */
     public record Origin(String kind, String packages, String why, boolean config, String group) {}
 
+    /** the group of a path only on the right: "only right: package x", "only right: no package" */
+    public static final String ONLY_RIGHT = "only right: ";
+
     /** the start of the group of what a tool makes from other files (alternatives, SELinux's compiled policy) */
     public static final String GENERATED = "generated: ";
 
@@ -773,6 +788,12 @@ public class CompareService implements RepositoryDocuments, com.delcyon.capo.sec
     {
         /** by absolute path on the left */
         public final Map<String, Origin> byPath = new HashMap<String, Origin>();
+
+        /** a row's: its left path's, or (only on the right) its right path's beside the right's own packages; null if unchecked */
+        public Origin of(Result result, Difference difference)
+        {
+            return difference.left != null ? byPath.get(result.left.absolute(difference.relative)) : byPath.get(result.right.absolute(difference.relative));
+        }
         /** the left's services, enabled or running there, that the right hasn't got or doesn't enable: "name (why)" */
         public final List<String> servicesNotOnRight = new ArrayList<String>();
         /** the packages whose files the left changed that the right hasn't got installed, by name */
@@ -869,6 +890,35 @@ public class CompareService implements RepositoryDocuments, com.delcyon.capo.sec
             origins.byPath.put(path, new Origin(kind, one == null ? "" : one.packages, one == null ? "" : one.why, one != null && one.config, group(path, names.isEmpty() ? "" : names.get(0), services)));
         }
         origins.packagesNotOnRight.addAll(needed);
+        //what's only on the right, beside the right's own packages: its stock files are left out like the left's
+        Map<String, ScanEntry> rightOnly = new java.util.LinkedHashMap<String, ScanEntry>();
+        for (Difference difference : result.differences)
+        {
+            if (difference.kind == Difference.Kind.onlyRight)
+            {
+                String path = result.right.absolute(difference.relative);
+                rightOnly.put(path, result.rightArchive.entries.getOrDefault(path, difference.right));
+            }
+        }
+        if (rightOnly.isEmpty() == false)
+        {
+            try
+            {
+                Map<String, com.delcyon.capo.integrity.PackageFiles.Found> rightFound = integrityService.getPackageFiles().verify(right, rightOnly, server.getTaskService(), by, progress);
+                for (String path : rightOnly.keySet())
+                {
+                    com.delcyon.capo.integrity.PackageFiles.Found one = rightFound.get(path);
+                    String kind = one == null ? "installed" : one.kind == com.delcyon.capo.integrity.PackageFiles.Kind.unpackaged ? "unpackaged" : one.kind == com.delcyon.capo.integrity.PackageFiles.Kind.differs ? "changed" : "unknown";
+                    String packages = one == null ? "" : one.packages;
+                    String name = packages.isEmpty() ? "" : packageName(packages.split(",")[0]);
+                    origins.byPath.put(path, new Origin(kind, packages, one == null ? "" : one.why, one != null && one.config, ONLY_RIGHT + (name.isEmpty() ? "no package" : "package " + name)));
+                }
+            }
+            catch (Exception exception)
+            {
+                CapoApplication.logger.log(Level.INFO, "Couldn't check what's only on " + right + " against its packages", exception);
+            }
+        }
         //a service's init script or unit that links somewhere not compared: where it lives (gal-web: /var/jetty-6.1.15)
         Set<String> elsewhere = new LinkedHashSet<String>();
         for (Difference difference : result.differences)
@@ -960,5 +1010,93 @@ public class CompareService implements RepositoryDocuments, com.delcyon.capo.sec
             where.append("/").append(names[index]);
         }
         return "no package: " + (where.length() == 0 ? "/" : where);
+    }
+
+    // ===================================== compare policies =====================================
+
+    /** where compare policies are kept */
+    public static final String POLICIES = "repo:/compare/policies";
+
+    /** the compare policies this user can see (both their clients), by name */
+    public List<ComparePolicy> policies() throws Exception
+    {
+        List<ComparePolicy> policies = new ArrayList<ComparePolicy>();
+        if (exists(POLICIES) == false)
+        {
+            return policies;
+        }
+        for (String fileName : childNames(POLICIES))
+        {
+            try
+            {
+                ComparePolicy policy = new ComparePolicy(readDocument(POLICIES + "/" + fileName).getDocumentElement());
+                if (canSee(policy))
+                {
+                    policies.add(policy);
+                }
+            }
+            catch (Exception exception)
+            {
+                CapoApplication.logger.log(Level.WARNING, "Couldn't read compare policy " + fileName, exception);
+            }
+        }
+        policies.sort((one, other) -> one.getName().compareToIgnoreCase(other.getName()));
+        return policies;
+    }
+
+    /** one by name, or null */
+    public ComparePolicy policy(String name) throws Exception
+    {
+        String uri = POLICIES + "/" + new ComparePolicy(name).fileName();
+        if (exists(uri) == false)
+        {
+            return null;
+        }
+        ComparePolicy policy = new ComparePolicy(readDocument(uri).getDocumentElement());
+        requireSee(policy);
+        return policy;
+    }
+
+    /** keeps it (needs View on both its clients) */
+    public void savePolicy(ComparePolicy policy) throws Exception
+    {
+        requireSee(policy);
+        Document document = CapoApplication.getDocumentBuilder().newDocument();
+        document.appendChild(policy.toElement(document));
+        writeDocument(POLICIES + "/" + policy.fileName(), document);
+    }
+
+    public void deletePolicy(String name) throws Exception
+    {
+        ComparePolicy policy = policy(name);
+        if (policy == null)
+        {
+            throw new IllegalArgumentException("There's no compare policy " + name);
+        }
+        delete(POLICIES + "/" + policy.fileName());
+    }
+
+    private boolean canSee(ComparePolicy policy)
+    {
+        try
+        {
+            requireSee(policy);
+            return true;
+        }
+        catch (Exception exception)
+        {
+            return false;
+        }
+    }
+
+    private void requireSee(ComparePolicy policy) throws Exception
+    {
+        for (String client : List.of(policy.left, policy.right))
+        {
+            if (client.isEmpty() == false)
+            {
+                require(com.delcyon.capo.security.Permission.VIEW, client);
+            }
+        }
     }
 }

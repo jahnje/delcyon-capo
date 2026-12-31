@@ -9,7 +9,7 @@ A client's **Packages** tab lists what's installed, read with the machine's own 
 To build a new machine and move an old one's services onto it - not upgrade it - compare the two with **Files and directories**: the old one on the left, the new one on the right, both **now**, and the directories where its setup lives, comma separated (`/etc, /opt, /usr/local, /srv, /var/www, /home, /root, /var/spool/cron`). Then **Check the left's files against its packages**:
 
 - It looks up which package each path only on the left, or different, is from, in the copy of the left machine's package database the server keeps (see *The package database the server keeps*, below), and checks each against what its package installed - by sha256, or by md5 for EL6's packages, from the listing's own digests. Only paths that can't be told that way - a listing from a client before release 0.1.18.74, which takes no md5 - are asked of its package manager (`rpm -V`, `dpkg --verify`: the read-only `package-verify` task, which its policy has to allow), and only their packages. Nothing changes on either machine.
-- What's just as its package installed it is left out - a stock file differs between an EL6 and an EL10 machine only because their packages do. **just as its package installed them** brings them back.
+- What's just as its package installed it is left out - a stock file differs between an EL6 and an EL10 machine only because their packages do. That goes for what's only on the right too, checked against the right's own packages: the new machine's EL10 files aren't listed one by one. **just as its package installed them** brings them back.
 - What's left is what was made or edited on the left: **Package** says *no package*, or *≠ its package* with the package manager's flags (S size, M mode, 5 contents, U owner, G group, L link; *config* for a config file). Machine-specific files - ssh host keys, network settings, hostname, fstab - stay in: they're part of what has to be looked at.
 - What a tool makes from other files - alternatives' links, SELinux's compiled policy store - is left out too: **made by a tool** brings it back. SELinux's `.local` files are people's changes, and stay.
 - **For** groups them by what they're for: *service x* when one of the left's services is named in the path (/etc/init.d/gal-web, its run levels' S99gal-web, /opt/gal-web/..., smb.conf), else *package x*, else *no package:* where it is. Click one to see only those.
@@ -20,6 +20,26 @@ A service can live outside the directories compared - an application server unde
 A network filesystem mounted on either machine (NFS, CIFS...) isn't walked into unless the path compared is inside it - see the Integrity tab's **Filesystems**.
 
 Click a path for its panel, as always, to see both sides and the diff. `POST /api/compare` (`left`, `right`, `paths`, `origins=true`, `installed=false`, `generated=false`, `onlyRight=false`) gives the same list.
+
+### Rolling up, and deciding as you go: compare policies
+
+A directory only on one side is one row - *only left - 6,540 under it*, what's under it by where it came from in its tip - unless **roll up a directory only on one side** is unticked. **open** lists what's under it (its own directories rolled up in turn); **roll up** puts it back.
+
+Going through the list, each row's **Decision** column marks it - and everything under it:
+
+- **leave out**: not part of the move (junk, the machine's own). It's taken off the list; **left out by the policy** shows them again, struck through.
+- **import**: to be taken into capo's library and managed from there.
+- **copy**: to be copied across as it is.
+
+**×** takes a decision back. A row marked by a decision above it says which (*copy (/var/jetty-6.1.15)*), and can be marked differently itself: the path's own decision beats its directory's, and the closest directory beats one further up; a glob comes after them.
+
+The decisions are kept in a **compare policy**, with what's compared (both machines, the paths, where they're read from) and whether directories roll up - pick it in **Policy** to compare again without deciding again. **Save as a policy** names one; the first decision without one makes one for the two machines (*web.gal to a10web*). Picking a policy fills in its sides; Compare compares them, and keeps what's chosen in it.
+
+**+ Decisions** lists them - all, or just one mark: the import and copy lists are what has to come across in the end - with how many of this comparison's paths each marks, **take back**, and a way to add one by path or glob: `/mnt/web/**/._*` and `**/.DS_Store` (Mac leftovers), `/var/cache`. A leave-out can be limited to what differs in just some things - **only** `mode owner group` under /mnt/web leaves out the files whose owners differ because the new machine's users do, and still shows those whose content differs.
+
+A directory left out whole, with nothing under it marked import or copy, isn't walked the next time - the client's told it as a stop point.
+
+Only a list: nothing on either machine changes. Policies are kept in the repository (`compare/policies`), seen and changed by anyone who can see both machines. The API: `GET /api/compare/policies`, `GET`/`POST /api/compare/policies/<name>` (`left`, `right`, `paths`, `source`, `rollUp`), `POST /api/compare/policies/<name>/decide` (`mark`: leaveOut, import, copy or none; `path`; `only`; `note`), `POST /api/compare/policies/<name>/rollUp` (`path`, `rollUp`: true, false, default), `POST /api/compare/policies/<name>/delete`; `POST /api/compare` with `policy` compares with it - each path's `mark` and `decidedBy`, rolled-up rows' `under`, and each decision with how many it `marked`.
 
 ## One machine's packages beside another's
 

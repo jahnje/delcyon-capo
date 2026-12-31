@@ -63,6 +63,20 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
     private Result originsFor;
     /** a group picked (service x, package x, no package: /dir), or null for all */
     private String groupFilter;
+    /** the compare policy chosen: what's been decided (leave out, import, copy) and what rolls up, kept to compare again */
+    private final WComboBox policyChooser = new WComboBox();
+    private final WLineEdit policyName = new WLineEdit();
+    private final WPushButton savePolicy = new WPushButton("Save as a policy");
+    private com.delcyon.capo.compare.ComparePolicy policy;
+    /** what's shown when no policy's chosen: rolling up, no decisions */
+    private final com.delcyon.capo.compare.ComparePolicy unsaved = new com.delcyon.capo.compare.ComparePolicy("unsaved");
+    private final WCheckBox rollUp = new WCheckBox("roll up a directory only on one side");
+    private final WCheckBox showLeftOut = new WCheckBox("left out by the policy");
+    /** the policy's decisions: a list (by mark: the import and copy lists) and adding one by path or glob */
+    private final WContainerWidget decisionsBox = new WContainerWidget();
+    private boolean decisionsOpen;
+    /** the mark the decisions list shows, or null for all */
+    private com.delcyon.capo.compare.ComparePolicy.Mark decisionsShown;
     private final WContainerWidget listColumn = new WContainerWidget();
     private final WTable list = headed();
     private final WContainerWidget detail = new WContainerWidget();
@@ -237,6 +251,21 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         filesView.addWidget(new WText("Compare a file or a directory on two sides: a client, where its files come from (the machine now, its last scan, its baseline, or the copy kept in the repository) and a path.", TextFormat.Plain));
         WContainerWidget sides = new WContainerWidget();
         sides.setMargin(8, Side.Top);
+        WContainerWidget policyBar = new WContainerWidget();
+        policyBar.setAttributeValue("style", "display: flex; align-items: center; gap: 6px; margin: 3px 0;");
+        WText policyLabel = new WText("Policy", TextFormat.Plain);
+        policyLabel.setAttributeValue("style", "font-weight: bold; width: 40px;");
+        policyBar.addWidget(policyLabel);
+        policyChooser.setToolTip("A compare policy keeps what's compared and what's been decided about it (leave out, import, copy), so it can be compared again without deciding again");
+        policyChooser.changed().addListener(this, this::choosePolicy);
+        policyBar.addWidget(policyChooser);
+        policyName.setPlaceholderText("a name, to keep what's decided");
+        policyName.setAttributeValue("style", "width: 220px;");
+        policyBar.addWidget(policyName);
+        savePolicy.setToolTip("Keeps what's compared (both sides, the paths) - and the chosen policy's decisions, if one's chosen - under this name");
+        savePolicy.clicked().addListener(this, this::savePolicyAs);
+        policyBar.addWidget(savePolicy);
+        sides.addWidget(policyBar);
         sides.addWidget(leftChooser);
         sides.addWidget(rightChooser);
         WContainerWidget buttons = new WContainerWidget();
@@ -279,13 +308,24 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
             show.unChecked().addListener(this, this::showResult);
             filters.addWidget(show);
         }
+        rollUp.setChecked(true);
+        rollUp.setMargin(10, Side.Left);
+        rollUp.setToolTip("A directory only on one side is one row, with how many paths are under it - open it to list them. Kept in the policy");
+        rollUp.checked().addListener(this, this::rollUpChanged);
+        rollUp.unChecked().addListener(this, this::rollUpChanged);
+        filters.addWidget(rollUp);
+        showLeftOut.setMargin(10, Side.Left);
+        showLeftOut.setToolTip("Paths the policy leaves out: shown greyed, with the decision that left each out");
+        showLeftOut.checked().addListener(this, this::showResult);
+        showLeftOut.unChecked().addListener(this, this::showResult);
+        filters.addWidget(showLeftOut);
         byDirectory.setMargin(4, Side.Top);
         byDirectory.setAttributeValue("style", "font-size: 12px;");
         filters.addWidget(byDirectory);
         //moving a machine's setup: leave out what its packages put there as they are, and see what each file is for
         WContainerWidget originsRow = new WContainerWidget();
         originsRow.setMargin(6, Side.Top);
-        checkOrigins.setToolTip("Asks the left machine's package database which package each path only on it, or different, is from, and its package manager (rpm -V, dpkg --verify: the read-only package-verify task) which of those are just as installed - then they can be left out, and the rest grouped by the service or package they're for. Only reads");
+        checkOrigins.setToolTip("Looks up which package each of the left's paths only on it, or different, is from - and each of the right's only on it, in the right's - in the package databases the server keeps, and checks each against what its package installed; then those just as installed can be left out, and the rest grouped by the service or package they're for. Only reads");
         checkOrigins.clicked().addListener(this, this::checkOrigins);
         originsRow.addWidget(checkOrigins);
         showInstalled.setMargin(10, Side.Left);
@@ -307,6 +347,8 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         byPurpose.setMargin(4, Side.Top);
         byPurpose.setAttributeValue("style", "font-size: 12px;");
         filters.addWidget(byPurpose);
+        decisionsBox.setMargin(6, Side.Top);
+        filters.addWidget(decisionsBox);
         filters.setHidden(true);
         filesView.addWidget(filters);
 
@@ -345,6 +387,7 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
             modeGroup.setCheckedButton(modeGroup.getButton(asked));
             showMode(asked);
         }
+        loadPolicies();
         packageCompare.setClient(clientID);
         if (packageFilesView.isHidden() == false)
         {
@@ -461,6 +504,27 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         }
         com.delcyon.capo.compare.CompareService.Side left = lefts.get(0);
         com.delcyon.capo.compare.CompareService.Side right = rights.get(0);
+        if (policy != null)
+        {
+            //the chosen policy compares what's chosen now; what it leaves out whole isn't walked
+            String paths = String.join(", ", lefts.stream().map(side -> side.path).toList());
+            if (policy.left.equals(left.clientID) == false || policy.right.equals(right.clientID) == false || policy.paths.equals(paths) == false || policy.source.equals(left.source.name()) == false)
+            {
+                policy.left = left.clientID;
+                policy.right = right.clientID;
+                policy.paths = paths;
+                policy.source = left.source.name();
+                keepPolicy();
+            }
+            for (com.delcyon.capo.compare.CompareService.Side side : lefts)
+            {
+                side.stops.addAll(policy.stopsUnder(side.path));
+            }
+            for (com.delcyon.capo.compare.CompareService.Side side : rights)
+            {
+                side.stops.addAll(policy.stopsUnder(side.path));
+            }
+        }
         comparedPaths = lefts.size() == 1 ? null : String.join(", ", lefts.stream().map(side -> side.path).toList());
         com.delcyon.capo.compare.CompareService compareService = server().getCompareService();
         com.delcyon.capo.compare.CompareService.Progress progress = new com.delcyon.capo.compare.CompareService.Progress();
@@ -608,10 +672,22 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         detail.addStyleClass("capo-compare-detail");
         String prefix = filterPath.getText().trim();
         shown = new ArrayList<Difference>();
+        List<com.delcyon.capo.compare.ComparePolicy.Row> shownRows = new ArrayList<com.delcyon.capo.compare.ComparePolicy.Row>();
         Map<String, Integer> directories = new TreeMap<String, Integer>();
         Map<String, Integer> purposes = new TreeMap<String, Integer>();
-        for (Difference difference : result.differences)
+        com.delcyon.capo.compare.ComparePolicy.View view = activePolicy().apply(result, originsFor == result ? origins : null);
+        List<com.delcyon.capo.compare.ComparePolicy.Row> rows = new ArrayList<com.delcyon.capo.compare.ComparePolicy.Row>(view.rows);
+        if (showLeftOut.isChecked())
         {
+            rows.addAll(view.leftOut);
+            rows.sort((first, second) -> first.difference().relative.compareTo(second.difference().relative));
+        }
+        showLeftOut.setText(String.format("left out by the policy (%,d)", view.leftOut.size()));
+        showLeftOut.setHidden(policy == null);
+        showDecisions(view);
+        for (com.delcyon.capo.compare.ComparePolicy.Row candidate : rows)
+        {
+            Difference difference = candidate.difference();
             if (prefix.isEmpty() == false && (difference.relative.equals(prefix) || difference.relative.startsWith(prefix.endsWith("/") ? prefix : prefix + "/")) == false)
             {
                 continue;
@@ -639,6 +715,7 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
                 }
             }
             shown.add(difference);
+            shownRows.add(candidate);
             String[] parts = difference.relative.split("/");
             directories.merge(parts.length > 2 ? "/" + parts[1] : "(here)", 1, Integer::sum);
         }
@@ -656,11 +733,11 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         showPurposes(purposes);
         list.clear();
         //how each path differs from the right side's, and the Files tab's states for the source (left) machine only
-        String[] headers = { "Path", "Differs", "Managed", "Package", "Configuration", "Integrity", "Compliance" };
+        String[] headers = { "Path", "Differs", "Decision", "Managed", "Package", "Configuration", "Integrity", "Compliance" };
         //beside an open path's panel the list has under half the width: the path and how it differs, the states when it's closed
         boolean beside = selected != null && detailClosed == false;
-        int columns = beside ? 2 : headers.length;
-        String[] widths = beside ? new String[] { "68%", "32%" } : new String[] { "24%", "12%", "10%", "16%", "12%", "12%", "14%" };
+        int columns = beside ? 3 : headers.length;
+        String[] widths = beside ? new String[] { "50%", "22%", "28%" } : new String[] { "22%", "11%", "14%", "9%", "14%", "10%", "9%", "11%" };
         for (int column = 0; column < columns; column++)
         {
             list.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
@@ -677,10 +754,16 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         eu.webtoolkit.jwt.JSlot opening = new eu.webtoolkit.jwt.JSlot("function (o, e) { var b = document.getElementById('" + this.opening.getId() + "'); if (!b) return;"
                 + " b.innerHTML = '<i class=\"icon-refresh capo-spin\"></i> '; b.appendChild(document.createTextNode('Reading and comparing ' + o.parentNode.cells[0].textContent + '\u2026')); b.style.display = 'block'; }", list);
         int row = 1;
-        for (Difference difference : shown.subList(0, Math.min(shown.size(), MAXIMUM_ROWS)))
+        for (com.delcyon.capo.compare.ComparePolicy.Row shownRow : shownRows.subList(0, Math.min(shownRows.size(), MAXIMUM_ROWS)))
         {
-            //only on a side, or what differs in a word or two
+            Difference difference = shownRow.difference();
+            boolean leftOut = shownRow.decision() != null && shownRow.decision().mark() == com.delcyon.capo.compare.ComparePolicy.Mark.leaveOut;
+            //only on a side, or what differs in a word or two; a directory rolled up, how much is under it
             String differs = difference.kind == Difference.Kind.onlyLeft ? "only left" : difference.kind == Difference.Kind.onlyRight ? "only right" : describe(difference);
+            if (shownRow.rolledUp())
+            {
+                differs += String.format(" - %,d under it", shownRow.under());
+            }
             String[] cells = { difference.relative.isEmpty() ? "(the path itself)" : difference.relative, differs };
             String background = difference.relative.equals(selected) && detailClosed == false ? "#d9edf7" : row % 2 == 0 ? "#f4f6f8" : "#ffffff";
             String leftPath = result.left.path.equals("/") ? difference.relative : result.left.path.replaceAll("/+$", "") + difference.relative;
@@ -691,11 +774,18 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
                 {
                     WText text = new WText(cells[column], TextFormat.Plain);
                     //the whole path; what differs in detail
-                    String detail = column == 1 ? detail(difference) : "";
+                    String detail = column == 1 ? detail(difference) + (shownRow.rolledUp() ? underText(shownRow) : "") : "";
                     text.setToolTip(detail.isEmpty() ? cells[column] : cells[column] + ": " + detail);
                     cell.addWidget(text);
                 }
-                else if (column == 3 && origin(difference) != null)
+                else if (column == 2)
+                {
+                    //what's decided about it: marked here, not opened
+                    cell.addWidget(decisionCell(shownRow));
+                    cell.setAttributeValue("style", "padding: 2px 6px; border-bottom: 1px solid #eee; background: " + background + "; vertical-align: top; white-space: nowrap; overflow: hidden; font-size: 12px;");
+                    continue;
+                }
+                else if (column == 4 && origin(difference) != null)
                 {
                     //checked against its packages just now
                     cell.addWidget(originCell(origin(difference)));
@@ -703,10 +793,10 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
                 else
                 {
                     //the source machine's state; nothing when it hasn't the path
-                    cell.addWidget(sides(column + 1, leftStates, leftPath, difference.left != null, result.left.clientID));
+                    cell.addWidget(sides(column, leftStates, leftPath, difference.left != null, result.left.clientID));
                 }
                 //one line a row, narrow enough not to scroll sideways: the states capped (hover for all of one)
-                cell.setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + "; vertical-align: top; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" + (column >= cells.length ? " font-size: 12px;" : ""));
+                cell.setAttributeValue("style", "padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; background: " + background + "; vertical-align: top; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" + (column >= cells.length ? " font-size: 12px;" : "") + (leftOut ? " " + MUTED + " text-decoration: line-through;" : ""));
                 cell.clicked().addListener(opening);
                 cell.clicked().addListener(this, () -> {
                     selected = difference.relative;
@@ -720,14 +810,431 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         showDetail();
     }
 
+    // ===================================== compare policies =====================================
+
+    /** the chosen policy, or (none chosen) one that only rolls up */
+    private com.delcyon.capo.compare.ComparePolicy activePolicy()
+    {
+        if (policy != null)
+        {
+            return policy;
+        }
+        unsaved.rollUp = rollUp.isChecked();
+        return unsaved;
+    }
+
+    private String actor()
+    {
+        return ((com.delcyon.capo.webapp.servlets.CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance()).actor("web");
+    }
+
+    /** the policies this user can see, the chosen one kept */
+    private void loadPolicies()
+    {
+        String chosen = policy == null ? null : policy.getName();
+        policyChooser.clear();
+        policyChooser.addItem("(none: nothing's kept)");
+        try
+        {
+            for (com.delcyon.capo.compare.ComparePolicy each : server().getCompareService().policies())
+            {
+                policyChooser.addItem(each.getName());
+                if (each.getName().equals(chosen))
+                {
+                    policyChooser.setCurrentIndex(policyChooser.getCount() - 1);
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            message.setText("Couldn't list the compare policies: " + exception.getMessage());
+        }
+    }
+
+    /** a policy picked: its sides and paths filled in, its decisions shown - it's compared when Compare is pressed */
+    private void choosePolicy()
+    {
+        if (policyChooser.getCurrentIndex() <= 0)
+        {
+            policy = null;
+            showResult();
+            return;
+        }
+        try
+        {
+            policy = server().getCompareService().policy(policyChooser.getCurrentText().getValue());
+            if (policy == null)
+            {
+                loadPolicies();
+                return;
+            }
+            Source source = Source.live;
+            for (Source each : Source.values())
+            {
+                if (each.name().equals(policy.source))
+                {
+                    source = each;
+                }
+            }
+            leftChooser.set(policy.left, source, policy.paths);
+            rightChooser.set(policy.right, source, policy.paths);
+            rollUp.setChecked(policy.rollUp);
+            notice("Policy " + policy.getName() + ": " + nameOf(policy.left) + " " + policy.paths + " with " + nameOf(policy.right) + ", " + policy.decisions.size() + " decisions. Compare to see it.");
+            showResult();
+        }
+        catch (Exception exception)
+        {
+            message.setText("Couldn't read the policy: " + exception.getMessage());
+        }
+    }
+
+    /** keeps what's chosen as a new policy - with the chosen policy's decisions, if one is */
+    private void savePolicyAs()
+    {
+        try
+        {
+            String name = policyName.getText().trim();
+            if (server().getCompareService().policy(name) != null)
+            {
+                throw new IllegalArgumentException("There's a policy " + name + " already - pick it from the list");
+            }
+            com.delcyon.capo.compare.ComparePolicy made = new com.delcyon.capo.compare.ComparePolicy(name);
+            List<com.delcyon.capo.compare.CompareService.Side> lefts = leftChooser.sides();
+            made.left = lefts.get(0).clientID;
+            made.right = rightChooser.client.getClientID();
+            made.paths = String.join(", ", lefts.stream().map(side -> side.path).toList());
+            made.source = lefts.get(0).source.name();
+            made.rollUp = rollUp.isChecked();
+            if (policy != null)
+            {
+                made.decisions.addAll(policy.decisions);
+                made.directories.putAll(policy.directories);
+            }
+            server().getCompareService().savePolicy(made);
+            logAction("save compare policy " + name);
+            policy = made;
+            policyName.setText("");
+            loadPolicies();
+            notice("Saved policy " + name + ".");
+            showResult();
+        }
+        catch (Exception exception)
+        {
+            message.setText("Couldn't save the policy: " + exception.getMessage());
+            message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;" + PROBLEM);
+        }
+    }
+
+    /** a decision needs a policy: none chosen, one is made for these two machines (left to right) */
+    private boolean ensurePolicy()
+    {
+        if (policy != null)
+        {
+            return true;
+        }
+        if (result == null)
+        {
+            return false;
+        }
+        try
+        {
+            String name = (nameOf(result.left.clientID) + " to " + nameOf(result.right.clientID)).replaceAll("[^A-Za-z0-9 ._()+-]", "_");
+            com.delcyon.capo.compare.ComparePolicy existing = server().getCompareService().policy(name);
+            if (existing == null)
+            {
+                existing = new com.delcyon.capo.compare.ComparePolicy(name);
+                existing.left = result.left.clientID;
+                existing.right = result.right.clientID;
+                existing.paths = comparedPaths == null ? result.left.path : comparedPaths;
+                existing.source = result.left.source.name();
+                existing.rollUp = rollUp.isChecked();
+                server().getCompareService().savePolicy(existing);
+                notice("Decisions are kept in policy " + name + " (made now) - pick it to compare these again.");
+            }
+            policy = existing;
+            loadPolicies();
+            return true;
+        }
+        catch (Exception exception)
+        {
+            message.setText("Couldn't make a policy to keep it in: " + exception.getMessage());
+            message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;" + PROBLEM);
+            return false;
+        }
+    }
+
+    private void keepPolicy()
+    {
+        try
+        {
+            server().getCompareService().savePolicy(policy);
+        }
+        catch (Exception exception)
+        {
+            message.setText("Couldn't keep the policy: " + exception.getMessage());
+            message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;" + PROBLEM);
+        }
+    }
+
+    /** marks a path (or glob), or takes back what's decided for exactly it (mark null) */
+    private void decide(com.delcyon.capo.compare.ComparePolicy.Mark mark, String path, java.util.Set<String> only, String note)
+    {
+        if (ensurePolicy() == false)
+        {
+            return;
+        }
+        try
+        {
+            policy.decide(mark, path, only, note, actor());
+            keepPolicy();
+            logAction((mark == null ? "take back the decision on " : mark.label + " ") + path + " in compare policy " + policy.getName());
+            showResult();
+        }
+        catch (IllegalArgumentException illegalArgumentException)
+        {
+            message.setText(illegalArgumentException.getMessage());
+            message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;" + PROBLEM);
+        }
+    }
+
+    /** a directory opened (its paths listed) or rolled up again, kept in the policy if there is one */
+    private void setRollUp(String directory, boolean rolled)
+    {
+        com.delcyon.capo.compare.ComparePolicy active = activePolicy();
+        //back to what the policy says, when that's this
+        active.setRollUp(directory, rolled == active.rollUp ? null : rolled);
+        if (policy != null)
+        {
+            keepPolicy();
+        }
+        showResult();
+    }
+
+    private void rollUpChanged()
+    {
+        if (policy != null)
+        {
+            policy.rollUp = rollUp.isChecked();
+            keepPolicy();
+        }
+        showResult();
+    }
+
+    /** what's under a rolled-up directory, by where it came from */
+    private String underText(com.delcyon.capo.compare.ComparePolicy.Row row)
+    {
+        List<String> parts = new ArrayList<String>();
+        row.underByOrigin().forEach((kind, count) -> parts.add(String.format("%,d ", count) + (kind.isEmpty() ? "not checked against packages" : kind.equals("installed") ? "as installed" : kind.equals("unpackaged") ? "from no package" : kind)));
+        return String.format("\n%,d paths under it", row.under()) + (parts.isEmpty() ? "" : ": " + String.join(", ", parts));
+    }
+
+    /** a row's decision - marked, by what, and taken back - or the marks to give it; a directory's open / roll up */
+    private WContainerWidget decisionCell(com.delcyon.capo.compare.ComparePolicy.Row row)
+    {
+        WContainerWidget cell = new WContainerWidget();
+        com.delcyon.capo.compare.ComparePolicy.Decision decision = row.decision();
+        if (decision != null)
+        {
+            WText mark = new WText(decision.mark().label, TextFormat.Plain);
+            mark.setAttributeValue("style", "font-weight: bold; margin-right: 4px; " + markStyle(decision.mark()));
+            boolean own = decision.path().equals(row.path());
+            mark.setToolTip((own ? "" : "From " + decision.path() + "\n") + (decision.only().isEmpty() ? "" : "Only when it differs in just " + String.join(", ", decision.only()) + "\n")
+                    + (decision.note().isEmpty() ? "" : decision.note() + "\n") + decision.by() + (decision.when() > 0 ? ", " + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").format(new java.util.Date(decision.when())) : ""));
+            cell.addWidget(mark);
+            if (own)
+            {
+                cell.addWidget(markButton("\u00d7", "Take it back", () -> decide(null, row.path(), null, "")));
+            }
+            else
+            {
+                WText from = new WText("(" + decision.path() + ")", TextFormat.Plain);
+                from.setAttributeValue("style", MUTED + " margin-right: 4px;");
+                cell.addWidget(from);
+            }
+        }
+        for (com.delcyon.capo.compare.ComparePolicy.Mark each : com.delcyon.capo.compare.ComparePolicy.Mark.values())
+        {
+            if (decision == null || (decision.path().equals(row.path()) == false && decision.mark() != each))
+            {
+                cell.addWidget(markButton(each.label, each == com.delcyon.capo.compare.ComparePolicy.Mark.leaveOut ? "Leave it out - and everything under it - from the move" : each == com.delcyon.capo.compare.ComparePolicy.Mark.importIt ? "Put it on the list to import into capo's library (and everything under it)" : "Put it on the list to copy across as it is (and everything under it)",
+                        () -> decide(each, row.path(), null, "")));
+            }
+        }
+        Difference difference = row.difference();
+        ScanEntry entry = difference.left != null ? difference.left : difference.right;
+        if (difference.kind != Difference.Kind.different && "directory".equals(entry.type))
+        {
+            if (row.rolledUp())
+            {
+                WText open = navLink("open", "List what's under it", () -> setRollUp(row.path(), false));
+                open.setMargin(4, Side.Left);
+                cell.addWidget(open);
+            }
+            else if (activePolicy().rollsUp(row.path()) == false)
+            {
+                WText roll = navLink("roll up", "Show it as one row again", () -> setRollUp(row.path(), true));
+                roll.setMargin(4, Side.Left);
+                cell.addWidget(roll);
+            }
+        }
+        return cell;
+    }
+
+    private WPushButton markButton(String label, String tip, Runnable action)
+    {
+        WPushButton button = new WPushButton(label);
+        button.addStyleClass("btn-mini");
+        button.setToolTip(tip);
+        button.setAttributeValue("style", "padding: 0 4px; margin: 1px 2px 1px 0; font-size: 11px; line-height: 16px;");
+        button.clicked().addListener(this, action::run);
+        return button;
+    }
+
+    private String markStyle(com.delcyon.capo.compare.ComparePolicy.Mark mark)
+    {
+        return switch (mark)
+        {
+            case leaveOut -> MUTED;
+            case importIt -> "color: #31708f;";
+            case copy -> "color: #3c763d;";
+        };
+    }
+
+    /**
+     * the policy's decisions, behind +/-: by mark (import and copy: the lists of what's to come across), each with how
+     * many of this comparison's paths it marks and a way to take it back; and one added by path or glob
+     */
+    private void showDecisions(com.delcyon.capo.compare.ComparePolicy.View view)
+    {
+        decisionsBox.clear();
+        if (policy == null)
+        {
+            WText none = new WText("Leave out, import or copy marks a path - and everything under it - and keeps it in a policy (one's made for these two machines the first time), so this can be compared again without deciding again.", TextFormat.Plain);
+            none.setAttributeValue("style", "font-size: 12px;" + MUTED);
+            decisionsBox.addWidget(none);
+            return;
+        }
+        java.util.Map<com.delcyon.capo.compare.ComparePolicy.Mark, Integer> counts = new java.util.EnumMap<com.delcyon.capo.compare.ComparePolicy.Mark, Integer>(com.delcyon.capo.compare.ComparePolicy.Mark.class);
+        policy.decisions.forEach(decision -> counts.merge(decision.mark(), 1, Integer::sum));
+        String summary = String.format("Decisions in %s: %,d leave out, %,d import, %,d copy", policy.getName(), counts.getOrDefault(com.delcyon.capo.compare.ComparePolicy.Mark.leaveOut, 0), counts.getOrDefault(com.delcyon.capo.compare.ComparePolicy.Mark.importIt, 0), counts.getOrDefault(com.delcyon.capo.compare.ComparePolicy.Mark.copy, 0));
+        WText toggle = navLink((decisionsOpen ? "\u2212 " : "+ ") + summary, decisionsOpen ? "Hide them" : "Show them, and add one by path or glob", () -> {
+            decisionsOpen = decisionsOpen == false;
+            showResult();
+        });
+        toggle.setAttributeValue("style", "font-weight: bold;");
+        decisionsBox.addWidget(toggle);
+        if (decisionsOpen == false)
+        {
+            return;
+        }
+        WContainerWidget chips = new WContainerWidget();
+        chips.setAttributeValue("style", "font-size: 12px; margin: 4px 0;");
+        WText all = navLink("all", "Every decision", () -> {
+            decisionsShown = null;
+            showResult();
+        });
+        all.setMargin(8, Side.Right);
+        chips.addWidget(all);
+        for (com.delcyon.capo.compare.ComparePolicy.Mark mark : com.delcyon.capo.compare.ComparePolicy.Mark.values())
+        {
+            WText chip = navLink(mark.label + " (" + counts.getOrDefault(mark, 0) + ")", "Only what's marked " + mark.label, () -> {
+                decisionsShown = mark;
+                showResult();
+            });
+            chip.setMargin(8, Side.Right);
+            if (mark == decisionsShown)
+            {
+                chip.setAttributeValue("style", "font-weight: bold;");
+            }
+            chips.addWidget(chip);
+        }
+        decisionsBox.addWidget(chips);
+        WContainerWidget tableBox = new WContainerWidget();
+        tableBox.setAttributeValue("style", "max-height: 260px; overflow: auto; border: 1px solid #ddd;");
+        WTable table = headed();
+        table.addStyleClass("table table-condensed");
+        table.setAttributeValue("style", "font-size: 12px; margin: 0;");
+        String[] headers = { "Mark", "Path or glob", "Only", "Note", "By", "When", "Marks here", "" };
+        for (int column = 0; column < headers.length; column++)
+        {
+            table.getElementAt(0, column).addWidget(new WText(headers[column], TextFormat.Plain));
+        }
+        int row = 1;
+        for (int index = 0; index < policy.decisions.size(); index++)
+        {
+            com.delcyon.capo.compare.ComparePolicy.Decision decision = policy.decisions.get(index);
+            if (decisionsShown != null && decision.mark() != decisionsShown)
+            {
+                continue;
+            }
+            WText mark = new WText(decision.mark().label, TextFormat.Plain);
+            mark.setAttributeValue("style", markStyle(decision.mark()));
+            table.getElementAt(row, 0).addWidget(mark);
+            WText path = navLink(decision.path(), "Show what it marks", () -> {
+                //the filter's relative to what was compared
+                String base = result == null || result.left.path.equals("/") ? "" : result.left.path;
+                filterPath.setText(decision.isGlob() || (base.isEmpty() == false && decision.path().startsWith(base) == false) ? "" : decision.path().substring(base.length()));
+                showLeftOut.setChecked(decision.mark() == com.delcyon.capo.compare.ComparePolicy.Mark.leaveOut);
+                showResult();
+            });
+            table.getElementAt(row, 1).addWidget(path);
+            table.getElementAt(row, 2).addWidget(new WText(String.join(" ", decision.only()), TextFormat.Plain));
+            table.getElementAt(row, 3).addWidget(new WText(decision.note(), TextFormat.Plain));
+            table.getElementAt(row, 4).addWidget(new WText(decision.by(), TextFormat.Plain));
+            table.getElementAt(row, 5).addWidget(new WText(decision.when() > 0 ? new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").format(new java.util.Date(decision.when())) : "", TextFormat.Plain));
+            table.getElementAt(row, 6).addWidget(new WText(String.format("%,d", view.marked.getOrDefault(index, 0)), TextFormat.Plain));
+            table.getElementAt(row, 7).addWidget(markButton("take back", "Take this decision back", () -> decide(null, decision.path(), null, "")));
+            row++;
+        }
+        tableBox.addWidget(table);
+        decisionsBox.addWidget(tableBox);
+        //one by path or glob
+        WContainerWidget add = new WContainerWidget();
+        add.setAttributeValue("style", "display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px;");
+        WComboBox mark = new WComboBox();
+        for (com.delcyon.capo.compare.ComparePolicy.Mark each : com.delcyon.capo.compare.ComparePolicy.Mark.values())
+        {
+            mark.addItem(each.label);
+        }
+        add.addWidget(mark);
+        WLineEdit path = new WLineEdit();
+        path.setPlaceholderText("/mnt/web/**/._*, **/.DS_Store, /var/cache");
+        path.setAttributeValue("style", "width: 280px;");
+        add.addWidget(path);
+        WLineEdit only = new WLineEdit();
+        only.setPlaceholderText("only: mode owner group (leave out)");
+        only.setToolTip("Leave out: only a path that differs in just these (mode owner group size sha256 mtime target...) - one whose content differs still shows");
+        only.setAttributeValue("style", "width: 200px;");
+        add.addWidget(only);
+        WLineEdit note = new WLineEdit();
+        note.setPlaceholderText("why");
+        note.setAttributeValue("style", "width: 220px;");
+        add.addWidget(note);
+        WPushButton addButton = new WPushButton("Add");
+        addButton.clicked().addListener(this, () -> {
+            java.util.Set<String> attributes = new java.util.LinkedHashSet<String>();
+            for (String each : only.getText().split("[ ,]+"))
+            {
+                if (each.isBlank() == false)
+                {
+                    attributes.add(each.trim());
+                }
+            }
+            com.delcyon.capo.compare.ComparePolicy.Mark chosen = com.delcyon.capo.compare.ComparePolicy.Mark.values()[Math.max(0, mark.getCurrentIndex())];
+            decide(chosen, path.getText(), attributes, note.getText());
+        });
+        add.addWidget(addButton);
+        decisionsBox.addWidget(add);
+    }
+
     /** where a row's left path came from, when the left's been checked against its packages since this comparison */
     private com.delcyon.capo.compare.CompareService.Origin origin(Difference difference)
     {
-        if (originsFor != result || origins == null || difference.left == null)
+        if (originsFor != result || origins == null)
         {
             return null;
         }
-        return origins.byPath.get(result.left.absolute(difference.relative));
+        return origins.of(result, difference);
     }
 
     private WText originCell(com.delcyon.capo.compare.CompareService.Origin origin)

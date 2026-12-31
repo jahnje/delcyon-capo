@@ -576,28 +576,120 @@ public class ApiCalls implements Secured
             }
             throw new IllegalArgumentException("Nothing manages " + path + " on " + request.client());
         });
-        add("POST", "/api/compare", ANY_USER, "Compare > Files and directories", "Compares paths (comma separated, the same on both sides) on two clients as they are now (left, right; source: now, last scan, baseline or repository copy, for both): the paths only on one, or different, with what differs. origins=true (needs View on both) also says where each of the left's came from - installed (just as its package installed it: judged against the package database the server keeps, by sha256 or EL6's md5; what can't be told that way by rpm -V / dpkg --verify, the read-only package-verify task, which the left's policy then has to allow), changed (with why), unpackaged, unknown - and what it's for (group: a service of the left's whose name is in its path, its package, or where it is), and lists the left's services and changed packages the right lacks, and where its services live outside the paths compared (elsewhere: its init script or unit links there); installed=false then leaves out those just as installed, generated=false what a tool made from other files (alternatives' links, SELinux's compiled policy). onlyRight=false leaves out what's only on the right. Only reads", request -> {
+        add("GET", "/api/compare/policies", ANY_USER, "Compare > Policies", "The compare policies (what's been decided about moving one machine's setup to another) on clients you can see: name, left, right, paths, source, rollUp, and how many decisions of each mark", request -> {
+            List<Object> shown = new ArrayList<Object>();
+            for (com.delcyon.capo.compare.ComparePolicy policy : server.getCompareService().policies())
+            {
+                Map<String, Object> one = comparePolicyMap(policy);
+                one.remove("decisions");
+                one.remove("directories");
+                Map<String, Integer> counts = new LinkedHashMap<String, Integer>();
+                policy.decisions.forEach(decision -> counts.merge(decision.mark().word(), 1, Integer::sum));
+                one.put("marks", counts);
+                shown.add(one);
+            }
+            return shown;
+        });
+        add("GET", "/api/compare/policies/{policy}", ANY_USER, "Compare > Policies > a policy", "A compare policy: left, right, paths, source, rollUp, its decisions (mark: leaveOut, import, copy; path or glob; only: the attributes a leave-out is limited to; note, by, when) and the directories said to roll up or not", request -> {
+            com.delcyon.capo.compare.ComparePolicy policy = server.getCompareService().policy(request.path.get("policy"));
+            if (policy == null)
+            {
+                throw new IllegalArgumentException("There's no compare policy " + request.path.get("policy"));
+            }
+            return comparePolicyMap(policy);
+        });
+        add("POST", "/api/compare/policies/{policy}", ANY_USER, "Compare > Policies > Save", "Makes a compare policy or changes what it compares: left, right, paths (comma separated), source (now, last scan, baseline, repository copy), rollUp (a directory only on one side as one row). Needs View on both clients; its decisions are kept", request -> {
             com.delcyon.capo.compare.CompareService compare = server.getCompareService();
-            String left = request.text("left", "");
-            String right = request.text("right", "");
+            com.delcyon.capo.compare.ComparePolicy policy = compare.policy(request.path.get("policy"));
+            if (policy == null)
+            {
+                policy = new com.delcyon.capo.compare.ComparePolicy(request.path.get("policy"));
+            }
+            policy.left = request.text("left", policy.left);
+            policy.right = request.text("right", policy.right);
+            policy.paths = request.text("paths", policy.paths);
+            String sourceText = request.text("source", policy.source);
+            for (com.delcyon.capo.compare.CompareService.Source each : com.delcyon.capo.compare.CompareService.Source.values())
+            {
+                if (each.name().equalsIgnoreCase(sourceText) || each.label.equalsIgnoreCase(sourceText))
+                {
+                    policy.source = each.name();
+                }
+            }
+            policy.rollUp = request.flag("rollUp", policy.rollUp);
+            if (policy.left.isEmpty() || policy.right.isEmpty())
+            {
+                throw new IllegalArgumentException("Give left and right");
+            }
+            compare.savePolicy(policy);
+            return comparePolicyMap(policy);
+        });
+        add("POST", "/api/compare/policies/{policy}/delete", ANY_USER, "Compare > Policies > Delete", "Deletes a compare policy, with its decisions", request -> {
+            server.getCompareService().deletePolicy(request.path.get("policy"));
+            return "deleted " + request.path.get("policy");
+        });
+        add("POST", "/api/compare/policies/{policy}/decide", ANY_USER, "Compare > a path > Leave out / Import / Copy", "Decides about a path - it and everything under it - or a glob (/mnt/web/**/._*, **/.DS_Store): mark leaveOut, import or copy, or none to take back what was decided for exactly it; only (leaveOut: the attributes, space or comma separated - mode owner group... - it's limited to: a path differing in just those), note. The most specific decision for a path wins. Only a list: nothing on either machine changes", request -> {
+            com.delcyon.capo.compare.CompareService compare = server.getCompareService();
+            com.delcyon.capo.compare.ComparePolicy policy = compare.policy(request.path.get("policy"));
+            if (policy == null)
+            {
+                throw new IllegalArgumentException("There's no compare policy " + request.path.get("policy"));
+            }
+            String markText = request.text("mark", "");
+            com.delcyon.capo.compare.ComparePolicy.Mark mark = markText.equalsIgnoreCase("none") ? null : policy.mark(markText);
+            policy.decide(mark, request.text("path", ""), new java.util.LinkedHashSet<String>(request.list("only").stream().flatMap(each -> java.util.Arrays.stream(each.split("\\s+"))).filter(each -> each.isBlank() == false).toList()), request.text("note", ""), request.by());
+            compare.savePolicy(policy);
+            return comparePolicyMap(policy);
+        });
+        add("POST", "/api/compare/policies/{policy}/rollUp", ANY_USER, "Compare > a directory > Open / Roll up", "Says whether a directory only on one side is shown as one row (rollUp true), with what's under it listed (false), or as the policy says (default)", request -> {
+            com.delcyon.capo.compare.CompareService compare = server.getCompareService();
+            com.delcyon.capo.compare.ComparePolicy policy = compare.policy(request.path.get("policy"));
+            if (policy == null)
+            {
+                throw new IllegalArgumentException("There's no compare policy " + request.path.get("policy"));
+            }
+            String rolled = request.text("rollUp", "default");
+            policy.setRollUp(request.text("path", ""), rolled.equals("default") ? null : Boolean.valueOf(rolled));
+            compare.savePolicy(policy);
+            return comparePolicyMap(policy);
+        });
+        add("POST", "/api/compare", ANY_USER, "Compare > Files and directories", "Compares paths (comma separated, the same on both sides) on two clients as they are now (left, right; source: now, last scan, baseline or repository copy, for both): the paths only on one, or different, with what differs. origins=true (needs View on both) also says where each of the left's came from - installed (just as its package installed it: judged against the package database the server keeps, by sha256 or EL6's md5; what can't be told that way by rpm -V / dpkg --verify, the read-only package-verify task, which the left's policy then has to allow), changed (with why), unpackaged, unknown - and what it's for (group: a service of the left's whose name is in its path, its package, or where it is), and lists the left's services and changed packages the right lacks, and where its services live outside the paths compared (elsewhere: its init script or unit links there); installed=false then leaves out those just as installed, generated=false what a tool made from other files (alternatives' links, SELinux's compiled policy). onlyRight=false leaves out what's only on the right. policy (a compare policy's name) fills in left, right, paths and source when they aren't given and applies its decisions: each path's decision (mark: leaveOut, import, copy; decidedBy: the decision's path or glob), those left out set aside (leftOutByPolicy) and not walked where a whole directory is, and a directory only on one side as one row (rolledUp, under: how many paths under it, underByOrigin) unless it's said otherwise for it; rollUp=true does that without a policy. Only reads", request -> {
+            com.delcyon.capo.compare.CompareService compare = server.getCompareService();
+            String policyName = request.text("policy", "");
+            com.delcyon.capo.compare.ComparePolicy policy = policyName.isEmpty() ? null : compare.policy(policyName);
+            if (policyName.isEmpty() == false && policy == null)
+            {
+                throw new IllegalArgumentException("There's no compare policy " + policyName);
+            }
+            if (policy == null)
+            {
+                policy = new com.delcyon.capo.compare.ComparePolicy("unsaved");
+                policy.rollUp = request.flag("rollUp", false);
+            }
+            String left = request.text("left", policy.left);
+            String right = request.text("right", policy.right);
             compare.require(Permission.VIEW, left);
             compare.require(Permission.VIEW, right);
             com.delcyon.capo.compare.CompareService.Source source = com.delcyon.capo.compare.CompareService.Source.live;
             for (com.delcyon.capo.compare.CompareService.Source each : com.delcyon.capo.compare.CompareService.Source.values())
             {
-                if (each.name().equalsIgnoreCase(request.text("source", "live")) || each.label.equalsIgnoreCase(request.text("source", "live")))
+                if (each.name().equalsIgnoreCase(request.text("source", policy.source)) || each.label.equalsIgnoreCase(request.text("source", policy.source)))
                 {
                     source = each;
                 }
             }
             List<com.delcyon.capo.compare.CompareService.Side> lefts = new ArrayList<com.delcyon.capo.compare.CompareService.Side>();
             List<com.delcyon.capo.compare.CompareService.Side> rights = new ArrayList<com.delcyon.capo.compare.CompareService.Side>();
-            for (String path : request.text("paths", "").split(","))
+            for (String path : request.text("paths", policyName.isEmpty() ? "" : policy.paths).split(","))
             {
                 if (path.isBlank() == false)
                 {
-                    lefts.add(new com.delcyon.capo.compare.CompareService.Side(left, source, path.trim()));
-                    rights.add(new com.delcyon.capo.compare.CompareService.Side(right, source, path.trim()));
+                    com.delcyon.capo.compare.CompareService.Side leftSide = new com.delcyon.capo.compare.CompareService.Side(left, source, path.trim());
+                    com.delcyon.capo.compare.CompareService.Side rightSide = new com.delcyon.capo.compare.CompareService.Side(right, source, path.trim());
+                    leftSide.stops.addAll(policy.stopsUnder(leftSide.path));
+                    rightSide.stops.addAll(policy.stopsUnder(rightSide.path));
+                    lefts.add(leftSide);
+                    rights.add(rightSide);
                 }
             }
             if (lefts.isEmpty())
@@ -612,10 +704,12 @@ public class ApiCalls implements Secured
             boolean generated = request.flag("generated", true);
             List<Object> differences = new ArrayList<Object>();
             int skipped = 0;
-            for (com.delcyon.capo.compare.CompareService.Difference difference : result.differences)
+            com.delcyon.capo.compare.ComparePolicy.View view = policy.apply(result, origins);
+            for (com.delcyon.capo.compare.ComparePolicy.Row row : view.rows)
             {
-                String path = result.left.absolute(difference.relative);
-                com.delcyon.capo.compare.CompareService.Origin origin = origins == null || difference.left == null ? null : origins.byPath.get(path);
+                com.delcyon.capo.compare.CompareService.Difference difference = row.difference();
+                String path = row.path();
+                com.delcyon.capo.compare.CompareService.Origin origin = origins == null ? null : origins.of(result, difference);
                 if ((onlyRight == false && difference.kind == com.delcyon.capo.compare.CompareService.Difference.Kind.onlyRight) || (installed == false && origin != null && origin.kind().equals("installed")) || (generated == false && origin != null && origin.group().startsWith(com.delcyon.capo.compare.CompareService.GENERATED)))
                 {
                     skipped++;
@@ -639,6 +733,17 @@ public class ApiCalls implements Secured
                     shown.put("config", origin.config());
                     shown.put("group", origin.group());
                 }
+                if (row.decision() != null)
+                {
+                    shown.put("mark", row.decision().mark().word());
+                    shown.put("decidedBy", row.decision().path());
+                }
+                if (row.rolledUp())
+                {
+                    shown.put("rolledUp", true);
+                    shown.put("under", row.under());
+                    shown.put("underByOrigin", row.underByOrigin());
+                }
                 differences.add(shown);
             }
             Map<String, Object> shown = new LinkedHashMap<String, Object>();
@@ -647,6 +752,20 @@ public class ApiCalls implements Secured
             shown.put("paths", lefts.stream().map(side -> side.path).toList());
             shown.put("same", result.same);
             shown.put("leftOut", skipped);
+            if (policyName.isEmpty() == false)
+            {
+                shown.put("policy", policy.getName());
+                shown.put("leftOutByPolicy", view.leftOut.size());
+                List<Object> decided = new ArrayList<Object>();
+                for (int index = 0; index < policy.decisions.size(); index++)
+                {
+                    Map<String, Object> one = comparePolicyDecision(policy.decisions.get(index));
+                    one.put("marked", view.marked.getOrDefault(index, 0));
+                    decided.add(one);
+                }
+                shown.put("decisions", decided);
+                shown.put("notWalked", lefts.stream().flatMap(side -> side.stops.stream()).distinct().toList());
+            }
             if (origins != null)
             {
                 shown.put("servicesNotOnRight", origins.servicesNotOnRight);
@@ -1338,6 +1457,35 @@ public class ApiCalls implements Secured
     }
 
     /** a configuration policy as the API shows it */
+    private Map<String, Object> comparePolicyMap(com.delcyon.capo.compare.ComparePolicy policy)
+    {
+        Map<String, Object> shown = new LinkedHashMap<String, Object>();
+        shown.put("name", policy.getName());
+        shown.put("left", policy.left);
+        shown.put("right", policy.right);
+        shown.put("paths", policy.paths);
+        shown.put("source", policy.source);
+        shown.put("rollUp", policy.rollUp);
+        shown.put("decisions", policy.decisions.stream().map(this::comparePolicyDecision).toList());
+        shown.put("directories", policy.directories);
+        return shown;
+    }
+
+    private Map<String, Object> comparePolicyDecision(com.delcyon.capo.compare.ComparePolicy.Decision decision)
+    {
+        Map<String, Object> one = new LinkedHashMap<String, Object>();
+        one.put("mark", decision.mark().word());
+        one.put("path", decision.path());
+        if (decision.only().isEmpty() == false)
+        {
+            one.put("only", String.join(" ", decision.only()));
+        }
+        one.put("note", decision.note());
+        one.put("by", decision.by());
+        one.put("when", decision.when());
+        return one;
+    }
+
     private Map<String, Object> policyMap(com.delcyon.capo.configuration.ConfigurationService.Policy policy)
     {
         Map<String, Object> shown = new java.util.LinkedHashMap<String, Object>();
