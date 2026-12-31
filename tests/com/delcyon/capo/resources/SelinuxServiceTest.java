@@ -23,6 +23,19 @@ public class SelinuxServiceTest
             "type=SYSCALL msg=audit(1798462000.000:4400): arch=c000003e syscall=42 success=yes exit=0");
 
     @Test
+    public void aDenialWithTheNodeFirstIsRead()
+    {
+        //auditd with name_format = hostname, as on axy.gal
+        String audit = "node=axy.gal type=AVC msg=audit(1798675629.126:1119): avc:  denied  { read } for  pid=542054 comm=\"java\" name=\"featurebase.jar\" dev=\"sda1\" ino=131368 scontext=system_u:system_r:featurebase_t:s0 tcontext=unconfined_u:object_r:var_t:s0 tclass=file permissive=1";
+        List<Denial> denials = new SelinuxService(null, null).groupDenials(audit);
+        Assert.assertEquals(1, denials.size());
+        Assert.assertEquals("featurebase_t", denials.get(0).source);
+        Assert.assertEquals("var_t", denials.get(0).target);
+        Assert.assertTrue(denials.get(0).permissive);
+        Assert.assertTrue("kept without the node, as audit2why takes it", denials.get(0).lines.get(0).startsWith("type=AVC"));
+    }
+
+    @Test
     public void denialsAreGroupedTheSameWayTheyWereDenied()
     {
         List<Denial> denials = new SelinuxService(null, null).groupDenials(AUDIT);

@@ -292,8 +292,10 @@ public class SelinuxService implements com.delcyon.capo.security.Secured, com.de
     public List<Denial> groupDenials(String audit, long sinceMs)
     {
         Map<String, Denial> groups = new LinkedHashMap<String, Denial>();
-        for (String line : audit.split("\n"))
+        for (String raw : audit.split("\n"))
         {
+            //auditd with name_format set starts each line node=<host>
+            String line = raw.startsWith("node=") && raw.indexOf(' ') > 0 ? raw.substring(raw.indexOf(' ') + 1) : raw;
             Matcher avc = AVC.matcher(line);
             if (line.startsWith("type=") == false || avc.find() == false)
             {

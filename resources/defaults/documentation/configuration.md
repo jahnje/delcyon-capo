@@ -166,6 +166,7 @@ As with services, where two policies say different things about one setting, the
 - `POST /api/clients/<client>/configuration/hold` (`path`, `until`, `note`; `hold=false` lifts it).
 - `GET /api/configuration/policies` and `GET /api/configuration/policies/<policy>`: the policies, their clients, priority, schedule (`every`), mode, files and packages.
 - `POST /api/configuration/policies/<policy>` (`all`, `tags`, `clients`, `priority`, `every`, `update`, `description`; what isn't given is kept): makes or changes a policy. `POST .../<policy>/delete` deletes one.
+- `POST /api/configuration/policies/<policy>/rules/<rule>` (`file` - a library file already saved -, `path`, `owner`, `group`, `mode`, `update`, `after`; `remove=true`): a copy rule in the policy, for its clients; nothing is pushed.
 - `POST /api/configuration/policies/<policy>/packages/<package>` (`state` installed or absent, `version`, `update`; `remove=true` takes it out). A client's own policy, `client-<id>`, is made when it's first given something.
 - `POST /api/configuration/policies/<policy>/selinux` (`kind` selinux, boolean or module, `name`, `value` - enforcing/permissive/disabled, on/off, installed/removed -, `update`; `remove=true` takes it out): what SELinux should be. `GET /api/clients/<client>/configuration/selinux` (`live=true` reads it now): each setting its policies give it, beside how it is.
 - `POST /api/clients/<client>/tags` (`tags` to replace the ones given it, or `add` / `remove`): its tags, an admin's change; its OS tags and pinned release stay.

@@ -576,6 +576,50 @@ public class ApiCalls implements Secured
             server.getConfigurationService().deletePolicy(request.path.get("policy"));
             return "deleted policy " + request.path.get("policy");
         });
+        add("POST", "/api/configuration/policies/{policy}/rules/{rule}", ANY_USER, "Configuration > Policies > a file (copy rule)", "Puts a copy rule in the policy, for its clients (needs Copy rules on each): file (the library file, already saved), path (where it goes on them), owner, group, mode, update (its own mode; empty for the policy's), after (a task run after each push of it). A client's own policy, client-<id>, is made if need be. remove=true takes the rule out (the file on the clients stays). Nothing is pushed", request -> {
+            com.delcyon.capo.configuration.ConfigurationService configuration = server.getConfigurationService();
+            if (request.flag("remove", false))
+            {
+                configuration.deleteRule(request.path.get("rule"));
+                return "took rule " + request.path.get("rule") + " out";
+            }
+            String policyName = request.path.get("policy");
+            com.delcyon.capo.configuration.ConfigurationService.Policy policy;
+            try
+            {
+                policy = configuration.getPolicy(policyName);
+            }
+            catch (IllegalArgumentException none)
+            {
+                policy = null;
+            }
+            com.delcyon.capo.configuration.ConfigurationService.Rule rule = new com.delcyon.capo.configuration.ConfigurationService.Rule();
+            rule.name = request.path.get("rule");
+            rule.policy = policyName;
+            if (policy != null)
+            {
+                rule.all = policy.all;
+                rule.tags.addAll(policy.tags);
+                rule.clients.addAll(policy.clients);
+            }
+            else if (policyName.startsWith("client-"))
+            {
+                rule.clients.add(policyName.substring("client-".length()));
+            }
+            else
+            {
+                throw new IllegalArgumentException("There's no configuration policy " + policyName);
+            }
+            rule.file = request.text("file", "");
+            rule.path = request.text("path", "");
+            rule.owner = request.text("owner", "");
+            rule.group = request.text("group", "");
+            rule.mode = request.text("mode", "");
+            rule.update = request.text("update", "");
+            rule.after = request.text("after", "");
+            configuration.saveRule(rule);
+            return policyMap(configuration.getPolicy(policyName));
+        });
         add("POST", "/api/configuration/policies/{policy}/selinux", ANY_USER, "Configuration > Policies > SELinux", "Says in the policy what SELinux should be (needs Copy rules on each client it applies to): kind (selinux, boolean or module), name (the boolean or module), value (enforcing/permissive/disabled, on/off, installed/removed), update (its own mode; empty for the policy's). A client's own policy, client-<id>, is made if need be. remove=true takes it out. Nothing on any client changes", request -> {
             com.delcyon.capo.configuration.ConfigurationService configuration = server.getConfigurationService();
             String kind = request.text("kind", "");

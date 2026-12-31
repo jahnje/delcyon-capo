@@ -293,13 +293,32 @@ public class SelinuxElement extends AbstractClientSideControl implements ClientS
             throw new IllegalArgumentException("Denials can be looked for since " + String.join(", ", SINCE) + ", not " + from);
         }
         //only the denials' own lines (not each event's SYSCALL, PATH, PROCTITLE...), the newest when there are too many
-        Ran ran = lines(List.of(tool("ausearch"), "-m", "AVC,USER_AVC,SELINUX_ERR,USER_SELINUX_ERR", "-ts", from), SECONDS * 2, line -> line.startsWith("type=AVC") || line.startsWith("type=USER_AVC") || line.startsWith("type=SELINUX_ERR") || line.startsWith("type=USER_SELINUX_ERR") || line.contains("<no matches>") || line.startsWith("Error") || line.contains("rror opening"), 2 * 1024 * 1024);
+        //auditd with name_format set starts each line node=<host> - the denial's type= comes after it
+        Ran ran = lines(List.of(tool("ausearch"), "-m", "AVC,USER_AVC,SELINUX_ERR,USER_SELINUX_ERR", "-ts", from), SECONDS * 2, line -> {
+            String record = withoutNode(line);
+            return record.startsWith("type=AVC") || record.startsWith("type=USER_AVC") || record.startsWith("type=SELINUX_ERR") || record.startsWith("type=USER_SELINUX_ERR") || line.contains("<no matches>") || line.startsWith("Error") || line.contains("rror opening");
+        }, 2 * 1024 * 1024);
         //ausearch exits 1 with "<no matches>" when there are none
         if (ran.exit != 0 && ran.output.contains("<no matches>") == false)
         {
             throw new IllegalStateException("ausearch: " + ran.output.trim());
         }
-        return ran.output.contains("<no matches>") ? "" : ran.output;
+        if (ran.output.contains("<no matches>"))
+        {
+            return "";
+        }
+        StringBuilder records = new StringBuilder();
+        for (String line : ran.output.split("\n"))
+        {
+            records.append(withoutNode(line)).append('\n');
+        }
+        return records.toString();
+    }
+
+    /** an audit line without the node=<host> auditd puts first when its name_format is set */
+    private String withoutNode(String line)
+    {
+        return line.startsWith("node=") && line.indexOf(' ') > 0 ? line.substring(line.indexOf(' ') + 1) : line;
     }
 
     private String modules() throws Exception
