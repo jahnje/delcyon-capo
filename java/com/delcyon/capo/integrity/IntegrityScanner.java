@@ -75,7 +75,8 @@ public class IntegrityScanner
 
     /** the kernel's own filesystems: not files at all, and reading some of them never ends */
     static final java.util.Set<String> VIRTUAL_FILESYSTEMS = java.util.Set.of("proc", "sysfs", "devtmpfs", "devpts", "cgroup", "cgroup2", "tracefs", "debugfs", "securityfs", "pstore", "bpf", "configfs",
-            "fusectl", "mqueue", "hugetlbfs", "autofs", "binfmt_misc", "efivarfs", "selinuxfs", "rpc_pipefs", "nsfs", "fuse.gvfsd-fuse", "fuse.portal");
+            "fusectl", "mqueue", "hugetlbfs", "autofs", "binfmt_misc", "efivarfs", "selinuxfs", "rpc_pipefs", "nsfs", "fuse.gvfsd-fuse", "fuse.portal",
+            "nfsd", "usbfs", "usbdevfs", "xenfs", "vmblock", "fuse.vmware-vmblock");
 
     /** filesystems on another machine: not walked into from a rule above them unless the policy says so */
     static final java.util.Set<String> NETWORK_FILESYSTEMS = java.util.Set.of("nfs", "nfs4", "cifs", "smb3", "smbfs", "ncpfs", "fuse.sshfs", "sshfs", "glusterfs", "fuse.glusterfs", "ceph", "fuse.ceph", "cephfs", "9p", "davfs",

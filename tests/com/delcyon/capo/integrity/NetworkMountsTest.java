@@ -135,7 +135,9 @@ public class NetworkMountsTest
                 "/efiling_nfs nfs4 gluster3:/mnt/storage/efiling rw,vers=4.2",
                 "/documents_nfs nfs4 gluster3:/mnt/storage/jdocs ro,vers=4.2",
                 "/srv/scratch xfs /dev/sdb1 rw",
-                "/mnt/my\\x20share cifs //nas/share rw");
+                "/mnt/my\\x20share cifs //nas/share rw",
+                //an NFS server's and USB's kernel filesystems (web.gal): not mounts to watch, nor network ones
+                "/proc/fs/nfsd nfsd nfsd rw", "/proc/bus/usb usbfs /proc/bus/usb rw");
         java.util.List<IntegrityService.Filesystem> found = new IntegrityService(null, null).filesystems(findmnt, policy);
         Assert.assertEquals(java.util.List.of("/", "/efiling_nfs", "/documents_nfs", "/srv/scratch", "/mnt/my share"), found.stream().map(IntegrityService.Filesystem::path).toList());
         IntegrityService.Filesystem efiling = found.get(1);

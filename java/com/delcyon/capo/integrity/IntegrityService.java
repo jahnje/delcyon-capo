@@ -1988,7 +1988,7 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
             {
                 continue;
             }
-            boolean network = IntegrityScanner.NETWORK_FILESYSTEMS.contains(type) || type.startsWith("nfs");
+            boolean network = IntegrityScanner.NETWORK_FILESYSTEMS.contains(type);
             Boolean said = policy.watchesFilesystem(path);
             boolean reached = false;
             List<String> inside = new ArrayList<String>();
