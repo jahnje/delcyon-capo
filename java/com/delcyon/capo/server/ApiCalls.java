@@ -521,6 +521,86 @@ public class ApiCalls implements Secured
             }
             throw new IllegalArgumentException("Nothing manages " + path + " on " + request.client());
         });
+        add("POST", "/api/compare", ANY_USER, "Compare > Files and directories", "Compares paths (comma separated, the same on both sides) on two clients as they are now (left, right; source: now, last scan, baseline or repository copy, for both): the paths only on one, or different, with what differs. origins=true (needs View on both, and the read-only package-verify task allowed on the left) also says where each of the left's came from - installed (just as its package installed it, by rpm -V / dpkg --verify), changed (with the flags), unpackaged, unknown - and what it's for (group: a service of the left's whose name is in its path, its package, or where it is), and lists the left's services and changed packages the right lacks, and where its services live outside the paths compared (elsewhere: its init script or unit links there); installed=false then leaves out those just as installed, generated=false what a tool made from other files (alternatives' links, SELinux's compiled policy). onlyRight=false leaves out what's only on the right. Only reads", request -> {
+            com.delcyon.capo.compare.CompareService compare = server.getCompareService();
+            String left = request.text("left", "");
+            String right = request.text("right", "");
+            compare.require(Permission.VIEW, left);
+            compare.require(Permission.VIEW, right);
+            com.delcyon.capo.compare.CompareService.Source source = com.delcyon.capo.compare.CompareService.Source.live;
+            for (com.delcyon.capo.compare.CompareService.Source each : com.delcyon.capo.compare.CompareService.Source.values())
+            {
+                if (each.name().equalsIgnoreCase(request.text("source", "live")) || each.label.equalsIgnoreCase(request.text("source", "live")))
+                {
+                    source = each;
+                }
+            }
+            List<com.delcyon.capo.compare.CompareService.Side> lefts = new ArrayList<com.delcyon.capo.compare.CompareService.Side>();
+            List<com.delcyon.capo.compare.CompareService.Side> rights = new ArrayList<com.delcyon.capo.compare.CompareService.Side>();
+            for (String path : request.text("paths", "").split(","))
+            {
+                if (path.isBlank() == false)
+                {
+                    lefts.add(new com.delcyon.capo.compare.CompareService.Side(left, source, path.trim()));
+                    rights.add(new com.delcyon.capo.compare.CompareService.Side(right, source, path.trim()));
+                }
+            }
+            if (lefts.isEmpty())
+            {
+                throw new IllegalArgumentException("Give paths (comma separated)");
+            }
+            com.delcyon.capo.compare.CompareService.Result result = compare.compareAll(lefts, rights, new com.delcyon.capo.compare.CompareService.Progress());
+            boolean wantOrigins = request.flag("origins", false);
+            com.delcyon.capo.compare.CompareService.Origins origins = wantOrigins ? compare.origins(result, request.by(), new com.delcyon.capo.integrity.PackageFiles.Progress()) : null;
+            boolean installed = request.flag("installed", true);
+            boolean onlyRight = request.flag("onlyRight", true);
+            boolean generated = request.flag("generated", true);
+            List<Object> differences = new ArrayList<Object>();
+            int skipped = 0;
+            for (com.delcyon.capo.compare.CompareService.Difference difference : result.differences)
+            {
+                String path = result.left.absolute(difference.relative);
+                com.delcyon.capo.compare.CompareService.Origin origin = origins == null || difference.left == null ? null : origins.byPath.get(path);
+                if ((onlyRight == false && difference.kind == com.delcyon.capo.compare.CompareService.Difference.Kind.onlyRight) || (installed == false && origin != null && origin.kind().equals("installed")) || (generated == false && origin != null && origin.group().startsWith(com.delcyon.capo.compare.CompareService.GENERATED)))
+                {
+                    skipped++;
+                    continue;
+                }
+                Map<String, Object> shown = new LinkedHashMap<String, Object>();
+                shown.put("path", path);
+                shown.put("kind", difference.kind.name());
+                shown.put("differs", difference.attributes);
+                shown.put("type", difference.left != null ? difference.left.type : difference.right.type);
+                com.delcyon.capo.integrity.ScanEntry entry = difference.left != null ? difference.left : difference.right;
+                if (entry.target != null && entry.target.isEmpty() == false)
+                {
+                    shown.put("target", entry.target);
+                }
+                if (origin != null)
+                {
+                    shown.put("origin", origin.kind());
+                    shown.put("packages", origin.packages());
+                    shown.put("why", origin.why());
+                    shown.put("config", origin.config());
+                    shown.put("group", origin.group());
+                }
+                differences.add(shown);
+            }
+            Map<String, Object> shown = new LinkedHashMap<String, Object>();
+            shown.put("left", left);
+            shown.put("right", right);
+            shown.put("paths", lefts.stream().map(side -> side.path).toList());
+            shown.put("same", result.same);
+            shown.put("leftOut", skipped);
+            if (origins != null)
+            {
+                shown.put("servicesNotOnRight", origins.servicesNotOnRight);
+                shown.put("packagesNotOnRight", origins.packagesNotOnRight);
+                shown.put("elsewhere", origins.elsewhere);
+            }
+            shown.put("differences", differences);
+            return shown;
+        });
         add("POST", "/api/clients/{client}/configuration/file", Permission.CONFIGURATION_RULES.getPath(), "Configuration > a kept file > Edit", "Saves the kept (imported) copy of the file at path as a new version (its History keeps each): content (all of it), or old and new (old there exactly once, replaced by new). Nothing on the client changes until it's pushed", request -> {
             com.delcyon.capo.configuration.ConfigurationService configuration = server.getConfigurationService();
             String path = request.text("path", "");

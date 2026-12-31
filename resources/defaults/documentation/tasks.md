@@ -203,6 +203,7 @@ These only look too, and are what the hardening tests in Compliance check:
 - `ssh-authorized-keys`: each authorized_keys file in a home: its account, owner, mode and number of keys. The keys aren't shown.
 - `mounts`: `findmnt`, each mount point's type, source and options.
 - `file-stat`: each path (PATHS, globs allowed): mode, owner, group, SELinux label and kind (file, directory, link, missing). Use it for directories and files no rule manages.
+- `package-verify` (PACKAGES): the package manager's check of the packages' files (`rpm -V`, `dpkg --verify`): a line for each file that isn't as installed - its flags, `c` for a config file, the path. Compare's **Check the left's files against its packages** runs it. Read-only.
 - `rpm-verify`: each path compared with the package it came from (`rpm -V` flags, `same`, `unowned`, `missing`). It shows which files a machine's setup changed. Some files show `same` whatever their content (`/etc/hosts`, `/etc/crypto-policies/config`, `journald.conf`), because their packages don't verify it.
 
 ### AIDE

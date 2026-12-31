@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="package-verify" kind="read-only" title="Which of some packages' files aren't as they were installed">
+    <description>Asks the package manager to check the packages' files against what it installed (rpm -V, or dpkg --verify): each line is a file that isn't - its flags (S size, M mode, 5 contents, L link, U owner, G group, T time; missing when it's gone), c for a config file, and its path. A file not listed is just as its package installed it. Unlike capo's own check this works whatever digest the packages use (MD5 on EL6). Only reads. Compare runs it to leave out a machine's files that are just as their packages installed them.</description>
+    <parameter name="PACKAGES" pattern="[A-Za-z0-9._+:~ -]+" description="The packages to check, separated by spaces (name, or name-version-release.arch)"/>
+    <step title="Check their files" timeout="1800" exec="P='@@PACKAGES@@'&#10;if command -v rpm &gt;/dev/null 2&gt;&amp;1 &amp;&amp; [ -d /var/lib/rpm ]; then&#10;    rpm -V --nodeps --noscripts $P 2&gt;&amp;1&#10;elif command -v dpkg &gt;/dev/null 2&gt;&amp;1; then&#10;    dpkg --verify $P 2&gt;&amp;1&#10;else&#10;    echo 'no rpm or dpkg here'&#10;    exit 1&#10;fi&#10;exit 0"/>
+</task>

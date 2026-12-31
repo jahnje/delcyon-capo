@@ -53,6 +53,16 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
     private final WCheckBox showOnlyRight = new WCheckBox("only right");
     private final WCheckBox showDifferent = new WCheckBox("different");
     private final WContainerWidget byDirectory = new WContainerWidget();
+    /** where the left's files came from, for moving what's set up on it to the right: its package manager's say */
+    private final WPushButton checkOrigins = new WPushButton("Check the left's files against its packages");
+    private final WCheckBox showInstalled = new WCheckBox("just as its package installed them");
+    private final WCheckBox showGenerated = new WCheckBox("made by a tool (alternatives, SELinux's compiled policy)");
+    private final WContainerWidget byPurpose = new WContainerWidget();
+    private final WText lacking = new WText("", TextFormat.Plain);
+    private com.delcyon.capo.compare.CompareService.Origins origins;
+    private Result originsFor;
+    /** a group picked (service x, package x, no package: /dir), or null for all */
+    private String groupFilter;
     private final WContainerWidget listColumn = new WContainerWidget();
     private final WTable list = headed();
     private final WContainerWidget detail = new WContainerWidget();
@@ -272,6 +282,31 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         byDirectory.setMargin(4, Side.Top);
         byDirectory.setAttributeValue("style", "font-size: 12px;");
         filters.addWidget(byDirectory);
+        //moving a machine's setup: leave out what its packages put there as they are, and see what each file is for
+        WContainerWidget originsRow = new WContainerWidget();
+        originsRow.setMargin(6, Side.Top);
+        checkOrigins.setToolTip("Asks the left machine's package database which package each path only on it, or different, is from, and its package manager (rpm -V, dpkg --verify: the read-only package-verify task) which of those are just as installed - then they can be left out, and the rest grouped by the service or package they're for. Only reads");
+        checkOrigins.clicked().addListener(this, this::checkOrigins);
+        originsRow.addWidget(checkOrigins);
+        showInstalled.setMargin(10, Side.Left);
+        showInstalled.setToolTip("The left's files that are just as their package installed them: left out unless ticked");
+        showInstalled.checked().addListener(this, this::showResult);
+        showInstalled.unChecked().addListener(this, this::showResult);
+        showInstalled.setHidden(true);
+        originsRow.addWidget(showInstalled);
+        showGenerated.setMargin(10, Side.Left);
+        showGenerated.setToolTip("Files a tool makes from others - alternatives' links, SELinux's compiled policy store: left out unless ticked (SELinux's .local files, people's changes, always show)");
+        showGenerated.checked().addListener(this, this::showResult);
+        showGenerated.unChecked().addListener(this, this::showResult);
+        showGenerated.setHidden(true);
+        originsRow.addWidget(showGenerated);
+        filters.addWidget(originsRow);
+        lacking.setInline(false);
+        lacking.setAttributeValue("style", "margin-top: 4px; font-size: 12px; white-space: pre-wrap;");
+        filters.addWidget(lacking);
+        byPurpose.setMargin(4, Side.Top);
+        byPurpose.setAttributeValue("style", "font-size: 12px;");
+        filters.addWidget(byPurpose);
         filters.setHidden(true);
         filesView.addWidget(filters);
 
@@ -574,6 +609,7 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         String prefix = filterPath.getText().trim();
         shown = new ArrayList<Difference>();
         Map<String, Integer> directories = new TreeMap<String, Integer>();
+        Map<String, Integer> purposes = new TreeMap<String, Integer>();
         for (Difference difference : result.differences)
         {
             if (prefix.isEmpty() == false && (difference.relative.equals(prefix) || difference.relative.startsWith(prefix.endsWith("/") ? prefix : prefix + "/")) == false)
@@ -584,6 +620,23 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
                     || (difference.kind == Difference.Kind.different && showDifferent.isChecked() == false))
             {
                 continue;
+            }
+            com.delcyon.capo.compare.CompareService.Origin origin = origin(difference);
+            if (origin != null && origin.kind().equals("installed") && showInstalled.isChecked() == false)
+            {
+                continue;
+            }
+            if (origin != null && origin.group().startsWith(com.delcyon.capo.compare.CompareService.GENERATED) && showGenerated.isChecked() == false)
+            {
+                continue;
+            }
+            if (originsFor == result)
+            {
+                purposes.merge(origin == null ? "only right" : origin.group(), 1, Integer::sum);
+                if (groupFilter != null && (origin == null ? "only right" : origin.group()).equals(groupFilter) == false)
+                {
+                    continue;
+                }
             }
             shown.add(difference);
             String[] parts = difference.relative.split("/");
@@ -600,6 +653,7 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
             });
             byDirectory.addWidget(chip);
         });
+        showPurposes(purposes);
         list.clear();
         //how each path differs from the right side's, and the Files tab's states for the source (left) machine only
         String[] headers = { "Path", "Differs", "Managed", "Package", "Configuration", "Integrity", "Compliance" };
@@ -641,6 +695,11 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
                     text.setToolTip(detail.isEmpty() ? cells[column] : cells[column] + ": " + detail);
                     cell.addWidget(text);
                 }
+                else if (column == 3 && origin(difference) != null)
+                {
+                    //checked against its packages just now
+                    cell.addWidget(originCell(origin(difference)));
+                }
                 else
                 {
                     //the source machine's state; nothing when it hasn't the path
@@ -659,6 +718,110 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
             row++;
         }
         showDetail();
+    }
+
+    /** where a row's left path came from, when the left's been checked against its packages since this comparison */
+    private com.delcyon.capo.compare.CompareService.Origin origin(Difference difference)
+    {
+        if (originsFor != result || origins == null || difference.left == null)
+        {
+            return null;
+        }
+        return origins.byPath.get(result.left.absolute(difference.relative));
+    }
+
+    private WText originCell(com.delcyon.capo.compare.CompareService.Origin origin)
+    {
+        String packages = origin.packages().replaceAll("-[^-,]+-[^-,]+(,|$)", "$1");
+        String text = switch (origin.kind())
+        {
+            case "installed" -> "\u2713 as installed (" + packages + ")";
+            case "changed" -> "\u2260 " + packages + (origin.config() ? " (config)" : "") + " " + origin.why();
+            case "unpackaged" -> "no package";
+            default -> "? " + packages + " " + origin.why();
+        };
+        WText cell = new WText(text, TextFormat.Plain);
+        cell.setAttributeValue("style", origin.kind().equals("installed") ? "color: #3c763d;" : origin.kind().equals("unpackaged") ? "color: #31708f;" : "color: #8a6d3b;");
+        cell.setToolTip(text + (origin.packages().isEmpty() ? "" : "\n" + origin.packages()) + "\nFor: " + origin.group());
+        return cell;
+    }
+
+    /** checks the left's differing paths against its packages, in the background */
+    private void checkOrigins()
+    {
+        if (result == null || busy.isBusy())
+        {
+            return;
+        }
+        Result checking = result;
+        com.delcyon.capo.integrity.PackageFiles.Progress progress = new com.delcyon.capo.integrity.PackageFiles.Progress();
+        String by = ((com.delcyon.capo.webapp.servlets.CapoWebApplication) eu.webtoolkit.jwt.WApplication.getInstance()).actor("web");
+        logAction("check " + nameOf(checking.left.clientID) + "'s compared files against its packages");
+        busy.run(checkOrigins, "Checking", () -> server().getCompareService().origins(checking, by, progress), (com.delcyon.capo.compare.CompareService.Origins found) -> {
+            progressText.setText("");
+            origins = found;
+            originsFor = checking;
+            groupFilter = null;
+            showResult();
+        }, exception -> {
+            progressText.setText("");
+            message.setText("Couldn't check them against its packages: " + exception.getMessage());
+            message.setAttributeValue("style", "font-weight: bold; margin-top: 8px; white-space: pre-wrap;" + PROBLEM);
+        }, () -> progressText.setText(nameOf(checking.left.clientID) + ": " + progress.doing + (progress.total > 0 && progress.doing.startsWith("asking") ? String.format(" - %,d of %,d paths", progress.done, progress.total) : "")));
+    }
+
+    /** what the shown files are for (a chip each, picking one narrows the list to it) and what the right lacks */
+    private void showPurposes(Map<String, Integer> purposes)
+    {
+        byPurpose.clear();
+        boolean checked = originsFor == result && origins != null;
+        showInstalled.setHidden(checked == false);
+        showGenerated.setHidden(checked == false);
+        checkOrigins.setText(checked ? "Check against its packages again" : "Check the left's files against its packages");
+        if (checked == false)
+        {
+            lacking.setText("");
+            return;
+        }
+        long installed = origins.byPath.values().stream().filter(origin -> origin.kind().equals("installed")).count();
+        showInstalled.setText(String.format("just as its package installed them (%,d)", installed));
+        long generated = origins.byPath.values().stream().filter(origin -> origin.group().startsWith(com.delcyon.capo.compare.CompareService.GENERATED)).count();
+        showGenerated.setText(String.format("made by a tool (%,d: alternatives, SELinux's compiled policy)", generated));
+        List<String> lacks = new ArrayList<String>();
+        if (origins.servicesNotOnRight.isEmpty() == false)
+        {
+            lacks.add(nameOf(result.left.clientID) + "'s services " + nameOf(result.right.clientID) + " hasn't enabled: " + String.join(", ", origins.servicesNotOnRight));
+        }
+        if (origins.packagesNotOnRight.isEmpty() == false)
+        {
+            lacks.add("Packages whose files " + nameOf(result.left.clientID) + " changed that " + nameOf(result.right.clientID) + " hasn't installed: " + String.join(", ", origins.packagesNotOnRight));
+        }
+        if (origins.elsewhere.isEmpty() == false)
+        {
+            lacks.add("Services that live outside what was compared - compare these too: " + String.join(", ", origins.elsewhere));
+        }
+        lacking.setText(String.join("\n", lacks));
+        byPurpose.addWidget(new WText("For: ", TextFormat.Plain));
+        if (groupFilter != null)
+        {
+            WText all = navLink("all", "Every group", () -> {
+                groupFilter = null;
+                showResult();
+            });
+            all.setMargin(6, Side.Right);
+            byPurpose.addWidget(all);
+        }
+        purposes.entrySet().stream().sorted((first, second) -> second.getValue() - first.getValue()).forEach(entry -> {
+            WText chip = new WText(entry.getKey() + " " + String.format("%,d", entry.getValue()), TextFormat.Plain);
+            boolean picked = entry.getKey().equals(groupFilter);
+            chip.setAttributeValue("style", "display: inline-block; border: 1px solid " + (picked ? "#0b62a4" : "#ccc") + "; border-radius: 10px; padding: 0 8px; margin: 2px; cursor: pointer; color: #0b62a4;" + (picked ? " font-weight: bold;" : ""));
+            chip.setToolTip(picked ? "Showing only these - click for all" : "Show only these");
+            chip.clicked().addListener(this, () -> {
+                groupFilter = picked ? null : entry.getKey();
+                showResult();
+            });
+            byPurpose.addWidget(chip);
+        });
     }
 
     /** one side's line in a status column: whole (the row's one line, the table scrolls sideways) up to an unusually long one, with the side and all of it in its tooltip */

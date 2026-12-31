@@ -88,4 +88,25 @@ public class PackageFilesTest
         Assert.assertTrue("far from a change isn't shown", html.contains("line 5<") == false && html.contains("line 27<") == false);
         Assert.assertTrue(html, html.contains("(2 lines)") && html.contains("(1 line)"));
     }
+
+    /** rpm -V's and dpkg --verify's lines: a file changed in time alone is as installed; ? alone can't be told */
+    @Test
+    public void verifyOutput()
+    {
+        Map<String, String> flagged = files.flagged(String.join("\n",
+                "S.5....T.  c /etc/httpd/conf/httpd.conf", //EL7+ (9 flags)
+                "S.5....T  c /etc/samba/smb.conf", //EL6's rpm 4.8 (8 flags)
+                ".......T.    /usr/share/doc/x", //time alone
+                ".M.......    /var/www", //a directory's mode, no type letter
+                "missing   c /etc/sysconfig/gal", //gone
+                "??5?????? c /etc/default/apache2", //dpkg
+                "package foo is not installed"));
+        Assert.assertEquals("S.5....T.", flagged.get("/etc/httpd/conf/httpd.conf"));
+        Assert.assertEquals("S.5....T", flagged.get("/etc/samba/smb.conf"));
+        Assert.assertFalse(flagged.containsKey("/usr/share/doc/x"));
+        Assert.assertEquals(".M.......", flagged.get("/var/www"));
+        Assert.assertEquals("missing", flagged.get("/etc/sysconfig/gal"));
+        Assert.assertEquals("??5??????", flagged.get("/etc/default/apache2"));
+        Assert.assertEquals(5, flagged.size());
+    }
 }

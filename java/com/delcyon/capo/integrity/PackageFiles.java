@@ -230,6 +230,101 @@ public class PackageFiles implements RepositoryDocuments, PathGlobs, com.delcyon
         return result;
     }
 
+    /** the task that asks the package manager which of some packages' files aren't as installed */
+    public static final String VERIFY_TASK = "package-verify";
+    /** packages checked a run at a time (they're the task's one value) */
+    private static final int PACKAGES_PER_RUN = 200;
+    /** a line of rpm -V or dpkg --verify: flags (or missing), c for a config file, the path */
+    private static final Pattern VERIFIED = Pattern.compile("^(missing|[.?SM5DLUGTP]{8,9})\\s+(?:([cdglr])\\s+)?(/.*)$");
+
+    /**
+     * Some paths on a client beside its packages, as they are now: the package database says which package each is
+     * from, and its package manager (the package-verify task: rpm -V, dpkg --verify) which of those packages' files
+     * aren't as it installed them - whatever digest they use, so EL6's MD5 too. Each path that isn't just as its
+     * package has it gets its Found: unpackaged, or differs (why: the package manager's flags). One that is gets none.
+     * Only reads; the task has to be allowed on the client.
+     */
+    public Map<String, Found> verify(String clientID, List<String> paths, com.delcyon.capo.tasks.TaskService tasks, String by, Progress progress) throws Exception
+    {
+        progress.total = paths.size();
+        progress.doing = "asking it which packages they're from";
+        Map<String, List<String[]>> owners = integrity.owners(clientID, paths, done -> progress.done = done);
+        java.util.TreeSet<String> packages = new java.util.TreeSet<String>();
+        for (List<String[]> lines : owners.values())
+        {
+            for (String[] line : lines)
+            {
+                packages.add(line[1]);
+            }
+        }
+        Map<String, String> flagged = new java.util.HashMap<String, String>();
+        List<String> all = new ArrayList<String>(packages);
+        for (int start = 0; start < all.size(); start += PACKAGES_PER_RUN)
+        {
+            List<String> some = all.subList(start, Math.min(all.size(), start + PACKAGES_PER_RUN));
+            progress.doing = "checking its packages' files (" + start + " of " + all.size() + " packages)";
+            com.delcyon.capo.tasks.TaskService.Run run = tasks.run(clientID, VERIFY_TASK, Map.of("PACKAGES", String.join(" ", some)), by);
+            long until = System.currentTimeMillis() + 30 * 60 * 1000L;
+            while (run != null && run.isFinished() == false && System.currentTimeMillis() < until)
+            {
+                Thread.sleep(1000);
+                run = tasks.status(clientID, run.id);
+            }
+            if (run == null || "done".equals(run.status) == false)
+            {
+                throw new IllegalStateException(VERIFY_TASK + " didn't finish on " + clientID + (run == null ? "" : ": " + run.status + (run.message.isEmpty() ? "" : " - " + run.message)));
+            }
+            String output = run.stepOutput(1);
+            flagged.putAll(flagged(output == null ? run.output : output));
+        }
+        progress.doing = "comparing";
+        Map<String, Found> found = new java.util.LinkedHashMap<String, Found>();
+        for (String path : paths)
+        {
+            Found one = new Found();
+            one.path = path;
+            List<String[]> lines = owners.get(path);
+            if (lines == null || lines.isEmpty())
+            {
+                one.kind = Kind.unpackaged;
+                one.why = "no installed package has it";
+                found.put(path, one);
+                continue;
+            }
+            List<String> names = new ArrayList<String>();
+            for (String[] line : lines)
+            {
+                names.add(line[1]);
+                one.config |= "true".equals(line[8]);
+            }
+            one.packages = String.join(",", names);
+            String flags = flagged.get(path);
+            if (flags == null)
+            {
+                continue; //just as its package installed it
+            }
+            one.kind = flags.equals("missing") || flags.matches(".*[SM5DLUGP].*") ? Kind.differs : Kind.unknown;
+            one.why = flags;
+            found.put(path, one);
+        }
+        return found;
+    }
+
+    /** path -> its flags, from rpm -V's or dpkg --verify's output; a file changed in time alone (T) is as installed */
+    Map<String, String> flagged(String output)
+    {
+        Map<String, String> flagged = new java.util.HashMap<String, String>();
+        for (String line : output.split("\n"))
+        {
+            java.util.regex.Matcher matcher = VERIFIED.matcher(line.trim());
+            if (matcher.matches() && matcher.group(1).replace(".", "").replace("T", "").isEmpty() == false)
+            {
+                flagged.put(matcher.group(3), matcher.group(1));
+            }
+        }
+        return flagged;
+    }
+
     /** the directories (a plain path: it and everything under it) or globs, comma separated; none is everything */
     public List<Pattern> underPatterns(String under)
     {

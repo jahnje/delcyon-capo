@@ -754,4 +754,207 @@ public class CompareService implements RepositoryDocuments, com.delcyon.capo.sec
     {
         return path.equals(directory) || directory.equals("/") || path.startsWith(directory + "/");
     }
+
+    // ===================================== where the left's files came from =====================================
+
+    /**
+     * Where one of the left side's paths came from: kind installed (just as its package installed it), changed (from
+     * its package: why is the package manager's flags), unpackaged (no installed package has it) or unknown; its
+     * packages; and what it's for - group: "service x" when a service's name is part of its path, else "package x",
+     * else "no package: " its first two directories.
+     */
+    public record Origin(String kind, String packages, String why, boolean config, String group) {}
+
+    /** the start of the group of what a tool makes from other files (alternatives, SELinux's compiled policy) */
+    public static final String GENERATED = "generated: ";
+
+    /** where the left side's differing paths came from, and the services and packages they're for that the right lacks */
+    public static class Origins
+    {
+        /** by absolute path on the left */
+        public final Map<String, Origin> byPath = new HashMap<String, Origin>();
+        /** the left's services, enabled or running there, that the right hasn't got or doesn't enable: "name (why)" */
+        public final List<String> servicesNotOnRight = new ArrayList<String>();
+        /** the packages whose files the left changed that the right hasn't got installed, by name */
+        public final List<String> packagesNotOnRight = new ArrayList<String>();
+        /** where the left's services live outside what was compared: "service: directory" (its init script or unit links there) */
+        public final List<String> elsewhere = new ArrayList<String>();
+    }
+
+    /**
+     * For moving what's set up on one machine to another: where each path only on the left, or different, came from -
+     * its package manager says which of its packages' files are just as installed (package-verify, a read-only task
+     * that has to be allowed there) - and what they're for. Only reads.
+     */
+    public Origins origins(Result result, String by, com.delcyon.capo.integrity.PackageFiles.Progress progress) throws Exception
+    {
+        com.delcyon.capo.server.CapoServer server = (com.delcyon.capo.server.CapoServer) CapoApplication.getApplication();
+        String left = result.left.clientID;
+        String right = result.right.clientID;
+        List<String> paths = new ArrayList<String>();
+        for (Difference difference : result.differences)
+        {
+            if (difference.left != null)
+            {
+                paths.add(result.left.absolute(difference.relative));
+            }
+        }
+        Map<String, com.delcyon.capo.integrity.PackageFiles.Found> found = paths.isEmpty() ? Map.of() : integrityService.getPackageFiles().verify(left, paths, server.getTaskService(), by, progress);
+        Origins origins = new Origins();
+        //the left's services, longest name first (so gal-web is found before gal), and which the right lacks
+        List<String> services = new ArrayList<String>();
+        Map<String, com.delcyon.capo.resources.ServicesService.ServiceState> rightServices = new HashMap<String, com.delcyon.capo.resources.ServicesService.ServiceState>();
+        try
+        {
+            for (com.delcyon.capo.resources.ServicesService.ServiceState state : server.getServicesService().latestOrList(right).services)
+            {
+                rightServices.put(serviceName(state.name), state);
+            }
+            for (com.delcyon.capo.resources.ServicesService.ServiceState state : server.getServicesService().latestOrList(left).services)
+            {
+                String name = serviceName(state.name);
+                services.add(name);
+                if (state.isEnabled() || state.isRunning())
+                {
+                    com.delcyon.capo.resources.ServicesService.ServiceState there = rightServices.get(name);
+                    if (there == null || there.isGone())
+                    {
+                        origins.servicesNotOnRight.add(name + " (not there)");
+                    }
+                    else if (there.isEnabled() == false)
+                    {
+                        origins.servicesNotOnRight.add(name + " (there, not enabled)");
+                    }
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.INFO, "Couldn't list " + left + "'s or " + right + "'s services to compare them", exception);
+        }
+        services.sort((first, second) -> second.length() - first.length());
+        Set<String> rightPackages = new java.util.HashSet<String>();
+        try
+        {
+            for (com.delcyon.capo.resources.PackageService.InstalledPackage installed : server.getPackageService().latestOrRead(right).packages)
+            {
+                rightPackages.add(installed.name);
+            }
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.INFO, "Couldn't read " + right + "'s packages to compare them", exception);
+        }
+        Set<String> needed = new TreeSet<String>();
+        for (String path : paths)
+        {
+            com.delcyon.capo.integrity.PackageFiles.Found one = found.get(path);
+            String kind = one == null ? "installed" : one.kind == com.delcyon.capo.integrity.PackageFiles.Kind.unpackaged ? "unpackaged" : one.kind == com.delcyon.capo.integrity.PackageFiles.Kind.differs ? "changed" : "unknown";
+            List<String> names = new ArrayList<String>();
+            for (String each : (one == null ? "" : one.packages).split(","))
+            {
+                if (each.isBlank() == false)
+                {
+                    names.add(packageName(each));
+                }
+            }
+            if (kind.equals("changed") && rightPackages.isEmpty() == false)
+            {
+                names.stream().filter(name -> rightPackages.contains(name) == false).forEach(needed::add);
+            }
+            origins.byPath.put(path, new Origin(kind, one == null ? "" : one.packages, one == null ? "" : one.why, one != null && one.config, group(path, names.isEmpty() ? "" : names.get(0), services)));
+        }
+        origins.packagesNotOnRight.addAll(needed);
+        //a service's init script or unit that links somewhere not compared: where it lives (gal-web: /var/jetty-6.1.15)
+        Set<String> elsewhere = new LinkedHashSet<String>();
+        for (Difference difference : result.differences)
+        {
+            String path = result.left.absolute(difference.relative);
+            if (difference.left != null && "symlink".equals(difference.left.type) && path.matches("/etc/(rc\\.d/)?init\\.d/[^/]+|/(etc|usr/lib|lib)/systemd/system/[^/]+\\.service"))
+            {
+                String home = home(path, difference.left.target);
+                //not compared: the left's listing has nothing under it
+                if (home != null && result.leftArchive.entries.keySet().stream().noneMatch(listed -> isAtOrUnder(listed, home)))
+                {
+                    elsewhere.add(serviceName(path.substring(path.lastIndexOf('/') + 1)) + ": " + home);
+                }
+            }
+        }
+        origins.elsewhere.addAll(elsewhere);
+        return origins;
+    }
+
+    /**
+     * the directory a service's linked init script or unit lives in - its link's target's directory, or the one above a
+     * bin - or null when the link goes nowhere useful (into /etc, /usr, /lib: a package's)
+     */
+    String home(String link, String target)
+    {
+        if (target == null || target.isEmpty())
+        {
+            return null;
+        }
+        String absolute = target.startsWith("/") ? target : link.substring(0, link.lastIndexOf('/') + 1) + target;
+        java.nio.file.Path normal = java.nio.file.Paths.get(absolute).normalize().getParent();
+        if (normal == null)
+        {
+            return null;
+        }
+        if (normal.getFileName() != null && normal.getFileName().toString().matches("bin|sbin|scripts?|init\\.d") && normal.getParent() != null && normal.getParent().getNameCount() > 1)
+        {
+            normal = normal.getParent();
+        }
+        String home = normal.toString();
+        return home.matches("/(etc|usr|lib|lib64|bin|sbin)(/.*)?") ? null : home;
+    }
+
+    /** a service's name without .service */
+    private String serviceName(String name)
+    {
+        return name.endsWith(".service") ? name.substring(0, name.length() - ".service".length()) : name;
+    }
+
+    /** a package's name from name-version-release.arch (or name as it is, when it hasn't those) */
+    String packageName(String nevra)
+    {
+        String[] parts = nevra.split("-");
+        return parts.length >= 3 ? String.join("-", java.util.Arrays.copyOf(parts, parts.length - 2)) : nevra;
+    }
+
+    /** what a path is for: a service whose name is one of its names (or starts one: smb.conf, gal-web.xml), its package, or where it is */
+    String group(String path, String packageName, List<String> services)
+    {
+        //made by a tool from other files: alternatives' links, SELinux's compiled policy (its .local files are people's)
+        if (path.startsWith("/etc/alternatives/"))
+        {
+            return GENERATED + "alternatives";
+        }
+        if (path.matches("/etc/selinux/[^/]+/(modules|policy|active)/.*|/etc/selinux/[^/]+/contexts/files/file_contexts(\\.(bin|homedirs|homedirs\\.bin|subs_dist))?|/var/lib/selinux/.*") && path.endsWith(".local") == false)
+        {
+            return GENERATED + "SELinux's compiled policy";
+        }
+        String[] names = path.split("/");
+        for (String service : services)
+        {
+            for (String each : names)
+            {
+                //a SysV run level's link names its service after its order: S99gal-web, K05jexec
+                String name = each.replaceFirst("^[SK][0-9]{2}(?=.)", "");
+                if (name.equals(service) || name.startsWith(service + ".") || name.startsWith(service + "-") || name.startsWith(service + "_"))
+                {
+                    return "service " + service;
+                }
+            }
+        }
+        if (packageName.isEmpty() == false)
+        {
+            return "package " + packageName;
+        }
+        StringBuilder where = new StringBuilder();
+        for (int index = 1; index < names.length - 1 && index <= 2; index++)
+        {
+            where.append("/").append(names[index]);
+        }
+        return "no package: " + (where.length() == 0 ? "/" : where);
+    }
 }
