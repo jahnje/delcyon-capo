@@ -152,7 +152,10 @@ public class RemoteResourceDescriptorProxy extends AbstractClientRequestProcesso
             List<ContentMetaData> childContentMetaDataList = getResourceMetaData(null).getContainedResources();
             for (ContentMetaData childContentMetaData : childContentMetaDataList)
             {
-                if(childContentMetaData.getResourceURI().getPath().endsWith(relativeURI))
+                //the whole name, not one it only ends with
+                String childPath = childContentMetaData.getResourceURI().getPath();
+                String name = relativeURI.startsWith("/") ? relativeURI.substring(1) : relativeURI;
+                if(childPath.equals(relativeURI) || childPath.endsWith("/" + name))
                 {
                     ResourceDescriptor childResourceDescriptor = CapoApplication.getDataManager().getResourceDescriptor(callingControlElement, "remote:"+childContentMetaData.getResourceURI().getResourceURIString());
                     if (childResourceDescriptor != null)

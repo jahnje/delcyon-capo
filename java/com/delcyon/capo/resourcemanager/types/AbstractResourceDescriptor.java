@@ -915,7 +915,10 @@ public abstract class AbstractResourceDescriptor implements ResourceDescriptor
             }
             for (ContentMetaData childContentMetaData : childContentMetaDataList)
             {
-                if (childContentMetaData.getResourceURI().getBaseURI().endsWith(relativeURI))
+                //the whole name: a child "hfs.conf" isn't "disable-squashfs.conf", which only ends with it
+                String childURI = childContentMetaData.getResourceURI().getBaseURI();
+                String name = relativeURI.startsWith("/") ? relativeURI.substring(1) : relativeURI;
+                if (childURI.equals(relativeURI) || childURI.endsWith("/" + name) || childURI.endsWith(":" + name))
                 {
                     if (callingControlElement == null)
                     {
