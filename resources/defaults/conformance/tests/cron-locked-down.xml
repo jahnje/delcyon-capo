@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="cron-locked-down" title="cron and at are root's to see and change" severity="medium">
+    <description>/etc/crontab and cron's folders are root's, no one else's to read (600 and 700, or less); cron.allow and at.allow say who may use them (root's, 640 or less) and there's no cron.deny or at.deny. As file-stat sees them. Put it right: chmod og-rwx; the allow files from the configuration policy; remove the deny files.</description>
+    <parameter name="PATHS" default="/etc/crontab /etc/cron.d /etc/cron.daily /etc/cron.hourly /etc/cron.weekly /etc/cron.monthly /etc/cron.allow /etc/at.allow /etc/cron.deny /etc/at.deny"/>
+    <task name="file-stat">
+        <record where="@path = '/etc/crontab'" count="1" expect="@owner = 'root' and @group = 'root' and matches(@mode, '^[0-6]00$')" message="/etc/crontab should be root's, 600"/>
+        <record where="@kind = 'directory'" count="5" expect="@owner = 'root' and @group = 'root' and matches(@mode, '^[0-7]00$')" message="cron's folders should be root's, 700"/>
+        <record where="@path = ('/etc/cron.allow', '/etc/at.allow')" count="2" expect="@kind != 'missing' and @owner = 'root' and matches(@mode, '^[0-6][0-4]0$')" message="cron.allow and at.allow should be there, root's, 640"/>
+        <record where="@path = ('/etc/cron.deny', '/etc/at.deny')" count="0+" expect="@kind = 'missing'" message="cron.deny and at.deny shouldn't be there"/>
+    </task>
+</test>

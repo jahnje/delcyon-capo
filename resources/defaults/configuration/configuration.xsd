@@ -20,6 +20,13 @@
         </xsd:restriction>
     </xsd:simpleType>
 
+    <xsd:simpleType name="afterTask">
+        <xsd:annotation><xsd:documentation>A task's name, then any values it's given as NAME=value, separated by spaces: restart-service SERVICE=sshd.</xsd:documentation></xsd:annotation>
+        <xsd:restriction base="xsd:string">
+            <xsd:pattern value="[A-Za-z0-9._\-]+( [A-Za-z_][A-Za-z0-9_]*=[^\s]*)*"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
     <xsd:simpleType name="name">
         <xsd:annotation><xsd:documentation>Letters, digits, '.', '-' and '_'.</xsd:documentation></xsd:annotation>
         <xsd:restriction base="xsd:string">
@@ -124,8 +131,8 @@
                                     <xsd:attribute name="update" type="update">
                                         <xsd:annotation><xsd:documentation>Its update mode. Left out: its policy's, else the configuration's.</xsd:documentation><xsd:appinfo><ui:attribute order="7"/></xsd:appinfo></xsd:annotation>
                                     </xsd:attribute>
-                                    <xsd:attribute name="after" type="name">
-                                        <xsd:annotation><xsd:documentation>A task (from the task library) run on the client after the file's written there - newaliases after /etc/aliases, reload-postgresql after pg_hba.conf. The client's task policy has to allow it.</xsd:documentation><xsd:appinfo><ui:attribute order="8"/></xsd:appinfo></xsd:annotation>
+                                    <xsd:attribute name="after" type="afterTask">
+                                        <xsd:annotation><xsd:documentation>A task (from the task library) run on the client after the file's written there - newaliases after /etc/aliases, reload-postgresql after pg_hba.conf - with any values it's given after its name (restart-service SERVICE=sshd). The client's task policy has to allow it.</xsd:documentation><xsd:appinfo><ui:attribute order="8"/></xsd:appinfo></xsd:annotation>
                                     </xsd:attribute>
                                 </xsd:complexType>
                             </xsd:element>
@@ -280,8 +287,8 @@
                         <xsd:attribute name="update" type="update">
                             <xsd:annotation><xsd:documentation>Its update mode. Left out: the configuration's (manual unless set).</xsd:documentation><xsd:appinfo><ui:attribute order="10"/></xsd:appinfo></xsd:annotation>
                         </xsd:attribute>
-                        <xsd:attribute name="after" type="name">
-                            <xsd:annotation><xsd:documentation>A task (from the task library) run on the client after the file's written there - newaliases after /etc/aliases, reload-postgresql after pg_hba.conf. The client's task policy has to allow it.</xsd:documentation><xsd:appinfo><ui:attribute order="11"/></xsd:appinfo></xsd:annotation>
+                        <xsd:attribute name="after" type="afterTask">
+                            <xsd:annotation><xsd:documentation>A task (from the task library) run on the client after the file's written there - newaliases after /etc/aliases, reload-postgresql after pg_hba.conf - with any values it's given after its name (restart-service SERVICE=sshd). The client's task policy has to allow it.</xsd:documentation><xsd:appinfo><ui:attribute order="11"/></xsd:appinfo></xsd:annotation>
                         </xsd:attribute>
                         <xsd:assert test="string(@all) = ('true', '1') or normalize-space(string(@tags)) != '' or normalize-space(string(@clients)) != ''">
                             <xsd:annotation><xsd:documentation>A rule needs someone to apply to: all, tags or clients.</xsd:documentation></xsd:annotation>
@@ -297,7 +304,7 @@
                         <xsd:attribute name="group" type="xsd:string"/>
                         <xsd:attribute name="mode" type="mode"/>
                         <xsd:attribute name="update" type="update"/>
-                        <xsd:attribute name="after" type="name"/>
+                        <xsd:attribute name="after" type="afterTask"/>
                     </xsd:complexType>
                 </xsd:element>
                 <xsd:element name="hold" minOccurs="0" maxOccurs="unbounded">

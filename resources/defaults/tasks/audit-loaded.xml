@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="audit-loaded" kind="read-only" title="The audit rules loaded in the kernel">
+    <description>What auditd is enforcing now, not what its files say: auditctl -s's status (enabled 2 means the rules are locked until reboot, failure, backlog_limit, lost...) and every rule auditctl -l lists. Only looks. A rule in /etc/audit/rules.d that isn't here was never loaded (augenrules not run, or locked out by -e 2 until the next boot).</description>
+    <step title="Status and rules" timeout="60" exec="auditctl -s | sed 's/^/status /'; auditctl -l | sed 's/^/rule - /'"/>
+    <!-- a status line is its name and value (enabled 2); a rule line has name "-" and the rule as its value -->
+    <records key="kind,name,value" count="false">
+        <regex>^(?&lt;kind&gt;status|rule) (?&lt;name&gt;\S+) (?&lt;value&gt;.*)$</regex>
+    </records>
+</task>

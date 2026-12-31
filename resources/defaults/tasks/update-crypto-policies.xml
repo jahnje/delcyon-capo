@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="update-crypto-policies" kind="functional" title="Apply the system crypto policy">
+    <description>After a pushed /etc/crypto-policies/config: update-crypto-policies sets the policy it names (LEGACY, DEFAULT:...) for every library and service that follows it. Services already running keep what they started with until they're restarted.</description>
+    <step title="Apply it" timeout="300" exec="update-crypto-policies --set &quot;$(sed -n '/^[^#[:space:]]/{p;q}' /etc/crypto-policies/config)&quot; &amp;&amp; update-crypto-policies --show"/>
+</task>

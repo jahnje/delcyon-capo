@@ -103,7 +103,7 @@ public class WClientCopyPanel extends WContainerWidget implements ClientNames
             ScanEntry written = new ScanEntry(answer.getAttribute("entry"));
             String baselined = ((CapoServer) CapoApplication.getApplication()).getIntegrityService().recordPush(clientID, written, content);
             result.setText("Written to " + nameOf(clientID) + ":" + path + " (" + content.length + " bytes, " + written.mode + " " + written.owner + ":" + written.group + ")"
-                    + (answer.getAttribute("backup").isEmpty() ? " - it's new there" : " - the old copy is at " + answer.getAttribute("backup")) + (baselined.isEmpty() ? "" : "; " + baselined) + ".");
+                    + (answer.getAttribute("backup").isEmpty() ? " - it's new there" : " - the old copy is at " + answer.getAttribute("backup")) + (answer.getAttribute("created").isEmpty() ? "" : " (its folder made: " + answer.getAttribute("created") + ")") + (baselined.isEmpty() ? "" : "; " + baselined) + ".");
             result.setAttributeValue("style", "color: #3c763d; font-weight: bold; white-space: pre-wrap;");
         }
         catch (Exception exception)

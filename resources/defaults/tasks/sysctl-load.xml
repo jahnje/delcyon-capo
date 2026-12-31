@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="sysctl-load" kind="functional" title="Load the kernel settings">
+    <description>After a pushed /etc/sysctl.conf or a file in /etc/sysctl.d: sysctl --system sets them all now, as at boot.</description>
+    <step title="Load them" timeout="60" exec="sysctl --system"/>
+</task>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="rpm-verify" kind="read-only" title="Files compared with their packages">
+    <description>Each path given (globs too) with the package it came from and how it differs from what that package installed: rpm -V's flags (5 content, M mode, U owner, G group, T time...; config marks a configuration file) or "same", "unowned" for one no package has, "missing" for one that isn't there. Only looks. Shows which files a machine's setup changed, and lets a test say a package's files are as shipped.</description>
+    <parameter name="PATHS" default="/etc/ssh/sshd_config /etc/login.defs /etc/sudoers" description="The paths, space-separated; globs allowed"/>
+    <step title="Verify them" timeout="300" exec="for p in @@PATHS@@; do if [ ! -e &quot;$p&quot; ]; then echo &quot;missing - $p&quot;; continue; fi; [ -d &quot;$p&quot; ] &amp;&amp; continue; k=$(rpm -qf --qf '%{NAME}\n' -- &quot;$p&quot; 2&gt;/dev/null | head -1); if [ -z &quot;$k&quot; ] || ! rpm -q &quot;$k&quot; &gt;/dev/null 2&gt;&amp;1; then echo &quot;unowned - $p&quot;; continue; fi; l=$(rpm -V --nomtime &quot;$k&quot; 2&gt;/dev/null | awk -v f=&quot;$p&quot; '$NF==f {print $1 ($2==&quot;c&quot; ? &quot;,config&quot; : &quot;&quot;)}'); echo &quot;${l:-same} $k $p&quot;; done"/>
+    <records key="path" compare="state,package">
+        <regex>^(?&lt;state&gt;\S+) (?&lt;package&gt;\S+) (?&lt;path&gt;/.*)$</regex>
+    </records>
+</task>

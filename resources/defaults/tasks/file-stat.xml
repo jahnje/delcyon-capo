@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="file-stat" kind="read-only" title="Files' owners, modes and SELinux labels">
+    <description>Each path given (globs too, as the shell expands them) with its mode, owner, group, SELinux label and kind, from stat - and a directory's own, not what's in it. Only looks. Its records are what compliance tests check for permissions a configuration rule can't hold (directories, files no rule manages).</description>
+    <parameter name="PATHS" default="/etc/crontab /etc/cron.d /etc/cron.daily /etc/cron.hourly /etc/cron.weekly /etc/cron.monthly /etc/cron.allow /etc/at.allow /boot/grub2/grub.cfg /boot/grub2/grubenv /boot/grub2/user.cfg /etc/ssh/sshd_config.d /etc/passwd /etc/shadow /etc/group /etc/gshadow" description="The paths, space-separated; globs allowed"/>
+    <step title="Look at them" timeout="120" exec="for p in @@PATHS@@; do if [ -e &quot;$p&quot; ] || [ -L &quot;$p&quot; ]; then stat -c '%a %U %G %C %F|%n' -- &quot;$p&quot; | sed 's/ regular empty file|/ file|/; s/ regular file|/ file|/; s/ symbolic link|/ link|/; s/|/ /'; else echo &quot;- - - - missing $p&quot;; fi; done"/>
+    <records key="path" compare="mode,owner,group,label,kind">
+        <regex>^(?&lt;mode&gt;\S+) (?&lt;owner&gt;\S+) (?&lt;group&gt;\S+) (?&lt;label&gt;\S+) (?&lt;kind&gt;\S+) (?&lt;path&gt;/.*)$</regex>
+    </records>
+</task>

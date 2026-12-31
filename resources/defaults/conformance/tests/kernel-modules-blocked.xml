@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="kernel-modules-blocked" title="Unneeded kernel modules can't be loaded" severity="medium">
+    <description>Each of MODULES - filesystems, protocols and devices a server doesn't use, CIS's list - can't be loaded: modprobe runs /bin/false in its place (not /bin/true, which hides the refusal), it's blacklisted, and it isn't loaded now. Or this kernel hasn't got it. As the modules-blocked task asks modprobe, whichever /etc/modprobe.d file says it. Put it right: install X /bin/false and blacklist X in /etc/modprobe.d/X.conf (the configuration policy has them), and rmmod one that's loaded.</description>
+    <parameter name="MODULES" default="atm can cramfs dccp firewire-core freevxfs hfs hfsplus jffs2 rds sctp squashfs tipc udf usb-storage"/>
+    <task name="modules-blocked">
+        <record count="1+" expect="@install = 'none' or (@install = 'false' and @blacklisted = 'yes' and @loaded = 'no')" message="modules can still be loaded"/>
+    </task>
+</test>

@@ -126,7 +126,7 @@ Each call is something a page does: the same action, under the same leaf of the 
 - **Compliance:** `POST .../compliance/policies/<policy>` and `.../compliance/tests/<test>` (`assign` / `add` false takes it away), `.../compliance/tests/<test>/ignore`.
 - **Capo client:** `POST .../policy/allow/<task>`, `.../update`.
 - **Public files:** `GET /api/public` (`folder`) lists them, for any user; `POST /api/public` (`path`, `content` in base64) puts one in, and `POST /api/public/delete` (`path`) removes a file or a folder and all in it, with Library > Public files.
-- **Library and releases:** `POST /api/tasks/<task>` (a new task), `/api/releases/<release>/publish`, `/api/releases/<release>/default`.
+- **Library and releases:** `POST /api/tasks/<task>` (a new task), `/api/tasks/<task>/file` (a task's whole file), `/api/tasks/<task>/shipped` (back as shipped), `/api/compliance/tests/<test>` and `/api/compliance/policies/<policy>` (a compliance file), `/api/configuration/library/file/delete`, `/api/releases/<release>/publish`, `/api/releases/<release>/default`.
 
 A refusal is HTTP 403 with what's missing, for example `{"error": "mcp isn't allowed to reboot build.gal (capo.client.3)"}`. A bad token is 401, a call that doesn't exist 404, and a wrong value 400. What an API user does is logged and recorded with its name, for example `mcp (api 10.10.8.74)` on a task run. Users and roles aren't managed through the API.
 

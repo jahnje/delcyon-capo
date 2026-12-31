@@ -519,6 +519,15 @@ public class ApiCalls implements Secured
             configuration.saveLibraryFile(name, content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             return "Saved library file " + name + " (" + content.length() + " characters) as a new version";
         });
+        add("POST", "/api/configuration/library/file/delete", ANY_USER, "Configuration > Library > a file > Delete", "Deletes a library file and its versions (needs the library permission): name. Refused while a copy rule uses it", request -> {
+            String name = request.text("name", "");
+            if (server.getConfigurationService().getLibraryFile(name) == null)
+            {
+                throw new IllegalArgumentException("No library file " + name);
+            }
+            server.getConfigurationService().deleteLibraryFile(name);
+            return "Deleted library file " + name;
+        });
         add("POST", "/api/clients/{client}/configuration/import", Permission.CONFIGURATION_RULES.getPath(), "Files > Import", "Imports the file at path from it: kept for it alone and managed there from then on", request -> {
             String path = request.text("path", "");
             return "Imported " + path + " from " + request.client() + " to " + server.getConfigurationService().importForClient(request.client(), path).getResourceURI().getResourceURIString();
@@ -976,6 +985,16 @@ public class ApiCalls implements Secured
         add("POST", "/api/clients/{client}/configuration/services/import", Permission.CONFIGURATION_RULES.getPath(), "Services > Import services", "Into its own policy: whether each of its services is enabled now - those a policy already says, or a shared policy says otherwise, left as they are", request -> server.getConfigurationService().importServices(request.client()));
 
         //---- servers/compliance
+        add("GET", "/api/compliance/tests/{test}", ANY_USER, "the tree's compliance/tests", "A library test's file, as it's kept", request -> server.getConformanceService().text(true, request.path.get("test")));
+        add("POST", "/api/compliance/tests/{test}", Permission.LIBRARY_COMPLIANCE.getPath(), "the tree's compliance/tests > edit", "Saves a library test (content), new or as a new version: the schema has to accept it, or nothing changes", request -> {
+            server.getConformanceService().save(true, request.path.get("test"), request.text("content", ""));
+            return "saved compliance/tests/" + request.path.get("test") + ".xml";
+        });
+        add("GET", "/api/compliance/policies/{policy}", ANY_USER, "the tree's compliance/policies", "A library policy's file, as it's kept", request -> server.getConformanceService().text(false, request.path.get("policy")));
+        add("POST", "/api/compliance/policies/{policy}", Permission.LIBRARY_COMPLIANCE.getPath(), "the tree's compliance/policies > edit", "Saves a library policy (content), new or as a new version: the schema has to accept it, or nothing changes", request -> {
+            server.getConformanceService().save(false, request.path.get("policy"), request.text("content", ""));
+            return "saved compliance/policies/" + request.path.get("policy") + ".xml";
+        });
         add("POST", "/api/clients/{client}/compliance/policies/{policy}", Permission.COMPLIANCE_ASSIGN.getPath(), "Compliance > Assign a policy", "Gives it the policy (assign=false takes it away)", request -> server.getConformanceService().assign(request.path.get("policy"), request.client(), request.flag("assign", true)));
         add("POST", "/api/clients/{client}/compliance/tests/{test}", Permission.COMPLIANCE_ASSIGN.getPath(), "Compliance > Add a test", "Gives it the test (add=false takes it away); a JSON object values, {\"MODULE\": \"wazuh_control\"}, gives its parameters values here", request -> request.flag("add", true) && request.body.has("values") && request.body.get("values").isJsonObject() ? server.getConformanceService().chooseTest(request.client(), request.path.get("test"), values(request)) : server.getConformanceService().chooseTest(request.client(), request.path.get("test"), request.flag("add", true)));
         add("POST", "/api/clients/{client}/compliance/tests/{test}/ignore", Permission.COMPLIANCE_IGNORE.getPath(), "Compliance > Ignore", "Ignores the test on it (ignore=false stops ignoring it)", request -> server.getConformanceService().skip(request.client(), request.path.get("test"), request.flag("ignore", true)));
@@ -999,6 +1018,15 @@ public class ApiCalls implements Secured
 
         //---- library
         add("POST", "/api/tasks/{task}", Permission.LIBRARY_TASKS.getPath(), "Tasks > Workbench > New task", "Makes a new task in the library", request -> server.getTaskService().create(request.path.get("task")));
+        add("GET", "/api/tasks/{task}/file", ANY_USER, "Tasks", "A library task's file, as it's kept", request -> server.getTaskService().text(request.path.get("task")));
+        add("POST", "/api/tasks/{task}/file", Permission.LIBRARY_TASKS.getPath(), "Tasks > a task's file", "Saves a library task's whole file (content) as a new version: a <task> of that name that works, or nothing changes", request -> {
+            server.getTaskService().save(request.path.get("task"), request.text("content", ""));
+            return "saved tasks/" + request.path.get("task") + ".xml";
+        });
+        add("POST", "/api/tasks/{task}/shipped", Permission.LIBRARY_TASKS.getPath(), "Tasks > a task's file", "Puts a task capo ships back as this release ships it, as a new version - how a changed shipped task reaches a server that already has it", request -> {
+            server.getTaskService().putBackAsShipped(request.path.get("task"));
+            return "tasks/" + request.path.get("task") + ".xml is as shipped";
+        });
 
         //---- releases
         add("POST", "/api/releases/{release}/publish", Permission.RELEASES_PUBLISH.getPath(), "Releases > Publish", "Publishes this server's build as the release", request -> {

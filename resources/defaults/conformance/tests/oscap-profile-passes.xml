@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="oscap-profile-passes" title="The SCAP benchmark's profile passes" severity="high">
+    <description>OpenSCAP evaluates the machine against a SCAP Security Guide profile (the oscap-eval task: CIS Server Level 1 unless PROFILE says) and no rule fails or errs, but those EXCEPTIONS lists - each one a decision made, and said where the policy gives it. A rule SCAP can't check well is better a capo test of its own. Put it right on the machine: oscap-eval's FIX gives SCAP's own remedy for a rule, and the configuration policy holds the files that pass.</description>
+    <parameter name="PROFILE" default="cis_server_l1" description="The profile's id without xccdf_org.ssgproject.content_profile_ (cis_server_l1, cis, stig...)"/>
+    <parameter name="EXCEPTIONS" default="^$" description="Rules that may fail: a regular expression on the rule's id, without xccdf_org.ssgproject.content_rule_"/>
+    <task name="oscap-eval" timeout="1800">
+        <record count="50+" message="oscap should have evaluated the profile's rules (is openscap-scanner and scap-security-guide installed?)"/>
+        <record where="@result = ('fail', 'error') and not(matches(@rule, '@@EXCEPTIONS@@'))" count="0" message="rules of @@PROFILE@@ fail"/>
+    </task>
+</test>

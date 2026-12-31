@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="crypto-policy" title="The system crypto policy is the one chosen" severity="medium">
+    <description>update-crypto-policies has POLICY in force (/etc/crypto-policies/state/current) - what OpenSSL, GnuTLS, NSS, OpenSSH and the rest follow. LEGACY is GAL's choice for now, for older peers. Put it right: update-crypto-policies --set POLICY.</description>
+    <parameter name="POLICY" default="DEFAULT" description="The policy, with any modules: DEFAULT, LEGACY, DEFAULT:NO-SHA1..."/>
+    <file path="/etc/crypto-policies/state/current" contains="^@@POLICY@@\s*$"/>
+    <file path="/etc/crypto-policies/config" contains="^@@POLICY@@\s*$"/>
+</test>

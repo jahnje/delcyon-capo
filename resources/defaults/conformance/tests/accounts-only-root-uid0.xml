@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="accounts-only-root-uid0" title="Only root has uid 0" severity="critical">
+    <description>root is the only account with user id 0 - another one is root under another name.</description>
+    <task name="local-accounts">
+        <record where="@uid = '0'" count="1" expect="@user = 'root'" message="only root should have uid 0"/>
+    </task>
+</test>

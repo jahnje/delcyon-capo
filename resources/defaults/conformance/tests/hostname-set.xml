@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="hostname-set" title="The machine has its own name" severity="low">
+    <description>/etc/hostname names the machine - not localhost, which every unnamed machine is, in logs, Wazuh and capo alike. Put it right: hostnamectl set-hostname (capo's set-hostname task).</description>
+    <file path="/etc/hostname" contains="^[A-Za-z0-9]" lacks="^localhost(\.localdomain)?\s*$"/>
+</test>

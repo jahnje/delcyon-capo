@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="reload-nftables" kind="functional" title="Check and load the nftables rules">
+    <description>After a pushed /etc/sysconfig/nftables.conf (or a file it includes): nft -c checks the whole of it first - a mistake leaves the rules loaded now as they are - then systemctl reload nftables replaces them in one step. nft-ruleset shows what's loaded.</description>
+    <parameter name="CONF" default="/etc/sysconfig/nftables.conf" description="The file nftables.service loads"/>
+    <step title="Check it" timeout="60" exec="nft -c -f @@CONF@@"/>
+    <step title="Load it" timeout="60" exec="systemctl reload nftables &amp;&amp; systemctl is-active nftables"/>
+</task>

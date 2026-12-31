@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="modules-blocked" kind="read-only" title="Kernel modules kept from loading">
+    <description>For each module given: what modprobe would do to load it (modprobe -n -v, so nothing's loaded) - "false" or "true" when an install line runs /bin/false or /bin/true instead, "loads" when it would load, "none" when this kernel hasn't got it - whether a blacklist line keeps it from loading by alias, and whether it's loaded now. Only looks. Whichever /etc/modprobe.d file does it, the answer's the same.</description>
+    <parameter name="MODULES" default="atm can cramfs dccp firewire-core freevxfs hfs hfsplus jffs2 rds sctp squashfs tipc udf usb-storage" description="The modules, space-separated"/>
+    <step title="Ask modprobe" timeout="60" exec="for m in @@MODULES@@; do o=$(modprobe -n -v &quot;$m&quot; 2&gt;&amp;1); case &quot;$o&quot; in *'install /bin/false'*|*'install /usr/bin/false'*) s=false;; *'install /bin/true'*|*'install /usr/bin/true'*) s=true;; *'not found'*) s=none;; *insmod*) s=loads;; '') s=loaded;; *) s=other;; esac; b=no; modprobe --showconfig 2&gt;/dev/null | grep -qE &quot;^blacklist $(echo $m | tr - _)\$&quot; &amp;&amp; b=yes; l=no; lsmod | awk '{print $1}' | grep -qx &quot;$(echo $m | tr - _)&quot; &amp;&amp; l=yes; echo &quot;$m $s $b $l&quot;; done"/>
+    <records key="module" compare="install,blacklisted,loaded">
+        <regex>^(?&lt;module&gt;\S+) (?&lt;install&gt;\S+) (?&lt;blacklisted&gt;yes|no) (?&lt;loaded&gt;yes|no)$</regex>
+    </records>
+</task>

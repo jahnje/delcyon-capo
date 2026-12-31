@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="audit-rules-watched" title="Every kind of audit event is watched" severity="high">
+    <description>The rules loaded in the kernel (audit-loaded) include each kind of event the hardening kit's /etc/audit/rules.d watches, by its key: identity files, mounts, sessions and logins, deletions, SELinux policy, permission and privileged commands, user changes, kernel modules, the clock, the hostname and network, sudoers (scope) and acting as another user. More than SCAP asks, and what's loaded, not what's on disk. Put it right: the rules files from the el10 configuration, then augenrules --load (and a reboot where they're locked).</description>
+    <task name="audit-loaded">
+        <record where="@kind = 'rule' and matches(@value, '(-k |key=)identity( |$)')" count="1+" message="no audit rule loaded with key identity"/>
+        <record where="@kind = 'rule' and matches(@value, '(-k |key=)mounts( |$)')" count="1+" message="no audit rule loaded with key mounts"/>
+        <record where="@kind = 'rule' and matches(@value, '(-k |key=)session( |$)')" count="1+" message="no audit rule loaded with key session"/>
+        <record where="@kind = 'rule' and matches(@value, '(-k |key=)logins( |$)')" count="1+" message="no audit rule loaded with key logins"/>
+        <record where="@kind = 'rule' and matches(@value, '(-k |key=)delete( |$)')" count="1+" message="no audit rule loaded with key delete"/>
+        <record where="@kind = 'rule' and matches(@value, '(-k |key=)MAC-policy( |$)')" count="1+" message="no audit rule loaded with key MAC-policy"/>
+        <record where="@kind = 'rule' and matches(@value, '(-k |key=)perm_chng( |$)')" count="1+" message="no audit rule loaded with key perm_chng"/>
+        <record where="@kind = 'rule' and matches(@value, '(-k |key=)priv_cmd( |$)')" count="1+" message="no audit rule loaded with key priv_cmd"/>
+        <record where="@kind = 'rule' and matches(@value, '(-k |key=)usermod( |$)')" count="1+" message="no audit rule loaded with key usermod"/>
+        <record where="@kind = 'rule' and matches(@value, '(-k |key=)kernel_modules( |$)')" count="1+" message="no audit rule loaded with key kernel_modules"/>
+        <record where="@kind = 'rule' and matches(@value, '(-k |key=)time-change( |$)')" count="1+" message="no audit rule loaded with key time-change"/>
+        <record where="@kind = 'rule' and matches(@value, '(-k |key=)system-locale( |$)')" count="1+" message="no audit rule loaded with key system-locale"/>
+        <record where="@kind = 'rule' and matches(@value, '(-k |key=)scope( |$)')" count="1+" message="no audit rule loaded with key scope"/>
+        <record where="@kind = 'rule' and matches(@value, '(-k |key=)user_emulation( |$)')" count="1+" message="no audit rule loaded with key user_emulation"/>
+    </task>
+</test>

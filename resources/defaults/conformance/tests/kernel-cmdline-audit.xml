@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="kernel-cmdline-audit" title="The kernel audits from boot, with SELinux on" severity="high">
+    <description>The running kernel was started with audit=1 (processes from before auditd are audited too) and an audit_backlog_limit, and with nothing turning SELinux off (selinux=0, enforcing=0). Put it right: grubby --update-kernel=ALL --args="audit=1 audit_backlog_limit=8192", then a reboot.</description>
+    <file path="/proc/cmdline" contains="(^|\s)audit=1(\s|$)" lacks="(^|\s)(selinux|enforcing)=0(\s|$)"/>
+    <file path="/proc/cmdline" contains="(^|\s)audit_backlog_limit=[0-9]{4,}(\s|$)"/>
+</test>

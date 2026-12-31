@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="authselect-apply" kind="functional" title="Apply the authselect profile">
+    <description>After a pushed file in an authselect profile (/etc/authselect/custom/...): writes /etc/pam.d and nsswitch.conf from it. Where PROFILE is already selected, authselect apply-changes; where it isn't, authselect select PROFILE FEATURES, keeping a backup of what was there (authselect backup-list).</description>
+    <parameter name="PROFILE" default="custom/hardening" description="The profile: custom/NAME for one in /etc/authselect/custom"/>
+    <parameter name="FEATURES" default="" description="Its features, space-separated (with-faillock ...), when it's selected"/>
+    <step title="Apply it" timeout="120" exec="P='@@PROFILE@@'; if [ &quot;$(authselect current --raw 2&gt;/dev/null | awk '{print $1}')&quot; = &quot;$P&quot; ]; then authselect apply-changes; else authselect select &quot;$P&quot; @@FEATURES@@ --force --backup=capo-$(date +%Y%m%d-%H%M%S); fi; authselect current"/>
+</task>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="nftables-running" title="nftables is the firewall, and it's on" severity="high">
+    <description>nftables.service loads the rules at boot and is running, and firewalld isn't there to replace them. Put it right: systemctl enable --now nftables; dnf remove firewalld.</description>
+    <service name="nftables" enabled="true" active="true"/>
+    <package name="firewalld" installed="false"/>
+    <task name="nft-ruleset">
+        <record where="@chain = 'input' and starts-with(@rule, 'policy ')" count="1+" message="no input chain is loaded"/>
+    </task>
+</test>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="ssh-authorized-keys" kind="read-only" title="SSH authorized_keys files">
+    <description>Every authorized_keys (and authorized_keys2) in root's and each account's home: its owner, mode, how many keys it holds and whose home it's in. Only looks - the keys themselves aren't shown. Tests check root has none and each is its owner's and private, whatever the machine's users are.</description>
+    <step title="Find them" timeout="60" exec="while IFS=: read -r u x uid gid gecos home shell; do for f in &quot;$home/.ssh/authorized_keys&quot; &quot;$home/.ssh/authorized_keys2&quot;; do [ -f &quot;$f&quot; ] || continue; n=$(grep -cE '^(ssh|ecdsa|sk-)' &quot;$f&quot;); echo &quot;$u $(stat -c '%U %a' &quot;$f&quot;) $n $f&quot;; done; done &lt; /etc/passwd | sort -u"/>
+    <records key="path" compare="owner,mode,keys">
+        <regex>^(?&lt;account&gt;\S+) (?&lt;owner&gt;\S+) (?&lt;mode&gt;\d+) (?&lt;keys&gt;\d+) (?&lt;path&gt;/.*)$</regex>
+    </records>
+</task>

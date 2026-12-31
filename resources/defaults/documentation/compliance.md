@@ -67,3 +67,22 @@ Changes apply at the next check. Click **Check now** to see them straight away.
 ## Tests that use tasks
 
 A test's `<task name="..."/>` check runs a task from the library. Only read-only tasks (`kind="read-only"`) run for a test. The client's policy has to allow the task, and can refuse all read-only tasks with `<tasks readOnly="deny">`.
+
+## Hardening tests
+
+These shipped tests check a hardened server. They're generic: their parameters carry a site's choices, and a policy gives the values (`<test name="..."><value name="..." value="..."/></test>`).
+
+- `oscap-profile-passes` (PROFILE, EXCEPTIONS): no rule of a SCAP Security Guide profile fails, except the rules EXCEPTIONS names (a regular expression). Each exception is a decision, and the policy holding it is the place to say why. It uses `oscap-eval`, which takes a few minutes.
+- `audit-rules-immutable` (MIN_RULES, BACKLOG) and `audit-rules-watched`: the audit rules loaded in the kernel, not their files. They're locked (`-e 2`), there are enough of them, and each kind of event is watched, by its key.
+- `kernel-cmdline-audit`: the running kernel has `audit=1` and an `audit_backlog_limit`, and nothing turns SELinux off.
+- `crypto-policy` (POLICY): the system crypto policy in force.
+- `nftables-running`, `nft-default-drop` (OUTPUT_POLICY) and `nft-ssh-only-from` (SOURCES, PORT): check the firewall as loaded. `nft-names-in-hosts` says every host name the rules use is in /etc/hosts. nftables loads before DNS at boot, and one name it can't resolve keeps all the rules from loading.
+- `nft-port-open` (PORT, PROTOCOL, CHAIN, SOURCES): a service's own test. Put it in the service's policy with its port.
+- `sshd-hardened` (PASSWORD_AUTH, TCP_FORWARDING, ALIVE_INTERVAL, ALIVE_COUNT): sshd's settings as `sshd -T` gives them, whichever file sets them.
+- `accounts-no-empty-passwords`, `accounts-only-root-uid0`, `accounts-password-aging` (MAX_DAYS, MIN_DAYS, MIN_UID), `ssh-authorized-keys-private` (ROOT_KEYS): whoever the machine's users are.
+- `mount-options`, `kernel-modules-blocked` (MODULES), `cron-locked-down`, `grub-config-private`: any disk layout, and whichever file blocks the module. A filesystem or file the machine hasn't got isn't asked for.
+- `rsyslog-forwards` (TARGET), `wazuh-agent-running`, `hostname-set`.
+
+## Saving tests and policies by the API
+
+`GET /api/compliance/tests/<test>` and `/api/compliance/policies/<policy>` give a library test's or policy's file. `POST` with `content` saves it as a new version. The root has to be a `<test>` or `<policy>` of that name and fit the schema, or nothing's saved. Changing tests needs the library's compliance permission.

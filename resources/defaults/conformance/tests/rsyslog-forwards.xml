@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="rsyslog-forwards" title="Logs are sent to the log server" severity="medium">
+    <description>rsyslog is running and sends everything (*.*) to TARGET - GAL's Graylog input on monitor.admin. Put it right: the rsyslog.conf from the configuration policy, then reload rsyslog.</description>
+    <parameter name="TARGET" default="[A-Za-z0-9.-]+" description="Where to: a regular expression on the host (monitor\.admin)"/>
+    <service name="rsyslog" enabled="true" active="true"/>
+    <file path="/etc/rsyslog.conf" contains="^\*\.\*\s+@{1,2}(\(o\))?@@TARGET@@(:[0-9]+)?\s*$"/>
+</test>

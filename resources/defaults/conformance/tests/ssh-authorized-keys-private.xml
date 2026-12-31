@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="ssh-authorized-keys-private" title="SSH keys files are their owners' alone" severity="high">
+    <description>Every authorized_keys file (ssh-authorized-keys finds them in each account's home) belongs to that account and no one else can write it or read it (600 or less), and root has none unless ROOT_KEYS says - GAL logs in as a person, then sudo. Put it right: chown the file to its account, chmod 600.</description>
+    <parameter name="ROOT_KEYS" default="0" description="How many keys files root may have: 0, or 0+ where root logs in by key"/>
+    <task name="ssh-authorized-keys">
+        <record count="0+" expect="@owner = @account and matches(@mode, '^[0-6]00$')" message="keys files should be their account's, mode 600 or less"/>
+        <record where="@account = 'root'" count="@@ROOT_KEYS@@" message="root has an authorized_keys"/>
+    </task>
+</test>

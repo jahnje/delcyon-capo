@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="local-accounts" kind="read-only" title="Local accounts and their password ageing">
+    <description>Each local account (/etc/passwd): its uid, shell and groups, whether it has a password (set, locked or empty - never the hash), and from /etc/shadow its last change, minimum and maximum days, and today's day, all in days since 1970. Only looks. Tests check who may log in and how their passwords age, whatever the machine's users are.</description>
+    <step title="List them" timeout="60" exec="today=$(( $(date +%s) / 86400 )); while IFS=: read -r u x uid gid gecos home shell; do s=$(getent shadow &quot;$u&quot;); pw=$(echo &quot;$s&quot; | cut -d: -f2); case &quot;$pw&quot; in '') st=empty;; '!'*|'*'*) st=locked;; *) st=set;; esac; last=$(echo &quot;$s&quot; | cut -d: -f3); min=$(echo &quot;$s&quot; | cut -d: -f4); max=$(echo &quot;$s&quot; | cut -d: -f5); g=$(id -nG &quot;$u&quot; 2&gt;/dev/null | tr ' ' ','); echo &quot;$u $uid $shell $st ${last:--} ${min:--} ${max:--} $today ${g:--} $home&quot;; done &lt; /etc/passwd"/>
+    <records key="user" compare="uid,shell,password,min,max,groups">
+        <regex>^(?&lt;user&gt;\S+) (?&lt;uid&gt;\d+) (?&lt;shell&gt;\S+) (?&lt;password&gt;set|locked|empty) (?&lt;last&gt;\S+) (?&lt;min&gt;\S+) (?&lt;max&gt;\S+) (?&lt;today&gt;\d+) (?&lt;groups&gt;\S+) (?&lt;home&gt;.*)$</regex>
+    </records>
+</task>

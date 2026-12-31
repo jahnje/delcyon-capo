@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="nft-names-in-hosts" title="The firewall's host names are in /etc/hosts" severity="high">
+    <description>Every host name the nftables rules use is in /etc/hosts: nftables loads them at boot, before the network and DNS are up, and a name only DNS knows keeps all of them from loading - the machine boots with no firewall. As the nft-names task finds them (getent -s files). Put it right: the name in /etc/hosts (GAL's shared hosts file), or an address in the rule.</description>
+    <task name="nft-names">
+        <record where="@from != 'files'" count="0" message="the nftables rules use names /etc/hosts hasn't got"/>
+    </task>
+</test>

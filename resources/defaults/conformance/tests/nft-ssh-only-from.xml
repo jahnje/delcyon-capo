@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="nft-ssh-only-from" title="SSH is let in only from where it should be" severity="high">
+    <description>Every input rule that accepts the SSH port names where from (ip saddr), and it's one of SOURCES - GAL's is ssh.admin alone; there's no rule letting anyone in. As loaded (nft-ruleset prints addresses as numbers).</description>
+    <parameter name="SOURCES" default="[0-9.]+(/[0-9]+)?" description="Where from: a regular expression on the address or network (10\.10\.3\.7)"/>
+    <parameter name="PORT" default="22" description="sshd's port"/>
+    <task name="nft-ruleset">
+        <record where="@chain = 'input' and matches(@rule, '(tcp )?dport (@@PORT@@|\{([^}]*[^0-9])?@@PORT@@([^0-9][^}]*)?\})( |$)') and matches(@rule, ' accept$')" count="1+" expect="matches(@rule, 'ip6? saddr (@@SOURCES@@)( |$)')" message="SSH should be let in only from @@SOURCES@@"/>
+    </task>
+</test>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="mount-options" title="Filesystems are mounted with the options they should be" severity="medium">
+    <description>As mounted now (the mounts task): /tmp and /dev/shm nodev, nosuid and noexec; /var/tmp, /var/log and /var/log/audit the same, and /home and /var nodev and nosuid, wherever they're filesystems of their own; network filesystems nodev and nosuid; removable media nodev, nosuid and noexec. Fits any layout: a filesystem the machine hasn't got isn't asked for. Put it right: the options in /etc/fstab (or tmp.mount), then mount -o remount.</description>
+    <task name="mounts">
+        <record where="@target = '/tmp'" count="1" expect="matches(@options, '(^|,)nodev(,|$)') and matches(@options, '(^|,)nosuid(,|$)') and matches(@options, '(^|,)noexec(,|$)')" message="/tmp should be a filesystem of its own (tmp.mount, or a partition), mounted nodev,nosuid,noexec"/>
+        <record where="@target = '/dev/shm'" count="1" expect="matches(@options, '(^|,)nodev(,|$)') and matches(@options, '(^|,)nosuid(,|$)') and matches(@options, '(^|,)noexec(,|$)')" message="/dev/shm should be mounted nodev,nosuid,noexec"/>
+        <record where="@target = '/var/tmp'" count="0-1" expect="matches(@options, '(^|,)nodev(,|$)') and matches(@options, '(^|,)nosuid(,|$)') and matches(@options, '(^|,)noexec(,|$)')" message="/var/tmp should be mounted nodev,nosuid,noexec"/>
+        <record where="@target = '/home'" count="0-1" expect="matches(@options, '(^|,)nodev(,|$)') and matches(@options, '(^|,)nosuid(,|$)')" message="/home should be mounted nodev,nosuid"/>
+        <record where="@target = '/var'" count="0-1" expect="matches(@options, '(^|,)nodev(,|$)') and matches(@options, '(^|,)nosuid(,|$)')" message="/var should be mounted nodev,nosuid"/>
+        <record where="@target = '/var/log'" count="0-1" expect="matches(@options, '(^|,)nodev(,|$)') and matches(@options, '(^|,)nosuid(,|$)') and matches(@options, '(^|,)noexec(,|$)')" message="/var/log should be mounted nodev,nosuid,noexec"/>
+        <record where="@target = '/var/log/audit'" count="0-1" expect="matches(@options, '(^|,)nodev(,|$)') and matches(@options, '(^|,)nosuid(,|$)') and matches(@options, '(^|,)noexec(,|$)')" message="/var/log/audit should be mounted nodev,nosuid,noexec"/>
+        <record where="@fstype = ('nfs', 'nfs4', 'cifs', 'smb3', 'fuse.sshfs')" count="0+" expect="matches(@options, '(^|,)nodev(,|$)') and matches(@options, '(^|,)nosuid(,|$)')" message="network filesystems should be mounted nodev,nosuid"/>
+        <record where="starts-with(@target, '/media/') or starts-with(@target, '/run/media/') or starts-with(@target, '/mnt/usb')" count="0+" expect="matches(@options, '(^|,)nodev(,|$)') and matches(@options, '(^|,)nosuid(,|$)') and matches(@options, '(^|,)noexec(,|$)')" message="removable media should be mounted nodev,nosuid,noexec"/>
+    </task>
+</test>

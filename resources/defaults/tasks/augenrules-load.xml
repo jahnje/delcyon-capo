@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="augenrules-load" kind="functional" title="Load the audit rules">
+    <description>After a pushed file in /etc/audit/rules.d: augenrules builds /etc/audit/audit.rules from them and loads it. Where the rules are locked (-e 2, auditctl -s says enabled 2) the kernel keeps the old ones until the next boot - it says so; audit-loaded shows what's loaded.</description>
+    <step title="Check and load" timeout="120" exec="augenrules --check; augenrules --load || exit 1; if auditctl -s | grep -q '^enabled 2'; then echo 'The rules are locked (-e 2): the new ones load at the next boot.'; fi"/>
+</task>

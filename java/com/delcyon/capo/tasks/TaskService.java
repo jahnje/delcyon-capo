@@ -53,7 +53,7 @@ public class TaskService implements RepositoryDocuments, com.delcyon.capo.securi
     public static final String SCHEMA = "defaults/tasks/tasks.xsd";
     public static final String RUNS = "task-runs";
     public static final String DESIRED_POLICY = "policy.xml";
-    private static final String[] SHIPPED_TASKS = { "restart-service", "webapp-probe", "reload-postgresql", "reload-postfix", "newaliases", "systemd-reload", "processes", "listening-ports", "enabled-services", "kernel-modules", "aide-install", "aide-init", "aide-check", "aide-update", "aide-store", "aide-schedules", "aide-last-run", "install-server-package", "move-capo-client", "label-capo-client", "set-hostname", "grow-root", "disk-usage", "yum-clean", "named-checkconf", "reload-named", "file-label", "truncate-log", "named-dynamic-zone", "graylog-alerts" };
+    private static final String[] SHIPPED_TASKS = { "restart-service", "webapp-probe", "reload-postgresql", "reload-postfix", "newaliases", "systemd-reload", "processes", "listening-ports", "enabled-services", "kernel-modules", "aide-install", "aide-init", "aide-check", "aide-update", "aide-store", "aide-schedules", "aide-last-run", "install-server-package", "move-capo-client", "label-capo-client", "set-hostname", "grow-root", "disk-usage", "yum-clean", "named-checkconf", "reload-named", "file-label", "truncate-log", "named-dynamic-zone", "graylog-alerts", "oscap-eval", "file-stat", "audit-loaded", "nft-ruleset", "local-accounts", "ssh-authorized-keys", "mounts", "augenrules-load", "sysctl-load", "authselect-apply", "dconf-update", "reload-service", "reload-nftables", "rpm-verify", "update-crypto-policies", "nft-names", "modules-blocked", "sshd-effective" };
     private static final String DECLARATION = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     private static final Pattern PLACEHOLDER = Pattern.compile("@@([A-Z][A-Z0-9_]*)@@");
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9._\\-]+");
@@ -384,6 +384,76 @@ public class TaskService implements RepositoryDocuments, com.delcyon.capo.securi
                 + "    <step title=\"Check it came back\" exec=\"systemctl is-active @@SERVICE@@\"/>\n"
                 + "</task>\n").getBytes(StandardCharsets.UTF_8));
         return uri;
+    }
+
+    /** a library task's file, as it's kept */
+    public String text(String name) throws Exception
+    {
+        getTask(name);
+        return new String(readBytes(TASKS + "/" + name + ".xml"), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Saves a library task's whole file as a new version: it has to be a &lt;task&gt; of that name that works (its
+     * records too), or the one before stays.
+     */
+    public void save(String name, String text) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.LIBRARY_TASKS, null);
+        if (NAME.matcher(name).matches() == false)
+        {
+            throw new IllegalArgumentException("a task's name is letters, digits, '.', '-' and '_'");
+        }
+        javax.xml.parsers.DocumentBuilderFactory factory = javax.xml.parsers.DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
+        Document document;
+        try
+        {
+            document = factory.newDocumentBuilder().parse(new java.io.ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)));
+        }
+        catch (Exception exception)
+        {
+            throw new IllegalArgumentException("it isn't XML: " + exception.getMessage());
+        }
+        Element root = document.getDocumentElement();
+        if (root.getNodeName().equals("task") == false || root.getAttribute("name").equals(name) == false)
+        {
+            throw new IllegalArgumentException("it has to be a <task name=\"" + name + "\">");
+        }
+        //capo's DOM throws for item(0) of an empty list
+        if (root.getElementsByTagName("records").getLength() > 0)
+        {
+            new Records((Element) root.getElementsByTagName("records").item(0));
+        }
+        String uri = TASKS + "/" + name + ".xml";
+        byte[] before = exists(uri) ? readBytes(uri) : null;
+        writeBytes(uri, text.getBytes(StandardCharsets.UTF_8));
+        Task saved = getTask(name);
+        if (saved.problem.isEmpty() == false)
+        {
+            if (before != null)
+            {
+                writeBytes(uri, before);
+            }
+            throw new IllegalArgumentException("not saved: " + saved.problem);
+        }
+    }
+
+    /** puts a shipped task back as this release ships it (a newer shipped version replaces the library's), as a new version */
+    public void putBackAsShipped(String name) throws Exception
+    {
+        if (java.util.Arrays.asList(SHIPPED_TASKS).contains(name) == false)
+        {
+            throw new IllegalArgumentException(name + " isn't a task capo ships");
+        }
+        try (InputStream inputStream = TaskService.class.getClassLoader().getResourceAsStream("defaults/tasks/" + name + ".xml"))
+        {
+            if (inputStream == null)
+            {
+                throw new java.io.IOException(name + ".xml isn't in this build");
+            }
+            save(name, new String(inputStream.readAllBytes(), StandardCharsets.UTF_8));
+        }
     }
 
     /**

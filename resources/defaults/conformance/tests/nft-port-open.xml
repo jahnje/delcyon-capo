@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="nft-port-open" title="The firewall lets a service's port in" severity="medium">
+    <description>A rule in the CHAIN chain accepts PROTOCOL port PORT, from SOURCES - a service's own test: put it in the service's policy with its values (PORT 5432, SOURCES 10\.10\.4\..*, say). As loaded (nft-ruleset).</description>
+    <parameter name="PORT" description="The port"/>
+    <parameter name="PROTOCOL" default="tcp" description="tcp or udp"/>
+    <parameter name="CHAIN" default="input" description="The chain: input, or output for a connection out"/>
+    <parameter name="SOURCES" default=".*" description="Where from (or to, for output): a regular expression on the whole rule's address, e.g. 10\.10\.4\.[0-9]+"/>
+    <task name="nft-ruleset">
+        <record where="@chain = '@@CHAIN@@' and matches(@rule, '@@PROTOCOL@@ dport (@@PORT@@|\{([^}]*[^0-9])?@@PORT@@([^0-9][^}]*)?\})( |$)') and matches(@rule, ' accept$') and matches(@rule, '@@SOURCES@@')" count="1+" message="nothing in @@CHAIN@@ accepts @@PROTOCOL@@ @@PORT@@ from @@SOURCES@@"/>
+    </task>
+</test>

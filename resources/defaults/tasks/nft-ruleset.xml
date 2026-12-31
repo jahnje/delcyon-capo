@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="nft-ruleset" kind="read-only" title="The nftables rules loaded now">
+    <description>nft -n list ruleset, a record a rule: its family, table and chain, and the rule as nft prints it (addresses as numbers). A base chain's hook and policy is a record of its own, rule "policy drop" say. Only looks. Tests use it to say what a machine accepts - the el10 base, and a service's own.</description>
+    <step title="List the ruleset" timeout="60" exec="nft -n list ruleset | awk '/^table /{f=$2; t=$3; next} /^\tchain /{c=$2; next} /^\t\ttype .*policy/{p=$0; sub(/.*policy /, &quot;&quot;, p); sub(/;.*/, &quot;&quot;, p); h=$0; sub(/.*hook /, &quot;&quot;, h); sub(/ .*/, &quot;&quot;, h); print f, t, c, &quot;policy &quot; p &quot; hook &quot; h; next} /^\t\t[^}]/{r=$0; sub(/^\t+/, &quot;&quot;, r); sub(/ # handle [0-9]+$/, &quot;&quot;, r); print f, t, c, r}'"/>
+    <records key="family,table,chain,rule" count="true">
+        <regex>^(?&lt;family&gt;\S+) (?&lt;table&gt;\S+) (?&lt;chain&gt;\S+) (?&lt;rule&gt;.+)$</regex>
+    </records>
+</task>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="audit-rules-immutable" title="The audit rules are loaded and locked" severity="high">
+    <description>auditd's kernel side, as the audit-loaded task sees it: auditing on and locked (enabled 2, -e 2 - no one changes the rules until a reboot), at least MIN_RULES rules loaded, a backlog of at least BACKLOG, and failures reported (failure 1 or 2). Stricter than SCAP's check of the files: these are the rules in force. Put it right: augenrules --load, and reboot where they were already locked.</description>
+    <parameter name="MIN_RULES" default="20" description="The fewest rules there should be"/>
+    <parameter name="BACKLOG" default="8192" description="The smallest backlog_limit"/>
+    <task name="audit-loaded">
+        <record where="@kind = 'status' and @name = 'enabled'" count="1" expect="@value = '2'" message="the audit rules should be locked (-e 2)"/>
+        <record where="@kind = 'status' and @name = 'backlog_limit'" count="1" expect="number(@value) ge @@BACKLOG@@" message="the audit backlog should be at least @@BACKLOG@@"/>
+        <record where="@kind = 'status' and @name = 'failure'" count="1" expect="@value = ('1', '2')" message="audit failures should be reported (-f 1 or 2)"/>
+        <record where="@kind = 'rule'" count="@@MIN_RULES@@+" message="there should be at least @@MIN_RULES@@ audit rules loaded"/>
+    </task>
+</test>

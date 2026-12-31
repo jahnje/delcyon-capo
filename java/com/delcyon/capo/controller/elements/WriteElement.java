@@ -10,7 +10,9 @@ import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFileAttributes;
 import java.text.SimpleDateFormat;
 import java.util.Base64;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.HexFormat;
 
 import org.w3c.dom.Element;
@@ -44,7 +46,7 @@ public class WriteElement extends AbstractClientSideControl implements ClientSid
 
     public enum Attributes
     {
-        path, sha256, refused, error, backup, entry, owner, group, mode, remove, restore, missing
+        path, sha256, refused, error, backup, entry, owner, group, mode, remove, restore, missing, created
     }
 
     private static final String[] supportedNamespaces = {CapoApplication.CLIENT_NAMESPACE_URI};
@@ -97,6 +99,57 @@ public class WriteElement extends AbstractClientSideControl implements ClientSid
         return (Element) writeElement.cloneNode(true);
     }
 
+    /** makes the folders a pushed file needs */
+    static class Folders
+    {
+        /**
+         * Makes a folder and those above it that aren't there: each 0755, its parent's owner and group, and labelled for
+         * SELinux as the policy says (restorecon), as a package would have made it. Says which it made.
+         */
+        public String make(Path folder) throws Exception
+        {
+            java.util.Deque<Path> missing = new java.util.ArrayDeque<Path>();
+            for (Path path = folder; path != null && Files.exists(path, LinkOption.NOFOLLOW_LINKS) == false; path = path.getParent())
+            {
+                missing.push(path);
+            }
+            if (missing.isEmpty() || Files.isDirectory(missing.peek().getParent()) == false)
+            {
+                throw new IllegalArgumentException(folder + " can't be made: something on its way there isn't a folder");
+            }
+            List<String> made = new ArrayList<String>();
+            for (Path path : missing)
+            {
+                Files.createDirectory(path);
+                PosixFileAttributeView view = Files.getFileAttributeView(path, PosixFileAttributeView.class);
+                if (view != null)
+                {
+                    view.setPermissions(java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+                    PosixFileAttributes parent = Files.readAttributes(path.getParent(), PosixFileAttributes.class);
+                    try
+                    {
+                        view.setOwner(parent.owner());
+                        view.setGroup(parent.group());
+                    }
+                    catch (java.io.IOException notRoot)
+                    {
+                        //only root can give a folder away
+                    }
+                }
+                made.add(path.toString());
+            }
+            if (new File("/usr/sbin/restorecon").canExecute())
+            {
+                List<String> command = new ArrayList<String>(List.of("/usr/sbin/restorecon", "-R"));
+                command.add(missing.peek().toString());
+                Process restorecon = new ProcessBuilder(command).redirectErrorStream(true).start();
+                restorecon.getInputStream().readAllBytes();
+                restorecon.waitFor(60, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            return String.join(" ", made);
+        }
+    }
+
     private void write(Element writeElement, String base64) throws Exception
     {
         ClientPolicy policy = ((CapoClient) CapoApplication.getApplication()).getPolicy();
@@ -128,7 +181,8 @@ public class WriteElement extends AbstractClientSideControl implements ClientSid
         }
         if (Files.isDirectory(target.getParent()) == false)
         {
-            throw new IllegalArgumentException(target.getParent() + " doesn't exist on the client");
+            //a file the machine hasn't had yet, in a folder it hasn't either (authselect's custom profile, a .d folder)
+            writeElement.setAttribute(Attributes.created.toString(), new Folders().make(target.getParent()));
         }
         boolean existed = Files.exists(target, LinkOption.NOFOLLOW_LINKS);
         PosixFileAttributes before = existed ? Files.readAttributes(target, PosixFileAttributes.class, LinkOption.NOFOLLOW_LINKS) : null;

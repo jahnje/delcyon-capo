@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="sshd-effective" kind="read-only" title="sshd's settings as it applies them">
+    <description>sshd -T: every setting as sshd puts it together from sshd_config, its drop-ins and its defaults - what it enforces, whichever file says it. Keys are lower case (permitrootlogin no). Only looks; the host keys' contents aren't shown.</description>
+    <step title="Ask sshd" timeout="60" exec="/usr/sbin/sshd -T 2&gt;&amp;1 | sort"/>
+    <records key="setting,value" count="false">
+        <regex>^(?&lt;setting&gt;[a-z0-9]+) (?&lt;value&gt;.*)$</regex>
+    </records>
+</task>

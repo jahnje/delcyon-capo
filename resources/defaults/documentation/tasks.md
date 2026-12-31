@@ -162,6 +162,13 @@ The shipped tests [sshd-confined](capo:/compliance/tests/sshd-confined.xml) and 
 - `label-capo-client`: labels the client's bin/ bin_t (DIR, default /var/capo/client) so systemd may run capo-client.sh when SELinux enforces - a semanage fcontext rule, or chcon where semanage isn't there or fails (a full relabel undoes chcon: run it again then). For a client whose labelling during the move or install didn't take. Nothing is restarted.
 - `install-server-package`: installs an rpm in the server's public files' `packages/` (FILE, its SHA256, the server's WEB_PORT): fetched over https from the server the client's config names (over its plain http port, HTTP_PORT, when https fails), checked against its SHA-256, installed with dnf or yum (again with the repositories off if that fails, for a machine that can't reach them), then removed from /var/tmp/capo-packages. Packages runs it for a package from the capo server.
 - `systemd-reload`: runs systemctl daemon-reload, so systemd takes in a unit file just written (it starts, stops and restarts nothing). Set it to run after a pushed .service or .timer.
+- `reload-service`: has a service read its configuration again (SERVICE): systemctl reload-or-restart, or SysV's reload. For sshd, `sshd -t` checks the configuration first, and nothing's reloaded if it's wrong. After a pushed sshd drop-in, rsyslog.conf or auditd.conf: `after="reload-service SERVICE=sshd"`.
+- `reload-nftables`: `nft -c` checks the whole configuration (CONF, default /etc/sysconfig/nftables.conf), then `systemctl reload nftables` replaces the rules in one step. A mistake leaves the loaded rules as they were.
+- `augenrules-load`: after a file in /etc/audit/rules.d, builds and loads the rules. Where they're locked (`-e 2`) it says they load at the next boot.
+- `sysctl-load`: `sysctl --system`, after /etc/sysctl.conf or a file in /etc/sysctl.d.
+- `authselect-apply`: after a file in an authselect profile, writes /etc/pam.d and nsswitch.conf from it. If PROFILE (default `custom/hardening`) is already selected it runs `authselect apply-changes`; otherwise it selects it with FEATURES and keeps a backup of what was there.
+- `dconf-update`: rebuilds the dconf databases after a file in /etc/dconf/db/*.d.
+- `update-crypto-policies`: applies the policy /etc/crypto-policies/config names. Services already running keep the old one until they're restarted.
 
 These four only look, and have records ready for baselines and rules:
 
@@ -169,6 +176,20 @@ These four only look, and have records ready for baselines and rules:
 - `listening-ports` (`ss`): protocol, address, port and program.
 - `enabled-services` (`systemctl`): each service unit and its state.
 - `kernel-modules` (`lsmod`).
+
+These only look too, and are what the hardening tests in Compliance check:
+
+- `oscap-eval`: OpenSCAP evaluates a SCAP Security Guide profile (PROFILE, default `cis_server_l1`; `list` lists the profiles). Each rule is a record: `rule` (its id without `xccdf_org.ssgproject.content_rule_`), `result` (pass, fail, notapplicable...) and `title`. FIX, a comma-separated list of rules, prints oscap's own remedy for them, and nothing runs. It needs openscap-scanner and scap-security-guide.
+- `audit-loaded`: what auditd enforces now. `auditctl -s`'s status is records of kind `status` (`enabled 2` means locked), and each loaded rule is a record of kind `rule`.
+- `nft-ruleset`: the nftables rules loaded now, a record a rule: `family`, `table`, `chain` and `rule` (addresses as numbers). A base chain's policy and hook is a record too, for example `policy drop hook input`.
+- `nft-names`: each host name the nftables configuration uses, and whether /etc/hosts alone gives its address (`from` files or none). nftables loads before DNS at boot.
+- `sshd-effective`: `sshd -T`, each setting as sshd puts it together from all its files and defaults.
+- `modules-blocked`: for each module (MODULES), what `modprobe -n` would do (`false`, `true`, `loads`, `none`), whether it's blacklisted, and whether it's loaded.
+- `local-accounts`: each account's uid, shell, groups, password state (set, locked or empty, never the hash) and its ageing from /etc/shadow, with today's day number.
+- `ssh-authorized-keys`: each authorized_keys file in a home: its account, owner, mode and number of keys. The keys aren't shown.
+- `mounts`: `findmnt`, each mount point's type, source and options.
+- `file-stat`: each path (PATHS, globs allowed): mode, owner, group, SELinux label and kind (file, directory, link, missing). Use it for directories and files no rule manages.
+- `rpm-verify`: each path compared with the package it came from (`rpm -V` flags, `same`, `unowned`, `missing`). It shows which files a machine's setup changed. Some files show `same` whatever their content (`/etc/hosts`, `/etc/crypto-policies/config`, `journald.conf`), because their packages don't verify it.
 
 ### AIDE
 
@@ -195,5 +216,7 @@ Two more only look at how the machine runs AIDE itself - from its own timer or c
 - `aide-last-run`: the machine's last run, one record - `source`, `finished`, `hours` ago, `exit` and `outcome` (no differences, differences found, error, unknown or never). With a timer it's the service's last exit (AIDE's 1 to 7 are what it found; 14 and up is AIDE failing), and the output shows what `systemctl status` keeps of the run; without one, AIDE's newest report in `/var/log/aide`, and cron's log lines for it.
 
 Checking every day is a compliance policy's job: the shipped `aide` policy holds `aide-installed`, `aide-scheduled-daily` (exactly one schedule, daily: none and it never runs, a timer and a cron entry and it runs twice), `aide-ran-recently` (the last run in `HOURS`, 26, and it worked) and `aide-database-stored` (the client's database is the one stored on the server). Apply it to every client or to tags, with `every="1440"` to check once a day (see [Compliance](page:compliance)).
+
+`GET /api/tasks/<task>/file` gives a library task's file, and `POST /api/tasks/<task>/file` (`content`) saves it as a new version. The file has to be a `<task>` of that name, its records have to work, and it has to load, or the old version stays. `POST /api/tasks/<task>/shipped` puts a shipped task back as this capo ships it, also as a new version. A shipped task changed in a newer capo doesn't reach an existing server on its own, because only missing ones are copied in.
 
 A newer capo's new shipped tasks and tests are put in the library at its first start. One you delete stays deleted; `configuration/shipped.xml` lists what's been shipped.

@@ -3032,7 +3032,7 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         //and what's to be done once it's there (newaliases after /etc/aliases)
         String after = runAfter(clientID, rule.path, rule.after);
         return "Wrote " + (path.equals(rule.path) ? rule.path : path + " (where " + rule.path + " leads)") + " on " + clientID + " (" + filled.content.length + " bytes, " + written.mode + " " + written.owner + ":" + written.group + ")"
-                + (answer.getAttribute("backup").isEmpty() ? " - it's new there" : " - the old copy is at " + answer.getAttribute("backup")) + (baselined.isEmpty() ? "" : "; " + baselined) + (after.isEmpty() ? "" : "; " + after) + ".";
+                + (answer.getAttribute("backup").isEmpty() ? " - it's new there" : " - the old copy is at " + answer.getAttribute("backup")) + (answer.getAttribute("created").isEmpty() ? "" : " (its folder made: " + answer.getAttribute("created") + ")") + (baselined.isEmpty() ? "" : "; " + baselined) + (after.isEmpty() ? "" : "; " + after) + ".";
     }
 
     /**
@@ -3175,6 +3175,28 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         rule.after = task;
     }
 
+    /** a task to run after a file's written, and the values it's given: after="restart-service SERVICE=sshd" */
+    public record AfterTask(String name, Map<String, String> values)
+    {
+    }
+
+    /** reads an after: the task's name, then NAME=value for its parameters, separated by spaces */
+    private AfterTask afterTask(String after)
+    {
+        String[] words = after.trim().split("\\s+");
+        Map<String, String> values = new LinkedHashMap<String, String>();
+        for (int index = 1; index < words.length; index++)
+        {
+            int equals = words[index].indexOf('=');
+            if (equals < 1)
+            {
+                throw new IllegalArgumentException("\"" + words[index] + "\" in after=\"" + after + "\" isn't NAME=value");
+            }
+            values.put(words[index].substring(0, equals), words[index].substring(equals + 1));
+        }
+        return new AfterTask(words[0], values);
+    }
+
     /** refused unless the task's in the library and whoever's acting may run it wherever the rule's pushes go */
     private void requireAfter(Rule rule, String clientID) throws Exception
     {
@@ -3187,20 +3209,28 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         {
             return;
         }
-        com.delcyon.capo.tasks.TaskService.Task task = tasks.getTask(rule.after);
+        AfterTask after = afterTask(rule.after);
+        com.delcyon.capo.tasks.TaskService.Task task = tasks.getTask(after.name());
+        for (String name : after.values().keySet())
+        {
+            if (task.parameters.stream().noneMatch(parameter -> parameter.name.equals(name)))
+            {
+                throw new IllegalArgumentException(after.name() + " has no parameter " + name);
+            }
+        }
         if (rule.isImported())
         {
-            requireTask(rule.after, task.isReadOnly(), clientID);
+            requireTask(after.name(), task.isReadOnly(), clientID);
         }
         else if (rule.all || rule.tags.isEmpty() == false)
         {
-            requireAdmin("run " + rule.after + " after a shared rule's pushes");
+            requireAdmin("run " + after.name() + " after a shared rule's pushes");
         }
         else
         {
             for (String client : rule.clients)
             {
-                requireTask(rule.after, task.isReadOnly(), client);
+                requireTask(after.name(), task.isReadOnly(), client);
             }
         }
     }
@@ -3243,7 +3273,8 @@ public class ConfigurationService implements RepositoryDocuments, com.delcyon.ca
         try
         {
             String actor = security() == null ? null : security().getActor();
-            com.delcyon.capo.tasks.TaskService.Run run = tasks.run(clientID, taskName, Map.of(), (actor == null ? "the server" : actor) + ", after writing " + path);
+            AfterTask after = afterTask(taskName);
+            com.delcyon.capo.tasks.TaskService.Run run = tasks.run(clientID, after.name(), after.values(), (actor == null ? "the server" : actor) + ", after writing " + path);
             return "then started " + taskName + " (run " + run.id + ", on its Run tab)";
         }
         catch (Exception exception)

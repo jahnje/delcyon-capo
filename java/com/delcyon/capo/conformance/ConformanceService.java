@@ -41,7 +41,7 @@ public class ConformanceService implements RepositoryDocuments, com.delcyon.capo
     public static final String POLICIES = CONFORMANCE + "/policies";
     public static final String RESULTS = "conformance.xml";
     public static final String SCHEMA = "defaults/conformance/conformance.xsd";
-    private static final String[] SHIPPED_TESTS = { "selinux-enforcing", "selinux-boolean-on", "selinux-boolean-off", "selinux-module-installed", "selinux-service-domain", "sshd-no-root-password", "firewalld-running", "time-synchronized", "postgres-from-pgdg", "jetty-confined", "webapp-responds", "sshd-confined", "no-unconfined-services", "aide-database-stored", "aide-installed", "aide-scheduled-daily", "aide-ran-recently" };
+    private static final String[] SHIPPED_TESTS = { "selinux-enforcing", "selinux-boolean-on", "selinux-boolean-off", "selinux-module-installed", "selinux-service-domain", "sshd-no-root-password", "firewalld-running", "time-synchronized", "postgres-from-pgdg", "jetty-confined", "webapp-responds", "sshd-confined", "no-unconfined-services", "aide-database-stored", "aide-installed", "aide-scheduled-daily", "aide-ran-recently", "oscap-profile-passes", "audit-rules-immutable", "audit-rules-watched", "crypto-policy", "nftables-running", "nft-default-drop", "nft-ssh-only-from", "nft-port-open", "nft-names-in-hosts", "kernel-cmdline-audit", "rsyslog-forwards", "wazuh-agent-running", "accounts-no-empty-passwords", "accounts-only-root-uid0", "accounts-password-aging", "ssh-authorized-keys-private", "mount-options", "hostname-set", "cron-locked-down", "grub-config-private", "kernel-modules-blocked", "sshd-hardened" };
     private static final String[] SHIPPED_POLICIES = { "linux-baseline", "web-jetty", "postgres-pgdg", "aide" };
     private static final String DECLARATION = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     private static final Pattern PLACEHOLDER = Pattern.compile("@@([A-Z][A-Z0-9_]*)@@");
@@ -355,6 +355,37 @@ public class ConformanceService implements RepositoryDocuments, com.delcyon.capo
                 : "<policy name=\"" + name + "\" title=\"Who it's for\" clients=\"\" tags=\"\">\n    <description>The tests these machines should pass.</description>\n</policy>\n");
         writeBytes(uri, text.getBytes(StandardCharsets.UTF_8));
         return uri;
+    }
+
+    /** a library test's or policy's file, as it's kept */
+    public String text(boolean test, String name) throws Exception
+    {
+        String uri = (test ? TESTS : POLICIES) + "/" + checkName(name) + ".xml";
+        if (exists(uri) == false)
+        {
+            throw new IllegalArgumentException("There's no " + (test ? "test" : "policy") + " called " + name);
+        }
+        return new String(readBytes(uri), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Saves a library test or policy, new or as a new version: a &lt;test&gt; or &lt;policy&gt; of that name that the
+     * compliance schema accepts, or nothing changes.
+     */
+    public void save(boolean test, String name, String text) throws Exception
+    {
+        require(com.delcyon.capo.security.Permission.LIBRARY_COMPLIANCE, null);
+        checkName(name);
+        if (java.util.regex.Pattern.compile("<" + (test ? "test" : "policy") + "\\b[^>]*\\sname=\"" + java.util.regex.Pattern.quote(name) + "\"").matcher(text).find() == false)
+        {
+            throw new IllegalArgumentException("it has to be a <" + (test ? "test" : "policy") + " name=\"" + name + "\">");
+        }
+        List<String> problems = getSchema().validate(text);
+        if (problems.isEmpty() == false)
+        {
+            throw new IllegalArgumentException("not saved: " + String.join("; ", problems));
+        }
+        writeBytes((test ? TESTS : POLICIES) + "/" + name + ".xml", text.getBytes(StandardCharsets.UTF_8));
     }
 
     // ===================================== assigning =====================================

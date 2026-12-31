@@ -36,8 +36,10 @@ public class WAfterTask extends WComboBox
         //one the library doesn't have (any more): still shown, so it isn't lost unseen
         if (chosen != null && chosen.isEmpty() == false && names.contains(chosen) == false)
         {
+            //a task with values given it (restart-service SERVICE=sshd): set through the API, kept as it is
+            boolean known = names.contains(chosen.trim().split("\\s+")[0]);
             names.add(chosen);
-            addItem(chosen + " (not in the task library)");
+            addItem(chosen + (known ? "" : " (not in the task library)"));
         }
         setTask(chosen);
         setToolTip("A task from the task library run on the client after the file's written there (newaliases after /etc/aliases); the client's task policy has to allow it");

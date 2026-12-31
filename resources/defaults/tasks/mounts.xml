@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="mounts" kind="read-only" title="What's mounted, with its options">
+    <description>findmnt's list of mounted filesystems: each mount point, its type, source and options. Only looks. Tests check options (nodev, nosuid, noexec) where the benchmark wants them, for any machine's layout.</description>
+    <step title="List them" timeout="60" exec="findmnt -rn -o TARGET,FSTYPE,SOURCE,OPTIONS"/>
+    <records key="target" compare="fstype,options" count="false">
+        <regex>^(?&lt;target&gt;\S+) (?&lt;fstype&gt;\S+) (?&lt;source&gt;\S+) (?&lt;options&gt;\S+)$</regex>
+    </records>
+</task>

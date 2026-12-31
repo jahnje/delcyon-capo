@@ -1071,7 +1071,7 @@ public class WComparePanel extends WContainerWidget implements UserActions, Clie
         String baselined = server().getIntegrityService().recordPush(toClient, written, content);
         //what's to be done there once it's written (newaliases after /etc/aliases)
         String then = server().getConfigurationService().runAfter(toClient, toPath, after);
-        return "Written to " + nameOf(toClient) + ":" + toPath + " (" + content.length + " bytes)" + (answer.getAttribute("backup").isEmpty() ? "" : "; the old copy is at " + answer.getAttribute("backup")) + (baselined.isEmpty() ? "" : "; " + baselined) + (then.isEmpty() ? "" : "; " + then);
+        return "Written to " + nameOf(toClient) + ":" + toPath + " (" + content.length + " bytes)" + (answer.getAttribute("backup").isEmpty() ? "" : "; the old copy is at " + answer.getAttribute("backup")) + (answer.getAttribute("created").isEmpty() ? "" : " (its folder made: " + answer.getAttribute("created") + ")") + (baselined.isEmpty() ? "" : "; " + baselined) + (then.isEmpty() ? "" : "; " + then);
     }
 
     private void act(WText feedback, java.util.concurrent.Callable<String> action)

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="dconf-update" kind="functional" title="Rebuild the dconf databases">
+    <description>After a pushed file in /etc/dconf/db/*.d (settings and locks): dconf update rebuilds the system databases from them.</description>
+    <step title="Update" timeout="60" exec="dconf update"/>
+</task>

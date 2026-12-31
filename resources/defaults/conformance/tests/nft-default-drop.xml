@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="nft-default-drop" title="The firewall drops what it doesn't allow" severity="high">
+    <description>Every base chain hooked to input or forward has policy drop, and those hooked to output have OUTPUT_POLICY - drop where every connection out is listed too, as GAL's are. Nothing in the input chains accepts everything. As loaded now (nft-ruleset), whatever file says it.</description>
+    <parameter name="OUTPUT_POLICY" default="drop|accept" description="What output chains' policy may be: a regular expression (drop)"/>
+    <task name="nft-ruleset">
+        <record where="starts-with(@rule, 'policy ') and matches(@rule, ' hook (input|forward)$')" count="1+" expect="starts-with(@rule, 'policy drop ')" message="input and forward chains should drop by default"/>
+        <record where="starts-with(@rule, 'policy ') and matches(@rule, ' hook output$')" count="0+" expect="matches(@rule, '^policy (@@OUTPUT_POLICY@@) ')" message="output chains' policy should be @@OUTPUT_POLICY@@"/>
+        <record where="@chain = 'input' and @rule = 'accept'" count="0" message="an input chain accepts everything"/>
+    </task>
+</test>

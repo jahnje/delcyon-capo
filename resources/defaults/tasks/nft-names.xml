@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="nft-names" kind="read-only" title="Names the nftables rules use, and /etc/hosts">
+    <description>Every host name in the nftables configuration (after saddr or daddr, in CONF and the files it includes) and whether /etc/hosts alone gives its address - getent -s files, as at boot when nftables loads before the network and DNS: a name only DNS knows fails to load the rules then. Only looks.</description>
+    <parameter name="CONF" default="/etc/sysconfig/nftables.conf" description="The file nftables.service loads"/>
+    <step title="Look them up" timeout="60" exec="files=$(printf '%s\n' @@CONF@@; sed -n 's/^\s*include\s*&quot;\([^&quot;]*\)&quot;.*/\1/p' @@CONF@@); for n in $(cat $files 2&gt;/dev/null | sed 's/#.*//' | grep -oE '[sd]addr\s+(\{[^}]*\}|[^ ;]+)' | sed -E 's/^[sd]addr\s+//; s/[{},]/ /g' | tr ' ' '\n' | grep -E '^[A-Za-z][A-Za-z0-9.-]*$' | sort -u); do a=$(getent -s files hosts &quot;$n&quot; | awk '{print $1; exit}'); echo &quot;$n ${a:+files} ${a:--}&quot; | sed 's/  / none /'; done"/>
+    <records key="name" compare="from,address">
+        <regex>^(?&lt;name&gt;\S+) (?&lt;from&gt;files|none) (?&lt;address&gt;\S+)$</regex>
+    </records>
+</task>

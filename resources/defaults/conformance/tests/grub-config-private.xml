@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="grub-config-private" title="The boot loader's files are root's alone" severity="medium">
+    <description>grub.cfg, grubenv and user.cfg (which holds the boot password's hash) are root's and only root can read them (600 or less - 700 on the vfat EFI partition, whose files all look executable). As file-stat sees them; a file the machine hasn't got (UEFI, or no boot password) isn't asked for. Put it right: chown root:root, chmod 600.</description>
+    <parameter name="PATHS" default="/boot/grub2/grub.cfg /boot/grub2/grubenv /boot/grub2/user.cfg /boot/efi/EFI/*/grub.cfg"/>
+    <task name="file-stat">
+        <record where="@kind != 'missing'" count="1+" expect="@owner = 'root' and matches(@mode, '^[0-7]00$')" message="the boot loader's files should be root's alone (600; 700 on the EFI partition, which can't say otherwise)"/>
+    </task>
+</test>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task name="reload-service" kind="functional" title="Reload a service">
+    <description>Has a service read its configuration again - after a pushed sshd drop-in, rsyslog.conf, chrony.conf: systemctl reload-or-restart (a restart where it can't reload), or SysV's reload (EL6). Where sshd is the service, sshd -t checks the configuration first and nothing's reloaded if it's wrong.</description>
+    <parameter name="SERVICE" description="The service: its systemd unit's name, or its init script's"/>
+    <step title="Check sshd's configuration" exec="S=@@SERVICE@@; case &quot;${S%.service}&quot; in sshd) /usr/sbin/sshd -t;; *) true;; esac"/>
+    <step title="Reload it" timeout="300" exec="S=@@SERVICE@@; if [ -d /run/systemd/system ]; then systemctl reload-or-restart &quot;$S&quot; &amp;&amp; systemctl is-active &quot;$S&quot;; else service &quot;${S%.service}&quot; reload; fi"/>
+</task>

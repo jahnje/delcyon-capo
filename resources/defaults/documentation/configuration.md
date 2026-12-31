@@ -82,6 +82,10 @@ Auto-update looks at a client's files whose mode isn't manual: at its regular st
 
 A file sometimes does nothing until something's run: /etc/aliases needs `newaliases`, pg_hba.conf a reload. Each rule, and each imported file, can name a task from the task library to run on the client after the file's written there - **After it's written, run** in the file's details on the Configuration tab, or `after` on the rule (or on `<imported>`). It runs after every push of the file: by hand, from Compare, or by auto-update. The push's message says it started (the run is on the client's Run tab) or why it didn't.
 
+A task with parameters takes its values after its name, `NAME=value` separated by spaces: `after="reload-service SERVICE=sshd"`. A rule's values are set through the API or `configuration.xml`, and the Configuration tab shows them.
+
+A file whose folder isn't on the client yet (an authselect profile, a new `.d` folder) gets its folders made. Each is 0755, with its parent's owner and group, and labelled as SELinux says. The push says which folders it made. This needs the client release that has it.
+
 The task runs as whoever pushed - the server, for auto-update - and the client's task policy has to allow it. Only someone who may run the task on the rule's clients can set it; on a rule for tags or every client, only an admin, since the server runs it there by itself. The shipped `newaliases`, `reload-postgresql`, `reload-postfix` and `systemd-reload` (systemctl daemon-reload, after a unit file) are for this.
 
 Compare's **Push** offers the same: **then** a task, the one the receiving client's rule for the file names (else the sending side's), or nothing.
@@ -166,6 +170,7 @@ As with services, where two policies say different things about one setting, the
 - `POST /api/clients/<client>/configuration/hold` (`path`, `until`, `note`; `hold=false` lifts it).
 - `GET /api/configuration/policies` and `GET /api/configuration/policies/<policy>`: the policies, their clients, priority, schedule (`every`), mode, files and packages.
 - `POST /api/configuration/policies/<policy>` (`all`, `tags`, `clients`, `priority`, `every`, `update`, `description`; what isn't given is kept): makes or changes a policy. `POST .../<policy>/delete` deletes one.
+- `POST /api/configuration/library/file/delete` (`name`): deletes a library file and its versions. It's refused while a copy rule uses the file.
 - `POST /api/configuration/policies/<policy>/rules/<rule>` (`file` - a library file already saved -, `path`, `owner`, `group`, `mode`, `update`, `after`; `remove=true`): a copy rule in the policy, for its clients; nothing is pushed.
 - `POST /api/configuration/policies/<policy>/packages/<package>` (`state` installed or absent, `version`, `update`; `remove=true` takes it out). A client's own policy, `client-<id>`, is made when it's first given something.
 - `POST /api/configuration/policies/<policy>/selinux` (`kind` selinux, boolean or module, `name`, `value` - enforcing/permissive/disabled, on/off, installed/removed -, `update`; `remove=true` takes it out): what SELinux should be. `GET /api/clients/<client>/configuration/selinux` (`live=true` reads it now): each setting its policies give it, beside how it is.

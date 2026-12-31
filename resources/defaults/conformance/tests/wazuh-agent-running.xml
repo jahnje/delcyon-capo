@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<test name="wazuh-agent-running" title="The Wazuh agent reports in" severity="medium">
+    <description>wazuh-agent is installed, starts at boot and is running, so Wazuh's file integrity, SCA and log checks cover the machine.</description>
+    <package name="wazuh-agent" installed="true"/>
+    <service name="wazuh-agent" enabled="true" active="true"/>
+</test>
