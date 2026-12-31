@@ -43,6 +43,9 @@ public class WClientIntegrityPanel extends WContainerWidget implements UserActio
 
     /** its task baselines, under the files' */
     private final WTaskBaselines taskBaselines = new WTaskBaselines();
+    /** what's mounted, and which filesystems are walked into (a network one isn't by default) */
+    private final WFilesystemsPanel filesystems = new WFilesystemsPanel();
+    private boolean filesystemsRead;
 
     /** opens a repository path in the tree: a task's file, from its baseline */
     public void setOpenPath(java.util.function.Consumer<String> openPath)
@@ -161,6 +164,15 @@ public class WClientIntegrityPanel extends WContainerWidget implements UserActio
         kindTabs.setMargin(12, Side.Top);
         kindTabs.addTab(filesTab, "Changes to files", eu.webtoolkit.jwt.ContentLoading.Eager);
         kindTabs.addTab(taskBaselines, "Changes to task output", eu.webtoolkit.jwt.ContentLoading.Eager);
+        kindTabs.addTab(filesystems, "Filesystems", eu.webtoolkit.jwt.ContentLoading.Eager);
+        //what's mounted is read (a task on the client) when it's first looked at
+        kindTabs.currentChanged().addListener(this, (Integer index) -> {
+            if (index == 2 && filesystemsRead == false)
+            {
+                filesystemsRead = true;
+                filesystems.load();
+            }
+        });
         addWidget(kindTabs);
         styleViewTabs();
         changesHeading.setInline(false);
@@ -276,8 +288,13 @@ public class WClientIntegrityPanel extends WContainerWidget implements UserActio
             message.setText("");
             timer.stop();
         }
+        if (clientID.equals(this.clientID) == false)
+        {
+            filesystemsRead = false;
+        }
         this.clientID = clientID;
         taskBaselines.setClient(clientID);
+        filesystems.setClient(clientID);
     }
 
     private IntegrityService service()

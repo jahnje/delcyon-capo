@@ -396,6 +396,35 @@ public class ApiCalls implements Secured
             server.getIntegrityPolicyService().addToModification(tag.isEmpty() ? com.delcyon.capo.integrity.IntegrityPolicyService.Target.client : com.delcyon.capo.integrity.IntegrityPolicyService.Target.tag, tag.isEmpty() ? request.client() : tag, "stop", Map.of("path", request.text("path", "")));
             return "Ignored " + request.text("path", "") + "; " + server.getIntegrityService().reconsider(request.client());
         });
+        add("GET", "/api/clients/{client}/integrity/filesystems", Permission.VIEW.getPath(), "Integrity > Filesystems", "What's mounted on it now (the read-only mounts task: findmnt), each beside its integrity policy: path, type, source, network (on another machine: NFS, CIFS...), watched (whether a rule above it walks into it - a network one isn't unless said, a local one is), said (true, false, or null: left to its kind) and from (whose say), reached (a rule gets there at all) and rulesInside (rules starting inside it: watched whatever's said, unless said false). Scans and Compare's look at the machine now both go by this", request -> {
+            List<Object> shown = new ArrayList<Object>();
+            for (com.delcyon.capo.integrity.IntegrityService.Filesystem filesystem : server.getIntegrityService().filesystems(request.client(), request.by()))
+            {
+                Map<String, Object> one = new LinkedHashMap<String, Object>();
+                one.put("path", filesystem.path());
+                one.put("type", filesystem.type());
+                one.put("source", filesystem.source());
+                one.put("network", filesystem.network());
+                one.put("watched", filesystem.watched());
+                one.put("said", filesystem.said());
+                one.put("from", filesystem.from());
+                one.put("reached", filesystem.reached());
+                one.put("rulesInside", filesystem.rulesInside());
+                shown.add(one);
+            }
+            return shown;
+        });
+        add("POST", "/api/clients/{client}/integrity/filesystems", Permission.INTEGRITY_TRACK.getPath(), "Integrity > Filesystems > Watched", "Says whether a mounted filesystem (path: its mount point) is walked into from a rule above it: watch true (all of it, even a network one), false (none of it, even a local one, nor rules inside it), or default (left to its kind) - in its own modification, or tag's when tag is given", request -> {
+            String tag = request.text("tag", "");
+            String path = request.text("path", "");
+            String watch = request.text("watch", "default");
+            if (watch.matches("true|false|default") == false)
+            {
+                throw new IllegalArgumentException("watch is true, false or default, not " + watch);
+            }
+            server.getIntegrityPolicyService().setFilesystem(tag.isEmpty() ? com.delcyon.capo.integrity.IntegrityPolicyService.Target.client : com.delcyon.capo.integrity.IntegrityPolicyService.Target.tag, tag.isEmpty() ? request.client() : tag, path, watch.equals("default") ? null : Boolean.valueOf(watch));
+            return (watch.equals("default") ? path + " left to its kind" : path + (watch.equals("true") ? " watched" : " not watched")) + (tag.isEmpty() ? " on " + request.client() : " for tag " + tag) + "; " + server.getIntegrityService().reconsider(request.client());
+        });
         add("POST", "/api/clients/{client}/integrity/secret", Permission.INTEGRITY_TRACK.getPath(), "Integrity > a policy's secrets", "A secret (path, or a glob starting with **): listed, but never read or hashed - its size, owner and times are compared - in its own modification, or tag's when tag is given", request -> {
             String tag = request.text("tag", "");
             server.getIntegrityPolicyService().addToModification(tag.isEmpty() ? com.delcyon.capo.integrity.IntegrityPolicyService.Target.client : com.delcyon.capo.integrity.IntegrityPolicyService.Target.tag, tag.isEmpty() ? request.client() : tag, "secret", Map.of("path", request.text("path", "")));

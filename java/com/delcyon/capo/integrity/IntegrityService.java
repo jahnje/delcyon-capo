@@ -1882,4 +1882,76 @@ public class IntegrityService implements RepositoryDocuments, com.delcyon.capo.s
         }
         return CLIENTS + "/" + clientID;
     }
+
+    // ===================================== filesystems =====================================
+
+    /**
+     * A filesystem mounted on a client, as its integrity policy treats it: type and source (findmnt's), whether it's on
+     * another machine (network), whether a rule above it walks into it (watched) - what the policy says (said: true,
+     * false, or null to leave it to its kind) and whose say it is (from) - whether any rule reaches it at all, and the
+     * rules that start inside it (watched whatever's said of the filesystem, unless it's said false).
+     */
+    public record Filesystem(String path, String type, String source, boolean network, boolean watched, Boolean said, String from, boolean reached, List<String> rulesInside) {}
+
+    /** the shipped read-only task that lists what's mounted */
+    public static final String MOUNTS_TASK = "mounts";
+
+    /** a client's mounted filesystems - read now with the mounts task (findmnt) - beside its effective policy; the kernel's own and tmpfs left out */
+    public List<Filesystem> filesystems(String clientID, String by) throws Exception
+    {
+        com.delcyon.capo.tasks.TaskService tasks = ((com.delcyon.capo.server.CapoServer) CapoApplication.getApplication()).getTaskService();
+        com.delcyon.capo.tasks.TaskService.Run run = tasks.run(clientID, MOUNTS_TASK, Map.of(), by);
+        long until = System.currentTimeMillis() + 120000;
+        while (run != null && run.isFinished() == false && System.currentTimeMillis() < until)
+        {
+            Thread.sleep(500);
+            run = tasks.status(clientID, run.id);
+        }
+        if (run == null || "done".equals(run.status) == false)
+        {
+            throw new IllegalStateException("Couldn't list what's mounted on " + clientID + (run == null ? "" : ": " + run.status + (run.message.isEmpty() ? "" : " - " + run.message)));
+        }
+        String output = run.stepOutput(1);
+        return filesystems(output == null ? run.output : output, policyService.getEffectivePolicy(clientID));
+    }
+
+    /** findmnt -rn -o TARGET,FSTYPE,SOURCE,OPTIONS's lines beside a policy */
+    List<Filesystem> filesystems(String findmnt, IntegrityPolicy policy)
+    {
+        List<Filesystem> filesystems = new ArrayList<Filesystem>();
+        java.util.Set<String> seen = new java.util.HashSet<String>();
+        for (String line : findmnt.split("\n"))
+        {
+            String[] fields = line.trim().split(" ");
+            if (fields.length < 3 || fields[0].startsWith("/") == false)
+            {
+                continue;
+            }
+            //findmnt -r writes a space and the like as \x20
+            String path = java.util.regex.Pattern.compile("\\\\x([0-9a-fA-F]{2})").matcher(fields[0]).replaceAll(match -> java.util.regex.Matcher.quoteReplacement(String.valueOf((char) Integer.parseInt(match.group(1), 16))));
+            String type = fields[1];
+            if (IntegrityScanner.VIRTUAL_FILESYSTEMS.contains(type) || type.equals("tmpfs") || type.equals("devtmpfs") || seen.add(path) == false)
+            {
+                continue;
+            }
+            boolean network = IntegrityScanner.NETWORK_FILESYSTEMS.contains(type) || type.startsWith("nfs");
+            Boolean said = policy.watchesFilesystem(path);
+            boolean reached = false;
+            List<String> inside = new ArrayList<String>();
+            for (IntegrityPolicy.Rule rule : policy.getRules())
+            {
+                if (path.equals("/") ? rule.start.startsWith("/") : rule.start.equals(path) || rule.start.startsWith(path + "/"))
+                {
+                    inside.add(rule.start);
+                }
+                if (rule.start.equals("/") || path.startsWith(rule.start + "/") || rule.start.equals(path))
+                {
+                    reached = true;
+                }
+            }
+            reached |= inside.isEmpty() == false;
+            filesystems.add(new Filesystem(path, type, fields[2], network, said != null ? said : network == false, said, said == null ? "" : policy.getFilesystemSources().getOrDefault(path, ""), reached, path.equals("/") ? List.of() : inside));
+        }
+        return filesystems;
+    }
 }

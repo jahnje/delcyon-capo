@@ -120,6 +120,16 @@
         </xsd:attribute>
     </xsd:complexType>
 
+    <xsd:complexType name="filesystem">
+        <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>Whether a mounted filesystem is walked into from a rule above it. By default a network filesystem's mount (NFS, CIFS, sshfs, GlusterFS, Ceph...) isn't - a rule starting at or inside it still watches what's there - and a local one is.</xsd:documentation></xsd:annotation>
+        <xsd:attribute name="path" type="absolutePath" use="required">
+            <xsd:annotation><xsd:documentation>Its mount point.</xsd:documentation></xsd:annotation>
+        </xsd:attribute>
+        <xsd:attribute name="watch" type="xsd:boolean" use="required">
+            <xsd:annotation><xsd:documentation>true: walked into, whatever its kind (all of a network filesystem). false: left out, whatever its kind (all of a local one).</xsd:documentation></xsd:annotation>
+        </xsd:attribute>
+    </xsd:complexType>
+
     <xsd:complexType name="secret">
         <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>A secret: listed and compared by its other attributes, but never read, hashed or archived. Private keys, password files, credentials.</xsd:documentation></xsd:annotation>
         <xsd:attribute name="path" type="secretPath" use="required">
@@ -217,6 +227,7 @@
                 <xsd:element name="criteria" type="criteria"/>
                 <xsd:element name="packages" type="packages"/>
                 <xsd:element name="secret" type="secret"/>
+                <xsd:element name="filesystem" type="filesystem"/>
                 <xsd:element name="exclude" type="pattern">
                     <xsd:annotation><xsd:documentation>Not watched anywhere: paths matching the glob (editor swap files, *.tmp).</xsd:documentation></xsd:annotation>
                 </xsd:element>
@@ -355,6 +366,13 @@
                 </xsd:element>
                 <xsd:element name="packages" type="packages"/>
                 <xsd:element name="secret" type="secret"/>
+                <xsd:element name="filesystem" type="filesystem"/>
+                <xsd:element name="removeFilesystem">
+                    <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>Leaves a filesystem to its kind again: what an earlier policy or modification said of it is taken out.</xsd:documentation></xsd:annotation>
+                    <xsd:complexType>
+                        <xsd:attribute name="path" type="absolutePath" use="required"/>
+                    </xsd:complexType>
+                </xsd:element>
                 <xsd:element name="removeSecret">
                     <xsd:annotation><xsd:appinfo><ui:element presentation="row"/></xsd:appinfo><xsd:documentation>Takes out a secret, so the file is read and hashed again.</xsd:documentation></xsd:annotation>
                     <xsd:complexType>

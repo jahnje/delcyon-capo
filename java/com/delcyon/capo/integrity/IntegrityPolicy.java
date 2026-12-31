@@ -198,6 +198,13 @@ public class IntegrityPolicy
     /** minutes between scheduled scans of the clients it's the base for; null: it doesn't say */
     private Integer every;
 
+    /**
+     * mount points said to be watched (true) or not (false) whatever their kind: by default a network filesystem's
+     * (NFS, CIFS...) mount isn't walked into from a rule above it, and a local one is. Absent: the default.
+     */
+    private final Map<String, Boolean> filesystems = new LinkedHashMap<String, Boolean>();
+    private final Map<String, String> filesystemSources = new LinkedHashMap<String, String>();
+
     /** what happened while modifications were applied: what changed and any conflicts */
     private final List<String> notes = new ArrayList<String>();
 
@@ -216,6 +223,15 @@ public class IntegrityPolicy
         description = policyElement.getAttribute("description");
         every = policyElement.getAttribute("every").isBlank() ? null : Integer.valueOf(policyElement.getAttribute("every").trim());
         String source = "policy " + name;
+        //as the server sends it to a client: an attribute, which a client from before it ignores (an element it'd refuse)
+        for (String one : policyElement.getAttribute("filesystems").split(";"))
+        {
+            int at = one.lastIndexOf('=');
+            if (at > 0)
+            {
+                putFilesystem(one.substring(0, at), Boolean.valueOf(one.substring(at + 1)), source);
+            }
+        }
         for (Element element : children(policyElement))
         {
             switch (element.getNodeName())
@@ -247,6 +263,9 @@ public class IntegrityPolicy
                     break;
                 case "packages":
                     readPackages(element, source);
+                    break;
+                case "filesystem":
+                    putFilesystem(element.getAttribute("path"), Boolean.valueOf(element.getAttribute("watch")), source);
                     break;
                 default:
                     throw new IllegalArgumentException("A policy doesn't have <" + element.getNodeName() + ">");
@@ -418,6 +437,17 @@ public class IntegrityPolicy
                     readPackages(element, source);
                     notes.add(source + ": package files " + (approveSignedPackageFiles ? "" : "not ") + "auto-approved");
                     break;
+                case "filesystem":
+                    putFilesystem(element.getAttribute("path"), Boolean.valueOf(element.getAttribute("watch")), source);
+                    notes.add(source + ": filesystem " + element.getAttribute("path") + ("true".equals(element.getAttribute("watch")) ? " watched" : " not watched"));
+                    break;
+                case "removeFilesystem":
+                {
+                    String path = element.getAttribute("path");
+                    filesystemSources.remove(path);
+                    notes.add(source + ": " + (filesystems.remove(path) != null ? "filesystem " + path + " back to its default" : "nothing said of filesystem " + path));
+                    break;
+                }
                 default:
                     throw new IllegalArgumentException("A modification doesn't have <" + element.getNodeName() + ">");
             }
@@ -576,6 +606,20 @@ public class IntegrityPolicy
         {
             source(attribute(child(policyElement, "secret"), "path", secret.glob), secret.source, withSources);
         }
+        if (withSources)
+        {
+            for (Map.Entry<String, Boolean> filesystem : filesystems.entrySet())
+            {
+                Element element = attribute(child(policyElement, "filesystem"), "path", filesystem.getKey());
+                element.setAttribute("watch", filesystem.getValue() + "");
+                source(element, filesystemSources.get(filesystem.getKey()), true);
+            }
+        }
+        else if (filesystems.isEmpty() == false)
+        {
+            //for a client: an attribute, which one from before it ignores
+            policyElement.setAttribute("filesystems", String.join(";", filesystems.entrySet().stream().map(filesystem -> filesystem.getKey() + "=" + filesystem.getValue()).toList()));
+        }
         for (Pattern exclude : excludes)
         {
             source(attribute(child(policyElement, "exclude"), "glob", exclude.glob), exclude.source, withSources);
@@ -645,6 +689,29 @@ public class IntegrityPolicy
             }
         }
         return policyElement;
+    }
+
+    /** whether the policy says a mount point is watched (true) or not (false); null when it leaves it to its kind */
+    public Boolean watchesFilesystem(String mountPoint)
+    {
+        return filesystems.get(mountPoint);
+    }
+
+    /** the mount points the policy says something of, and whose say it is */
+    public Map<String, String> getFilesystemSources()
+    {
+        return Collections.unmodifiableMap(filesystemSources);
+    }
+
+    private void putFilesystem(String path, boolean watch, String source)
+    {
+        if (path.startsWith("/") == false || path.contains(";"))
+        {
+            throw new IllegalArgumentException("A filesystem is its mount point, an absolute path without ';': '" + path + "'");
+        }
+        String normal = path.length() > 1 ? path.replaceAll("/+$", "") : path;
+        filesystems.put(normal, watch);
+        filesystemSources.put(normal, source);
     }
 
     public String getName()

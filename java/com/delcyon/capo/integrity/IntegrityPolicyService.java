@@ -316,6 +316,46 @@ public class IntegrityPolicyService implements RepositoryDocuments, com.delcyon.
         saveModification(target, name, serialize(document));
     }
 
+    /**
+     * Says in a tag's or client's modification whether a mounted filesystem is walked into (watch true or false), or
+     * takes back what it said (null): then, for a client whose tags or base still say something of it, its own
+     * modification puts it back to its kind (removeFilesystem). Checked like any save.
+     */
+    public void setFilesystem(Target target, String name, String path, Boolean watch) throws Exception
+    {
+        requireModification(target, name);
+        String text = getModificationText(target, name);
+        org.w3c.dom.Document document = getSchema().parse(text.isBlank() ? "<modification/>" : text);
+        Element modification = document.getDocumentElement();
+        for (String elementName : List.of("filesystem", "removeFilesystem"))
+        {
+            NodeList existing = modification.getElementsByTagName(elementName);
+            for (int index = existing.getLength() - 1; index >= 0; index--)
+            {
+                Element candidate = (Element) existing.item(index);
+                if (path.equals(candidate.getAttribute("path")))
+                {
+                    modification.removeChild(candidate);
+                }
+            }
+        }
+        if (watch != null)
+        {
+            Element element = document.createElementNS(null, "filesystem");
+            element.setAttributeNS(null, "path", path);
+            element.setAttributeNS(null, "watch", watch.toString());
+            modification.appendChild(element);
+        }
+        saveModification(target, name, serialize(document));
+        if (watch == null && target == Target.client && getEffectivePolicy(name).watchesFilesystem(path) != null)
+        {
+            Element element = document.createElementNS(null, "removeFilesystem");
+            element.setAttributeNS(null, "path", path);
+            modification.appendChild(element);
+            saveModification(target, name, serialize(document));
+        }
+    }
+
     /** a document as evenly indented text, comments kept */
     private String serialize(org.w3c.dom.Document document) throws Exception
     {

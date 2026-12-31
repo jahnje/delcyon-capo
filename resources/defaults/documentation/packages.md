@@ -17,6 +17,8 @@ To build a new machine and move an old one's services onto it - not upgrade it -
 
 A service can live outside the directories compared - an application server under /var, say. When the left's init script or unit for a service is a link to somewhere that wasn't compared, the check says where (*gal-web: /var/jetty-6.1.15*): add it to the paths and compare again.
 
+A network filesystem mounted on either machine (NFS, CIFS...) isn't walked into unless the path compared is inside it - see the Integrity tab's **Filesystems**.
+
 Click a path for its panel, as always, to see both sides and the diff. `POST /api/compare` (`left`, `right`, `paths`, `origins=true`, `installed=false`, `generated=false`, `onlyRight=false`) gives the same list.
 
 ## One machine's packages beside another's

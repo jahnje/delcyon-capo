@@ -72,17 +72,46 @@ public class IntegrityScanner
     }
 
     /** the kernel's own filesystems: not files at all, and reading some of them never ends */
-    private static final java.util.Set<String> VIRTUAL_FILESYSTEMS = java.util.Set.of("proc", "sysfs", "devtmpfs", "devpts", "cgroup", "cgroup2", "tracefs", "debugfs", "securityfs", "pstore", "bpf", "configfs",
+    static final java.util.Set<String> VIRTUAL_FILESYSTEMS = java.util.Set.of("proc", "sysfs", "devtmpfs", "devpts", "cgroup", "cgroup2", "tracefs", "debugfs", "securityfs", "pstore", "bpf", "configfs",
             "fusectl", "mqueue", "hugetlbfs", "autofs", "binfmt_misc", "efivarfs", "selinuxfs", "rpc_pipefs", "nsfs", "fuse.gvfsd-fuse", "fuse.portal");
 
-    /** never scans the mounts of the kernel's own filesystems (/proc, /sys, /dev...) listed in mounts, a /proc/self/mounts */
+    /** filesystems on another machine: not walked into from a rule above them unless the policy says so */
+    static final java.util.Set<String> NETWORK_FILESYSTEMS = java.util.Set.of("nfs", "nfs4", "cifs", "smb3", "smbfs", "ncpfs", "fuse.sshfs", "sshfs", "glusterfs", "fuse.glusterfs", "ceph", "fuse.ceph", "cephfs", "9p", "davfs",
+            "fuse.davfs2", "fuse.s3fs", "fuse.rclone", "fuse.gcsfuse", "lustre", "beegfs", "gpfs", "afs", "orangefs", "pvfs2", "fuse.mfs", "moosefs");
+
+    /** every mount point and its type, as /proc/self/mounts has them */
+    private final Map<String, String> mounts = new java.util.HashMap<String, String>();
+    /** network mount points it didn't walk into, and local ones the policy left out: told to the server */
+    private final java.util.Set<String> leftOutMounts = new java.util.TreeSet<String>();
+
+    /** whether a filesystem type is a network one */
+    public boolean isNetwork(String type)
+    {
+        return NETWORK_FILESYSTEMS.contains(type) || type.startsWith("nfs");
+    }
+
+    /** the mount points and their types it knows */
+    public Map<String, String> getMounts()
+    {
+        return java.util.Collections.unmodifiableMap(mounts);
+    }
+
+    /**
+     * reads mounts (a /proc/self/mounts): never scans the mounts of the kernel's own filesystems (/proc, /sys, /dev...),
+     * and keeps every mount point's type, to tell a network filesystem's
+     */
     void skipVirtualFilesystems(Path mounts)
     {
+        this.mounts.clear();
         try
         {
             for (String line : java.nio.file.Files.readAllLines(mounts))
             {
                 String[] fields = line.split(" ");
+                if (fields.length > 2)
+                {
+                    this.mounts.put(unescape(fields[1]), fields[2]);
+                }
                 if (fields.length > 2 && VIRTUAL_FILESYSTEMS.contains(fields[2]))
                 {
                     //spaces and the like are written as octal escapes
@@ -104,6 +133,48 @@ public class IntegrityScanner
         {
             //not Linux, or no /proc: nothing to skip
         }
+    }
+
+    /** a mount point as mounts writes it: spaces and the like as octal escapes */
+    private String unescape(String field)
+    {
+        java.util.regex.Matcher escape = java.util.regex.Pattern.compile("\\\\([0-7]{3})").matcher(field);
+        StringBuilder mountPoint = new StringBuilder();
+        while (escape.find())
+        {
+            escape.appendReplacement(mountPoint, java.util.regex.Matcher.quoteReplacement(String.valueOf((char) Integer.parseInt(escape.group(1), 8))));
+        }
+        escape.appendTail(mountPoint);
+        return mountPoint.toString();
+    }
+
+    /**
+     * whether to walk into a mount point met while walking a rule from above it: as the policy says, else a local
+     * filesystem is and a network one isn't. Not a mount point: walked.
+     */
+    boolean walksInto(String path)
+    {
+        String type = mounts.get(path);
+        if (type == null || path.equals("/"))
+        {
+            return true;
+        }
+        Boolean said = policy.watchesFilesystem(path);
+        return said != null ? said : isNetwork(type) == false;
+    }
+
+    /** whether a rule's start is on a filesystem the policy leaves out (watch="false" on it or a mount above it) */
+    boolean startLeftOut(String start)
+    {
+        String best = null;
+        for (String mountPoint : mounts.keySet())
+        {
+            if ((start.equals(mountPoint) || mountPoint.equals("/") || start.startsWith(mountPoint + "/")) && (best == null || mountPoint.length() > best.length()))
+            {
+                best = mountPoint;
+            }
+        }
+        return best != null && Boolean.FALSE.equals(policy.watchesFilesystem(best));
     }
 
     /** paths recorded so far */
@@ -184,6 +255,11 @@ public class IntegrityScanner
             {
                 continue;
             }
+            //a rule starting at or inside a network filesystem watches what's there; one the policy leaves out, not
+            if (startLeftOut(rule.start))
+            {
+                continue;
+            }
             Files.walkFileTree(start, EnumSet.noneOf(FileVisitOption.class), Integer.MAX_VALUE, new SimpleFileVisitor<Path>()
             {
                 @Override
@@ -197,6 +273,12 @@ public class IntegrityScanner
                     //walked already, from a start point above this one
                     if (isSkipped(directory) || visitedDirectories.add(path) == false)
                     {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    //another filesystem met on the way down: a network one (or one the policy leaves out) isn't walked into
+                    if (path.equals(rule.start) == false && walksInto(path) == false)
+                    {
+                        leftOutMounts.add(path);
                         return FileVisitResult.SKIP_SUBTREE;
                     }
                     Decision decision = policy.decide(path, true);
@@ -245,7 +327,17 @@ public class IntegrityScanner
         scan.info.setProperty("archived", scan.content.size() + "");
         scan.info.setProperty("unreadable", errors + "");
         //paths the client leaves out itself, so the server drops them from the baseline rather than calling them removed
-        scan.info.setProperty("skipped", String.join(";", skipped.stream().map(Path::toString).toList()));
+        //a mount left out is the server's to drop too - unless a rule watches inside it, whose files then count
+        java.util.List<String> told = new java.util.ArrayList<String>(skipped.stream().map(Path::toString).toList());
+        for (String mountPoint : leftOutMounts)
+        {
+            if (rules.stream().noneMatch(rule -> rule.start.startsWith(mountPoint + "/")))
+            {
+                told.add(mountPoint);
+            }
+        }
+        scan.info.setProperty("skipped", String.join(";", told));
+        scan.info.setProperty("mountsLeftOut", String.join(";", leftOutMounts));
         if (cancelled.getAsBoolean())
         {
             scan.info.setProperty("cancelled", "true");
