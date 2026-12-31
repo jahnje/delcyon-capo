@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <test name="sshd-hardened" title="sshd enforces the hardened settings" severity="high">
-    <description>sshd's settings as it applies them (sshd -T, whichever file or default gives them): no root login, no empty passwords or host-based login, password logins as PASSWORD_AUTH says, a login group or user list, at most 4 tries and a minute to log in, idle sessions ended (ClientAliveInterval of 1 to ALIVE_INTERVAL seconds, ClientAliveCountMax 1 to ALIVE_COUNT), no X11, TCP forwarding as TCP_FORWARDING says, a banner, PAM, and logging at INFO or VERBOSE. More than reading the files: what's in force. Put it right: the sshd drop-ins from the configuration policy, then sshd -t and a reload.</description>
+    <description>sshd's settings as it applies them (sshd -T, whichever file or default gives them): no root login, no empty passwords or host-based login, password logins as PASSWORD_AUTH says, a login group or user list, at most 4 tries and a minute to log in, dead sessions dropped (ClientAliveInterval of 1 to ALIVE_INTERVAL seconds, ClientAliveCountMax 1 to ALIVE_COUNT; 0 asks for neither), no X11, TCP forwarding as TCP_FORWARDING says, a banner, PAM, and logging at INFO or VERBOSE. More than reading the files: what's in force. Put it right: the sshd drop-ins from the configuration policy, then sshd -t and a reload.</description>
     <parameter name="PASSWORD_AUTH" default="yes|no" description="passwordauthentication: no, where people log in by key"/>
     <parameter name="TCP_FORWARDING" default="yes|no|local|remote|all" description="allowtcpforwarding"/>
-    <parameter name="ALIVE_INTERVAL" default="900" description="The longest ClientAliveInterval"/>
-    <parameter name="ALIVE_COUNT" default="3" description="The largest ClientAliveCountMax"/>
+    <parameter name="ALIVE_INTERVAL" default="900" description="The longest ClientAliveInterval; 0: none needed (sshd needn't check on quiet clients)"/>
+    <parameter name="ALIVE_COUNT" default="3" description="The largest ClientAliveCountMax; 0: none needed"/>
     <task name="sshd-effective">
         <record where="@setting = 'permitrootlogin'" count="1" expect="@value = 'no'" message="sshd should refuse root"/>
         <record where="@setting = 'permitemptypasswords'" count="1" expect="@value = 'no'" message="sshd should refuse empty passwords"/>
@@ -14,8 +14,8 @@
         <record where="@setting = ('allowgroups', 'allowusers', 'denygroups', 'denyusers')" count="1+" message="sshd should say who may log in (AllowGroups)"/>
         <record where="@setting = 'maxauthtries'" count="1" expect="number(@value) le 4" message="MaxAuthTries should be 4 or less"/>
         <record where="@setting = 'logingracetime'" count="1" expect="number(@value) gt 0 and number(@value) le 60" message="LoginGraceTime should be a minute or less"/>
-        <record where="@setting = 'clientaliveinterval'" count="1" expect="number(@value) gt 0 and number(@value) le @@ALIVE_INTERVAL@@" message="ClientAliveInterval should be 1 to @@ALIVE_INTERVAL@@"/>
-        <record where="@setting = 'clientalivecountmax'" count="1" expect="number(@value) gt 0 and number(@value) le @@ALIVE_COUNT@@" message="ClientAliveCountMax should be 1 to @@ALIVE_COUNT@@"/>
+        <record where="@setting = 'clientaliveinterval'" count="1" expect="@@ALIVE_INTERVAL@@ = 0 or (number(@value) gt 0 and number(@value) le @@ALIVE_INTERVAL@@)" message="ClientAliveInterval should be 1 to @@ALIVE_INTERVAL@@"/>
+        <record where="@setting = 'clientalivecountmax'" count="1" expect="@@ALIVE_COUNT@@ = 0 or (number(@value) gt 0 and number(@value) le @@ALIVE_COUNT@@)" message="ClientAliveCountMax should be 1 to @@ALIVE_COUNT@@"/>
         <record where="@setting = 'x11forwarding'" count="1" expect="@value = 'no'" message="X11Forwarding should be off"/>
         <record where="@setting = 'allowtcpforwarding'" count="1" expect="matches(@value, '^(@@TCP_FORWARDING@@)$')" message="AllowTcpForwarding should be @@TCP_FORWARDING@@"/>
         <record where="@setting = 'banner'" count="1" expect="@value != 'none'" message="sshd should show a banner"/>

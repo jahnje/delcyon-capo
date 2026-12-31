@@ -839,6 +839,7 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
             }
             detail.addWidget(line("On " + nameOf(pair.clientID) + " this overrides " + String.join(", ", overridden) + ".", "color: #31708f;"));
         }
+        showCompareLinks(pair);
         try
         {
             List<Rule> variants = service().rulesForPath(rule.path);
@@ -1135,6 +1136,65 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
     }
 
     /** the client's copy beside the library's (filled in) */
+    /**
+     * a link for each other rule for this path on the client - one this overrides (a tag's or everyone's library file
+     * under its own imported copy) or fights with - showing the two side by side, each as the client would get it
+     */
+    private void showCompareLinks(Pair pair)
+    {
+        List<Rule> others = new ArrayList<Rule>(pair.applied.overridden);
+        others.addAll(pair.applied.tied);
+        if (others.isEmpty())
+        {
+            return;
+        }
+        WContainerWidget links = new WContainerWidget();
+        links.setMargin(4, Side.Top);
+        links.addWidget(new WText("Compare with: ", TextFormat.Plain));
+        WContainerWidget comparison = new WContainerWidget();
+        for (Rule other : others)
+        {
+            String label = other.name + " (" + other.file + ", for " + named(other.appliesTo()) + ")";
+            WText link = navLink(label, "Show " + pair.rule.path + " as this gives it beside as " + other.name + " would, both filled in for " + nameOf(pair.clientID), () -> compare(pair, other, comparison));
+            link.setMargin(8, Side.Right);
+            links.addWidget(link);
+        }
+        detail.addWidget(links);
+        detail.addWidget(comparison);
+    }
+
+    private void compare(Pair pair, Rule other, WContainerWidget comparison)
+    {
+        comparison.clear();
+        try
+        {
+            byte[] mine = service().fill(pair.rule, pair.clientID).content;
+            ConfigurationService.Filled theirs = service().fill(other, pair.clientID);
+            WText hide = navLink("Hide the comparison", "", comparison::clear);
+            hide.setMargin(6, Side.Top);
+            comparison.addWidget(hide);
+            if (java.util.Arrays.equals(mine, theirs.content))
+            {
+                comparison.addWidget(line("The same: " + other.name + " would put exactly this on " + nameOf(pair.clientID) + ".", "color: #3c763d; font-weight: bold;"));
+                return;
+            }
+            if (theirs.missing.isEmpty() == false)
+            {
+                comparison.addWidget(line(other.name + "'s file uses " + String.join(", ", theirs.missing) + ", with no value for " + nameOf(pair.clientID) + ".", "color: #8a6d3b;"));
+            }
+            WDiffWidget diff = new WDiffWidget();
+            diff.setHeaders(pair.rule.isImported() ? "The imported copy (what " + nameOf(pair.clientID) + " gets)" : pair.rule.name + " (what " + nameOf(pair.clientID) + " gets)", other.name + ": " + other.file + ", filled in for " + nameOf(pair.clientID));
+            diff.setDiff(new Diff(new ByteArrayInputStream(mine), new ByteArrayInputStream(theirs.content), TokenList.NEW_LINE).getDifferences(), WDiffWidget.DiffFormat.CAPO);
+            diff.setPath(pair.rule.path);
+            diff.setMargin(6, Side.Top);
+            comparison.addWidget(diff);
+        }
+        catch (Exception exception)
+        {
+            comparison.addWidget(line("Couldn't compare them: " + exception.getMessage(), "color: #a94442;"));
+        }
+    }
+
     private void showDifference(Pair pair, Status status)
     {
         if (status.state != Status.State.differs || status.onClient == null)

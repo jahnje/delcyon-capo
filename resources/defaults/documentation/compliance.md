@@ -78,7 +78,7 @@ These shipped tests check a hardened server. They're generic: their parameters c
 - `crypto-policy` (POLICY): the system crypto policy in force.
 - `nftables-running`, `nft-default-drop` (OUTPUT_POLICY) and `nft-ssh-only-from` (SOURCES, PORT): check the firewall as loaded. `nft-names-in-hosts` says every host name the rules use is in /etc/hosts. nftables loads before DNS at boot, and one name it can't resolve keeps all the rules from loading.
 - `nft-port-open` (PORT, PROTOCOL, CHAIN, SOURCES): a service's own test. Put it in the service's policy with its port.
-- `sshd-hardened` (PASSWORD_AUTH, TCP_FORWARDING, ALIVE_INTERVAL, ALIVE_COUNT): sshd's settings as `sshd -T` gives them, whichever file sets them.
+- `sshd-hardened` (PASSWORD_AUTH, TCP_FORWARDING, ALIVE_INTERVAL, ALIVE_COUNT): sshd's settings as `sshd -T` gives them, whichever file sets them. ALIVE_INTERVAL and ALIVE_COUNT of 0 ask for no keepalive (el10-cis: GAL keeps ClientAliveInterval 0).
 - `accounts-no-empty-passwords`, `accounts-only-root-uid0`, `accounts-password-aging` (MAX_DAYS, MIN_DAYS, MIN_UID), `ssh-authorized-keys-private` (ROOT_KEYS): whoever the machine's users are.
 - `mount-options`, `kernel-modules-blocked` (MODULES), `cron-locked-down`, `grub-config-private`: any disk layout, and whichever file blocks the module. A filesystem or file the machine hasn't got isn't asked for.
 - `rsyslog-forwards`: rsyslog forwards everything to the client's `LOG_TARGET`, from its network tag. A client with no `LOG_TARGET` is an error: it has no log server.

@@ -488,6 +488,39 @@ public class ApiCalls implements Secured
             }
             return Map.of("path", request.text("path", ""), "text", new String(content, java.nio.charset.StandardCharsets.UTF_8));
         });
+        add("GET", "/api/clients/{client}/configuration/compare", Permission.VIEW.getPath(), "Configuration > a file > Compare with", "The file managed at path on it (its imported copy, or the winning rule's library file) beside another rule for that path it overrides or ties with (with: the rule's name; the first, if left out), both filled in for it: text, withText, same, and the placeholders with no value", request -> {
+            String path = request.text("path", "");
+            String with = request.text("with", "");
+            for (ConfigurationService.Applied applied : server.getConfigurationService().appliedFor(request.client()))
+            {
+                if (applied.rule.path.equals(path) == false)
+                {
+                    continue;
+                }
+                List<ConfigurationService.Rule> others = new ArrayList<ConfigurationService.Rule>(applied.overridden);
+                others.addAll(applied.tied);
+                for (ConfigurationService.Rule other : others)
+                {
+                    if (with.isEmpty() || other.name.equals(with))
+                    {
+                        byte[] mine = server.getConfigurationService().fill(applied.rule, request.client()).content;
+                        ConfigurationService.Filled theirs = server.getConfigurationService().fill(other, request.client());
+                        Map<String, Object> shown = new LinkedHashMap<String, Object>();
+                        shown.put("path", path);
+                        shown.put("rule", applied.rule.isImported() ? "imported" : applied.rule.name);
+                        shown.put("with", other.name);
+                        shown.put("file", other.file);
+                        shown.put("same", java.util.Arrays.equals(mine, theirs.content));
+                        shown.put("missing", new ArrayList<String>(theirs.missing));
+                        shown.put("text", new String(mine, java.nio.charset.StandardCharsets.UTF_8));
+                        shown.put("withText", new String(theirs.content, java.nio.charset.StandardCharsets.UTF_8));
+                        return shown;
+                    }
+                }
+                throw new IllegalArgumentException(with.isEmpty() ? "Nothing else puts " + path + " on " + request.client() : with + " doesn't put " + path + " on " + request.client());
+            }
+            throw new IllegalArgumentException("Nothing manages " + path + " on " + request.client());
+        });
         add("POST", "/api/clients/{client}/configuration/file", Permission.CONFIGURATION_RULES.getPath(), "Configuration > a kept file > Edit", "Saves the kept (imported) copy of the file at path as a new version (its History keeps each): content (all of it), or old and new (old there exactly once, replaced by new). Nothing on the client changes until it's pushed", request -> {
             com.delcyon.capo.configuration.ConfigurationService configuration = server.getConfigurationService();
             String path = request.text("path", "");
