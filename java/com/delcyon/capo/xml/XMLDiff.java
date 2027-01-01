@@ -35,13 +35,10 @@ import org.w3c.dom.NodeList;
 import org.w3c.dom.Text;
 
 import com.delcyon.capo.util.XMLSerializer;
-import com.delcyon.capo.util.diff.InputStreamTokenizer;
-import com.delcyon.capo.util.diff.Window;
-import com.delcyon.capo.util.diff.WindowItem;
-import com.delcyon.capo.util.diff.WindowItemLink;
-import com.delcyon.capo.util.diff.XMLTextDiff;
 import com.delcyon.capo.util.diff.Diff.Side;
+import com.delcyon.capo.util.diff.InputStreamTokenizer;
 import com.delcyon.capo.util.diff.InputStreamTokenizer.TokenList;
+import com.delcyon.capo.util.diff.XMLTextDiff;
 
 /**
  * @author jeremiah
@@ -56,6 +53,8 @@ public class XMLDiff
 	public static final String XDIFF_ATTRIBUTE_ATTRIBUTE_NAME = "attribute";
 	public static final String XDIFF_VALUE_ATTRIBUTE_NAME = "value";
 	public static final String XDIFF_NAME_ATTRIBUTE_NAME = "name";
+	/** a one-sided or changed attribute's namespace, when it has one */
+	public static final String XDIFF_NAMESPACE_ATTRIBUTE_NAME = "namespace";
 	
 	public static final String XDIFF_TEXT_ELEMENT_NAME = "text";
 	public static final String XDIFF_TEXT_ATTRIBUTE_NAME = "text";
@@ -225,6 +224,10 @@ public class XMLDiff
 	{
 		
 		String baseLocalName = baseElement.getLocalName();
+		if(baseLocalName == null)
+		{
+		    baseLocalName = baseElement.getNodeName();
+		}
 		String basePrefix = baseElement.getPrefix();
 		String baseNamespaceURI = baseElement.getNamespaceURI();
 		
@@ -248,296 +251,28 @@ public class XMLDiff
 			setAttribute(differenceElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, INEQUALITY);
 		}
 		
-		//process children
-		NodeList baseChildNodeList = baseElement.getChildNodes();
-		NodeList otherChildNodeList = otherElement.getChildNodes();
-		
-		
-		
-		Window baseWindow = new Window(Side.BASE, baseChildNodeList.getLength());	
-		readIntoWindow(baseWindow,baseChildNodeList);
-		
-		
-		
-		Window otherWindow = new Window(Side.MOD, otherChildNodeList.getLength());		
-		readIntoWindow(otherWindow, otherChildNodeList);
-		boolean hasMatches = false;
-		if (otherChildNodeList.getLength() > baseChildNodeList.getLength())
+		//process children: line them up, same ones first, then ones with the same name, which are compared in turn
+		ArrayList<Node> baseChildren = significantChildren(baseElement);
+		ArrayList<Node> otherChildren = significantChildren(otherElement);
+		for (int[] step : alignChildren(baseChildren, otherChildren))
 		{
-
-			//buildMatch Table
-			for (WindowItem otherWindowItem : otherWindow.getWindowItems())
-			{			
-				if (baseWindow.hasMatch(otherWindowItem) == true)
-				{	
-					hasMatches = true;
-					otherWindowItem.addMatches(baseWindow.getMatches(otherWindowItem));				
-				}
-				else
-				{
-					//skip		
-				}
+			if (step[1] < 0)
+			{
+				appendOneSided(differenceDocument, differenceElement, otherChildren.get(step[2]), Side.MOD);
 			}
-
-		}
-		else
-		{
-			//buildMatch Table
-			for (WindowItem baseWindowItem : baseWindow.getWindowItems())
-			{			
-				if (otherWindow.hasMatch(baseWindowItem) == true)
-				{	
-					hasMatches = true;
-					baseWindowItem.addMatches(otherWindow.getMatches(baseWindowItem));				
-				}
-				else
-				{
-					//skip		
-				}
+			else if (step[2] < 0)
+			{
+				appendOneSided(differenceDocument, differenceElement, baseChildren.get(step[1]), Side.BASE);
+			}
+			else
+			{
+				appendPair(differenceDocument, differenceElement, baseChildren.get(step[1]), otherChildren.get(step[2]));
 			}
 		}
-		
-		boolean hasMatchesButNoChains = false;
-		if (baseWindow.getChains().size() == 0 && hasMatches == true)
+		//a difference anywhere in this element - its attributes, its children or theirs - is a difference in its parent
+		if (parentDifferenceElement != null && INEQUALITY.equals(differenceElement.getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_ELEMENT_ATTRIBUTE_NAME)))
 		{
-			hasMatchesButNoChains = true;
-		}
-		
-		//Diff.printMatchTable(baseWindow, otherWindow);
-		/*
-		 * basic algorithm
-		 * read from base children comparing to currentOtherIndex 
-		 * outputting base children until match is found
-		 * output matches from both sides incrementing both positions until no match is found
-		 * read from other children comparing to currentBaseIndex 
-		 * outputting other children until match is found
-		 * output matches from both sides incrementing both positions until no match is found
-		 * repeat
-		 * when end of children is reached, output opposite side until that list is exhausted  
-		 */
-		
-		while(true)
-		{	
-			
-			
-			int baseWindowItemsIndex = 0;
-			//get list of window items to walk through
-			ArrayList<WindowItem> baseWindowItems = baseWindow.getWindowItems();
-			ArrayList<WindowItem> otherWindowItems = otherWindow.getWindowItems();
-			if(baseWindowItems.isEmpty() && otherWindowItems.isEmpty())
-			{
-				break;
-			}
-			
-			//get cheapest chain for first window item
-			ArrayList<WindowItemLink> currentChain = baseWindow.getCheapestChain(baseWindow,otherWindow);
-			
-			//because XML can have data where the number of children is commonly one, but there is a match
-			//we have to do this because the standard diff algorithm only works for matched pairs and larger
-			//so we essentially fake a chain
-			if (currentChain == null && hasMatchesButNoChains == true)
-			{
-				WindowItemLink firstMatch = baseWindow.getFirstMatch();
-				if (firstMatch != null)
-				{
-					currentChain = new ArrayList<WindowItemLink>();
-					currentChain.add(firstMatch);
-				}
-			}
-			
-			long baseWindowChainStartPosition = -1;
-			long otherWindowChainStartPosition = -1;
-			long otherWindowChainEndPosition = -1;
-			
-			int currentChainSize = 0;
-			
-			if(currentChain == null)
-			{
-				//give us a bogus end to read to
-				//add one to the ends to make sure we read fully when dealing with the difference below.
-				if (otherWindowItems.isEmpty() == false)
-				{					
-					otherWindowChainStartPosition = otherWindowItems.get(otherWindowItems.size() - 1).getStreamPosition()+1l;					
-					otherWindowChainEndPosition = otherWindowItems.get(otherWindowItems.size() - 1).getStreamPosition()+1l;
-				}
-				if (baseWindowItems.isEmpty() == false)
-				{					
-					baseWindowChainStartPosition = baseWindowItems.get(baseWindowItems.size()-1).getStreamPosition()+1l;
-				}
-				
-			}
-			else 
-			{
-				 baseWindowChainStartPosition = currentChain.get(0).getBaseWindowItem().getStreamPosition();
-				 
-				 otherWindowChainStartPosition = currentChain.get(0).getOtherWindowItem().getStreamPosition();				 
-				 otherWindowChainEndPosition = currentChain.get(currentChain.size()-1).getOtherWindowItem().getStreamPosition();
-			}
-			
-			
-			if (currentChain != null)
-			{
-				currentChainSize = currentChain.size();
-			}
-			//figure out distance from currentWindowItem.streamPosition to start of chain
-			//walk to cheapest chain start position in the base window
-			
-			if (baseWindowItems.isEmpty() == false)
-			{
-				int diffrence = (int) (baseWindowChainStartPosition - baseWindowItems.get(0).getStreamPosition());
-				for(int currentIndex = 0;currentIndex < diffrence; currentIndex++)
-				{					
-					Node outputNode = (Node) baseWindowItems.get(currentIndex).getObject();					
-					
-					if (outputNode instanceof Element)
-					{
-						Element tempDifferenceElement = (Element) differenceDocument.importNode(outputNode, true);
-						differenceElement.appendChild(tempDifferenceElement);
-						setAttribute(differenceElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, INEQUALITY);
-						setAttribute((Element)tempDifferenceElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, baseWindowItems.get(currentIndex).getSide());
-					}
-					else if (outputNode instanceof Text)
-					{
-						Element differenceTextElement = createElement(differenceDocument, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_TEXT_ATTRIBUTE_NAME);								
-						setAttribute(differenceTextElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_TEXT_ATTRIBUTE_NAME, Side.BASE);
-						differenceTextElement.appendChild(differenceDocument.importNode(outputNode, true));
-						differenceElement.appendChild(differenceTextElement);
-						setAttribute(differenceElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, INEQUALITY);
-					}
-
-					baseWindowItemsIndex++;				
-					
-					if (parentDifferenceElement != null)
-					{
-						setAttribute(parentDifferenceElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, INEQUALITY);
-					}
-				}
-			}
-			
-			
-			//walk to cheapest chain start position in the other window
-			if (otherWindowItems.isEmpty() == false)
-			{
-				int otherWindowItemsIndex = 0;
-				while(otherWindowItems.size() > otherWindowItemsIndex && otherWindowItems.get(otherWindowItemsIndex).getStreamPosition() < otherWindowChainStartPosition)
-				{
-					Node outputNode = null;
-					outputNode = differenceDocument.importNode((Node) otherWindowItems.get(otherWindowItemsIndex).getObject(),true);
-					
-					if (outputNode instanceof Element)
-					{
-						differenceElement.appendChild(outputNode);
-						setAttribute((Element)outputNode, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, Side.MOD);
-						setAttribute(differenceElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, INEQUALITY);
-					}
-					else if (outputNode instanceof Text)
-					{
-						Element differenceTextElement = createElement(differenceDocument, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_TEXT_ATTRIBUTE_NAME);								
-						setAttribute(differenceTextElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_TEXT_ATTRIBUTE_NAME, Side.MOD);
-						differenceTextElement.appendChild(outputNode);
-						differenceElement.appendChild(differenceTextElement);
-						setAttribute(differenceElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, INEQUALITY);
-					}
-					
-					otherWindowItemsIndex++;									
-					if (parentDifferenceElement != null)
-					{
-						setAttribute(parentDifferenceElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, INEQUALITY);
-					}
-				}
-			}
-			//walk the chain
-			if (currentChain != null)
-			{
-				for (WindowItemLink windowItemLink : currentChain)
-				{
-					Node baseOutputNode = (Node) windowItemLink.getWindowItemForSide(Side.BASE).getObject();
-					Node otherOutputNode = (Node) windowItemLink.getWindowItemForSide(Side.MOD).getObject();
-					if (baseOutputNode instanceof Element)
-					{
-						
-						getDifferences(differenceDocument, differenceElement, (Element) baseOutputNode, (Element) otherOutputNode);
-						//XXX this may not work at all!!!
-						//this is based on the assumption, that any child node that finds itself not equal, will set it's parent to not equal
-						//since the difference element at this point is the parent, after we get done processing, we check to see if it is not equal, and if so, set it's parent to not equal
-						if (differenceElement.getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_ELEMENT_ATTRIBUTE_NAME).equals(INEQUALITY))
-						{
-							if (parentDifferenceElement != null)
-							{
-								setAttribute(parentDifferenceElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, INEQUALITY);
-							}
-						}
-					}
-					else if (baseOutputNode instanceof Text)
-					{
-					    String baseOutputNodeValue = baseOutputNode.getNodeValue();
-					    String otherOutputNodeValue = otherOutputNode.getNodeValue();
-					    if(isIgnoreContentDifferences())
-	                    {
-					        baseOutputNodeValue = "";
-	                        otherOutputNodeValue = "";
-	                    }
-					    
-						if (baseOutputNodeValue.equals(otherOutputNodeValue) == true)
-						{
-							//these are the same so just add it							
-							differenceElement.appendChild(differenceDocument.createTextNode(otherOutputNodeValue));
-						}
-						else
-						{
-							if (textDiffType == TextDiffType.ALWAYS_USE_DIFFERENCE || (textDiffType == TextDiffType.USE_DIFFERENCE_BASED_ON_LENGTH && (baseOutputNode.getTextContent().length() >= useDiffTextLength && otherOutputNode.getTextContent().length() >= useDiffTextLength)))
-							{
-								//run a diff on the text nodes
-								XMLTextDiff xmlTextDiff = new XMLTextDiff();
-								Element diffTextElement = xmlTextDiff.getDifferenceElement((Text)baseOutputNode, (Text)otherOutputNode,tokenList,tokenLists);
-								differenceElement.appendChild(differenceDocument.adoptNode(diffTextElement));								
-							}
-							else
-							{
-								//too small or diff not wanted 
-								//these aren't the same so add it as a diff
-								Element differenceBaseTextElement = createElement(differenceDocument, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_TEXT_ELEMENT_NAME);									
-								setAttribute(differenceBaseTextElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_TEXT_ATTRIBUTE_NAME, Side.BASE);
-								differenceBaseTextElement.appendChild(differenceDocument.importNode(baseOutputNode, true));
-								differenceElement.appendChild(differenceBaseTextElement);	
-
-								Element differenceOtherTextElement = createElement(differenceDocument, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_TEXT_ELEMENT_NAME);									
-								setAttribute(differenceOtherTextElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_TEXT_ATTRIBUTE_NAME, Side.MOD);
-								differenceOtherTextElement.appendChild(differenceDocument.importNode(otherOutputNode, true));
-								differenceElement.appendChild(differenceOtherTextElement);
-
-								//because we're creating a couple of sub child elements, we need to make sure the parent knows we've got an inequality  
-								if (parentDifferenceElement != null)
-                                {
-                                    setAttribute(parentDifferenceElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, INEQUALITY);
-                                }
-							}
-							setAttribute(differenceElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, INEQUALITY);								
-						}
-					}					
-				}
-			}
-			//cleanup
-			if (baseWindowItems.isEmpty() == false)
-			{
-				long baseWindowEndStreamPosition = baseWindowItems.get(0).getStreamPosition()+baseWindowItemsIndex+(long)currentChainSize-1l;
-				baseWindow.removeUntil(baseWindowEndStreamPosition);
-			}
-			if (otherWindowItems.isEmpty() == false)
-			{
-				otherWindow.removeUntil(otherWindowChainEndPosition);
-			}
-		}
-		if (parentDifferenceElement != null && parentDifferenceElement.hasAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_ELEMENT_ATTRIBUTE_NAME) == false)
-		{
-		    if(differenceElement.hasAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_ELEMENT_ATTRIBUTE_NAME))
-		    {
-		        setAttribute(parentDifferenceElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, differenceElement.getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_ELEMENT_ATTRIBUTE_NAME));
-		    }
-		    else
-		    {
-		        setAttribute(parentDifferenceElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, EQUALITY);
-		    }
+		    setAttribute(parentDifferenceElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, INEQUALITY);
 		}
 		
 		//if all of our children where un-diffed, then we need to remove any notations from them
@@ -556,28 +291,225 @@ public class XMLDiff
 	}
 	
 	
-	private void readIntoWindow(Window window,NodeList nodeList)
+	/** an element's children that take part: elements, and text that isn't only whitespace */
+	private ArrayList<Node> significantChildren(Element element)
 	{
-		for(int index = 0; index < nodeList.getLength(); index++)
+		ArrayList<Node> children = new ArrayList<Node>();
+		for (Node childNode = element.getFirstChild(); childNode != null; childNode = childNode.getNextSibling())
 		{
-			Node childNode = nodeList.item(index);
-			if (childNode instanceof Element)
+			if (childNode instanceof Element || (childNode instanceof Text && childNode.getNodeValue().trim().isEmpty() == false))
 			{
-				window.addWindowItem((childNode.getNodeName()).getBytes(),childNode);
+				children.add(childNode);
 			}
-			else if(childNode instanceof Text)
-			{
-				if (childNode.getNodeValue().trim().isEmpty() == false)
-				{
-					window.addWindowItem("#text:".getBytes(),childNode);
-				}
-			}
-				
+		}
+		return children;
+	}
+
+	/** what a child is matched on: an element's name, or text */
+	private String nameKey(Node node)
+	{
+		return node instanceof Element ? "<" + node.getNamespaceURI() + ">" + node.getNodeName() : "#text:";
+	}
+
+	/** what a child is, all of it: children with the same one are the same */
+	private String contentKey(Node node)
+	{
+		if (node instanceof Text)
+		{
+			return "#text:" + node.getNodeValue();
+		}
+		Element element = (Element) node;
+		StringBuilder key = new StringBuilder(nameKey(node));
+		java.util.TreeMap<String, String> attributes = new java.util.TreeMap<String, String>();
+		NamedNodeMap attributeMap = element.getAttributes();
+		for (int index = 0; index < attributeMap.getLength(); index++)
+		{
+			Attr attribute = (Attr) attributeMap.item(index);
+			attributes.put(attribute.getNamespaceURI() + ":" + attribute.getName(), attribute.getValue());
+		}
+		key.append(attributes);
+		for (Node child : significantChildren(element))
+		{
+			key.append('(').append(contentKey(child).hashCode()).append(')');
+		}
+		return key.toString();
+	}
+
+	/**
+	 * the children lined up: each step {0, baseIndex, otherIndex}, -1 for a side without one there. Children that are
+	 * the same line up first; between them, ones with the same name; a run of one-sided children is base's then other's.
+	 */
+	private ArrayList<int[]> alignChildren(ArrayList<Node> baseChildren, ArrayList<Node> otherChildren)
+	{
+		String[] baseContent = new String[baseChildren.size()];
+		String[] otherContent = new String[otherChildren.size()];
+		for (int index = 0; index < baseContent.length; index++)
+		{
+			baseContent[index] = contentKey(baseChildren.get(index));
+		}
+		for (int index = 0; index < otherContent.length; index++)
+		{
+			otherContent[index] = contentKey(otherChildren.get(index));
+		}
+		ArrayList<int[]> steps = new ArrayList<int[]>();
+		int basePosition = 0;
+		int otherPosition = 0;
+		for (int[] same : longestCommon(baseContent, 0, baseContent.length, otherContent, 0, otherContent.length))
+		{
+			alignByName(baseChildren, basePosition, same[0], otherChildren, otherPosition, same[1], steps);
+			steps.add(new int[] { 0, same[0], same[1] });
+			basePosition = same[0] + 1;
+			otherPosition = same[1] + 1;
+		}
+		alignByName(baseChildren, basePosition, baseChildren.size(), otherChildren, otherPosition, otherChildren.size(), steps);
+		return steps;
+	}
+
+	/** lines up base[baseFrom, baseTo) and other[otherFrom, otherTo) by name, into steps */
+	private void alignByName(ArrayList<Node> baseChildren, int baseFrom, int baseTo, ArrayList<Node> otherChildren, int otherFrom, int otherTo, ArrayList<int[]> steps)
+	{
+		String[] baseNames = new String[baseChildren.size()];
+		String[] otherNames = new String[otherChildren.size()];
+		for (int index = baseFrom; index < baseTo; index++)
+		{
+			baseNames[index] = nameKey(baseChildren.get(index));
+		}
+		for (int index = otherFrom; index < otherTo; index++)
+		{
+			otherNames[index] = nameKey(otherChildren.get(index));
+		}
+		int basePosition = baseFrom;
+		int otherPosition = otherFrom;
+		for (int[] pair : longestCommon(baseNames, baseFrom, baseTo, otherNames, otherFrom, otherTo))
+		{
+			addOneSided(basePosition, pair[0], otherPosition, pair[1], steps);
+			steps.add(new int[] { 0, pair[0], pair[1] });
+			basePosition = pair[0] + 1;
+			otherPosition = pair[1] + 1;
+		}
+		addOneSided(basePosition, baseTo, otherPosition, otherTo, steps);
+	}
+
+	private void addOneSided(int baseFrom, int baseTo, int otherFrom, int otherTo, ArrayList<int[]> steps)
+	{
+		for (int index = baseFrom; index < baseTo; index++)
+		{
+			steps.add(new int[] { 0, index, -1 });
+		}
+		for (int index = otherFrom; index < otherTo; index++)
+		{
+			steps.add(new int[] { 0, -1, index });
 		}
 	}
 
-	
-	
+	/**
+	 * the index pairs of a longest common subsequence of base[baseFrom, baseTo) and other[otherFrom, otherTo). Past
+	 * 4,000,000 cells only the same children at the start and end are paired.
+	 */
+	private ArrayList<int[]> longestCommon(String[] base, int baseFrom, int baseTo, String[] other, int otherFrom, int otherTo)
+	{
+		ArrayList<int[]> pairs = new ArrayList<int[]>();
+		ArrayList<int[]> suffix = new ArrayList<int[]>();
+		while (baseFrom < baseTo && otherFrom < otherTo && base[baseFrom].equals(other[otherFrom]))
+		{
+			pairs.add(new int[] { baseFrom++, otherFrom++ });
+		}
+		while (baseFrom < baseTo && otherFrom < otherTo && base[baseTo - 1].equals(other[otherTo - 1]))
+		{
+			suffix.add(0, new int[] { --baseTo, --otherTo });
+		}
+		int rows = baseTo - baseFrom;
+		int columns = otherTo - otherFrom;
+		if (rows > 0 && columns > 0 && (long) rows * columns <= 4000000l)
+		{
+			int[][] longest = new int[rows + 1][columns + 1];
+			for (int row = rows - 1; row >= 0; row--)
+			{
+				for (int column = columns - 1; column >= 0; column--)
+				{
+					longest[row][column] = base[baseFrom + row].equals(other[otherFrom + column]) ? longest[row + 1][column + 1] + 1 : Math.max(longest[row + 1][column], longest[row][column + 1]);
+				}
+			}
+			int row = 0;
+			int column = 0;
+			while (row < rows && column < columns)
+			{
+				if (base[baseFrom + row].equals(other[otherFrom + column]))
+				{
+					pairs.add(new int[] { baseFrom + row++, otherFrom + column++ });
+				}
+				else if (longest[row + 1][column] >= longest[row][column + 1])
+				{
+					row++;
+				}
+				else
+				{
+					column++;
+				}
+			}
+		}
+		pairs.addAll(suffix);
+		return pairs;
+	}
+
+	/** a child only one side has */
+	private void appendOneSided(Document differenceDocument, Element differenceElement, Node child, Side side)
+	{
+		Node outputNode = differenceDocument.importNode(child, true);
+		if (outputNode instanceof Element)
+		{
+			differenceElement.appendChild(outputNode);
+			setAttribute((Element) outputNode, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, side);
+		}
+		else
+		{
+			Element differenceTextElement = createElement(differenceDocument, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_TEXT_ELEMENT_NAME);
+			setAttribute(differenceTextElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_TEXT_ATTRIBUTE_NAME, side);
+			differenceTextElement.appendChild(outputNode);
+			differenceElement.appendChild(differenceTextElement);
+		}
+		setAttribute(differenceElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, INEQUALITY);
+	}
+
+	/** a child both sides have: elements compared in turn, text kept, or its differences */
+	private void appendPair(Document differenceDocument, Element differenceElement, Node baseOutputNode, Node otherOutputNode) throws Exception
+	{
+		if (baseOutputNode instanceof Element)
+		{
+			getDifferences(differenceDocument, differenceElement, (Element) baseOutputNode, (Element) otherOutputNode);
+			return;
+		}
+		String baseOutputNodeValue = baseOutputNode.getNodeValue();
+		String otherOutputNodeValue = otherOutputNode.getNodeValue();
+		if (baseOutputNodeValue.equals(otherOutputNodeValue) || isIgnoreContentDifferences())
+		{
+			//the same (or its content doesn't matter), so just add it
+			differenceElement.appendChild(differenceDocument.createTextNode(otherOutputNodeValue));
+		}
+		else if (textDiffType == TextDiffType.ALWAYS_USE_DIFFERENCE || (textDiffType == TextDiffType.USE_DIFFERENCE_BASED_ON_LENGTH && baseOutputNodeValue.length() >= useDiffTextLength && otherOutputNodeValue.length() >= useDiffTextLength))
+		{
+			//run a diff on the text nodes
+			XMLTextDiff xmlTextDiff = new XMLTextDiff();
+			Element diffTextElement = xmlTextDiff.getDifferenceElement((Text) baseOutputNode, (Text) otherOutputNode, tokenList, tokenLists);
+			differenceElement.appendChild(differenceDocument.adoptNode(diffTextElement));
+			setAttribute(differenceElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, INEQUALITY);
+		}
+		else
+		{
+			//too small or diff not wanted, so each side's text whole
+			Element differenceBaseTextElement = createElement(differenceDocument, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_TEXT_ELEMENT_NAME);
+			setAttribute(differenceBaseTextElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_TEXT_ATTRIBUTE_NAME, Side.BASE);
+			differenceBaseTextElement.appendChild(differenceDocument.importNode(baseOutputNode, true));
+			differenceElement.appendChild(differenceBaseTextElement);
+
+			Element differenceOtherTextElement = createElement(differenceDocument, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_TEXT_ELEMENT_NAME);
+			setAttribute(differenceOtherTextElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_TEXT_ATTRIBUTE_NAME, Side.MOD);
+			differenceOtherTextElement.appendChild(differenceDocument.importNode(otherOutputNode, true));
+			differenceElement.appendChild(differenceOtherTextElement);
+			setAttribute(differenceElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ELEMENT_ATTRIBUTE_NAME, INEQUALITY);
+		}
+	}
+
 	private boolean processAttributes(Document differenceDocument, Element differenceElement, Element baseElement, Element otherElement, Side direction)
 	{
 		boolean attributesAreEqual = true;
@@ -620,7 +552,11 @@ public class XMLDiff
 			        Element xdiffAttributeElement = createElement(differenceDocument, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ATTRIBUTE_ELEMENT_NAME);				
 			        setAttribute(xdiffAttributeElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ATTRIBUTE_ATTRIBUTE_NAME, direction);
 			        setAttribute(xdiffAttributeElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_NAME_ATTRIBUTE_NAME, attributeName);
-			        setAttribute(xdiffAttributeElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_VALUE_ATTRIBUTE_NAME, attributeValue);
+			        setAttribute(xdiffAttributeElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_VALUE_ATTRIBUTE_NAME, attribute.getValue());
+			        if (attributeNamesapceURI != null)
+			        {
+			            setAttribute(xdiffAttributeElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_NAMESPACE_ATTRIBUTE_NAME, attributeNamesapceURI);
+			        }
 
 			        differenceElement.appendChild(xdiffAttributeElement);
 			        attributesAreEqual = false;
@@ -636,7 +572,7 @@ public class XMLDiff
 	                }
 			        if(attributeValue.equals(otherValue))
 			        {			            
-			            setAttribute(differenceElement, attributeNamesapceURI, attributePrefix, attributeLocalName,attributeValue);
+			            setAttribute(differenceElement, attributeNamesapceURI, attributePrefix, attributeLocalName,attribute.getValue());
 			        }
 			        //only compare values in one direction
 			        else if(direction == Side.BASE)
@@ -645,6 +581,10 @@ public class XMLDiff
 			            setAttribute(xdiffAttributeElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_NAME_ATTRIBUTE_NAME, attributeName);
 			            setAttribute(xdiffAttributeElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, Side.BASE, attributeValue);
 			            setAttribute(xdiffAttributeElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, Side.MOD, otherValue);					
+			            if (attributeNamesapceURI != null)
+			            {
+			                setAttribute(xdiffAttributeElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_NAMESPACE_ATTRIBUTE_NAME, attributeNamesapceURI);
+			            }
 			            differenceElement.appendChild(xdiffAttributeElement);
 			            attributesAreEqual = false;
 			        }
@@ -663,7 +603,7 @@ public class XMLDiff
                     Element xdiffAttributeElement = createElement(differenceDocument, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ATTRIBUTE_ELEMENT_NAME);             
                     setAttribute(xdiffAttributeElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_ATTRIBUTE_ATTRIBUTE_NAME, direction);
                     setAttribute(xdiffAttributeElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_NAME_ATTRIBUTE_NAME, attributeName);
-                    setAttribute(xdiffAttributeElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_VALUE_ATTRIBUTE_NAME, attributeValue);
+                    setAttribute(xdiffAttributeElement, XDIFF_NAMESPACE_URI, XDIFF_PREFIX, XDIFF_VALUE_ATTRIBUTE_NAME, attribute.getValue());
 
                     differenceElement.appendChild(xdiffAttributeElement);
                     attributesAreEqual = false;
@@ -679,7 +619,7 @@ public class XMLDiff
                     }
                     if(attributeValue.equals(otherValue))
                     {                        
-                        setAttribute(differenceElement, attributeNamesapceURI, attributePrefix, attributeLocalName,attributeValue);
+                        setAttribute(differenceElement, attributeNamesapceURI, attributePrefix, attributeLocalName,attribute.getValue());
                     }
                     //only compare values in one direction
                     else if(direction == Side.BASE)
@@ -786,7 +726,7 @@ public class XMLDiff
 								//see if this belong to our side
 								if (element.getAttribute(XDIFF_PREFIX+":"+XDIFF_ATTRIBUTE_ATTRIBUTE_NAME).equals(side.toString()))
 								{
-									setAttribute(sideElement, null, null, element.getAttribute(XDIFF_PREFIX+":"+XDIFF_NAME_ATTRIBUTE_NAME), element.getAttribute(XDIFF_PREFIX+":"+XDIFF_VALUE_ATTRIBUTE_NAME));
+									setSideAttribute(sideElement, differenceElement, element, element.getAttribute(XDIFF_PREFIX+":"+XDIFF_VALUE_ATTRIBUTE_NAME));
 								}
 								else
 								{
@@ -795,17 +735,7 @@ public class XMLDiff
 							}
 							else //attribute belongs to both sides
 							{
-								//check for prefix
-								String sideAttrName = element.getAttribute(XDIFF_PREFIX+":"+XDIFF_NAME_ATTRIBUTE_NAME);
-								String[] attributeNameSplit = sideAttrName.split(":");
-								if (attributeNameSplit.length == 1) //no namespace, so just use the declaration as is.
-								{
-									setAttribute(sideElement, null, null, sideAttrName, element.getAttribute(XDIFF_PREFIX+":"+side.toString()));
-								}
-								else //has prefix, figure out what it is
-								{								
-									setAttribute(sideElement, differenceElement.lookupNamespaceURI(attributeNameSplit[0]), attributeNameSplit[0], attributeNameSplit[1], element.getAttribute(XDIFF_PREFIX+":"+side.toString()));
-								}
+								setSideAttribute(sideElement, differenceElement, element, element.getAttribute(XDIFF_PREFIX+":"+side.toString()));
 							}
 						}
 						else if (element.getLocalName().equals(XDIFF_TEXT_ELEMENT_NAME))
@@ -859,6 +789,27 @@ public class XMLDiff
 	}
 	
 	
+	/**
+	 * sets the attribute an xdiff:attribute element describes on a side's element: in the namespace it recorded, or, in a diff
+	 * made before it recorded one, the namespace its prefix is declared for
+	 */
+	private void setSideAttribute(Element sideElement, Element differenceElement, Element xdiffAttributeElement, String value)
+	{
+		String name = xdiffAttributeElement.getAttribute(XDIFF_PREFIX+":"+XDIFF_NAME_ATTRIBUTE_NAME);
+		String[] nameSplit = name.split(":", 2);
+		if (nameSplit.length == 1)
+		{
+			sideElement.setAttributeNS(null, name, value);
+			return;
+		}
+		String namespaceURI = xdiffAttributeElement.hasAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_NAMESPACE_ATTRIBUTE_NAME) ? xdiffAttributeElement.getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_NAMESPACE_ATTRIBUTE_NAME) : differenceElement.lookupNamespaceURI(nameSplit[0]);
+		if ("xmlns".equals(nameSplit[0]))
+		{
+			namespaceURI = NAMESPACE_NAMESPACE_URI;
+		}
+		sideElement.setAttributeNS(namespaceURI, name, value);
+	}
+
 	@SuppressWarnings({ "unchecked", "rawtypes" })
 	private void setAttribute(Element element, String namespaceURI, String prefix, Enum name, Object value)
 	{
@@ -916,13 +867,27 @@ public class XMLDiff
 	 */
 	public void trimDifferenceToSide(Element differenceElement, Side side)
 	{
+	    trimDifferenceToSide(differenceElement, side, false);
+	}
+	
+	
+	/**
+     * This method should only be used where storage. It removes all data from the xdiff file that can be found in the original file. 
+     * For example if an element is found to have no differences, it's content will be removed. Using the repopulate method and the original element, will repopulate the content.
+     * The purpose of this method is to allow efficient storage of a series of changes to a document. If fullTrim is set to true, ONLY the changes will remain, and this CANNOT be used to repopulate.    
+     * @param differenceElement
+     * @param side
+     * @param fullTrim
+     */
+	public void trimDifferenceToSide(Element differenceElement, Side side, boolean fullTrim)    
+	{
 		
 		//process non-xdiff element
 		String elementAttributeValue = differenceElement.getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_ELEMENT_ATTRIBUTE_NAME);
 		//if we don't have one, then we need to see if we are dealing with an xdiff element 
 		if (elementAttributeValue == null || elementAttributeValue.isEmpty())
 		{
-			if (differenceElement.getNamespaceURI().equals(XDIFF_NAMESPACE_URI))
+			if (XDIFF_NAMESPACE_URI.equals(differenceElement.getNamespaceURI()))
 			{
 				//we are dealing with an xdiff attribute element, which means we need to clear out any oppsiteSide values
 				if (differenceElement.getLocalName().equals(XDIFF_ATTRIBUTE_ELEMENT_NAME))
@@ -971,7 +936,7 @@ public class XMLDiff
 								}
 								else
 								{
-									trimDifferenceToSide((Element) nodeList.item(currentNode), side);
+									trimDifferenceToSide((Element) nodeList.item(currentNode), side,fullTrim);
 								}
 							}
 							
@@ -1029,10 +994,20 @@ public class XMLDiff
 			{
 				if (nodeList.item(currentNode) instanceof Element)
 				{
-					trimDifferenceToSide((Element) nodeList.item(currentNode), side);
+					
+					if(fullTrim && ((Element) nodeList.item(currentNode)).getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_ELEMENT_ATTRIBUTE_NAME).equals(EQUALITY))
+					{
+					    differenceElement.removeChild(nodeList.item(currentNode));
+					    currentNode--;
+					}
+					else
+					{
+					    trimDifferenceToSide((Element) nodeList.item(currentNode), side,fullTrim);
+					}
 				}
 				
 			}
+			
 		}
 		
 		
@@ -1060,195 +1035,223 @@ public class XMLDiff
 		{
 			return;
 		}
-		
-		NodeList differenceElementChildNodeList = differenceElement.getChildNodes();
-		
-		int differenceNodeIndex = 0;
+		String elementMark = differenceElement.getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_ELEMENT_ATTRIBUTE_NAME);
+		if (elementMark.equals(EQUALITY) || elementMark.equals(side.getOppositeSide().toString()))
+		{
+			//trimmed to nothing: it's the original's, all of it
+			restoreFromOriginal(originalElement, differenceElement);
+			return;
+		}
 		
 		/*
-		 * Walk through the list of child nodes, and for everyone that isn't xdiff, and insn't our side only, pull a child off of the opposite side
+		 * Walk through the child nodes, taking the original's children in turn for each one the original side has -
+		 * a child both have, one only the original has, its text - the way the diff lined them up
 		 */
-		while (differenceNodeIndex < differenceElementChildNodeList.getLength())
+		ArrayList<Node> originalChildren = significantChildren(originalElement);
+		int originalIndex = 0;
+		ArrayList<Node> differenceChildren = new ArrayList<Node>();
+		for (Node differenceChildNode = differenceElement.getFirstChild(); differenceChildNode != null; differenceChildNode = differenceChildNode.getNextSibling())
 		{
-			Node differenceElementChildNode = differenceElementChildNodeList.item(differenceNodeIndex);
-			differenceNodeIndex++;
-			
-			//we only care about elements
-			if ( differenceElementChildNode instanceof Element)
+			differenceChildren.add(differenceChildNode);
+		}
+		for (Node differenceElementChildNode : differenceChildren)
+		{
+			if (differenceElementChildNode instanceof Text)
 			{
-				Element differenceElementChildElement = (Element) differenceElementChildNode;
-				//System.out.println(differenceNode.getNodeName());
-				
-				//see if we are dealing with a non-xdiff element
-				if (differenceElementChildElement.getNamespaceURI() == null || differenceElementChildElement.getNamespaceURI().equals(XDIFF_NAMESPACE_URI) == false)				
+				//the same text on both sides
+				if (differenceElementChildNode.getNodeValue().trim().isEmpty() == false)
 				{
-					//first check if we are dealing with an element of this side only, if so skip everything, and move on, as it should all be here already
-					if (differenceElementChildElement.getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_ELEMENT_ATTRIBUTE_NAME).equals(side.toString()) == false)
+					originalIndex++;
+				}
+				continue;
+			}
+			if (differenceElementChildNode instanceof Element == false)
+			{
+				continue;
+			}
+			Element differenceElementChildElement = (Element) differenceElementChildNode;
+			Node originalChild = originalIndex < originalChildren.size() ? originalChildren.get(originalIndex) : null;
+			if (XDIFF_NAMESPACE_URI.equals(differenceElementChildElement.getNamespaceURI()) == false)
+			{
+				//an element only this side has is all here already
+				if (differenceElementChildElement.getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_ELEMENT_ATTRIBUTE_NAME).equals(side.toString()) == false)
+				{
+					originalIndex++;
+					if (originalChild instanceof Element)
 					{
-						//cleanup unneeded spaces
-						while(originalElement.getFirstChild() instanceof Text)
+						repopulate((Element) originalChild, differenceElementChildElement, side);
+					}
+				}
+			}
+			//an attribute trimmed to its name, or to the side it's on
+			else if (differenceElementChildElement.getLocalName().equals(XDIFF_ATTRIBUTE_ELEMENT_NAME))
+			{
+				String attributeName = differenceElementChildElement.getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_NAME_ATTRIBUTE_NAME);
+				String attributeSide = differenceElementChildElement.getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_ATTRIBUTE_ATTRIBUTE_NAME);
+				Attr originalAttribute = originalElement.getAttributeNode(attributeName);
+				if (EQUALITY.equals(attributeSide) && originalAttribute != null)
+				{
+					differenceElement.setAttributeNodeNS((Attr) differenceElement.getOwnerDocument().importNode(originalAttribute, true));
+					differenceElement.removeChild(differenceElementChildElement);
+				}
+				else if (side.getOppositeSide().toString().equals(attributeSide) && originalAttribute != null)
+				{
+					differenceElementChildElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":"+XDIFF_VALUE_ATTRIBUTE_NAME, originalAttribute.getValue());
+				}
+			}
+			else if (differenceElementChildElement.getLocalName().equals(XDIFF_TEXT_ELEMENT_NAME))
+			{
+				if (differenceElementChildElement.hasAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_TEXT_ATTRIBUTE_NAME))
+				{
+					//one side's text whole: the original's was trimmed out
+					if (differenceElementChildElement.getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_TEXT_ATTRIBUTE_NAME).equals(side.toString()) == false)
+					{
+						originalIndex++;
+						if (originalChild instanceof Text)
 						{
-							originalElement.removeChild(originalElement.getFirstChild());
-						}
-
-						Element childOriginalElement = (Element) originalElement.getFirstChild();
-						if (childOriginalElement != null)
-						{
-							
-							originalElement.removeChild(childOriginalElement);
-						}
-
-						if (differenceElementChildElement.getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_ELEMENT_ATTRIBUTE_NAME).equals(INEQUALITY))
-						{
-							repopulate(childOriginalElement, differenceElementChildElement, side);
-						}
-						else if (differenceElementChildElement.getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_ELEMENT_ATTRIBUTE_NAME).equals(EQUALITY))
-						{
-							//get content from original and append into difference						
-							childOriginalElement = (Element) differenceElementChildElement.getOwnerDocument().adoptNode(childOriginalElement);
-							differenceElement.replaceChild(childOriginalElement, differenceElementChildElement);
-							childOriginalElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":"+XDIFF_ELEMENT_ATTRIBUTE_NAME, EQUALITY);
+							differenceElementChildElement.setTextContent(originalChild.getNodeValue());
 						}
 					}
 				}
-				//is this an xdiff:attribute element
-				else if (differenceElementChildElement.getLocalName().equals(XDIFF_ATTRIBUTE_ELEMENT_NAME))
-				{
-					//System.out.println(childDifferenceElement);
-					//at this point in time, if the attr was in both, then we didn't remove it, so no need to add it back in.
-					if ((EQUALITY).equals(differenceElementChildElement.getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_ATTRIBUTE_ATTRIBUTE_NAME)))
-					{						
-						String attributeName = differenceElementChildElement.getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_NAME_ATTRIBUTE_NAME);
-						differenceElement.setAttributeNode((Attr) differenceElement.getOwnerDocument().adoptNode(originalElement.getAttributeNode(attributeName)));
-						differenceElement.removeChild(differenceElementChildElement);
-					}
-				}
-				//is this some sort of diffed text
-				else if (differenceElementChildElement.hasAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_TOKENLIST_ATTRIBUTE_NAME))
-				{
-					repopulateTextData(differenceElementChildElement, originalElement, side);
-				}
+				//diffed text: its same parts come from the original's text
 				else
 				{
-					//System.out.println("skipping-->"+differenceElementChildElement);
+					originalIndex++;
+					repopulateTextData(differenceElementChildElement, originalChild instanceof Text ? originalChild.getNodeValue() : "", side);
 				}
 			}
+		}
+	}
 
-			else
+	/** a trimmed element given back the original's attributes and content, keeping its xdiff marks */
+	private void restoreFromOriginal(Element originalElement, Element differenceElement)
+	{
+		while (differenceElement.getFirstChild() != null)
+		{
+			differenceElement.removeChild(differenceElement.getFirstChild());
+		}
+		NamedNodeMap originalAttributes = originalElement.getAttributes();
+		for (int index = 0; index < originalAttributes.getLength(); index++)
+		{
+			Attr originalAttribute = (Attr) originalAttributes.item(index);
+			if (XDIFF_NAMESPACE_URI.equals(originalAttribute.getNamespaceURI()) == false)
 			{
-				//System.out.println("--->"+differenceElementChildNode.toString());
+				differenceElement.setAttributeNodeNS((Attr) differenceElement.getOwnerDocument().importNode(originalAttribute, true));
 			}
+		}
+		for (Node originalChild = originalElement.getFirstChild(); originalChild != null; originalChild = originalChild.getNextSibling())
+		{
+			differenceElement.appendChild(differenceElement.getOwnerDocument().importNode(originalChild, true));
 		}
 	}
 	
 	
-	private void repopulateTextData(Element differenceElementChildElement,Element originalElement,Side side) throws DOMException, Exception
+	/**
+	 * a trimmed text difference given back its same parts: the changes keep their positions ("B|M,baseStart,modStart-baseStop,modStop",
+	 * where a side without tokens in a change has its next token's position), and the same tokens before, between and after them
+	 * come from the original side's text
+	 */
+	private void repopulateTextData(Element differenceElementChildElement,String originalText,Side side) throws DOMException, Exception
 	{
-		//walk through all of the children
-		//rebuild start and stop attributes from position attribute
-		NodeList childNodeList = differenceElementChildElement.getChildNodes();
-		
 		TokenList tokenList = TokenList.valueOf(differenceElementChildElement.getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_TOKENLIST_ATTRIBUTE_NAME));
 		InputStreamTokenizer inputStreamTokenizer = null;
 		if (tokenList == TokenList.CUSTOM)
 		{
 			XMLSerializer xmlSerializer = new XMLSerializer();			
 			xmlSerializer.marshall(differenceElementChildElement, tokenList);			
-			inputStreamTokenizer = new InputStreamTokenizer(originalElement.getTextContent().getBytes(), tokenList.getTokenLists());
+			inputStreamTokenizer = new InputStreamTokenizer(originalText.getBytes(), tokenList.getTokenLists());
 		}
 		else
 		{
-			 inputStreamTokenizer = new InputStreamTokenizer(originalElement.getTextContent().getBytes(), tokenList);	
+			 inputStreamTokenizer = new InputStreamTokenizer(originalText.getBytes(), tokenList);	
 		}
-		
-		int currentTokenPosition = 1; //for readability, our diff starts at one, so we should too.
-		for (int index = 0; index < childNodeList.getLength(); index++)
+		//the original's tokens, the first at 1
+		ArrayList<String> originalTokens = new ArrayList<String>();
+		originalTokens.add(null);
+		for (byte[] token = inputStreamTokenizer.readBytes(); token.length != 0; token = inputStreamTokenizer.readBytes())
 		{
-			Element diffElement = (Element) childNodeList.item(index);
-			
-			//skip over any elements that don't belong here
-			if (diffElement.getLocalName().equals(XDIFF_DIFF_ELEMENT_NAME) == false)
-			{
-				continue;
-			}
-			
-			String[] position = diffElement.getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_POSITION_ATTRIBUTE_NAME).split("[,-]");
-			diffElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":baseStart",position[1]);
-			diffElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":baseStop",position[3]);
-			diffElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":modStart",position[2]);
-			diffElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":modStop",position[4]);
-			boolean added = position[0].equals("M");
-			diffElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":"+XDIFF_DIFF_ATTRIBUTE_NAME,added ? Side.MOD.toString() : Side.BASE.toString());
-			//the same tokens after it, up to the next change - after a removal as after an addition
-			{
-				//create new base = mod element
-				int start = 0;
-				int stop = 0;
-				Element equalsElement = diffElement.getOwnerDocument().createElementNS(XDIFF_NAMESPACE_URI,XDIFF_PREFIX+":"+XDIFF_DIFF_ELEMENT_NAME);
-				equalsElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":"+XDIFF_DIFF_ATTRIBUTE_NAME,EQUALITY);
-
-				//an addition's base position is the next base token's, a removal's other position the next other token's
-				int baseStart = Integer.parseInt(position[3]) + (added ? 0 : 1);
-				int modStart = Integer.parseInt(position[4]) + (added ? 1 : 0);
-				
-				equalsElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":baseStart",baseStart+"");							
-				equalsElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":modStart",modStart+"");
-				
-				if (diffElement.getNextSibling() != null)
-				{
-					String[] nextPosition = ((Element) diffElement.getNextSibling()).getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_POSITION_ATTRIBUTE_NAME).split("[,-]");
-					int baseStop = Integer.parseInt(nextPosition[1])-1;
-					int modStop = Integer.parseInt(nextPosition[2])-1;
-					
-					equalsElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":baseStop",baseStop+"");
-					equalsElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":modStop",modStop+"");
-					
-					//set the values for reading from the token stream
-					if (side == Side.MOD)
-					{
-						start = baseStart;
-						stop = baseStop;									
-					}
-					else
-					{
-						start = modStart;
-						stop = modStop;
-					}
-					
-					
-				}
-				else
-				{
-					//the last change: the same tokens after it run to the end
-					start = side == Side.MOD ? baseStart : modStart;
-					stop = Integer.MAX_VALUE;
-				}
-				//now go get the text content from the original
-				StringBuilder stringBuilder = new StringBuilder();
-				for(;currentTokenPosition <= stop; currentTokenPosition++)
-				{
-					byte[] token = inputStreamTokenizer.readBytes();
-					if (token.length == 0)
-					{
-						break; //the end
-					}
-					String data = new String(token);
-					//System.out.print(currentTokenPosition+"\t"+data);
-					
-					if (currentTokenPosition >= start)
-					{									
-						stringBuilder.append(data);
-					}
-				}
-				if (stop >= start && stringBuilder.length() > 0)
-				{
-					equalsElement.setTextContent(stringBuilder.toString());
-					differenceElementChildElement.insertBefore(equalsElement, diffElement.getNextSibling());
-					index++;
-				}
-			}
-			diffElement.removeAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_POSITION_ATTRIBUTE_NAME);
+			originalTokens.add(new String(token));
 		}
+		boolean originalIsBase = side.getOppositeSide() == Side.BASE;
+		
+		ArrayList<Element> changes = new ArrayList<Element>();
+		for (Node child = differenceElementChildElement.getFirstChild(); child != null; child = child.getNextSibling())
+		{
+			if (child instanceof Element && XDIFF_DIFF_ELEMENT_NAME.equals(child.getLocalName()) && ((Element) child).hasAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_POSITION_ATTRIBUTE_NAME))
+			{
+				changes.add((Element) child);
+			}
+		}
+		int basePosition = 1;
+		int modPosition = 1;
+		for (Element change : changes)
+		{
+			String[] position = change.getAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_POSITION_ATTRIBUTE_NAME).split("[,-]");
+			boolean added = position[0].equals("M");
+			int baseStart = Integer.parseInt(position[1]);
+			int modStart = Integer.parseInt(position[2]);
+			int baseStop = Integer.parseInt(position[3]);
+			int modStop = Integer.parseInt(position[4]);
+			//the same tokens before it
+			int same = originalIsBase ? baseStart - basePosition : modStart - modPosition;
+			insertSame(differenceElementChildElement, change, originalTokens, originalIsBase ? basePosition : modPosition, same, basePosition, modPosition);
+			basePosition += same;
+			modPosition += same;
+			
+			change.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":"+XDIFF_DIFF_ATTRIBUTE_NAME, added ? Side.MOD.toString() : Side.BASE.toString());
+			change.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":baseStart", position[1]);
+			change.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":modStart", position[2]);
+			change.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":baseStop", position[3]);
+			change.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":modStop", position[4]);
+			change.removeAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_POSITION_ATTRIBUTE_NAME);
+			if (added)
+			{
+				modPosition = modStop + 1;
+			}
+			else
+			{
+				//the original's own tokens, trimmed out when they were only its
+				if (originalIsBase && change.hasChildNodes() == false)
+				{
+					change.setTextContent(joinTokens(originalTokens, baseStart, baseStop - baseStart + 1));
+				}
+				basePosition = baseStop + 1;
+			}
+			if (added && originalIsBase == false && change.hasChildNodes() == false)
+			{
+				change.setTextContent(joinTokens(originalTokens, modStart, modStop - modStart + 1));
+			}
+		}
+		//and after the last
+		int originalPosition = originalIsBase ? basePosition : modPosition;
+		insertSame(differenceElementChildElement, null, originalTokens, originalPosition, originalTokens.size() - originalPosition, basePosition, modPosition);
+	}
+
+	/** count of the original's tokens from originalFrom, as a same part, before before (or at the end) */
+	private void insertSame(Element textElement, Element before, ArrayList<String> originalTokens, int originalFrom, int count, int basePosition, int modPosition)
+	{
+		if (count <= 0)
+		{
+			return;
+		}
+		Element equalsElement = textElement.getOwnerDocument().createElementNS(XDIFF_NAMESPACE_URI,XDIFF_PREFIX+":"+XDIFF_DIFF_ELEMENT_NAME);
+		equalsElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":"+XDIFF_DIFF_ATTRIBUTE_NAME,EQUALITY);
+		equalsElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":baseStart",basePosition+"");
+		equalsElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":baseStop",(basePosition + count - 1)+"");
+		equalsElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":modStart",modPosition+"");
+		equalsElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":modStop",(modPosition + count - 1)+"");
+		equalsElement.setTextContent(joinTokens(originalTokens, originalFrom, count));
+		textElement.insertBefore(equalsElement, before);
+	}
+
+	private String joinTokens(ArrayList<String> tokens, int from, int count)
+	{
+		StringBuilder joined = new StringBuilder();
+		for (int index = from; index < from + count && index < tokens.size(); index++)
+		{
+			joined.append(tokens.get(index));
+		}
+		return joined.toString();
 	}
 
 	public void addIgnoreableAttribute(String namespaceURI, String localName)
