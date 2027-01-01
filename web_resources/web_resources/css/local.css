@@ -162,6 +162,19 @@ white-space: pre-wrap;
 {
      background-color: #ddbbbb;
 }
+/* a library file's @@NAME@@ placeholder in a diff: dark on bright yellow, over the syntax colors inside it */
+.diff_placeholder
+{
+    background-color: #ffd54f;
+    border: 1px solid #c79100;
+    border-radius: 3px;
+    padding: 0 2px;
+    font-weight: bold;
+}
+.diff_placeholder, .diff_placeholder *
+{
+    color: #000 !important;
+}
 .diff_mod_same
 {
     background-color: white;

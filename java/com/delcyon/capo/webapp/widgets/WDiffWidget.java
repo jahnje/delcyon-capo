@@ -322,7 +322,7 @@ public class WDiffWidget extends WCompositeWidget
         String line = index >= 0 && index < modLines.size() ? modLines.get(index) : "";
         boolean newline = line.endsWith("\n");
         String encoded = Utils.htmlEncode(line.replaceAll("[\r\n]+$", ""));
-        return encoded.replaceAll("@@([A-Za-z0-9_]+)@@", "<span class='diff_placeholder' style='background: #fcf8e3; color: #8a6d3b; font-weight: bold;'>@@$1@@</span>")
+        return encoded.replaceAll("@@([A-Za-z0-9_]+)@@", "<span class='diff_placeholder'>@@$1@@</span>")
                 + (newline || index < modLines.size() - 1 ? "" : NO_NEWLINE);
     }
 

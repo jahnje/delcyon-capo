@@ -1177,17 +1177,19 @@ public class XMLDiff
 			diffElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":baseStop",position[3]);
 			diffElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":modStart",position[2]);
 			diffElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":modStop",position[4]);
-			if (position[0].equals("M"))
+			boolean added = position[0].equals("M");
+			diffElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":"+XDIFF_DIFF_ATTRIBUTE_NAME,added ? Side.MOD.toString() : Side.BASE.toString());
+			//the same tokens after it, up to the next change - after a removal as after an addition
 			{
-				diffElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":"+XDIFF_DIFF_ATTRIBUTE_NAME,Side.MOD.toString());
 				//create new base = mod element
 				int start = 0;
 				int stop = 0;
 				Element equalsElement = diffElement.getOwnerDocument().createElementNS(XDIFF_NAMESPACE_URI,XDIFF_PREFIX+":"+XDIFF_DIFF_ELEMENT_NAME);
 				equalsElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":"+XDIFF_DIFF_ATTRIBUTE_NAME,EQUALITY);
 
-				int baseStart = Integer.parseInt(position[3]);
-				int modStart = Integer.parseInt(position[4])+1;
+				//an addition's base position is the next base token's, a removal's other position the next other token's
+				int baseStart = Integer.parseInt(position[3]) + (added ? 0 : 1);
+				int modStart = Integer.parseInt(position[4]) + (added ? 1 : 0);
 				
 				equalsElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":baseStart",baseStart+"");							
 				equalsElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":modStart",modStart+"");
@@ -1217,14 +1219,20 @@ public class XMLDiff
 				}
 				else
 				{
-					//XXX not really sure if this is the right thing to do. Will there ever be a situation where we will end with anything other than a MOD?
-					continue;
+					//the last change: the same tokens after it run to the end
+					start = side == Side.MOD ? baseStart : modStart;
+					stop = Integer.MAX_VALUE;
 				}
 				//now go get the text content from the original
 				StringBuilder stringBuilder = new StringBuilder();
 				for(;currentTokenPosition <= stop; currentTokenPosition++)
 				{
-					String data = new String(inputStreamTokenizer.readBytes());
+					byte[] token = inputStreamTokenizer.readBytes();
+					if (token.length == 0)
+					{
+						break; //the end
+					}
+					String data = new String(token);
 					//System.out.print(currentTokenPosition+"\t"+data);
 					
 					if (currentTokenPosition >= start)
@@ -1232,13 +1240,12 @@ public class XMLDiff
 						stringBuilder.append(data);
 					}
 				}
-				equalsElement.setTextContent(stringBuilder.toString());
-				differenceElementChildElement.insertBefore(equalsElement, diffElement.getNextSibling());
-				index++;
-			}
-			else
-			{
-				diffElement.setAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_PREFIX+":"+XDIFF_DIFF_ATTRIBUTE_NAME,Side.BASE.toString());
+				if (stop >= start && stringBuilder.length() > 0)
+				{
+					equalsElement.setTextContent(stringBuilder.toString());
+					differenceElementChildElement.insertBefore(equalsElement, diffElement.getNextSibling());
+					index++;
+				}
 			}
 			diffElement.removeAttributeNS(XDIFF_NAMESPACE_URI, XDIFF_POSITION_ATTRIBUTE_NAME);
 		}

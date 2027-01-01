@@ -328,11 +328,22 @@ public class Diff implements Runnable
 
 		
 		
+		//read both sides and find the shortest script (Myers); only very large or very different inputs go on to the
+		//windowed matching below, which streams, starting with what's been read
+		TokenSource baseTokens = new TokenSource(baseInputStreamBreaker);
+		TokenSource otherTokens = new TokenSource(otherInputStreamBreaker);
+		if (exactDifferences(baseTokens, otherTokens))
+		{
+			outputStream.flush();
+			outputStream.close();
+			return;
+		}
+		
 		//fill base window
-		readIntoWindow(baseWindow, baseInputStreamBreaker, windowSize);
+		readIntoWindow(baseWindow, baseTokens, windowSize);
 		
 		//fill other window
-		readIntoWindow(otherWindow, otherInputStreamBreaker, windowSize);
+		readIntoWindow(otherWindow, otherTokens, windowSize);
 		
 		
 		
@@ -488,10 +499,10 @@ public class Diff implements Runnable
 			}
 			
 			//try and fill the buffers a little more 
-			readIntoWindow(baseWindow, baseInputStreamBreaker, windowSize - baseWindowItems.size());
+			readIntoWindow(baseWindow, baseTokens, windowSize - baseWindowItems.size());
 			
 			//fill other window
-			readIntoWindow(otherWindow, otherInputStreamBreaker, windowSize - otherWindowItems.size());
+			readIntoWindow(otherWindow, otherTokens, windowSize - otherWindowItems.size());
 			
 			//process all of the matches
 			for (WindowItem baseWindowItem : baseWindow.getWindowItems())
@@ -515,6 +526,197 @@ public class Diff implements Runnable
 		
 	}
 	
+	/** more tokens than this on a side, or a script longer than MAXIMUM_EDITS, and the windowed matching is used */
+	private static final int MAXIMUM_TOKENS = 200000;
+	private static final int MAXIMUM_EDITS = 3000;
+
+	/** a side's tokens: those read ahead first, then the rest of its stream */
+	private class TokenSource
+	{
+		private final InputStreamTokenizer tokenizer;
+		private final java.util.ArrayDeque<byte[]> readAhead = new java.util.ArrayDeque<byte[]>();
+
+		TokenSource(InputStreamTokenizer tokenizer)
+		{
+			this.tokenizer = tokenizer;
+		}
+
+		/** the next token, or an empty array at the end */
+		byte[] readBytes() throws Exception
+		{
+			return readAhead.isEmpty() ? tokenizer.readBytes() : readAhead.poll();
+		}
+	}
+
+	/**
+	 * reads both sides and writes the shortest script between them (Myers' O(ND) algorithm) - same tokens kept in line,
+	 * each side's differing run as its removals then its additions. False, with every token read kept to be read again,
+	 * when a side has more than MAXIMUM_TOKENS or the script would be longer than MAXIMUM_EDITS.
+	 */
+	private boolean exactDifferences(TokenSource baseTokens, TokenSource otherTokens) throws Exception
+	{
+		ArrayList<byte[]> base = new ArrayList<byte[]>();
+		ArrayList<byte[]> other = new ArrayList<byte[]>();
+		boolean fits = readAll(baseTokens, base) & readAll(otherTokens, other);
+		if (fits == false)
+		{
+			baseTokens.readAhead.addAll(base);
+			otherTokens.readAhead.addAll(other);
+			return false;
+		}
+		//each token as a number, equal tokens the same
+		java.util.HashMap<java.nio.ByteBuffer, Integer> ids = new java.util.HashMap<java.nio.ByteBuffer, Integer>();
+		int[] a = new int[base.size()];
+		int[] b = new int[other.size()];
+		for (int index = 0; index < a.length; index++)
+		{
+			a[index] = ids.computeIfAbsent(java.nio.ByteBuffer.wrap(base.get(index)), key -> ids.size());
+		}
+		for (int index = 0; index < b.length; index++)
+		{
+			b[index] = ids.computeIfAbsent(java.nio.ByteBuffer.wrap(other.get(index)), key -> ids.size());
+		}
+		int n = a.length;
+		int m = b.length;
+		int offset = n + m + 1;
+		int[] v = new int[2 * offset + 1];
+		ArrayList<int[]> trace = new ArrayList<int[]>();
+		int found = -1;
+		for (int d = 0; d <= n + m && d <= MAXIMUM_EDITS; d++)
+		{
+			trace.add(java.util.Arrays.copyOfRange(v, offset - d - 1, offset + d + 2));
+			for (int k = -d; k <= d; k += 2)
+			{
+				int x = (k == -d || (k != d && v[offset + k - 1] < v[offset + k + 1])) ? v[offset + k + 1] : v[offset + k - 1] + 1;
+				int y = x - k;
+				while (x < n && y < m && a[x] == b[y])
+				{
+					x++;
+					y++;
+				}
+				v[offset + k] = x;
+				if (x >= n && y >= m)
+				{
+					found = d;
+					break;
+				}
+			}
+			if (found >= 0)
+			{
+				break;
+			}
+		}
+		if (found < 0)
+		{
+			baseTokens.readAhead.addAll(base);
+			otherTokens.readAhead.addAll(other);
+			return false;
+		}
+		//back from the end: each step's snake (same tokens) and the one removal or addition before it
+		ArrayList<int[]> steps = new ArrayList<int[]>();
+		int x = n;
+		int y = m;
+		for (int d = found; d > 0; d--)
+		{
+			int[] before = trace.get(d);
+			int k = x - y;
+			//before holds v[offset-d-1 .. offset+d+1] as it was at the start of step d
+			int previousK = (k == -d || (k != d && before[k - 1 + d + 1] < before[k + 1 + d + 1])) ? k + 1 : k - 1;
+			int previousX = before[previousK + d + 1];
+			int previousY = previousX - previousK;
+			//the same tokens after the edit, back to where the edit ended
+			int editX = previousK < k ? previousX + 1 : previousX;
+			int editY = editX - k;
+			while (x > editX && y > editY)
+			{
+				steps.add(new int[] { '=', x - 1, y - 1 });
+				x--;
+				y--;
+			}
+			if (previousK < k)
+			{
+				steps.add(new int[] { '-', previousX, -1 });
+			}
+			else
+			{
+				steps.add(new int[] { '+', -1, previousY });
+			}
+			x = previousX;
+			y = previousY;
+		}
+		while (x > 0 && y > 0)
+		{
+			steps.add(new int[] { '=', x - 1, y - 1 });
+			x--;
+			y--;
+		}
+		java.util.Collections.reverse(steps);
+		//a changed run shown as its removals, then its additions
+		ArrayList<int[]> ordered = new ArrayList<int[]>();
+		for (int index = 0; index < steps.size(); index++)
+		{
+			if (steps.get(index)[0] == '=')
+			{
+				ordered.add(steps.get(index));
+				continue;
+			}
+			int end = index;
+			while (end < steps.size() && steps.get(end)[0] != '=')
+			{
+				end++;
+			}
+			for (int each = index; each < end; each++)
+			{
+				if (steps.get(each)[0] == '-')
+				{
+					ordered.add(steps.get(each));
+				}
+			}
+			for (int each = index; each < end; each++)
+			{
+				if (steps.get(each)[0] == '+')
+				{
+					ordered.add(steps.get(each));
+				}
+			}
+			index = end - 1;
+		}
+		long basePosition = 0;
+		long otherPosition = 0;
+		long scriptPosition = 0;
+		for (int[] step : ordered)
+		{
+			if (step[0] == '=')
+			{
+				writeLine(null, basePosition++, otherPosition++, scriptPosition++, base.get(step[1]), outputStream, true);
+			}
+			else if (step[0] == '-')
+			{
+				writeLine(Side.BASE, basePosition++, otherPosition, scriptPosition, base.get(step[1]), outputStream, true);
+			}
+			else
+			{
+				writeLine(Side.MOD, basePosition, otherPosition++, scriptPosition++, other.get(step[2]), outputStream, true);
+			}
+		}
+		return true;
+	}
+
+	/** every token of a side into tokens; false (what was read kept in tokens) past MAXIMUM_TOKENS */
+	private boolean readAll(TokenSource source, ArrayList<byte[]> tokens) throws Exception
+	{
+		while (tokens.size() <= MAXIMUM_TOKENS)
+		{
+			byte[] token = source.readBytes();
+			if (token.length == 0)
+			{
+				return true;
+			}
+			tokens.add(token);
+		}
+		return false;
+	}
+
 	/**
 	 * Creates a DiffEntry from our current processing data
 	 * @param side
@@ -541,7 +743,7 @@ public class Diff implements Runnable
 	 * @param inputStreamTokenizer to read from 
 	 * @param numberOfLinesToRead
 	 */
-	private void readIntoWindow(Window window, InputStreamTokenizer inputStreamTokenizer, int count) throws Exception
+	private void readIntoWindow(Window window, TokenSource inputStreamTokenizer, int count) throws Exception
 	{		
 		for(int readCount = 0; readCount < count; readCount++)
 		{			
