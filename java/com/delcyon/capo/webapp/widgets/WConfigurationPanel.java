@@ -98,6 +98,13 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
     private final WPushButton pushChecked = new WPushButton("Push checked (0)");
     private final WTable table = headed();
     private final WContainerWidget detail = new WContainerWidget();
+    /** the library file shown as kept, its @@NAME@@ placeholders, rather than filled in */
+    private boolean showPlaceholders;
+    /** the pair whose library file is being edited (its key), the working copy, and whether it's edited as text */
+    private String editing;
+    private byte[] working;
+    private boolean editAsText;
+    private WCodeArea textEditor;
     private final WContainerWidget values = new WContainerWidget();
     private final BusyButtons busy = new BusyButtons(this::notice);
     private final WPushButton newRule = new WPushButton("New rule\u2026");
@@ -908,8 +915,9 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
             }, exception -> fail("Couldn't take it", exception)));
             buttons.addWidget(takeIn);
         }
-        else if (status != null && status.onClient != null && status.state != Status.State.same)
+        else if (status != null && status.onClient != null && status.state != Status.State.same && (status.filled == null || status.filled.used.isEmpty()))
         {
+            //(a library file with placeholders can't take a filled-in copy: Edit the library file takes its lines instead)
             WPushButton takeIn = new WPushButton("Take " + nameOf(pair.clientID) + "'s copy into the library");
             takeIn.setMargin(6, Side.Left);
             takeIn.setToolTip("Make the client's file the library's new version of " + rule.file + " - every client the rule applies to gets it on its next push");
@@ -931,6 +939,53 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
                 showDetail();
             }, exception -> fail("Couldn't take it in", exception)));
             buttons.addWidget(takeIn);
+        }
+        if (rule.isImported() == false && pair.key().equals(editing) == false)
+        {
+            WPushButton edit = new WPushButton("Edit the library file");
+            edit.setMargin(6, Side.Left);
+            edit.setToolTip("Edit " + rule.file + " beside " + nameOf(pair.clientID) + "'s copy: take its changed lines in block by block, or edit it as text - its placeholders stay. Saved as a new version; nothing goes to a client until it's pushed");
+            edit.clicked().addListener(this, () -> {
+                try
+                {
+                    byte[] kept = service().getLibraryFile(rule.file);
+                    working = kept == null ? new byte[0] : kept;
+                    editing = pair.key();
+                    editAsText = false;
+                    showDetail();
+                }
+                catch (Exception exception)
+                {
+                    fail("Couldn't read " + rule.file, exception);
+                }
+            });
+            buttons.addWidget(edit);
+        }
+        if (rule.isImported() == false && status != null && status.onClient != null)
+        {
+            WPushButton importIt = new WPushButton("Import " + nameOf(pair.clientID) + "'s copy (this client only)");
+            importIt.setMargin(6, Side.Left);
+            importIt.setToolTip("Keep " + nameOf(pair.clientID) + "'s " + rule.path + " as its own managed copy: it wins over " + rule.name + " on " + nameOf(pair.clientID) + " alone; every other client the rule applies to still gets " + rule.file);
+            importIt.clicked().addListener(this, () -> {
+                if (importIt.getText().toString().startsWith("Import"))
+                {
+                    importIt.setText("Really keep " + nameOf(pair.clientID) + "'s own " + rule.path + " instead of " + rule.file + "?");
+                    importIt.addStyleClass("btn-warning");
+                    return;
+                }
+                busy.run(importIt, "Importing", () -> {
+                    service().importForClient(pair.clientID, rule.path);
+                    return "Imported " + nameOf(pair.clientID) + "'s " + rule.path + ": it's managed for " + nameOf(pair.clientID) + " alone now, ahead of " + rule.name + ".";
+                }, (String result) -> {
+                    selected = null;
+                    editing = null;
+                    loadRules();
+                    message.setText(result);
+                    message.setAttributeValue("style", "margin-top: 6px; font-weight: bold; color: #3c763d;");
+                    showDetail();
+                }, exception -> fail("Couldn't import it", exception));
+            });
+            buttons.addWidget(importIt);
         }
         //where it's kept, in the tree
         String keptURI = rule.isImported() ? rule.imported : service().libraryURI(rule.file);
@@ -996,7 +1051,14 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
                 }
                 detail.addWidget(line("Filled in with: " + String.join("; ", used), "margin-top: 6px; font-family: monospace; font-size: 12px;"));
             }
-            showDifference(pair, status);
+            if (pair.key().equals(editing))
+            {
+                showEditor(pair, status);
+            }
+            else
+            {
+                showDifference(pair, status);
+            }
         }
     }
 
@@ -1208,9 +1270,33 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
         }
         try
         {
+            byte[] kept = pair.rule.isImported() || status.filled.used.isEmpty() ? status.filled.content : service().getLibraryFile(pair.rule.file);
+            if (status.filled.used.isEmpty() == false)
+            {
+                WCheckBox placeholders = new WCheckBox("show placeholders");
+                placeholders.setChecked(showPlaceholders);
+                placeholders.setToolTip("The library file as it's kept, its @@NAME@@ placeholders marked, rather than filled in for " + nameOf(pair.clientID) + " - still compared filled in, so a placeholder whose value matches isn't a difference");
+                placeholders.setMargin(6, Side.Top);
+                placeholders.changed().addListener(this, () -> {
+                    showPlaceholders = placeholders.isChecked();
+                    showDetail();
+                });
+                detail.addWidget(placeholders);
+            }
+            boolean asKept = showPlaceholders && status.filled.used.isEmpty() == false;
+            com.delcyon.capo.configuration.LibraryMerge merge = new com.delcyon.capo.configuration.LibraryMerge(status.clientContent, kept, status.filled.content);
+            if (asKept && merge.lineForLine == false)
+            {
+                //a value spans lines: compared with the file as kept
+                merge = new com.delcyon.capo.configuration.LibraryMerge(status.clientContent, kept, kept);
+            }
             WDiffWidget diff = new WDiffWidget();
-            diff.setHeaders("On " + nameOf(pair.clientID), pair.rule.isImported() ? "The imported copy" : "The library's, filled in");
-            diff.setDiff(new Diff(new ByteArrayInputStream(status.clientContent), new ByteArrayInputStream(status.filled.content), TokenList.NEW_LINE).getDifferences(), WDiffWidget.DiffFormat.CAPO);
+            diff.setHeaders("On " + nameOf(pair.clientID), pair.rule.isImported() ? "The imported copy" : asKept ? "The library's, as kept (placeholders marked)" : "The library's, filled in");
+            if (asKept)
+            {
+                diff.setModLines(merge.kept);
+            }
+            diff.setDiff(merge.capoDiff(), WDiffWidget.DiffFormat.CAPO);
             diff.setPath(pair.rule.path);
             diff.setMargin(6, Side.Top);
             detail.addWidget(diff);
@@ -1218,6 +1304,169 @@ public class WConfigurationPanel extends WContainerWidget implements ClientNames
         catch (Exception exception)
         {
             detail.addWidget(line("Couldn't show the difference: " + exception.getMessage(), "color: #a94442;"));
+        }
+    }
+
+    /**
+     * the library file being edited beside the client's copy: each block where they differ (the working copy filled in
+     * for the client) with a button taking the client's lines in - placeholders kept - or the working copy as text; Save
+     * writes it to the library as a new version, Cancel drops it
+     */
+    private void showEditor(Pair pair, Status status)
+    {
+        Rule rule = pair.rule;
+        WContainerWidget box = new WContainerWidget();
+        box.setAttributeValue("style", "margin-top: 8px; padding: 6px 8px; border: 1px solid #bce8f1; background: #f7fbfd;");
+        detail.addWidget(box);
+        String usedBy = "";
+        try
+        {
+            List<String> rules = new ArrayList<String>();
+            for (Rule using : service().rulesUsing(rule.file))
+            {
+                rules.add(using.name + " (for " + named(using.appliesTo()) + ")");
+            }
+            usedBy = " It's the library's copy for " + String.join(", ", rules) + ".";
+        }
+        catch (Exception exception)
+        {
+            CapoApplication.logger.log(Level.FINE, "Couldn't list the rules using " + rule.file, exception);
+        }
+        WText about = new WText("Editing " + rule.file + " beside " + nameOf(pair.clientID) + "'s " + rule.path + "." + usedBy + " Save keeps it as the library's new version; nothing goes to a client until it's pushed.", TextFormat.Plain);
+        about.setInline(false);
+        about.setAttributeValue("style", "font-weight: bold;");
+        box.addWidget(about);
+        byte[] kept;
+        try
+        {
+            kept = service().getLibraryFile(rule.file);
+        }
+        catch (Exception exception)
+        {
+            fail("Couldn't read " + rule.file, exception);
+            return;
+        }
+        boolean changed = java.util.Arrays.equals(kept == null ? new byte[0] : kept, working) == false;
+        WContainerWidget actions = new WContainerWidget();
+        actions.setMargin(6, Side.Top);
+        WPushButton save = new WPushButton("Save to the library");
+        save.addStyleClass("btn-primary");
+        save.setToolTip("Keep the working copy as " + rule.file + "'s new version (its old versions are kept)");
+        save.clicked().addListener(this, () -> {
+            if (editAsText && textEditor != null)
+            {
+                working = textEditor.getText().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            }
+            if (save.getText().toString().startsWith("Save"))
+            {
+                save.setText("Really save " + rule.file + "?");
+                save.addStyleClass("btn-danger");
+                return;
+            }
+            busy.run(save, "Saving", () -> {
+                service().saveLibraryFile(rule.file, working);
+                //the others that use the file are out of date until checked again
+                for (Pair other : pairs)
+                {
+                    if (other.rule.file.equals(rule.file))
+                    {
+                        other.status = other == pair ? service().status(pair.clientID, rule) : null;
+                    }
+                }
+                return "Saved " + rule.file + " as the library's new version; push it to the clients that need it.";
+            }, (String result) -> {
+                editing = null;
+                working = null;
+                message.setText(result);
+                message.setAttributeValue("style", "margin-top: 6px; font-weight: bold; color: #3c763d;");
+                showTable();
+                showDetail();
+            }, exception -> fail("Couldn't save " + rule.file, exception));
+        });
+        save.setEnabled(changed || editAsText);
+        actions.addWidget(save);
+        WPushButton mode = new WPushButton(editAsText ? "Back to the changes" : "Edit as text");
+        mode.setMargin(6, Side.Left);
+        mode.clicked().addListener(this, () -> {
+            if (editAsText && textEditor != null)
+            {
+                working = textEditor.getText().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            }
+            editAsText = editAsText == false;
+            showDetail();
+        });
+        actions.addWidget(mode);
+        WPushButton revert = new WPushButton("Start over");
+        revert.setMargin(6, Side.Left);
+        revert.setToolTip("Back to the library's copy as it's kept");
+        revert.setEnabled(changed);
+        revert.clicked().addListener(this, () -> {
+            working = kept == null ? new byte[0] : kept;
+            showDetail();
+        });
+        actions.addWidget(revert);
+        WPushButton cancel = new WPushButton("Cancel");
+        cancel.setMargin(6, Side.Left);
+        cancel.setToolTip("Stop editing; the library file stays as it is");
+        cancel.clicked().addListener(this, () -> {
+            editing = null;
+            working = null;
+            textEditor = null;
+            showDetail();
+        });
+        actions.addWidget(cancel);
+        box.addWidget(actions);
+        if (editAsText)
+        {
+            textEditor = new WCodeArea(new String(working, java.nio.charset.StandardCharsets.UTF_8), "text", 480);
+            textEditor.setMargin(6, Side.Top);
+            box.addWidget(textEditor);
+            return;
+        }
+        textEditor = null;
+        if (status.clientContent == null)
+        {
+            box.addWidget(line("The client's copy wasn't kept to compare line by line (not text, or over 256 KB): edit it as text.", "margin-top: 6px;"));
+            return;
+        }
+        try
+        {
+            com.delcyon.capo.configuration.LibraryMerge merge = new com.delcyon.capo.configuration.LibraryMerge(status.clientContent, working, service().fill(working, service().valuesFor(pair.clientID)).content);
+            if (merge.blocks.isEmpty())
+            {
+                box.addWidget(line("The working copy, filled in for " + nameOf(pair.clientID) + ", is what's on it." + (changed ? " Save to keep it." : ""), "margin-top: 6px; color: #3c763d;"));
+            }
+            else if (merge.lineForLine == false)
+            {
+                box.addWidget(line("A value fills a placeholder with more than one line, so its changes can't be taken block by block: edit it as text.", "margin-top: 6px; color: #8a6d3b;"));
+            }
+            WDiffWidget diff = new WDiffWidget();
+            diff.setHeaders("On " + nameOf(pair.clientID), rule.file + (changed ? " (working copy)" : "") + ", as kept");
+            if (merge.lineForLine)
+            {
+                diff.setModLines(merge.kept);
+                diff.setBlockControl(index -> {
+                    com.delcyon.capo.configuration.LibraryMerge.Block block = merge.blocks.get(index);
+                    String replaces = block.placeholders().isEmpty() ? "" : " (replaces " + String.join(", ", block.placeholders().stream().map(name -> "@@" + name + "@@").toList()) + ")";
+                    WPushButton take = new WPushButton("\u2192 use " + nameOf(pair.clientID) + "'s" + replaces);
+                    take.addStyleClass(replaces.isEmpty() ? "btn-mini" : "btn-mini btn-warning");
+                    take.setToolTip(block.clientTo() == block.clientFrom() ? "Take these lines out of the working copy, as on " + nameOf(pair.clientID)
+                            : "Put " + nameOf(pair.clientID) + "'s lines " + (block.clientFrom() + 1) + (block.clientTo() - block.clientFrom() > 1 ? "-" + block.clientTo() : "") + " in the working copy" + (replaces.isEmpty() ? "" : " - its value in place of the placeholder"));
+                    take.clicked().addListener(this, () -> {
+                        working = merge.take(block);
+                        showDetail();
+                    });
+                    return take;
+                });
+            }
+            diff.setDiff(merge.capoDiff(), WDiffWidget.DiffFormat.CAPO);
+            diff.setPath(rule.path);
+            diff.setMargin(6, Side.Top);
+            box.addWidget(diff);
+        }
+        catch (Exception exception)
+        {
+            box.addWidget(line("Couldn't compare them: " + exception.getMessage(), "color: #a94442;"));
         }
     }
 

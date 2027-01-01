@@ -28,6 +28,10 @@ public class WDiffWidget extends WCompositeWidget
     private static final String NO_NEWLINE = " <span class='diff_no_newline' style='color: #6c757d; font-style: italic;'>(no newline at the end)</span>";
     /** one line of a capo diff: = - +, its line number on each side, its text, and whether it ended with a newline */
     private record Entry(String type, String baseLine, String modLine, String text, boolean newline) {}
+    /** shown on the right instead of the diff's own text, by its line number (1-based): a library file as kept, its placeholders marked */
+    private List<String> modLines;
+    /** a control beside each block of differences (by its number, from 0), or null */
+    private java.util.function.IntFunction<eu.webtoolkit.jwt.WWidget> blockControl;
     
     /**
      * Supported diff formats
@@ -57,6 +61,7 @@ public class WDiffWidget extends WCompositeWidget
         int baseRow = headerOffset;
         int modRow = headerOffset;
         String lastType = "=";
+        int block = 0;
         List<Entry> entries = entries(differences);
         //one more turn, past the last entry, to fill out the rows of a change at the end
         for (int index = 0; index <= entries.size(); index++)
@@ -93,6 +98,14 @@ public class WDiffWidget extends WCompositeWidget
                 {
                     break; //we we're just here to finish flushing out the empty rows
                 }
+                if (blockControl != null && type.equals("=") == false && lastType.equals("="))
+                {
+                    //a block starts, both sides level here
+                    WTableCell control = table.getElementAt(Math.max(baseRow, modRow), 4);
+                    control.setStyleClass("diff_block_control");
+                    control.setAttributeValue("style", "white-space: nowrap; vertical-align: top; padding: 0 4px;");
+                    control.addWidget(blockControl.apply(block++));
+                }
                 
                 lastType = type;
                 
@@ -100,6 +113,13 @@ public class WDiffWidget extends WCompositeWidget
                 {
                 
                     case "+":
+                        if (modLines != null)
+                        {
+                            styledCell(modRow, 3, "diff_mod_addtition").addWidget(new WText(kept(entry.modLine())));
+                            styledCell(modRow, 2, "diff_mod_addition_linenumber").addWidget(new WText(entry.modLine()));
+                            modRow++;
+                            break;
+                        }
                         //This all takes care of hightlighing on an indivdual line if we find ourselves across from an already existing base or mod that we're going to fill out here
                         if(modRow < baseRow) //check too see if we're filling in a mod 
                         {
@@ -121,7 +141,7 @@ public class WDiffWidget extends WCompositeWidget
                         
                     case "-":                        
                         //This all takes care of hightlighing on an indivdual line if we find ourselves across from an already existing base or mod that we're going to fill out here
-                        if(modRow > baseRow) //check too see if we're filling in a base 
+                        if(modRow > baseRow && modLines == null) //check too see if we're filling in a base 
                         {
                             WText wtext = (WText) table.getElementAt(baseRow, 3).getWidget(0);                            
                             
@@ -141,7 +161,7 @@ public class WDiffWidget extends WCompositeWidget
                         
                     default: //dealing with an '=' so just do the same for both sides 
                         styledCell(baseRow, 1,"diff_base_same").addWidget(new WText(text));
-                        styledCell(modRow, 3,"diff_mod_same").addWidget(new WText(text));
+                        styledCell(modRow, 3,"diff_mod_same").addWidget(new WText(modLines == null ? text : kept(entry.modLine())));
                         styledCell(baseRow, 0,"diff_base_same_linenumber").addWidget(new WText(entry.baseLine()));                
                         styledCell(modRow, 2,"diff_mod_same_linenumber").addWidget(new WText(entry.modLine()));
                         baseRow++;
@@ -152,6 +172,23 @@ public class WDiffWidget extends WCompositeWidget
             }
             
             
+        }
+        if (blockControl != null)
+        {
+            plainControlColumn();
+        }
+    }
+
+    /** the controls' column, plain where a row has none */
+    private void plainControlColumn()
+    {
+        for (int row = 0; row < table.getRowCount(); row++)
+        {
+            WTableCell cell = table.getElementAt(row, 4);
+            if (cell.getCount() == 0)
+            {
+                cell.setAttributeValue("style", "background: #fff; border: none;");
+            }
         }
     }
 
@@ -264,6 +301,29 @@ public class WDiffWidget extends WCompositeWidget
         WTableCell cell = table.getElementAt(row, column);
         cell.setStyleClass(styleClass);
         return cell;
+    }
+
+    /** the right side shown as these lines (a library file as kept), its @@NAME@@ placeholders marked; before setDiff */
+    public void setModLines(List<String> lines)
+    {
+        this.modLines = lines;
+    }
+
+    /** a control beside each block of differences, made for its number (from 0); before setDiff */
+    public void setBlockControl(java.util.function.IntFunction<eu.webtoolkit.jwt.WWidget> control)
+    {
+        this.blockControl = control;
+    }
+
+    /** a kept line for the right side: encoded, its placeholders marked */
+    private String kept(String lineNumber)
+    {
+        int index = Integer.parseInt(lineNumber) - 1;
+        String line = index >= 0 && index < modLines.size() ? modLines.get(index) : "";
+        boolean newline = line.endsWith("\n");
+        String encoded = Utils.htmlEncode(line.replaceAll("[\r\n]+$", ""));
+        return encoded.replaceAll("@@([A-Za-z0-9_]+)@@", "<span class='diff_placeholder' style='background: #fcf8e3; color: #8a6d3b; font-weight: bold;'>@@$1@@</span>")
+                + (newline || index < modLines.size() - 1 ? "" : NO_NEWLINE);
     }
 
     /** the file both sides are: each side's lines colored for its kind, by Ace (js/capo-highlight.js) */

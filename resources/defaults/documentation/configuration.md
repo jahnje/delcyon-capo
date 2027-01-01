@@ -75,6 +75,16 @@ The compliance policy `networks` (for the network tags) checks with `network-mat
 - **changed on both sides**;
 - **no telling**: it has never been pushed or seen in place.
 
+### When one isn't in place: push, take, edit or import
+
+A file's panel shows its difference: the client's copy beside the library's, filled in for it. What to do about it:
+
+- **Push to** *client* writes the library's version there.
+- **Take** *client*'s **copy into the library** makes the client's file the library's new version, for every client the rule applies to - only when the library file has no `@@NAME@@` placeholders (a filled-in copy can't be turned back into one with them).
+- **show placeholders** shows the library file as it's kept, each `@@NAME@@` marked, instead of filled in. It's still compared filled in, so a placeholder whose value matches isn't a difference.
+- **Edit the library file** opens it beside the client's copy. Each block of lines where they differ has **→ use** *client*'s, which puts the client's lines in a working copy of the library file - its placeholders stay, everywhere but in a block that covers one: that button says which it replaces (*replaces @@LOG_TARGET@@*). **Edit as text** edits the working copy by hand (to put a placeholder back, say); **Start over** goes back to the library's copy; **Save to the library** keeps it as the file's new version (its old versions are kept), and **Cancel** drops it. It says which rules use the file: nothing goes to any client until it's pushed. A value that fills a placeholder with more than one line can't be taken block by block - edit it as text.
+- **Import** *client*'s **copy (this client only)** keeps the client's file as its own imported copy (below): it wins over the rule on that client alone, and every other client the rule applies to still gets the library file - for a file unique to one machine, like a complex `nftables.conf`.
+
 ## Left behind: cleaning up
 
 Taking a copy rule out of a policy, changing its path, or no longer having a policy apply to a client leaves the file capo put there. capo remembers how it first had each file - **made** it (nothing was there), **replaced** a file (the client kept the old copy in capo's `backups`), **found** it already so, or **imported** it - and the Files view lists what no policy manages any more under **Left behind**, with what cleaning it up does:
